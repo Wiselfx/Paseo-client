@@ -10,10 +10,11 @@ import UIKit
 /// branch to start from, and the first prompt (a chat agent) or command (a terminal).
 ///
 /// Upstream: `packages/app/src/screens/new-workspace/form/index.tsx` and
-/// `existing-worktrees.ts` (GT15, GT17), plus `form/launch-control.tsx` and
-/// `new-workspace-terminal.ts` (SA28). An existing worktree is a local workspace at that path,
-/// not a third wire isolation. Checking out a branch another worktree holds moves to that
-/// worktree, because git keeps a branch in one worktree at a time.
+/// `packages/app/src/screens/new-workspace/existing-worktrees.ts` (GT15, GT17), plus
+/// `packages/app/src/screens/new-workspace/form/launch-control.tsx` and
+/// `packages/app/src/screens/new-workspace-terminal.ts` (SA28). An existing worktree is a local
+/// workspace at that path, not a third wire isolation. Checking out a branch another worktree
+/// holds moves to that worktree, because git keeps a branch in one worktree at a time.
 ///
 /// A terminal launch creates the workspace with no agent, then a terminal in it. Terminal profiles
 /// (GT48) are not built yet, so the only terminal choice is the daemon's default shell; the typed
@@ -37,7 +38,7 @@ struct ClaudeNewWorkspaceSheet: View {
     @State private var isLoadingWorktrees = false
     @State private var prompt = ""
     /// What Create starts in the new workspace. Upstream `LaunchTarget`
-    /// (`new-workspace-launch/target.ts`).
+    /// (`packages/app/src/new-workspace-launch/target.ts`).
     @State private var launch: Launch = .chat
     /// The terminal command, kept apart from the chat prompt so switching launch never leaks one
     /// into the other (upstream's launch-only draft gotcha).
@@ -323,6 +324,8 @@ struct ClaudeNewWorkspaceSheet: View {
                 .font(.paseo(.footnote, weight: .medium))
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
+                // The Picker below carries the label VoiceOver reads; the header repeats it.
+                .accessibilityHidden(true)
             RowGroup {
                 HStack(spacing: 12) {
                     Spacer(minLength: 8)
@@ -543,11 +546,15 @@ struct ClaudeNewWorkspaceSheet: View {
     private func create() {
         guard let project = selectedProject else { return }
         checkoutConflict = nil
-        let title = trimmedName.isEmpty ? nil : trimmedName
         let prompt = trimmedPrompt
         // Captured before the awaits: the view may dismiss while the workspace is being created.
         let launch = self.launch
         let command = trimmedCommand
+        // A terminal launch with no name names the workspace and its branch after the command,
+        // as upstream does with `namingPrompt`: a branch called `npm-run-dev` beats a random
+        // slug. The name field always wins, and a blank terminal has nothing to seed from.
+        let naming = trimmedName.isEmpty && launch == .terminal ? command : trimmedName
+        let title = naming.isEmpty ? nil : naming
         let source: NewWorkspaceSource
         switch isolation {
         case .local:
@@ -580,7 +587,7 @@ struct ClaudeNewWorkspaceSheet: View {
                 let base = typed.isEmpty ? currentBranch : typed
                 let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
                 let branchName =
-                    branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
+                    branchSlug(naming) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
                 source = .branchOff(
                     baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
             }
