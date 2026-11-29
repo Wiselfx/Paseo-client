@@ -13,9 +13,22 @@ struct WorkFileStep: View {
     let onOpenFile: (String) -> Void
 
     @State private var userExpanded: Bool?
+    /// The run's calls shown in a sheet on a compact-width phone. A standard iPhone in landscape
+    /// also stays compact, so it shows the sheet where upstream's 600 pt breakpoint would inline.
+    @State private var detailSheet: ToolCallSheetSelection?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    private var isExpanded: Bool { userExpanded ?? findHit }
+    /// Upstream opens tool details in a sheet on its mobile form factor (`tool-call-sheet.tsx`)
+    /// and expands them inline only on a wide layout. The size class is that same choice here.
+    private var usesDetailSheet: Bool { horizontalSizeClass == .compact }
+
+    // A find match opens the details inline even on a compact width, because the find flow cannot
+    // open a sheet; every other compact tap presents the sheet instead.
+    private var isExpanded: Bool {
+        let reveal = userExpanded ?? findHit
+        return reveal && (!usesDetailSheet || findHit)
+    }
     private var last: ToolCall? { call.calls.last }
     private var running: Bool { last?.status == .running }
     private var failed: Bool { last?.status == .failed }
@@ -55,6 +68,7 @@ struct WorkFileStep: View {
                             .frame(minHeight: WorkTimelineMetrics.headerHeight)
                             .contentShape(.rect)
                     }
+                    .accessibilityHint(usesDetailSheet ? "Shows details" : "")
                     Button {
                         onOpenFile(call.path)
                     } label: {
@@ -107,6 +121,8 @@ struct WorkFileStep: View {
             }
         }
         .paseoFeedback(.selection, trigger: userExpanded)
+        .paseoFeedback(.selection, trigger: detailSheet != nil, condition: { _, open in open })
+        .sheet(item: $detailSheet, content: ToolCallSheet.init)
     }
 
     /// The diff stat and a failure, which the trailing part of the line draws and the spoken label
@@ -125,6 +141,13 @@ struct WorkFileStep: View {
     }
 
     private func toggleExpanded() {
+        if usesDetailSheet {
+            let title = call.count > 1
+                ? "\(verb) \(call.fileName) ×\(PaseoFormat.integer(call.count))"
+                : "\(verb) \(call.fileName)"
+            detailSheet = ToolCallSheetSelection(title: title, calls: call.calls)
+            return
+        }
         withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
             userExpanded = !isExpanded
         }
