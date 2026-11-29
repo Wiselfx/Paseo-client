@@ -94,6 +94,7 @@ struct ClaudeRevealProse: View {
         /// The open piece's last parse while the turn streams (never stored in the shared cache).
         var tailText: String?
         var tailHome: String?
+        var tailReferences: InlineReferenceContext?
         var tailDocument: MarkdownDocumentModel?
     }
     @State private var memo = PieceMemo()
@@ -112,13 +113,20 @@ struct ClaudeRevealProse: View {
     /// parsed for this view only, so its partial copies never evict settled messages.
     private func document(_ text: String, open: Bool) -> MarkdownDocumentModel {
         let home = richActions?.homeDirectory
-        guard open else { return .cached(text, home: home) }
-        if memo.tailText == text, memo.tailHome == home, let document = memo.tailDocument {
+        // CH29: forge shorthand and `/command` links resolve from the conversation's workspace
+        // and command list. Read in the leaf body, like `home` (R-1).
+        let references = richActions?.inlineReferences
+        guard open else { return .cached(text, home: home, references: references) }
+        if memo.tailText == text, memo.tailHome == home,
+            memo.tailReferences == references, let document = memo.tailDocument
+        {
             return document
         }
-        let document = MarkdownDocumentModel.transient(text, home: home)
+        let document = MarkdownDocumentModel.transient(
+            text, home: home, references: references)
         memo.tailText = text
         memo.tailHome = home
+        memo.tailReferences = references
         memo.tailDocument = document
         return document
     }

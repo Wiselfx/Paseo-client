@@ -19,7 +19,9 @@ enum ProseWarmup {
 
     /// Starts the warm-up for the newest `limit` turns. Nothing is awaited; it never blocks the caller.
     @MainActor
-    static func startForOpen(store: ConversationStore, limit: Int) {
+    static func startForOpen(
+        store: ConversationStore, references: InlineReferenceContext?, limit: Int
+    ) {
         // A `let`: the Task below captures it, and a captured `var` is rejected in concurrent code.
         let texts = store.turns.suffix(limit).reversed().flatMap { proseTexts(of: $0) }
         guard !texts.isEmpty else { return }
@@ -27,7 +29,7 @@ enum ProseWarmup {
         let dark = currentUserInterfaceIsDark()
         openTask?.cancel()
         openTask = Task(priority: .userInitiated) {
-            await warm(texts: texts, home: home, dark: dark)
+            await warm(texts: texts, home: home, references: references, dark: dark)
         }
     }
 
@@ -36,12 +38,14 @@ enum ProseWarmup {
     /// shape as the open: short-lived and bounded by the caller's window. A newer call cancels the
     /// previous one, which `warm` observes through `Task.isCancelled`.
     @MainActor
-    static func startForMessages(_ texts: [String], home: String?) {
+    static func startForMessages(
+        _ texts: [String], home: String?, references: InlineReferenceContext?
+    ) {
         guard !texts.isEmpty else { return }
         let dark = currentUserInterfaceIsDark()
         prefetchTask?.cancel()
         prefetchTask = Task(priority: .userInitiated) {
-            await warm(texts: texts, home: home, dark: dark)
+            await warm(texts: texts, home: home, references: references, dark: dark)
         }
     }
 
@@ -66,7 +70,9 @@ enum ProseWarmup {
     /// `@concurrent`: the parse and highlight run off the main actor, which the `Task` started from
     /// the main actor would otherwise inherit.
     @concurrent
-    private static func warm(texts: [String], home: String?, dark: Bool) async {
+    private static func warm(
+        texts: [String], home: String?, references: InlineReferenceContext?, dark: Bool
+    ) async {
         var code: [(language: String?, content: String)] = []
         for text in texts {
             if Task.isCancelled { return }
@@ -75,7 +81,8 @@ enum ProseWarmup {
                 guard case .markdown(let chunk) = piece else { continue }
                 let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
-                let document = MarkdownDocumentCache.document(for: trimmed, home: home)
+                let document = MarkdownDocumentCache.document(
+                    for: trimmed, home: home, references: references)
                 collectCode(document.blocks, into: &code)
             }
         }

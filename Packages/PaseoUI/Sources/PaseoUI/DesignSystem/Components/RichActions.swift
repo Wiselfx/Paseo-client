@@ -31,6 +31,10 @@ final class RichActions {
     /// `![a](./a.png)` and authored links to files resolve against it (J2). Read inside a
     /// leaf view's body, like the other conversation values (R-1).
     var homeDirectory: String?
+    /// Forge shorthand (`#12`) and agent command links in assistant Markdown (CH29): the
+    /// workspace remote plus the agent's command names. Mirrored by the conversation controller;
+    /// nil outside a conversation or before either is known. Read inside a leaf body (R-1).
+    var inlineReferences: InlineReferenceContext?
     /// Ordinary links: the host's handler (file links open the viewer, the rest fall through).
     /// Defaults to the application opener so a card without a host still does the obvious thing.
     var openURL: (URL) -> Void = { url in UIApplication.shared.open(url) }

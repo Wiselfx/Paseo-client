@@ -35,9 +35,17 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
     /// (`paseo-file:` links, and a link whose scheme was missing) and a bare URL wrapped
     /// into a link. Nil is the common case and keeps rendering exactly as before.
     public init(source: String, home: String?) {
+        self.init(source: source, home: home, references: nil)
+    }
+
+    /// CH29: the same parse with the conversation's forge shorthand and command names, which
+    /// turn `#12` and `` `/code-review` `` into links. Part of the cache key, so a workspace or
+    /// command-list change re-parses and nothing stale is served.
+    init(source: String, home: String?, references: InlineReferenceContext?) {
         self.source = source
+        let context = MarkdownInlineContext(home: home, references: references)
         let parsed = Document(parsing: source, options: [.disableSmartOpts]).children.map {
-            MarkdownBlock.convert($0, context: MarkdownInlineContext(home: home))
+            MarkdownBlock.convert($0, context: context)
         }
         blocks = parsed
         tableVersions = Self.tableVersions(for: parsed)
@@ -121,9 +129,19 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
         MarkdownDocumentCache.document(for: source, home: home)
     }
 
+    /// CH29: the cached parse with the conversation's forge shorthand and command names.
+    static func cached(
+        _ source: String, home: String?, references: InlineReferenceContext?
+    ) -> MarkdownDocumentModel {
+        MarkdownDocumentCache.document(for: source, home: home, references: references)
+    }
+
     /// The document for a streamed piece's intermediate text: read from the cache when present, never
     /// stored (see `RichPiecesCache.pieces(_:home:transient:)`).
-    static func transient(_ source: String, home: String? = nil) -> MarkdownDocumentModel {
-        MarkdownDocumentCache.document(for: source, home: home, store: false)
+    static func transient(
+        _ source: String, home: String? = nil, references: InlineReferenceContext? = nil
+    ) -> MarkdownDocumentModel {
+        MarkdownDocumentCache.document(
+            for: source, home: home, references: references, store: false)
     }
 }

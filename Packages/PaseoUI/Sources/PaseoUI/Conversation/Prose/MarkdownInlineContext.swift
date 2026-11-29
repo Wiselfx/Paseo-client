@@ -7,6 +7,28 @@ import PaseoStore
 struct MarkdownInlineContext: Sendable {
     var home: String?
     var linkingBareURLs = true
+    /// Forge shorthand and agent command links (CH29). Nil keeps the historical parse.
+    var references: InlineReferenceContext?
+    /// Inside an authored link: its text is never linkified again and its code spans stay plain.
+    var isInsideLink = false
+
+    /// The same context for an authored link's children (`[text](url)`).
+    var whenInsideLink: MarkdownInlineContext {
+        var copy = self
+        copy.isInsideLink = true
+        return copy
+    }
+
+    /// A root-relative destination naming a loaded command (`/code-review`) is the composer
+    /// insert, not a local file: the command check must beat `destination`'s file rewrite.
+    func isCommandLink(_ raw: String) -> Bool {
+        guard let references, raw.hasPrefix("/") else { return false }
+        return references.commandNames.contains(String(raw.dropFirst()))
+    }
+
+    func linkDestination(_ raw: String) -> String {
+        isCommandLink(raw) ? raw : destination(raw)
+    }
 
     /// A link to a local file becomes the app's `paseo-file:` URL — exactly what a
     /// linkified bare path is turned into, and what `ChatController.fileLinkAction`

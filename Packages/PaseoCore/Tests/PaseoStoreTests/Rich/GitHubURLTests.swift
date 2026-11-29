@@ -48,4 +48,45 @@ struct GitHubURLTests {
         #expect(GitHubURL.parse("not a url") == nil)
         #expect(GitHubURL.parse("") == nil)
     }
+
+    // MARK: - Forge shorthand (CH29)
+
+    @Test("origin remotes resolve to owner/repo")
+    func repositoryFromRemote() {
+        #expect(
+            GitHubURL.repositoryName(fromRemote: "git@github.com:getpaseo/paseo.git")
+                == "getpaseo/paseo")
+        #expect(
+            GitHubURL.repositoryName(fromRemote: "https://github.com/getpaseo/paseo.git")
+                == "getpaseo/paseo")
+        #expect(
+            GitHubURL.repositoryName(fromRemote: "ssh://git@github.com/getpaseo/paseo")
+                == "getpaseo/paseo")
+        #expect(GitHubURL.repositoryName(fromRemote: "/tmp/fixture-remote.git") == nil)
+        #expect(GitHubURL.repositoryName(fromRemote: "git@gitlab.com:g/p.git") == nil)
+        #expect(GitHubURL.repositoryName(fromRemote: "") == nil)
+    }
+
+    @Test("shorthand builds the issues URL, cross-repo on the same host")
+    func referenceURL() {
+        let remote = "git@github.com:getpaseo/paseo.git"
+        #expect(
+            GitHubURL.referenceURL(remote: remote, number: 12)
+                == "https://github.com/getpaseo/paseo/issues/12")
+        #expect(
+            GitHubURL.referenceURL(remote: remote, repository: "acme/tools", number: 4)
+                == "https://github.com/acme/tools/issues/4")
+        // GitHub redirects an issue number that is a pull request.
+        #expect(
+            GitHubURL.referenceURL(remote: "https://github.com/GetPaseo/Paseo", number: 1)
+                == "https://github.com/GetPaseo/Paseo/issues/1")
+    }
+
+    @Test("shorthand rejects non-positive numbers and unsafe repositories")
+    func referenceURLRejects() {
+        let remote = "git@github.com:getpaseo/paseo.git"
+        #expect(GitHubURL.referenceURL(remote: remote, number: 0) == nil)
+        #expect(GitHubURL.referenceURL(remote: remote, repository: "../escape", number: 12) == nil)
+        #expect(GitHubURL.referenceURL(remote: "/tmp/repo.git", number: 12) == nil)
+    }
 }

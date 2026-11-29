@@ -9,6 +9,9 @@ enum MarkdownDocumentCache {
     private struct Key: Hashable {
         let source: String
         let home: String?
+        /// CH29: forge shorthand and command links are part of the parse, so they are part of the
+        /// key; a workspace or command-list change must not serve the plain parse.
+        let references: InlineReferenceContext?
     }
 
     private static let table = ProseCache<Key, MarkdownDocumentModel>(
@@ -16,12 +19,16 @@ enum MarkdownDocumentCache {
         countLimit: 512,
         cost: { key, _ in key.source.utf8.count * 4 })
 
-    static func document(for source: String, home: String? = nil, store: Bool = true) -> MarkdownDocumentModel {
-        let key = Key(source: source, home: home?.isEmpty == true ? nil : home)
+    static func document(
+        for source: String, home: String? = nil,
+        references: InlineReferenceContext? = nil, store: Bool = true
+    ) -> MarkdownDocumentModel {
+        let key = Key(
+            source: source, home: home?.isEmpty == true ? nil : home, references: references)
         if let cached = table.value(for: key) { return cached }
         PaseoPerf.count("md.miss")
         let document = PaseoPerf.measure("md.parse") {
-            MarkdownDocumentModel(source: source, home: key.home)
+            MarkdownDocumentModel(source: source, home: key.home, references: key.references)
         }
         if store { table.setValue(document, for: key) }
         return document
