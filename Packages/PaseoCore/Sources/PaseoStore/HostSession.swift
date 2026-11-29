@@ -109,6 +109,44 @@ public final class HostSession {
         serverInfo?.capabilities?.voice?.dictation.isUsable == true
     }
 
+    // MARK: Dictation capability gating (DV3)
+
+    /// Whether the Dictation control may be tapped (upstream `computeIsDictationStartEnabled`):
+    /// connected, and the Dictation switch on. The live config is the fresher truth — the
+    /// connect-time capability snapshot goes stale when the switch changes mid-session — so it
+    /// wins once it has loaded; before that the reported capability decides, and no capability
+    /// metadata (old daemon) leaves the legacy path open.
+    public var isDictationControlEnabled: Bool {
+        guard case .connected = connection else { return false }
+        // An env override cannot be read from the editable switch; the reported capability is
+        // the only place it shows up, so it becomes the authority.
+        if voiceSettings.dictationEnvOverride != nil {
+            guard let readiness = serverInfo?.dictationReadiness else { return true }
+            return readiness.enabled
+        }
+        if let enabled = voiceSettings.isDictationEnabled { return enabled }
+        guard let readiness = serverInfo?.dictationReadiness else { return true }
+        return readiness.enabled
+    }
+
+    /// The daemon's reason for dictation being unavailable, when it gives one (upstream
+    /// `resolveVoiceUnavailableMessage(…, mode: "dictation")`). A reason (a model still
+    /// downloading) blocks even when the switch is on. Nil when dictation can run, the switch
+    /// is off, or the host says nothing.
+    public var dictationUnavailableReason: String? {
+        guard let readiness = serverInfo?.dictationReadiness, readiness.enabled,
+            !readiness.isUsable
+        else { return nil }
+        let reason = readiness.unavailableMessage
+        return reason.isEmpty ? nil : reason
+    }
+
+    /// Whether a dictation recording may begin (upstream `computeCanStartDictation`): the
+    /// control is live and no reason blocks it.
+    public var canStartDictation: Bool {
+        isDictationControlEnabled && dictationUnavailableReason == nil
+    }
+
     /// One composer's daemon dictation sender. Reused across recordings; registered so the
     /// session can route `dictation_stream_*` pushes and connection changes to it.
     public func makeDictationStreamSender() -> DictationStreamSender {

@@ -89,6 +89,10 @@ public struct ServerCapabilities: Decodable, Sendable, Hashable {
         self.voice = voice
     }
 
+    /// Dictation readiness (`capabilities.voice.dictation`), when the daemon reports capability
+    /// metadata at all. Upstream `getVoiceReadinessState({serverInfo, mode: "dictation"})`.
+    public var dictationReadiness: ServerCapabilityState? { voice?.dictation }
+
     private enum K: String, CodingKey { case voice }
 
     public init(from decoder: Decoder) throws {

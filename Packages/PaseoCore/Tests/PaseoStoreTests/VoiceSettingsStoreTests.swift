@@ -55,6 +55,23 @@ struct VoiceSettingsStoreTests {
         #expect(voice.summary(for: .voiceModeTTS) == .local(modelLabel: "piper-en-us-libritts-r"))
     }
 
+    /// DV3: the composer's gate reads the switch cheaply off the raw config block.
+    @Test func dictationSwitchIsReadWithoutDecodingTheSpeechModel() async throws {
+        let client = FakeDaemonClient()
+        let hostSettings = HostSettingsStore(client: client)
+        let voice = VoiceSettingsStore(client: client, hostSettings: hostSettings)
+        #expect(voice.isDictationEnabled == nil, "no config yet keeps the legacy path open")
+
+        hostSettings.serverInfoChanged(try Fixtures.serverInfo())
+        voice.serverInfoChanged(try Fixtures.serverInfo())
+        let response = try Fixtures.configResponse()
+        client.onSend(GetDaemonConfigRequest.self) { _ in response }
+        await hostSettings.load()
+
+        #expect(voice.isDictationEnabled == true)
+        #expect(voice.isDictationEnabled == voice.speechSettings?.dictationEnabled)
+    }
+
     @Test func gateIsOffWithoutTheFeatureFlag() async throws {
         let client = FakeDaemonClient()
         let hostSettings = HostSettingsStore(client: client)

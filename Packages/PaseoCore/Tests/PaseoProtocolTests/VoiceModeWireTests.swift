@@ -15,6 +15,8 @@ struct VoiceModeWireTests {
         #expect(info.capabilities?.voice?.dictation.enabled == true)
         #expect(info.voiceReadiness?.enabled == true)
         #expect(info.capabilities?.voice?.voice.reason == "")
+        #expect(info.dictationReadiness?.enabled == true)
+        #expect(info.dictationReadiness?.isUsable == true)
     }
 
     @Test func unknownDaemonShapesStayDecodable() throws {
@@ -28,11 +30,13 @@ struct VoiceModeWireTests {
         #expect(info.capabilities?.voice?.voice.unavailableMessage == "STT model missing")
         #expect(info.capabilities?.voice?.voice.isUsable == false)
         #expect(info.capabilities?.voice?.dictation.isUsable == true)
+        #expect(info.dictationReadiness?.isUsable == true)
 
         let noCaps = try JSONDecoder().decode(
             ServerInfo.self, from: Data(#"{"serverId":"s"}"#.utf8))
         #expect(noCaps.capabilities == nil)
         #expect(noCaps.isVoiceAvailable == false)
+        #expect(noCaps.dictationReadiness == nil)
     }
 
     @Test func decodeSetVoiceModeResponseShapes() throws {

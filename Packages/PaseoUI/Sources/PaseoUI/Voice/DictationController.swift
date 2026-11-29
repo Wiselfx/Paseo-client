@@ -109,6 +109,11 @@ final class DictationController: NSObject {
         usesDaemonStream || finishTask != nil
     }
 
+    /// Capability gating (DV3): the host decides whether dictation may run now. Without a host
+    /// (previews) the on-device path stays open. The composer checks the same rule to disable
+    /// the mic; this guard is the backstop for a start that slips past it.
+    private var canStartDictation: Bool { host?.canStartDictation ?? true }
+
     // MARK: Start / stop
 
     /// Toggles listening. `currentDraft` snapshots what was already typed.
@@ -120,6 +125,7 @@ final class DictationController: NSObject {
         if isListening || isStarting {
             stop(keepingDraft: true)
         } else {
+            guard canStartDictation else { return }
             isStarting = true
             // Snapshot synchronously so a stop during permissions/start can restore the draft.
             sessionBase = currentDraft
@@ -129,6 +135,9 @@ final class DictationController: NSObject {
 
     private func start(currentDraft: String) async {
         guard !isListening, isStarting else { return }
+        // DV3: a tap that gets here after the host went away (or reported dictation off) must
+        // not start recording.
+        guard canStartDictation else { isStarting = false; return }
         failure = nil
         streamSession &+= 1
         let generation = self.generation

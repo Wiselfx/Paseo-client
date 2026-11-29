@@ -154,4 +154,60 @@ struct HostSessionTests {
         #expect(removed)
         #expect(session.agents.map(\.id) == [original.id])
     }
+
+    /// DV3: the mic follows the daemon's dictation readiness and the connection, not just the
+    /// settings switch.
+    @Test func dictationGateFollowsTheDaemonAndConnection() async throws {
+        func info(enabled: Bool, reason: String) throws -> ServerInfo {
+            var info = try Load.serverInfo()
+            info.capabilities = ServerCapabilities(
+                voice: ServerVoiceCapabilities(
+                    dictation: ServerCapabilityState(enabled: enabled, reason: reason),
+                    voice: ServerCapabilityState(enabled: false, reason: "")))
+            return info
+        }
+
+        let client = FakeDaemonClient()
+        client.onFetchAgents { _ in try Load.agents() }
+        let session = HostSession(client: client)
+        await session.start()
+
+        #expect(session.isDictationControlEnabled == false)
+        #expect(session.canStartDictation == false)
+
+        let usable = try info(enabled: true, reason: "")
+        client.push(.connected(usable))
+        let connected = await eventually { session.serverInfo == usable }
+        #expect(connected)
+        #expect(session.isDictationControlEnabled)
+        #expect(session.canStartDictation)
+        #expect(session.dictationUnavailableReason == nil)
+
+        // A reported reason keeps the control live so a tap can explain, but no recording.
+        let warming = try info(enabled: true, reason: "Models downloading")
+        client.push(.connected(warming))
+        let reasonApplied = await eventually { session.serverInfo == warming }
+        #expect(reasonApplied)
+        #expect(session.isDictationControlEnabled)
+        #expect(session.canStartDictation == false)
+        #expect(session.dictationUnavailableReason == "Models downloading")
+
+        // The daemon says dictation is off: the control is disabled outright.
+        let off = try info(enabled: false, reason: "")
+        client.push(.connected(off))
+        let offApplied = await eventually { session.serverInfo == off }
+        #expect(offApplied)
+        #expect(session.isDictationControlEnabled == false)
+        #expect(session.canStartDictation == false)
+
+        // Offline: stale readiness does not keep the mic alive.
+        client.push(.reconnecting(attempt: 1, lastError: .disconnected))
+        let offline = await eventually {
+            if case .reconnecting = session.connection { return true }
+            return false
+        }
+        #expect(offline)
+        #expect(session.isDictationControlEnabled == false)
+        #expect(session.canStartDictation == false)
+    }
 }
