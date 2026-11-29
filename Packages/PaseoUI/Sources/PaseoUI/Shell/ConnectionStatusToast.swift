@@ -45,12 +45,12 @@ struct ConnectionStatusToast: View {
         case .connected:
             toast.setStatus(nil)
         case .updating:
-            // A catch-up that completes within a second never shows. After a visible reconnect the
-            // reconnecting status is already up, and this only changes its words in place.
-            if toast.status == nil {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
-            }
+            // Keep the standing status quiet. A catch-up that completes within a second never
+            // shows, and after a visible reconnect "Reconnecting…" stays up through this window,
+            // so an unchanged chat never flashes a second toast; only a catch-up still running
+            // after the quiet window switches its words to "Updating messages" in place.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             toast.setStatus(
                 .init(message: "Updating messages", systemImage: nil, showsProgress: true))
         case .reconnecting:

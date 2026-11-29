@@ -348,9 +348,10 @@ public final class HostSession {
     private func handle(state: ConnectionState) async {
         // A reconnect is answered before its catch-up finishes. Announce that catch-up before the
         // connection changes, so the standing toast only changes its words at the hand-off instead
-        // of blinking out for a frame; the connected branch clears it once the resync is done.
+        // of blinking out for a frame; the resync clears it once the catch-up is done. With no open
+        // conversation there is nothing to update, so the status stays absent.
         if case .connected = state {
-            isResyncing = sawReconnect
+            isResyncing = sawReconnect && !conversations.isEmpty
         } else {
             isResyncing = false
         }
@@ -382,7 +383,6 @@ public final class HostSession {
             if sawReconnect {
                 sawReconnect = false
                 await resync()
-                isResyncing = false
             } else {
                 await workspaceDirectory.reload()
                 await labels.load()
@@ -421,6 +421,9 @@ public final class HostSession {
             await store.reloadSubagents()
             await store.reloadBackgroundWork()
         }
+        // "Updating messages" describes the transcript catch-up. The directory, labels and git
+        // reloads below are not messages, so the status ends with the catch-up it names.
+        isResyncing = false
         workspaceDirectory.prepareForReconnect()
         await workspaceDirectory.reload()
         labels.prepareForReconnect()

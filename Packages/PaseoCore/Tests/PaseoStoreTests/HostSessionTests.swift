@@ -129,6 +129,52 @@ struct HostSessionTests {
         #expect(session.connection == .connected(info))
     }
 
+    @Test func reconnectPublishesResyncUntilTheCatchUpCompletes() async throws {
+        let client = FakeDaemonClient()
+        let agents = try Load.agents()
+        let agentId = try Load.fixtureAgentId()
+        let info = try Load.serverInfo()
+        let gate = Gate()
+        client.onFetchAgents { _ in agents }
+        client.onFetchTimeline { request in
+            guard request.direction == .after else { return try Load.page() }
+            await gate.wait()
+            var response = try Load.page()
+            response.direction = .after
+            response.entries = []
+            response.hasNewer = false
+            return response
+        }
+        client.onSetSubscription { _ in try Load.subscription() }
+
+        client.push(.connected(info))
+        let session = HostSession(client: client)
+        await session.start()
+        _ = await eventually { session.connection == .connected(info) }
+
+        let store = session.conversation(for: agentId)
+        _ = await eventually { store.phase == .ready }
+
+        let reconnecting = ConnectionState.reconnecting(attempt: 1, lastError: .timeout)
+        client.push(reconnecting)
+        _ = await eventually { session.connection == reconnecting }
+        #expect(session.isResyncing == false, "only a reconnect resyncs")
+
+        client.push(.connected(info))
+        let announced = await eventually { session.isResyncing }
+        #expect(announced, "the catch-up is announced as the socket returns")
+        let catchUpInFlight = await eventually {
+            client.requests(FetchAgentTimelineRequest.self).contains { $0.direction == .after }
+        }
+        #expect(catchUpInFlight)
+        #expect(session.isResyncing, "the status holds while the catch-up fetch runs")
+
+        await gate.open()
+        let finished = await eventually { !session.isResyncing }
+        #expect(finished, "the status clears as the catch-up completes")
+        #expect(session.connection == .connected(info))
+    }
+
     @Test func agentUpdatesReorderAndRemove() async throws {
         let client = FakeDaemonClient()
         let agents = try Load.agents()
