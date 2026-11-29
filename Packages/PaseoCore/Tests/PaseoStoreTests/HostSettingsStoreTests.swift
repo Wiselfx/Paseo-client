@@ -191,6 +191,31 @@ struct HostSettingsStoreTests {
         #expect(store.commandError(for: "agent-2") == nil)
     }
 
+    /// A draft reuses one cache slot (its `draftId`) for every config it tries. A failure on a new
+    /// config must show the error, not the previous config's cached list: upstream keys the draft
+    /// query by config, so a new config has no data until it answers.
+    @Test func draftCommandFailureDoesNotServeAnotherConfigsList() async throws {
+        let client = FakeDaemonClient()
+        let store = HostSettingsStore(client: client)
+        let initial = try Fixtures.commandsResponse()
+        client.onSend(ListCommandsRequest.self) { _ in initial }
+        _ = await store.loadCommands(
+            for: "draft-1",
+            draft: AgentDraftConfig(provider: "pi", cwd: "/tmp/first", model: "m"))
+        #expect(store.commands(for: "draft-1").count == 25)
+
+        var response = initial
+        response.error = "model is not available"
+        let failing = response
+        client.onSend(ListCommandsRequest.self) { _ in failing }
+        let returned = await store.loadCommands(
+            for: "draft-1",
+            draft: AgentDraftConfig(provider: "pi", cwd: "/tmp/second", model: "m"))
+
+        #expect(returned.isEmpty, "a failed config must not serve the previous config's list")
+        #expect(store.commandError(for: "draft-1") == "model is not available")
+    }
+
     @Test func presenceSendsOnStartChangesAndTheInterval() async throws {
         let client = FakeDaemonClient()
         let store = HostSettingsStore(client: client, heartbeatInterval: .milliseconds(25))

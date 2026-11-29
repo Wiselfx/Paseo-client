@@ -58,6 +58,9 @@ struct ComposerView: View {
     /// uploads through the session's channel before the create request. Its loading, upload pump
     /// and stash for a failed create live in `DraftAttachmentTray`, not here.
     @State private var draftTray = DraftAttachmentTray()
+    /// The draft's slash-command and mention menus. Built with the composer, so a draft's command
+    /// list and file index live exactly as long as its screen (CP19).
+    @State private var draftMenus = DraftMenus()
     /// The draft's own dictation, built on first use (W1): `State(initialValue:)` runs its argument on
     /// every parent pass, and a conversation never touches this one.
     @State private var draftDictationHolder = LazyDictation()
@@ -146,6 +149,11 @@ struct ComposerView: View {
                         .transition(
                             reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
+            } else if isDraft, let draft = draftSession, let session = draftHost {
+                // A draft lists the commands its picks would have, before the agent exists
+                // (upstream #5594).
+                DraftComposerMenus(
+                    draft: draft, session: session, menus: draftMenus, focused: $focused)
             }
             composerCard
         }

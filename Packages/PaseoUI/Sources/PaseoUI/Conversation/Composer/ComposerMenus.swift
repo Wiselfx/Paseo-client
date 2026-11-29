@@ -23,12 +23,17 @@ struct ComposerMenus: View {
             mentionOpen && (!controller.mentionMatches.isEmpty || controller.mentionIndex.isBuilding)
         VStack(alignment: .leading, spacing: 0) {
             if let slash {
-                SlashMenu(controller: controller, query: slash, onPick: { command in
-                    // A client command runs at once, as upstream's autocomplete selection does.
-                    if controller.runClientSlashCommand(named: command.name) { return }
-                    store.draft = "/" + command.name + " "
-                    focused = true
-                })
+                SlashMenu(
+                    phase: controller.slashState,
+                    matches: controller.filteredSlashCommands(for: slash),
+                    error: controller.slashError,
+                    emptyMessage: "No commands found",
+                    onPick: { command in
+                        // A client command runs at once, as upstream's autocomplete selection does.
+                        if controller.runClientSlashCommand(named: command.name) { return }
+                        store.draft = "/" + command.name + " "
+                        focused = true
+                    })
                 .padding(.bottom, 6)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
