@@ -5,15 +5,21 @@ import SwiftUI
 import UIKit
 
 /// The full new-workspace sheet in ClaudeUI's sheet chrome: pick a project (defaulting to the
-/// selected workspace's project), an optional name, isolation (project directory, a new worktree
-/// or an existing worktree), the worktree action and branch to start from, and an optional first
-/// prompt, which creates an agent in the new workspace right away with the catalogue's provider
-/// defaults.
+/// selected workspace's project), an optional name, what to launch (a chat agent or a terminal),
+/// isolation (project directory, a new worktree or an existing worktree), the worktree action and
+/// branch to start from, and the first prompt (a chat agent) or command (a terminal).
 ///
 /// Upstream: `packages/app/src/screens/new-workspace/form/index.tsx` and
-/// `existing-worktrees.ts` (GT15, GT17). An existing worktree is a local workspace at that path,
-/// not a third wire isolation. Checking out a branch another worktree holds moves to that
-/// worktree, because git keeps a branch in one worktree at a time.
+/// `packages/app/src/screens/new-workspace/existing-worktrees.ts` (GT15, GT17), plus
+/// `packages/app/src/screens/new-workspace/form/launch-control.tsx` and
+/// `packages/app/src/screens/new-workspace-terminal.ts` (SA28). An existing worktree is a local
+/// workspace at that path, not a third wire isolation. Checking out a branch another worktree
+/// holds moves to that worktree, because git keeps a branch in one worktree at a time.
+///
+/// A terminal launch creates the workspace with no agent, then a terminal in it. Terminal profiles
+/// (GT48) are not built yet, so the only terminal choice is the daemon's default shell; the typed
+/// text is a command typed at that shell, not argv. The chat prompt and the terminal command live
+/// in separate state, so switching launch never carries one into the other.
 struct ClaudeNewWorkspaceSheet: View {
     let session: HostSession
     let defaultProjectId: String?
@@ -31,6 +37,12 @@ struct ClaudeNewWorkspaceSheet: View {
     @State private var branchOptions: [BranchSuggestion] = []
     @State private var isLoadingWorktrees = false
     @State private var prompt = ""
+    /// What Create starts in the new workspace. Upstream `LaunchTarget`
+    /// (`packages/app/src/new-workspace-launch/target.ts`).
+    @State private var launch: Launch = .chat
+    /// The terminal command, kept apart from the chat prompt so switching launch never leaks one
+    /// into the other (upstream's launch-only draft gotcha).
+    @State private var terminalCommand = ""
     @State private var busyStep: BusyStep?
     /// A held branch at Create: said under the form instead of letting the daemon cut
     /// "<branch>-1" (upstream `BranchInWorktreeError`).
@@ -53,6 +65,24 @@ struct ClaudeNewWorkspaceSheet: View {
             case .local: "Project directory"
             case .worktree: "New worktree"
             case .existingWorktree: "Existing worktree"
+            }
+        }
+    }
+
+    /// What Create launches in the new workspace: a chat agent with the first prompt, or a
+    /// terminal running the typed command. Upstream `LaunchTarget` exposes Chat, the blank
+    /// terminal and each saved terminal profile; profiles (GT48) are not built yet, so there are
+    /// only the first two.
+    enum Launch: String, CaseIterable, Identifiable {
+        case chat
+        case terminal
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .chat: "Chat"
+            case .terminal: "Terminal"
             }
         }
     }
@@ -92,11 +122,13 @@ struct ClaudeNewWorkspaceSheet: View {
     enum BusyStep {
         case workspace
         case agent
+        case terminal
 
         var label: String {
             switch self {
             case .workspace: "Creating workspace…"
             case .agent: "Creating agent…"
+            case .terminal: "Starting terminal…"
             }
         }
     }
@@ -195,9 +227,14 @@ struct ClaudeNewWorkspaceSheet: View {
         prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var trimmedCommand: String {
+        terminalCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Any field the user touched: the sheet asks before discarding.
     private var isDirty: Bool {
-        !trimmedName.isEmpty || !trimmedPrompt.isEmpty || isolation != .worktree
+        !trimmedName.isEmpty || !trimmedPrompt.isEmpty || !trimmedCommand.isEmpty
+            || launch != .chat || isolation != .worktree
             || worktreeAction != .branchOff || projectId != nil
             || baseBranchText != currentBranch || startRef != .branch
             || selectedChangeRequest != nil
@@ -278,6 +315,7 @@ struct ClaudeNewWorkspaceSheet: View {
                     if isolation == .existingWorktree {
                         existingWorktreeSection
                     }
+                    launchSection
                     promptSection
                     if let checkoutConflict {
                         InlineBanner(.failure, title: checkoutConflict)
@@ -341,6 +379,42 @@ struct ClaudeNewWorkspaceSheet: View {
                 },
                 selectedIds: selectedChangeRequest.map { [$0.id] } ?? [],
                 scope: .changeRequests)
+        }
+    }
+
+    private var launchSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Launch")
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(Palette.secondaryInk)
+                .padding(.leading, 4)
+                // The Picker below carries the label VoiceOver reads; the header repeats it.
+                .accessibilityHidden(true)
+            RowGroup {
+                HStack(spacing: 12) {
+                    Spacer(minLength: 8)
+                    Picker("Launch", selection: $launch) {
+                        ForEach(Launch.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .font(.paseo(.callout))
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+            }
+            Text(launchCaption)
+                .font(.paseo(.caption))
+                .foregroundStyle(Palette.captionInk)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private var launchCaption: String {
+        switch launch {
+        case .chat: "Creates a chat agent in the new workspace."
+        case .terminal: "Opens a terminal in the new workspace. No chat agent is created."
         }
     }
 
@@ -551,23 +625,46 @@ struct ClaudeNewWorkspaceSheet: View {
 
     private var promptSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("First prompt")
+            Text(launch == .terminal ? "Command" : "First prompt")
                 .font(.paseo(.footnote, weight: .medium))
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
                 .accessibilityHidden(true)
             RowGroup {
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField(
-                        "First prompt", text: $prompt,
-                        prompt: Text("What should the agent do?").foregroundStyle(Palette.secondaryInk),
-                        axis: .vertical
-                    )
-                    .font(.paseo(.callout))
-                    .lineLimit(1...4)
-                    Text("Creates an agent right away with this host's default provider, model and mode.")
+                    if launch == .terminal {
+                        TextField(
+                            "Command", text: $terminalCommand,
+                            prompt: Text("Run a command, or leave empty for a blank terminal")
+                                .foregroundStyle(Palette.secondaryInk),
+                            axis: .vertical
+                        )
+                        .font(.paseo(.code))
+                        .lineLimit(1...4)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        Text(
+                            "Runs in the terminal's shell, so quotes, pipes and globs "
+                                + "work as usual."
+                        )
                         .font(.paseo(.caption2))
                         .foregroundStyle(Palette.captionInk)
+                    } else {
+                        TextField(
+                            "First prompt", text: $prompt,
+                            prompt: Text("What should the agent do?")
+                                .foregroundStyle(Palette.secondaryInk),
+                            axis: .vertical
+                        )
+                        .font(.paseo(.callout))
+                        .lineLimit(1...4)
+                        Text(
+                            "Creates an agent right away with this host's default provider, "
+                                + "model and mode."
+                        )
+                        .font(.paseo(.caption2))
+                        .foregroundStyle(Palette.captionInk)
+                    }
                 }
                 .padding(12)
             }
@@ -577,8 +674,15 @@ struct ClaudeNewWorkspaceSheet: View {
     private func create() {
         guard let project = selectedProject else { return }
         checkoutConflict = nil
-        let title = trimmedName.isEmpty ? nil : trimmedName
         let prompt = trimmedPrompt
+        // Captured before the awaits: the view may dismiss while the workspace is being created.
+        let launch = self.launch
+        let command = trimmedCommand
+        // A terminal launch with no name names the workspace and its branch after the command,
+        // as upstream does with `namingPrompt`: a branch called `npm-run-dev` beats a random
+        // slug. The name field always wins, and a blank terminal has nothing to seed from.
+        let naming = trimmedName.isEmpty && launch == .terminal ? command : trimmedName
+        let title = naming.isEmpty ? nil : naming
         let source: NewWorkspaceSource
         switch isolation {
         case .local:
@@ -623,7 +727,7 @@ struct ClaudeNewWorkspaceSheet: View {
                 let base = typed.isEmpty ? currentBranch : typed
                 let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
                 let branchName =
-                    branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
+                    branchSlug(naming) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
                 source = .branchOff(
                     baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
             }
@@ -637,7 +741,15 @@ struct ClaudeNewWorkspaceSheet: View {
             }
             var agentId: String?
             var message: String?
-            if !prompt.isEmpty {
+            if launch == .terminal {
+                busyStep = .terminal
+                let started = await startTerminal(in: workspace, command: command)
+                if !started {
+                    message =
+                        session.terminals.error
+                        ?? "Workspace created — but the terminal couldn't start."
+                }
+            } else if !prompt.isEmpty {
                 busyStep = .agent
                 agentId = await createAgent(in: workspace, prompt: prompt)
                 if agentId == nil {
@@ -648,6 +760,23 @@ struct ClaudeNewWorkspaceSheet: View {
             onCreated(agentId, message)
             dismiss()
         }
+    }
+
+    /// Creates the terminal in the new workspace and types the command at its shell prompt.
+    ///
+    /// A blank terminal runs no command, and the typed text is a command for the user's own shell
+    /// rather than argv, so quoting, pipes and globs behave the way they do at any prompt
+    /// (upstream `runCreateTerminalWorkspace`). Returns false and leaves `session.terminals.error`
+    /// set when the daemon refuses the terminal.
+    private func startTerminal(in workspace: WorkspaceDescriptor, command: String) async -> Bool {
+        guard
+            let terminal = await session.terminals.createTerminal(
+                in: workspace.id, cwd: workspace.cwd)
+        else { return false }
+        if !command.isEmpty {
+            session.terminals.sendInput(command + "\r", to: terminal.id)
+        }
+        return true
     }
 
     // MARK: Worktree and branch lists
