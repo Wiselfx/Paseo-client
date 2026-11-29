@@ -62,6 +62,7 @@ final class MultiHostHarnessTests: XCTestCase {
 
         let fixture = try await makeFleet()
         let agents = fixture.fleet.aggregatedAgents
+        step("fleet: \(agents.count) agents, serverInfo \(fixture.sessionA.serverInfo?.serverId ?? "nil")/\(fixture.sessionB.serverInfo?.serverId ?? "nil")")
 
         // 1. Aggregation: order and cost over both hosts.
         guard agents.count == Self.hostCount * Self.agentsPerHost else {
@@ -103,17 +104,31 @@ final class MultiHostHarnessTests: XCTestCase {
                 .environment(\.hostFleet, fixture.fleet)
                 .environment(\.hostSwitch, switchContext))
         let controller = UIHostingController(rootView: view)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: Self.width, height: 852))
+        // A frame-only window does not give SwiftUI a scene to render into on current runtimes;
+        // the transcript harness uses a connected scene when the test host has one.
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first
+        {
+            window = UIWindow(windowScene: scene)
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: Self.width, height: 852))
+        }
         window.rootViewController = controller
         window.makeKeyAndVisible()
+        window.layoutIfNeeded()
         controller.view.frame = window.bounds
         controller.view.layoutIfNeeded()
-        guard await eventually({ probeRows.count == Self.hostCount * Self.agentsPerHost })
+        guard
+            await eventually(
+                { probeRows.count == Self.hostCount * Self.agentsPerHost },
+                timeout: .seconds(5))
         else {
             throw HarnessError(
                 description: "the All-hosts section emitted \(probeRows.count) rows, expected "
                     + "\(Self.hostCount * Self.agentsPerHost)")
         }
+        step("sidebar: \(probeRows.count) rows")
         let fitting = controller.view.sizeThatFits(
             CGSize(width: Self.width, height: .greatestFiniteMagnitude))
         let renderedRows = probeRows.count
@@ -130,6 +145,7 @@ final class MultiHostHarnessTests: XCTestCase {
             throw HarnessError(
                 description: "host B's row routed to \(String(describing: tapped))")
         }
+        step("tap: \(routed.agentID)")
 
         // 3. Single host: the All-hosts section must not render at all.
         var singleRows: [SidebarAllHostsProbe.Row] = []
@@ -149,8 +165,10 @@ final class MultiHostHarnessTests: XCTestCase {
         singleController.view.layoutIfNeeded()
         singleController.view.setNeedsLayout()
         singleController.view.layoutIfNeeded()
+        window.layoutIfNeeded()
         let singleFitting = singleController.view.sizeThatFits(
             CGSize(width: Self.width, height: .greatestFiniteMagnitude))
+        step("single: \(singleRows.count) rows, \(singleFitting.height) pt")
         guard singleRows.isEmpty, singleFitting.height < 1 else {
             throw HarnessError(
                 description:
@@ -170,11 +188,13 @@ final class MultiHostHarnessTests: XCTestCase {
         window.rootViewController = shell
         shell.view.frame = window.bounds
         shell.view.layoutIfNeeded()
+        window.layoutIfNeeded()
 
         guard await eventually({ fixture.sessionA.hostSettings.isPresenting }, timeout: .seconds(5))
         else {
             throw HarnessError(description: "presence never started for host A")
         }
+        step("shell A: presence started")
         guard
             await eventually(
                 { fixture.clientA.requestedAgentIDs.contains { $0.hasPrefix("a-") } },
@@ -183,10 +203,12 @@ final class MultiHostHarnessTests: XCTestCase {
             throw HarnessError(description: "the shell never opened a conversation on host A")
         }
         let aRequestsBefore = fixture.clientA.requestedAgentIDs.count
+        step("shell A: conversation \(fixture.clientA.requestedAgentIDs.first ?? "none")")
 
         shellModel.session = fixture.sessionB
         shell.view.setNeedsLayout()
         shell.view.layoutIfNeeded()
+        window.layoutIfNeeded()
 
         guard
             await eventually(
@@ -213,6 +235,9 @@ final class MultiHostHarnessTests: XCTestCase {
             throw HarnessError(
                 description: "the shell's screen belongs to \(String(describing: DraftStore.shared.lastScreen))")
         }
+        step(
+            "switch: B \(fixture.clientB.requestedAgentIDs.first ?? "none"), "
+                + "screen \(lastScreen.hostId ?? "nil")/\(lastScreen.agentId ?? "nil")")
         guard fixture.clientA.requestedAgentIDs.count == aRequestsBefore else {
             throw HarnessError(
                 description: "the old host's conversation was still requested after the switch")
@@ -359,6 +384,12 @@ final class MultiHostHarnessTests: XCTestCase {
         return Fixture(
             fleet: fleet, clientA: clientA, clientB: clientB, sessionA: sessionA, sessionB: sessionB,
             hostA: hostA, hostB: hostB)
+    }
+
+    /// A line in the CI log before each stage, so a failure whose real error XCTest replaces
+    /// with a frameworks-private gesture error still says where the harness stopped.
+    private func step(_ message: String) {
+        print("SA47HARNESS: \(message)")
     }
 
     private func outputDirectory() -> String {
