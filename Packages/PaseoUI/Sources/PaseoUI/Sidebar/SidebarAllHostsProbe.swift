@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 
 /// Inert simulator-harness hook: nil in the app. A SwiftUI view hosted in a unit-test process
