@@ -26,7 +26,6 @@ struct SpeechProviderSheet: View {
     @State private var saveError: String?
     @State private var pendingDelete: LocalSpeechModel?
 
-    private let savedSite: SpeechSite
     private let savedProvider: SpeechProvider
     private let savedLocalModel: String?
     private let hasSavedApiKey: Bool
@@ -34,7 +33,8 @@ struct SpeechProviderSheet: View {
     private let savedOpenAiModel: String
     private let savedLanguage: String
     private let savedVoice: String
-    private let fields: [SpeechProviderField: SpeechFieldSource]
+    /// Field sources for the provider the site was saved with (upstream `savedFields`).
+    private let savedFields: [SpeechProviderField: SpeechFieldSource]
 
     init(session: HostSession, siteID: SpeechSiteID) {
         self.session = session
@@ -42,15 +42,18 @@ struct SpeechProviderSheet: View {
         let voiceSettings = session.voiceSettings
         let site = voiceSettings.site(siteID) ?? SpeechSite.defaultLocal
         let savedProvider = site.provider.isKnown ? site.provider : .local
-        self.savedSite = site
+        // The daemon reports env vars for the provider in effect, so the OpenAI fields seed
+        // from the site only when OpenAI is saved. Otherwise they start at their defaults
+        // (`savedOpenAi` upstream), never at the local model id.
+        let savedOpenAI: SpeechSite? = site.provider == .openai ? site : nil
         self.savedProvider = savedProvider
         self.savedLocalModel = site.provider == .local ? site.model : nil
-        self.hasSavedApiKey = site.hasApiKey
-        self.savedBaseUrl = site.baseUrl ?? ""
-        self.savedOpenAiModel = resolveOpenAIModel(kind: siteID.kind, model: site.model)
+        self.hasSavedApiKey = savedOpenAI?.hasApiKey ?? false
+        self.savedBaseUrl = savedOpenAI?.baseUrl ?? ""
+        self.savedOpenAiModel = resolveOpenAIModel(kind: siteID.kind, model: savedOpenAI?.model)
         self.savedLanguage = site.language ?? ""
-        self.savedVoice = resolveOpenAIVoice(site.voice)
-        self.fields = speechFieldSources(siteID: siteID, envOverrides: voiceSettings.envOverrides)
+        self.savedVoice = resolveOpenAIVoice(savedOpenAI?.voice)
+        self.savedFields = speechFieldSources(siteID: siteID, envOverrides: voiceSettings.envOverrides)
         _provider = State(initialValue: savedProvider)
         _localModel = State(initialValue: nil)
         _baseUrl = State(initialValue: savedBaseUrl)
@@ -60,6 +63,17 @@ struct SpeechProviderSheet: View {
     }
 
     private var voice: VoiceSettingsStore { session.voiceSettings }
+    /// Where each field's value comes from, for the provider currently selected. Switching
+    /// provider stops applying the saved provider's env vars to provider-specific fields —
+    /// only `provider` and `language` stay decided by their env vars — matching upstream's
+    /// `savedFields` / `switchedFields`.
+    private var fields: [SpeechProviderField: SpeechFieldSource] {
+        guard provider != savedProvider else { return savedFields }
+        var switched = speechFieldSources(siteID: siteID, envOverrides: [:])
+        switched[.provider] = savedFields[.provider]
+        switched[.language] = savedFields[.language]
+        return switched
+    }
     private var title: String {
         switch siteID {
         case .dictationSTT: "Speech-to-text"
@@ -211,10 +225,13 @@ struct SpeechProviderSheet: View {
         var patch = SpeechSitePatch()
         let trimmedLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines)
         let languageField = fields[.language]
+        // Language applies to either STT provider, so re-send it when switching provider
+        // (upstream's `languagePatch`): the daemon keeps the shared value across providers.
         let languageChanged = siteID.kind == .stt
-            && trimmedLanguage != savedLanguage
-            && (provider == savedProvider || !trimmedLanguage.isEmpty)
-        if languageChanged, languageField?.readOnly != true {
+            && languageField?.readOnly != true
+            && (trimmedLanguage != savedLanguage
+                || (provider != savedProvider && !trimmedLanguage.isEmpty))
+        if languageChanged {
             patch.language = .some(trimmedLanguage.isEmpty ? nil : trimmedLanguage)
         }
         switch provider {
