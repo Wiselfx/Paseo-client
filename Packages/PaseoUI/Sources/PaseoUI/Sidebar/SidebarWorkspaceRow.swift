@@ -11,12 +11,37 @@ struct SidebarWorkspaceRow: View, Equatable {
     nonisolated static func == (left: Self, right: Self) -> Bool { left.model == right.model }
 
     var body: some View {
+        // Select mode turns the context menu off (upstream disables it too): a press must only
+        // toggle the check, never open the menu or navigate.
+        if model.isSelectionMode {
+            row
+        } else {
+            row.contextMenu { rowMenu }
+        }
+    }
+
+    /// The row's press: opens the workspace normally, toggles the check while selecting.
+    private var row: some View {
         let workspace = model.workspace
-        Button {
-            actions.open(workspace, firstAgentId: model.firstAgentId)
+        let highlighted = model.isSelectionMode ? model.bulkSelected : model.selected
+        return Button {
+            if model.isSelectionMode {
+                actions.toggleSelection(workspace)
+            } else {
+                actions.open(workspace, firstAgentId: model.firstAgentId)
+            }
         } label: {
             HStack(spacing: 8) {
-                StatusDot(model.statusKind)
+                if model.isSelectionMode {
+                    Image(systemName: model.bulkSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.glyph(.small, weight: .semibold))
+                        .foregroundStyle(
+                            model.bulkSelected ? Palette.selection : Palette.tertiaryInk
+                        )
+                        .accessibilityHidden(true)
+                } else {
+                    StatusDot(model.statusKind)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.title)
                         .font(.paseo(.callout, weight: .medium))
@@ -32,49 +57,53 @@ struct SidebarWorkspaceRow: View, Equatable {
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
             .contentShape(.rect)
-            .background(model.selected ? Palette.chip : Color.clear, in: .rect(cornerRadius: Radius.sm))
+            .background(highlighted ? Palette.chip : Color.clear, in: .rect(cornerRadius: Radius.sm))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenValue)
-        .accessibilityAddTraits(model.selected ? .isSelected : [])
-        .contextMenu {
-            // PLAN §RH order: open-variants, edit verbs, copy, hide, then the destructive verb.
-            Button("New session", systemImage: "plus") { actions.newSession(workspace) }
-            Button("Rename…", systemImage: "pencil") { actions.rename(workspace) }
-            if model.supportsPinning {
-                Button(
-                    workspace.isPinned ? "Unpin" : "Pin to top",
-                    systemImage: workspace.isPinned ? "pin.slash" : "pin"
-                ) {
-                    actions.togglePinned(workspace)
-                }
-            }
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var rowMenu: some View {
+        let workspace = model.workspace
+        // PLAN §RH order: open-variants, edit verbs, copy, hide, then the destructive verb.
+        Button("New session", systemImage: "plus") { actions.newSession(workspace) }
+        Button("Rename…", systemImage: "pencil") { actions.rename(workspace) }
+        if model.supportsPinning {
             Button(
-                model.manuallyUnread ? "Clear unread mark" : "Mark as unread",
-                systemImage: model.manuallyUnread ? "checkmark.circle" : "circle"
+                workspace.isPinned ? "Unpin" : "Pin to top",
+                systemImage: workspace.isPinned ? "pin.slash" : "pin"
             ) {
-                actions.toggleUnread(workspace)
+                actions.togglePinned(workspace)
             }
-            if model.supportsLabels {
-                Menu("Labels", systemImage: "tag") {
-                    SidebarRowLabelsMenu(model: model, actions: actions)
-                }
+        }
+        Button(
+            model.manuallyUnread ? "Clear unread mark" : "Mark as unread",
+            systemImage: model.manuallyUnread ? "checkmark.circle" : "circle"
+        ) {
+            actions.toggleUnread(workspace)
+        }
+        if model.supportsLabels {
+            Menu("Labels", systemImage: "tag") {
+                SidebarRowLabelsMenu(model: model, actions: actions)
             }
-            Button("Copy path", systemImage: "doc.on.doc") { actions.copyPath(workspace) }
-            if let branch = workspace.branch {
-                Button("Copy branch name", systemImage: "doc.on.doc") { actions.copyBranch(branch) }
-            }
-            Button(
-                model.hidden ? "Unhide" : "Hide",
-                systemImage: model.hidden ? "eye" : "eye.slash"
-            ) {
-                actions.toggleHidden(workspace)
-            }
-            Divider()
-            Button("Archive", systemImage: "archivebox", role: .destructive) {
-                actions.archive(workspace)
-            }
+        }
+        Button("Copy path", systemImage: "doc.on.doc") { actions.copyPath(workspace) }
+        if let branch = workspace.branch {
+            Button("Copy branch name", systemImage: "doc.on.doc") { actions.copyBranch(branch) }
+        }
+        Button(
+            model.hidden ? "Unhide" : "Hide",
+            systemImage: model.hidden ? "eye" : "eye.slash"
+        ) {
+            actions.toggleHidden(workspace)
+        }
+        Button("Select", systemImage: "checkmark.circle") { actions.select(workspace) }
+        Divider()
+        Button("Archive", systemImage: "archivebox", role: .destructive) {
+            actions.archive(workspace)
         }
     }
 
@@ -136,6 +165,8 @@ extension PaseoSidebar {
             title: workspaceTitle(workspace),
             statusKind: workspaceStatusKind(workspace, agents: rowAgents),
             selected: rowAgents.contains { $0.id == selectedAgentId },
+            isSelectionMode: selection.isActive,
+            bulkSelected: selection.isSelected(workspace.id),
             attention: rowAgents.contains { $0.requiresAttention == true } || manuallyUnread,
             manuallyUnread: manuallyUnread,
             hidden: isHiddenFromSidebar(workspace),

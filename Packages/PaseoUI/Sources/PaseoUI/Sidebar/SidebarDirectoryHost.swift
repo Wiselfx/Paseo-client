@@ -11,6 +11,13 @@ struct SidebarDirectoryHost: View {
     var body: some View {
         let _ = PaseoPerf.body("SidebarDirectory")
         sidebar.directory(derivations: sidebar.sidebarDerivations())
+            // A workspace archived elsewhere (or filtered out) leaves the selection behind it;
+            // upstream reconciles the store on every visible-list change too (SA15).
+            .onChange(
+                of: sidebar.session.workspaceDirectory.workspaces.map(\.id), initial: true
+            ) { _, ids in
+                sidebar.selection.reconcile(available: Set(ids))
+            }
     }
 }
 #endif

@@ -22,5 +22,7 @@ final class SidebarState {
     let preferences = SidebarPreferences()
     /// The workspace archive flow: the risk check and the two confirmations. Observable on its own.
     let archive = WorkspaceArchiveActions()
+    /// The sidebar's multi-select for bulk archive (SA15). Observable on its own.
+    let selection = WorkspaceSelection()
 }
 #endif
