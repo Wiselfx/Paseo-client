@@ -30,6 +30,10 @@ public final class HostSession {
     public private(set) var agentsError: String?
     /// Provider plan usage reports for this host (e.g. Claude/Copilot windows).
     public let hostUsage: HostUsageStore
+    /// The host's plugin directory, proxied from its configured registry (SN23).
+    public let pluginCatalog: PluginCatalog
+    /// Installed plugins, and install / update / uninstall against the host (SN24).
+    public let pluginInstall: PluginInstallStore
     /// Live terminals and workspace scripts for every opened workspace.
     public let terminals: TerminalsStore
     /// Provider catalogue, agent creation, and live permission routing.
@@ -121,10 +125,12 @@ public final class HostSession {
         self.binaryFileReads = BinaryFileReads()
         self.terminals = TerminalsStore(client: client)
         self.hostUsage = HostUsageStore(client: client)
+        self.pluginCatalog = PluginCatalog(client: client)
         self.agentControl = AgentControlStore(client: client)
         self.schedules = SchedulesStore(client: client)
         let hostSettings = HostSettingsStore(client: client)
         self.hostSettings = hostSettings
+        self.pluginInstall = PluginInstallStore(client: client, hostSettings: hostSettings)
         self.workspaceDirectory = WorkspaceDirectory(client: client)
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
@@ -354,6 +360,8 @@ public final class HostSession {
             importSession.serverInfoChanged(info)
             forgeSearch.serverInfoChanged(info)
             hostUsage.update(serverInfo: info)
+            pluginCatalog.update(serverInfo: info)
+            pluginInstall.update(serverInfo: info)
             workspaceDirectory.update(serverInfo: info)
             setupObservation.update(serverInfo: info)
             projectIcons.update(serverInfo: info)
