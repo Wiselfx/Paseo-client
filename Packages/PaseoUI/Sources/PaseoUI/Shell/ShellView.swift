@@ -615,6 +615,10 @@ public struct ShellView: View {
                 onOpenAgent: { agentId in
                     deepLinkSheet = nil
                     select(agentId)
+                },
+                onRecoverWorkspace: { workspaceId in
+                    deepLinkSheet = nil
+                    presentWorkspaceRecovery(workspaceId)
                 })
         case .settings(let hostSection):
             SettingsRoot(
