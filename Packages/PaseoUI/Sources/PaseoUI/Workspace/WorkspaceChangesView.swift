@@ -437,6 +437,9 @@ struct WorkspaceChangesView: View {
             gitMenuItem("Pull", reason: pullReason) {
                 Task { await performPull() }
             }
+            gitMenuItem("Pull and push", reason: pullAndPushReason) {
+                Task { await performPullAndPush() }
+            }
             gitMenuItem(updateBaseTitle, reason: baseRef == nil ? "no base branch" : nil) {
                 Task { await performMergeFromBase() }
             }
@@ -464,6 +467,24 @@ struct WorkspaceChangesView: View {
 
     private var pullReason: String? {
         checkout.status?.hasRemote == true ? nil : "no remote"
+    }
+
+    /// Pull and push needs both incoming and outgoing changes, so neither half is a no-op.
+    /// Upstream: policy.ts getPullAndPushUnavailableMessage.
+    private var pullAndPushReason: String? {
+        guard checkout.status?.hasRemote == true else {
+            return "branch is not connected to a remote yet"
+        }
+        guard !checkout.isDirty else { return "commit or stash local changes first" }
+        // Prefer the origin counts; `aheadBehind` is the fallback for statuses that only carry it.
+        let ahead = checkout.status?.aheadOfOrigin ?? checkout.aheadBehind?.ahead ?? 0
+        guard let behind = checkout.status?.behindOfOrigin ?? checkout.aheadBehind?.behind else {
+            return "no incoming changes to pull"
+        }
+        if ahead == 0 && behind == 0 { return "branch is already in sync" }
+        if behind == 0 { return "no incoming changes to pull first" }
+        if ahead == 0 { return "nothing new to send after pulling" }
+        return nil
     }
 
     private var updateBaseTitle: String {
@@ -580,6 +601,17 @@ struct WorkspaceChangesView: View {
             Haptics.failure()
             await reload()
         }
+    }
+
+    private func performPullAndPush() async {
+        let ok = await gitActions.pullAndPush()
+        if ok {
+            Haptics.success()
+            showToast("Pulled and pushed")
+        } else {
+            Haptics.failure()
+        }
+        await reload()
     }
 
     private func performMergeFromBase() async {

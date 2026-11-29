@@ -43,6 +43,7 @@ public final class WorkspaceGitActions: Identifiable {
 
     public private(set) var capabilities = Capabilities()
     public private(set) var isPulling = false
+    public private(set) var isPullingAndPushing = false
     public private(set) var isMergingFromBase = false
     public private(set) var isCreatingPullRequest = false
     public private(set) var isMergingPullRequest = false
@@ -96,6 +97,32 @@ public final class WorkspaceGitActions: Identifiable {
             let response = try await client.send(CheckoutPullRequest(cwd: cwd))
             guard response.success else {
                 recordFailure(response.error, fallback: "The pull failed.")
+                return false
+            }
+            clearFailure()
+            await refreshAfterMutation()
+            return true
+        } catch {
+            recordFailure(nil, fallback: errorText(error))
+            return false
+        }
+    }
+
+    /// Pulls from the upstream, then pushes in one action. The push is skipped when the pull
+    /// fails, so a conflict never follows through to a push.
+    public func pullAndPush() async -> Bool {
+        guard !isPullingAndPushing else { return false }
+        isPullingAndPushing = true
+        defer { isPullingAndPushing = false }
+        do {
+            let pullResponse = try await client.send(CheckoutPullRequest(cwd: cwd))
+            guard pullResponse.success else {
+                recordFailure(pullResponse.error, fallback: "The pull failed.")
+                return false
+            }
+            let pushResponse = try await client.send(CheckoutPushRequest(cwd: cwd))
+            guard pushResponse.success else {
+                recordFailure(pushResponse.error, fallback: "The push failed.")
                 return false
             }
             clearFailure()
