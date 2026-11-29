@@ -34,6 +34,15 @@ final class ShellDrawer {
     /// container, so its own `statusBarHidden` never reaches the window; the shell applies the
     /// flag at its root instead. Set by `ShellStatusBarHiding`.
     var onStatusBarHiddenChange: ((Bool) -> Void)?
+    /// Escape while the conversation is the surface on screen. Upstream binds Escape to
+    /// `agent-interrupt` (`packages/app/src/keyboard/keyboard-shortcuts.ts:1246-1258`); the open
+    /// conversation installs this and returns true when it consumed the key (cancelled dictation,
+    /// or interrupted the running turn), so an unhandled Escape falls through to the drawer's own
+    /// close.
+    var onEscape: (() -> Bool)?
+    /// Who installed `onEscape`: a disappearing conversation clears only its own handler, never a
+    /// newer screen's (the shell swaps screens under `.id(agentId)`).
+    private weak var escapeOwner: AnyObject?
 
     /// The terminal's full screen asks for the status bar to go (and come back).
     func setStatusBarHidden(_ hidden: Bool) {
@@ -54,6 +63,26 @@ final class ShellDrawer {
     /// ⌘\ and ⌘⇧\: open the surface, or close it when it is already the one on screen.
     func toggle(_ surface: Surface) {
         controller?.animate(to: state == surface ? .none : surface)
+    }
+
+    /// Escape: the conversation gets it first when it is the surface on screen. An open surface
+    /// keeps its old meaning and closes (upstream's binding excludes the terminal, and the command
+    /// center owns Escape while it is up).
+    func handleEscape() {
+        if state == .none, onEscape?() == true { return }
+        close()
+    }
+
+    /// The conversation installs its Escape route when it appears and removes it when it leaves.
+    func installEscapeHandler(owner: AnyObject, _ handler: @escaping () -> Bool) {
+        escapeOwner = owner
+        onEscape = handler
+    }
+
+    func removeEscapeHandler(owner: AnyObject) {
+        guard escapeOwner === owner else { return }
+        escapeOwner = nil
+        onEscape = nil
     }
 
     /// The container's commit point.

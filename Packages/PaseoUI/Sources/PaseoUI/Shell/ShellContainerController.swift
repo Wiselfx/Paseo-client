@@ -572,8 +572,12 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         drawer.toggle(.panel)
     }
 
+    /// Escape interrupts the running agent while the conversation is on screen, and keeps its
+    /// old meaning (close the open surface) otherwise. Upstream `agent-interrupt`
+    /// (`packages/app/src/keyboard/keyboard-shortcuts.ts:1246-1258`,
+    /// `packages/app/src/composer/index.tsx:595-600`).
     @objc private func escapeCommand() {
-        drawer.close()
+        drawer.handleEscape()
     }
 }
 #endif
