@@ -334,6 +334,61 @@ struct GitActionsTests {
         #expect(actions.isMergingFromBase == false)
     }
 
+    @Test func mergeBranchSendsMergeStrategyWithCleanTarget() async throws {
+        let client = FakeDaemonClient()
+        let actions = try makeActions(client: client, serverInfo: try serverInfo())
+        client.on(CheckoutMergeRequest.self) { request in
+            #expect(request.baseRef == "main")
+            #expect(request.strategy == CheckoutMergeStrategy.merge)
+            #expect(request.requireCleanTarget == true)
+            return try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutMutationResponse>.self,
+                from: mutationResponse(type: "checkout_merge_response", success: true)).payload
+        }
+        registerRefreshHandlers(client)
+        let ok = await actions.mergeBranch(baseRef: "main")
+        #expect(ok == true)
+        #expect(actions.lastFailure == nil)
+        #expect(actions.actionError == nil)
+        #expect(actions.isMergingBranch == false)
+        #expect(client.requests(CheckoutMergeRequest.self).count == 1)
+        #expect(client.requests(CheckoutStatusRequest.self).count == 1)
+    }
+
+    @Test func mergeBranchConflictIsDistinguishable() async throws {
+        let client = FakeDaemonClient()
+        let actions = try makeActions(client: client, serverInfo: try serverInfo())
+        client.on(CheckoutMergeRequest.self) { _ in
+            try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutMutationResponse>.self,
+                from: mutationResponse(
+                    type: "checkout_merge_response", success: false,
+                    code: "MERGE_CONFLICT", message: "merge conflict")).payload
+        }
+        let ok = await actions.mergeBranch(baseRef: "main")
+        #expect(ok == false)
+        #expect(actions.lastFailure?.code == .mergeConflict)
+        #expect(actions.actionError == "merge conflict")
+        #expect(actions.isMergingBranch == false)
+    }
+
+    @Test func canMergeIntoLocalBaseMatchesUpstreamPolicy() {
+        #expect(
+            WorkspaceGitActions.canMergeIntoLocalBase(currentBranch: "feature", baseRef: "main"))
+        #expect(
+            !WorkspaceGitActions.canMergeIntoLocalBase(currentBranch: "main", baseRef: "main"))
+        #expect(
+            !WorkspaceGitActions.canMergeIntoLocalBase(currentBranch: "feature", baseRef: nil))
+        #expect(
+            WorkspaceGitActions.canMergeIntoLocalBase(
+                currentBranch: "feature", baseRef: "refs/remotes/origin/main"))
+        #expect(
+            WorkspaceGitActions.canMergeIntoLocalBase(currentBranch: "feature", baseRef: "origin/main"))
+        #expect(
+            !WorkspaceGitActions.canMergeIntoLocalBase(
+                currentBranch: "feature", baseRef: "refs/remotes/upstream/main"))
+    }
+
     @Test func createPullRequestSuccessReturnsURLAndNumber() async throws {
         let client = FakeDaemonClient()
         let actions = try makeActions(client: client, serverInfo: try serverInfo())
