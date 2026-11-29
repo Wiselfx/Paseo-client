@@ -87,7 +87,8 @@ struct ChatBackgroundWorkSheet: View {
 
     /// The banner action, hidden while a retry is in flight so a second tap cannot race it.
     private var retryAction: (String, () -> Void)? {
-        backgroundWork.isLoading ? nil : ("Retry", retry)
+        guard !backgroundWork.isLoading else { return nil }
+        return ("Retry", retry)
     }
 }
 #endif
