@@ -37,12 +37,19 @@ struct PROpenOnForgeRow: View {
         .accessibilityLabel("Open on \(forge)")
     }
 
-    /// `.capitalized` turns "github" into "Github"; brand names keep their casing.
-    private static func forgeName(_ raw: String?) -> String {
-        switch (raw ?? "github").lowercased() {
+    /// The forge's brand name, as upstream's forge manifest spells it. Brand casing is explicit
+    /// (`.capitalized` turns "github" into "Github"), the Gitea family keeps GitHub's pull-request
+    /// vocabulary, and an unknown forge renders as its raw id rather than being folded into GitHub.
+    /// An absent or empty forge still reads as GitHub, so older daemons render as before.
+    static func forgeName(_ raw: String?) -> String {
+        let id = raw.map { $0.isEmpty ? "github" : $0 } ?? "github"
+        return switch id.lowercased() {
         case "github": "GitHub"
         case "gitlab": "GitLab"
-        default: (raw ?? "github").capitalized
+        case "gitea": "Gitea"
+        case "forgejo": "Forgejo"
+        case "codeberg": "Codeberg"
+        default: id
         }
     }
 }
