@@ -99,6 +99,11 @@ public final class DictationStreamSender {
     private var flushGeneration = 0
 
     private var startGeneration = 0
+    /// Bumped by every reset, so an in-flight `finish` aborts instead of attaching its single
+    /// `drainContinuation`/`finishContinuation` slot to a newer stream. Upstream's
+    /// `waitForWithCancel` gives each waiter its own cancel handle; this port has one slot per
+    /// wait, so a reset must invalidate the old wait before a new stream can install its own.
+    private var finishGeneration = 0
     private var startTask: Task<Void, Never>?
     private var startWaiters: [String: CheckedContinuation<Void, Error>] = [:]
     private var earlyStartAcks: Set<String> = []
@@ -163,6 +168,7 @@ public final class DictationStreamSender {
         cancelFlush()
         failStartWaiters()
         startGeneration += 1
+        finishGeneration += 1
         dictationId = nil
         sendSeq = 0
         acknowledgedSeq = -1
@@ -220,12 +226,16 @@ public final class DictationStreamSender {
     /// stream error when the STT session failed, so the composer shows that message rather
     /// than a generic timeout.
     public func finish() async throws -> String {
+        // Captured before any await: a reset (disconnect, cancel, replay) bumps it, and the
+        // finish then aborts rather than waiting on a stream that is no longer its own.
+        let generation = finishGeneration
         guard isConnected() else {
             isActive = false
             resetForReplay()
             throw Failure.disconnected
         }
         if let startTask { await startTask.value }
+        try throwIfFinishStale(generation)
         isActive = false
         try throwStreamFailure()
         if segments.isEmpty {
@@ -236,6 +246,7 @@ public final class DictationStreamSender {
         // the same audio is simpler (and safer) than waiting on that one.
         if dictationId == nil || !streamReady {
             try await restartStream(reason: "finalize")
+            try throwIfFinishStale(generation)
             isActive = false
         }
         try throwStreamFailure()
@@ -244,8 +255,16 @@ public final class DictationStreamSender {
         }
         let finalSeq = segments.count - 1
         flush()
-        try await waitForFlushDrain(finalSeq: finalSeq)
-        return try await sendFinishAndAwaitFinal(id: id, finalSeq: finalSeq)
+        try await waitForFlushDrain(finalSeq: finalSeq, generation: generation)
+        return try await sendFinishAndAwaitFinal(
+            id: id, finalSeq: finalSeq, generation: generation)
+    }
+
+    /// Fails an in-flight finish whose stream was reset under it. Without this, the old finish
+    /// could observe the next stream's `dictationId`/`streamReady` and overwrite the shared
+    /// continuation slots, dropping the live waiter into a delivery timeout.
+    private func throwIfFinishStale(_ generation: Int) throws {
+        guard generation == finishGeneration else { throw Failure.disconnected }
     }
 
     /// Drops a stream without waiting for a transcript; captured audio is released.
@@ -419,14 +438,18 @@ public final class DictationStreamSender {
         flushTask = nil
     }
 
-    private func waitForFlushDrain(finalSeq: Int) async throws {
+    private func waitForFlushDrain(finalSeq: Int, generation: Int) async throws {
         while hasPendingDelivery(finalSeq: finalSeq) {
+            try throwIfFinishStale(generation)
             try throwStreamFailure()
             guard isConnected() else { throw Failure.disconnected }
             guard dictationId != nil, streamReady else {
                 throw Failure.startFailed("Failed to flush the dictation stream.")
             }
             let signaled = await waitForDrainSignal()
+            // A reset resolves the drain waiter; this is the point where an orphaned finish
+            // would otherwise loop into the new stream's state.
+            try throwIfFinishStale(generation)
             try throwStreamFailure()
             if !signaled {
                 resetForReplay()
@@ -463,7 +486,10 @@ public final class DictationStreamSender {
 
     // MARK: Finish
 
-    private func sendFinishAndAwaitFinal(id: String, finalSeq: Int) async throws -> String {
+    private func sendFinishAndAwaitFinal(
+        id: String, finalSeq: Int, generation: Int
+    ) async throws -> String {
+        try throwIfFinishStale(generation)
         isFinishing = true
         pendingFinishSignals.removeAll()
         defer {
@@ -479,6 +505,7 @@ public final class DictationStreamSender {
         } catch {
             throw Failure.disconnected
         }
+        try throwIfFinishStale(generation)
 
         // The daemon answers `finish_accepted` with its adaptive budget, or the final/error
         // can arrive directly. A 30 s miss falls back to the 5 min ceiling, as upstream does.
@@ -489,13 +516,16 @@ public final class DictationStreamSender {
             throw Failure.stream(message)
         case .accepted(let timeoutMs)?:
             return try await awaitFinalOutcome(
-                timeout: .milliseconds(timeoutMs) + DictationWire.finishGrace)
+                timeout: .milliseconds(timeoutMs) + DictationWire.finishGrace,
+                generation: generation)
         case nil:
-            return try await awaitFinalOutcome(timeout: DictationWire.finishFallbackTimeout)
+            return try await awaitFinalOutcome(
+                timeout: DictationWire.finishFallbackTimeout, generation: generation)
         }
     }
 
-    private func awaitFinalOutcome(timeout: Duration) async throws -> String {
+    private func awaitFinalOutcome(timeout: Duration, generation: Int) async throws -> String {
+        try throwIfFinishStale(generation)
         switch await nextFinishSignal(timeout: timeout) {
         case .final(let text)?:
             return text
@@ -503,7 +533,8 @@ public final class DictationStreamSender {
             throw Failure.stream(message)
         case .accepted(let timeoutMs)?:
             return try await awaitFinalOutcome(
-                timeout: .milliseconds(timeoutMs) + DictationWire.finishGrace)
+                timeout: .milliseconds(timeoutMs) + DictationWire.finishGrace,
+                generation: generation)
         case nil:
             resetForReplay()
             throw Failure.finalTimedOut

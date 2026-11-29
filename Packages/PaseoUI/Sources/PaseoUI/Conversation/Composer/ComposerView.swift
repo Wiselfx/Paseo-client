@@ -350,11 +350,11 @@ struct ComposerView: View {
                     onAccept: {
                         Task { @MainActor in await dictation.finish(keepingDraft: true) }
                     },
+                    // Route through `send()` rather than finishing here: `send()` owns the
+                    // `sendAfterDictationPending` guard and the daemon/on-device split, so a
+                    // concurrent tap on Send cannot resume on the same finish and send twice.
                     onAcceptAndSend: {
-                        Task { @MainActor in
-                            await dictation.finish(keepingDraft: true)
-                            send()
-                        }
+                        send()
                     })
             } else {
                 if composerExpanded, !trayItems.isEmpty {

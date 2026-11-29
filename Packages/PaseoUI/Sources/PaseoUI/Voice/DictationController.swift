@@ -89,6 +89,9 @@ final class DictationController: NSObject {
     /// Carries whole PCM segments from the capture queue to the main actor in capture order.
     @ObservationIgnored private var pcmRelay: DictationPCMRelay?
     @ObservationIgnored private var pcmRelayTask: Task<Void, Never>?
+    /// The relay consumer of a stopped recording, kept alive (not cancelled) so the buffered
+    /// tail reaches the sender. The finish path waits for it; every discard path cancels it.
+    @ObservationIgnored private var captureDrainTask: Task<Void, Never>?
     /// The in-flight stop/finish on the daemon path; callers that need the final transcript
     /// await it.
     @ObservationIgnored private var finishTask: Task<Void, Never>?
@@ -120,6 +123,11 @@ final class DictationController: NSObject {
         if isListening || isStarting {
             stop(keepingDraft: true)
         } else {
+            // A daemon finish is still waiting for its final transcript; that transcript is this
+            // recording's text. Upstream refuses a new start while processing
+            // (`use-dictation.ts` `isProcessingRef`), because starting now would cancel the
+            // pending finish and lose the accepted final. The next tap after it lands starts.
+            guard finishTask == nil else { return }
             isStarting = true
             // Snapshot synchronously so a stop during permissions/start can restore the draft.
             sessionBase = currentDraft
@@ -224,7 +232,7 @@ final class DictationController: NSObject {
             try engine.start()
         } catch {
             tearDown(engine: engine, request: bufferRequest, recognition: nil)
-            stopDaemonCapture()
+            discardDaemonCapture()
             isStarting = false
             failure = Self.failure(for: error)
             return
@@ -233,7 +241,7 @@ final class DictationController: NSObject {
         guard generation == self.generation else {
             // Stopped while the engine was starting: it is ours to release.
             tearDown(engine: engine, request: bufferRequest, recognition: nil)
-            stopDaemonCapture()
+            discardDaemonCapture()
             isStarting = false
             return
         }
@@ -261,7 +269,7 @@ final class DictationController: NSObject {
                 tearDown(engine: engine, request: nil, recognition: nil)
                 self.engine = nil
                 self.request = nil
-                stopDaemonCapture()
+                discardDaemonCapture()
                 isListening = false
                 isStarting = false
                 duration = 0
@@ -319,6 +327,8 @@ final class DictationController: NSObject {
             streamSession &+= 1
             finishTask?.cancel()
             finishTask = nil
+            captureDrainTask?.cancel()
+            captureDrainTask = nil
             daemonSender?.cancel()
             daemonSender?.clearAll()
         }
@@ -349,6 +359,8 @@ final class DictationController: NSObject {
         engine = nil
         request = nil
         recognition = nil
+        // Keep the consumer alive: its buffered tail belongs to this recording. The finish path
+        // awaits it before `sender.finish()`; a discard path cancels it instead.
         stopDaemonCapture()
         isListening = false
         duration = 0
@@ -361,7 +373,11 @@ final class DictationController: NSObject {
         if streaming, let sender = daemonSender {
             if keepingDraft {
                 finishTask?.cancel()
-                finishTask = Task { @MainActor [weak self, sender, session] in
+                let drain = captureDrainTask
+                finishTask = Task { @MainActor [weak self, sender, session, drain] in
+                    // Every captured segment must be in the sender before `finish` computes
+                    // `finalSeq`, or the last phoneme(s) never reach the daemon's STT.
+                    await drain?.value
                     do {
                         let text = try await sender.finish()
                         guard let self, self.streamSession == session else { return }
@@ -378,11 +394,15 @@ final class DictationController: NSObject {
             } else {
                 finishTask?.cancel()
                 finishTask = nil
+                captureDrainTask?.cancel()
+                captureDrainTask = nil
                 sender.cancel()
                 sender.clearAll()
             }
             return
         }
+        captureDrainTask?.cancel()
+        captureDrainTask = nil
         if keepingDraft, hadCapture { emitDraft() }
     }
 
@@ -432,6 +452,8 @@ final class DictationController: NSObject {
         let relay = DictationPCMRelay()
         pcmRelay = relay
         pcmRelayTask?.cancel()
+        captureDrainTask?.cancel()
+        captureDrainTask = nil
         pcmRelayTask = Task { @MainActor [weak self] in
             for await base64 in relay.stream {
                 guard let self else { return }
@@ -446,13 +468,26 @@ final class DictationController: NSObject {
         tapInstalled = true
     }
 
-    /// Ends the daemon capture chain. `finish` closes the relay, which ends its consumer task.
+    /// Ends the daemon capture chain, losing no audio: `flushPending` waits for the pipeline's
+    /// serial queue and delivers the coalescer's last interval, then `finish` closes the relay.
+    /// The consumer is **not** cancelled — it drains the closed relay's buffered segments into
+    /// the sender. It is handed to `captureDrainTask`, which the finish path awaits and every
+    /// discard path cancels, so a cancelled recording can never enqueue into the sender late.
     private func stopDaemonCapture() {
+        capturePipeline?.flushPending()
+        capturePipeline = nil
         pcmRelay?.finish()
         pcmRelay = nil
-        pcmRelayTask?.cancel()
+        captureDrainTask = pcmRelayTask
         pcmRelayTask = nil
-        capturePipeline = nil
+    }
+
+    /// Ends capture and drops the tail: the recording is being discarded, so its last segments
+    /// must not reach (or start a stream on) the sender.
+    private func discardDaemonCapture() {
+        stopDaemonCapture()
+        captureDrainTask?.cancel()
+        captureDrainTask = nil
     }
 
     private func handle(text: String, isFinal: Bool) {
