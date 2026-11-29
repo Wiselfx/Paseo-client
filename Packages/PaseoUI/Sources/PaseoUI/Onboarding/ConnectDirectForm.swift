@@ -95,7 +95,8 @@ struct ConnectDirectForm: View {
                     VStack(alignment: .leading, spacing: 2) {
                         TextField(
                             "Connection URI", text: $connectionURI,
-                            prompt: Text("wss://host:6767/ws").foregroundStyle(Palette.captionInk)
+                            prompt: Text("tcp://host:6767?ssl=true")
+                                .foregroundStyle(Palette.captionInk)
                         )
                         .font(.paseo(.code))
                         .keyboardType(.URL)
@@ -105,7 +106,10 @@ struct ConnectDirectForm: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                         .accessibilityIdentifier("connect.uri")
-                        Text(uriError ?? "Overrides host, port and the TLS switch while filled.")
+                        Text(
+                            uriError
+                                ?? "tcp://, ws:// or wss://, or a pairing link. Overrides host, port and the TLS switch while filled."
+                        )
                             .font(.paseo(.caption))
                             .foregroundStyle(uriError == nil ? Palette.secondaryInk : Palette.failureInk)
                             .padding(.horizontal, 16)

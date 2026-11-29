@@ -18,7 +18,11 @@ final class AppModel {
     /// Persisted through the per-host Keychain entry on a successful connect only.
     var password: String
     var useTLS: Bool { didSet { defaults.set(useTLS, forKey: Keys.useTLS) } }
-    var connectionURI: String { didSet { defaults.set(connectionURI, forKey: Keys.connectionURI) } }
+    /// Persisted credential-free (`ConnectionURI.storable`): a `tcp://…?password=…` query item
+    /// and a pairing link are never written to defaults. The password itself is Keychain-only.
+    var connectionURI: String {
+        didSet { defaults.set(ConnectionURI.storable(connectionURI), forKey: Keys.connectionURI) }
+    }
     private(set) var phase: Phase = .setup(.idle)
 
     /// Saved daemons (labels, URLs; passwords live per-host in the Keychain).
@@ -83,7 +87,12 @@ final class AppModel {
         host = defaults.string(forKey: Keys.host) ?? ""
         port = defaults.string(forKey: Keys.port) ?? "6767"
         useTLS = defaults.bool(forKey: Keys.useTLS)
-        connectionURI = defaults.string(forKey: Keys.connectionURI) ?? ""
+        // Scrub any credential a pre-fix build may already have persisted here.
+        let storedURI = defaults.string(forKey: Keys.connectionURI) ?? ""
+        connectionURI = ConnectionURI.storable(storedURI)
+        if connectionURI != storedURI {
+            defaults.set(connectionURI, forKey: Keys.connectionURI)
+        }
         // The Keychain read, the legacy-host migration, the host refresh and the first connect
         // are all deferred to `start()` (R11 §1): the first frame must not wait on them.
         password = ""
@@ -132,12 +141,14 @@ final class AppModel {
     /// Direct form: host/port/TLS, or the Advanced URI when filled.
     func connect() async {
         let result = ConnectionURI.parse(connectionURI)
-        let credential = password.isEmpty ? nil : Credential.password(password)
         let endpoint: DaemonEndpoint
         let defaultLabel: String
+        // A `tcp://…?password=…` URI carries its own credential; saved on success.
+        var passwordToSave: String?
 
         switch result {
         case .empty:
+            let credential = password.isEmpty ? nil : Credential.password(password)
             let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedHost.isEmpty,
                 let portNumber = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -150,14 +161,28 @@ final class AppModel {
             }
             endpoint = built
             defaultLabel = trimmedHost
+        case .relay:
+            // The connect screen hands a pairing link to the pairing sheet; `connect()` only
+            // ever dials a direct endpoint. A link restored at launch is not dialed either.
+            return
         case .invalid(let message):
             phase = .setup(.failed(message))
             return
         case .valid(let parsed):
+            // A password in the URI overrides the field, the same way the URI overrides host,
+            // port and TLS while filled.
+            let effectivePassword = parsed.password ?? password
+            let credential =
+                effectivePassword.isEmpty ? nil : Credential.password(effectivePassword)
+            passwordToSave = parsed.password
             endpoint = DaemonEndpoint(url: parsed.url, credential: credential)
             defaultLabel = parsed.displayHost
         }
-        await performConnect(endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil)
+        let failure = await performConnect(
+            endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
+            passwordToSave: passwordToSave)
+        // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
+        if failure == nil, passwordToSave != nil { connectionURI = "" }
     }
 
     /// A tap on a saved host: connect to it, preselecting its details in the form.
@@ -281,17 +306,21 @@ final class AppModel {
                 savedID = try savedHosts.markConnected(
                     offer: relayOffer, preferredLabel: defaultLabel, id: existingSavedID)
             } else {
+                // A credential the URI carried (tcp://…?password=…) wins over the form field.
+                let directPassword = passwordToSave ?? password
                 savedID = savedHosts.markConnected(
                     url: endpoint.url, preferredLabel: defaultLabel, id: existingSavedID,
                     daemonServerID: serverInfo.serverId)
                 if let merged = savedHosts.host(savedID), let relayServerID = merged.serverID {
                     // The direct row merged into a relay row (L2): a relay host reads its password
                     // from the relay account, and an existing one is never overwritten.
-                    if !password.isEmpty, relaySecrets.password(serverID: relayServerID) == nil {
-                        relaySecrets.savePassword(password, serverID: relayServerID)
+                    if !directPassword.isEmpty,
+                        relaySecrets.password(serverID: relayServerID) == nil
+                    {
+                        relaySecrets.savePassword(directPassword, serverID: relayServerID)
                     }
                 } else {
-                    SavedHosts.savePassword(password, for: savedID)
+                    SavedHosts.savePassword(directPassword, for: savedID)
                 }
             }
             // The host becoming live (a switch from Settings → Hosts, a deep link or a
