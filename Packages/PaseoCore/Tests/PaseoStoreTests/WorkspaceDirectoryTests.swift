@@ -172,6 +172,44 @@ struct WorkspaceDirectoryTests {
         #expect(directory.actionError == nil)
     }
 
+    @Test func changeRequestSourceSendsHeadRefAndOnlyGitHubLegacyNumber() async throws {
+        let (directory, client) = try makeDirectory()
+        let project = try #require(try Load.projectList().projects.first)
+        client.on(WorkspaceCreateRequest.self) { _ in try Load.workspaceCreate() }
+
+        _ = await directory.createWorkspace(
+            in: project,
+            source: .changeRequest(forge: "github", number: 42, headRefName: " feature/picker "))
+        _ = await directory.createWorkspace(
+            in: project,
+            source: .changeRequest(
+                forge: "gitlab", number: 21, projectPath: "acme/repo",
+                headRefName: "feature/mr"))
+
+        let requests = client.requests(WorkspaceCreateRequest.self)
+        #expect(requests.count == 2)
+
+        guard case .worktree(let github) = requests[0].source else {
+            Issue.record("expected a worktree source")
+            return
+        }
+        #expect(github.action == .checkout)
+        #expect(github.refName == "feature/picker")
+        #expect(github.checkoutSource?.forge == "github")
+        #expect(github.githubPrNumber == 42)
+
+        guard case .worktree(let gitlab) = requests[1].source else {
+            Issue.record("expected a worktree source")
+            return
+        }
+        #expect(gitlab.action == .checkout)
+        #expect(gitlab.refName == "feature/mr")
+        #expect(gitlab.checkoutSource?.forge == "gitlab")
+        #expect(gitlab.checkoutSource?.projectPath == "acme/repo")
+        // COMPAT(githubPrNumber) is a GitHub-only legacy field.
+        #expect(gitlab.githubPrNumber == nil)
+    }
+
     @Test func createWorkspaceIsGatedOnMultiplicity() async throws {
         let (directory, client) = try makeDirectory(features: false)
         let project = try #require(try Load.projectList().projects.first)

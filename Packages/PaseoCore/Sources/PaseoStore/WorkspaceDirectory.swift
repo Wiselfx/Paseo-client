@@ -594,7 +594,14 @@ public enum NewWorkspaceSource: Sendable, Equatable {
     /// Check an existing branch/ref out into a new worktree.
     case checkout(refName: String)
     /// Check a PR/MR head out into a new worktree.
-    case changeRequest(forge: String? = nil, number: Int, projectPath: String? = nil)
+    ///
+    /// `headRefName` is the change request's head ref when the forge search row carried one;
+    /// upstream sends it as the checkout's `refName`. `githubPrNumber` is legacy COMPAT for
+    /// GitHub only, so a GitLab change request sends just `checkoutSource` (upstream
+    /// `pickerItemToCheckoutRequest`).
+    case changeRequest(
+        forge: String? = nil, number: Int, projectPath: String? = nil,
+        headRefName: String? = nil)
 
     func wireSource(project: WorkspaceProjectDescriptor) -> WorkspaceSource {
         switch self {
@@ -616,14 +623,18 @@ public enum NewWorkspaceSource: Sendable, Equatable {
                     projectId: project.projectId,
                     action: .checkout,
                     refName: refName))
-        case .changeRequest(let forge, let number, let projectPath):
+        case let .changeRequest(forge, number, projectPath, headRefName):
+            let resolvedForge = forge ?? "github"
+            let head = headRefName?.trimmingCharacters(in: .whitespacesAndNewlines)
             return .worktree(
                 WorkspaceSource.Worktree(
                     projectId: project.projectId,
                     action: .checkout,
+                    refName: head?.isEmpty == false ? head : nil,
                     checkoutSource: ChangeRequestCheckoutSource(
-                        forge: forge, number: number, projectPath: projectPath),
-                    githubPrNumber: number))
+                        forge: resolvedForge, number: number, projectPath: projectPath),
+                    // COMPAT(githubPrNumber): only GitHub daemons read this legacy field.
+                    githubPrNumber: resolvedForge.lowercased() == "github" ? number : nil))
         }
     }
 }
