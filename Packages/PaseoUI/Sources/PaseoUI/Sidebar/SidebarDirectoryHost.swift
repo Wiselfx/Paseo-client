@@ -10,12 +10,17 @@ struct SidebarDirectoryHost: View {
 
     var body: some View {
         let _ = PaseoPerf.body("SidebarDirectory")
+        // The rows the directory actually shows: a hidden workspace or one outside the label
+        // filter is gone from the list, so it must leave the selection too (upstream reconciles
+        // against its filtered entries map). The predicate is the one `sortedGroups`, the date
+        // buckets and the pinned section render with, so a filter change re-runs this body.
+        let visibleIds = sidebar.session.workspaceDirectory.workspaces
+            .filter { sidebar.isVisible($0) && sidebar.matchesLabelFilter($0) }
+            .map(\.id)
         sidebar.directory(derivations: sidebar.sidebarDerivations())
             // A workspace archived elsewhere (or filtered out) leaves the selection behind it;
             // upstream reconciles the store on every visible-list change too (SA15).
-            .onChange(
-                of: sidebar.session.workspaceDirectory.workspaces.map(\.id), initial: true
-            ) { _, ids in
+            .onChange(of: visibleIds, initial: true) { _, ids in
                 sidebar.selection.reconcile(available: Set(ids))
             }
     }

@@ -11,31 +11,24 @@ struct SidebarSelectionBar: View {
     let onExit: () -> Void
 
     var body: some View {
-        HStack(spacing: Space.sm) {
-            Text("\(count) selected")
-                .font(.paseo(.callout, weight: .medium))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: Space.sm)
-
-            Button("Archive", action: onArchive)
-                .buttonStyle(.paseoPrimary(isWorking: isArchiving))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isArchiving || count == 0)
-
-            Button(action: onExit) {
-                Image(systemName: "xmark")
-                    .font(.glyph(.small, weight: .semibold))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: 36, height: 36)
-                    .background(Palette.chip, in: .circle)
+        // At accessibility sizes the one-line row can't hold the count next to the buttons;
+        // stack them instead of truncating the count (upstream wraps the same row).
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.sm) {
+                countLabel
+                Spacer(minLength: Space.sm)
+                actions
             }
-            .buttonStyle(.plain)
-            .disabled(isArchiving)
-            .accessibilityLabel("Exit selection")
+            VStack(alignment: .leading, spacing: Space.sm) {
+                countLabel
+                HStack(spacing: Space.sm) {
+                    Spacer(minLength: 0)
+                    actions
+                }
+            }
         }
+        // The chosen candidate fills the bar; the card spans the sidebar width either way.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.sm)
         .background(Palette.panel, in: .rect(cornerRadius: Radius.md))
@@ -45,6 +38,35 @@ struct SidebarSelectionBar: View {
         }
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.xs)
+    }
+
+    private var countLabel: some View {
+        Text("\(count) selected")
+            .font(.paseo(.callout, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button("Archive", action: onArchive)
+            .buttonStyle(.paseoPrimary(isWorking: isArchiving))
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(isArchiving || count == 0)
+
+        Button(action: onExit) {
+            Image(systemName: "xmark")
+                .font(.glyph(.small, weight: .semibold))
+                .foregroundStyle(Palette.secondaryInk)
+                .frame(width: 36, height: 36)
+                .background(Palette.chip, in: .circle)
+                // A 36 pt visual sits inside the 44 pt hit frame, like the repo's other chips.
+                .frame(width: Metrics.hitSize, height: Metrics.hitSize)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(isArchiving)
+        .accessibilityLabel("Exit selection")
     }
 }
 

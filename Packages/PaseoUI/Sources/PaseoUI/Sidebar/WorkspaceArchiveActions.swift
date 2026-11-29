@@ -90,6 +90,11 @@ final class WorkspaceArchiveActions {
     ) {
         guard let warning = pendingBulkWarning else { return }
         pendingBulkWarning = nil
+        // Own the batch synchronously: the bar is still on screen behind the dismissing dialog,
+        // and the dismiss callback and a second tap must not start another one. The Task below
+        // then closes select mode at `archiveBatch`'s start, like upstream's `onArchiveStarted`.
+        isBulkArchiving = true
+        selection?.setArchiving(true)
         Task { @MainActor in
             await archiveBatch(
                 warning.workspaces, session: session, toast: toast, selection: selection)

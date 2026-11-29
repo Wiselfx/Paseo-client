@@ -78,6 +78,8 @@ final class SidebarRowActions {
 
     /// A row tap while multi-selecting toggles its check; it never opens or archives.
     func toggleSelection(_ workspace: WorkspaceDescriptor) {
+        // While the risk check owns the rows the toggle is a no-op; don't haptic for it.
+        guard !sidebar.selection.isArchiving else { return }
         Haptics.selection()
         sidebar.selection.toggle(workspace.id)
     }
