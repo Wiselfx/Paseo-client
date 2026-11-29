@@ -98,6 +98,11 @@ final class DictationController: NSObject {
     /// Bumped by every start and every stop, so a late final from an earlier recording cannot
     /// overwrite a newer draft.
     @ObservationIgnored private var streamSession: UInt64 = 0
+    /// The failure came from the daemon stream's finish (DV9): the sender still holds the
+    /// captured audio, so Retry replays it instead of starting a new recording.
+    @ObservationIgnored private var failureFromStream = false
+    /// The failed dictation had mirrored text into the draft, so Discard puts `sessionBase` back.
+    @ObservationIgnored private var failureLeftDraftText = false
 
     override init() {
         let buffer = LiveWaveformBuffer()
@@ -136,6 +141,8 @@ final class DictationController: NSObject {
     private func start(currentDraft: String) async {
         guard !isListening, isStarting else { return }
         failure = nil
+        failureFromStream = false
+        failureLeftDraftText = false
         isProcessing = false
         streamSession &+= 1
         let generation = self.generation
@@ -386,6 +393,8 @@ final class DictationController: NSObject {
                         guard let self, self.streamSession == session else { return }
                         if !(error is CancellationError) {
                             self.failure = Self.failure(for: error)
+                            self.failureFromStream = true
+                            self.failureLeftDraftText = true
                         }
                     }
                     if let self, self.streamSession == session {
@@ -409,6 +418,73 @@ final class DictationController: NSObject {
     /// Clears the inline failure note (the composer's dismiss/retry action).
     func dismissFailure() {
         failure = nil
+    }
+
+    /// DV9: the failure banner's Retry. A daemon failure still holds the captured audio, so it
+    /// replays that whole recording on a fresh stream (upstream `retryFailedDictation`); any
+    /// other failure has nothing to replay, so retry starts a new recording.
+    func retryAfterFailure(currentDraft: String) {
+        guard !isListening, !isStarting, !isProcessing else { return }
+        if failureFromStream, let sender = daemonSender, sender.segmentCount > 0 {
+            retryBufferedAudio(sender: sender)
+        } else {
+            dismissFailure()
+            failureFromStream = false
+            failureLeftDraftText = false
+            toggle(currentDraft: currentDraft)
+        }
+    }
+
+    /// DV9: the failure banner's Discard. Drops the recording and the partial text it mirrored
+    /// into the draft, leaving the draft as it was when dictation started.
+    func discardFailure() {
+        guard failure != nil else { return }
+        let restoreDraft = failureLeftDraftText
+        failure = nil
+        failureFromStream = false
+        failureLeftDraftText = false
+        finishTask?.cancel()
+        finishTask = nil
+        streamSession &+= 1
+        isProcessing = false
+        duration = 0
+        daemonSender?.cancel()
+        if restoreDraft { onDraft?(sessionBase) }
+    }
+
+    /// Replays the sender's buffered segments through a fresh daemon stream and waits for the
+    /// final transcript, exactly like the stop path.
+    private func retryBufferedAudio(sender: DictationStreamSender) {
+        failure = nil
+        failureFromStream = false
+        failureLeftDraftText = false
+        isProcessing = true
+        streamSession &+= 1
+        let session = streamSession
+        finishTask?.cancel()
+        finishTask = Task { @MainActor [weak self, sender, session] in
+            // Upstream `resetStreamForReplay` keeps the segments and forgets the dead stream;
+            // `finish` starts a new stream and flushes them from seq 0.
+            sender.resetForReplay()
+            do {
+                let text = try await sender.finish()
+                guard let self, self.streamSession == session else { return }
+                self.handleDaemonFinal(text)
+                self.duration = 0
+                sender.clearAll()
+            } catch {
+                guard let self, self.streamSession == session else { return }
+                if !(error is CancellationError) {
+                    self.failure = Self.failure(for: error)
+                    self.failureFromStream = true
+                    self.failureLeftDraftText = true
+                }
+            }
+            if let self, self.streamSession == session {
+                self.finishTask = nil
+                self.isProcessing = false
+            }
+        }
     }
 
     /// One teardown for every failure path and for `stop`. Removing a tap that was never

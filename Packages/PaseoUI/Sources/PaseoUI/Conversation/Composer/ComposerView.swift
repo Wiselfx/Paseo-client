@@ -215,6 +215,7 @@ struct ComposerView: View {
         return focused || !draftIsBlank || !trayItems.isEmpty || errorText != nil
             || (activeDictation?.isListening ?? false)
             || (activeDictation?.isProcessing ?? false)
+            || (activeDictation?.failure != nil)
     }
 
     /// The dictation controller that belongs to this composer: the conversation's or a draft's own.
@@ -383,7 +384,10 @@ struct ComposerView: View {
                     ComposerDictationDeniedBanner()
                 }
                 if composerExpanded, let failure = activeDictation?.failure {
-                    ComposerDictationFailureBanner(failure: failure, onRetry: retryDictation)
+                    ComposerDictationFailureBanner(
+                        failure: failure,
+                        onRetry: retryDictation,
+                        onDiscard: { activeDictation?.discardFailure() })
                 }
                 if composerExpanded, let error = errorText {
                     Text(error)
@@ -533,12 +537,10 @@ struct ComposerView: View {
         controller?.composerPrompt ?? "Message, @files, /commands"
     }
 
-    /// The failure banner's retry: clears the note and starts again.
+    /// The failure banner's retry: a daemon failure replays its buffered audio; anything else
+    /// starts a new recording.
     private func retryDictation() {
-        activeDictation?.dismissFailure()
-        if let dictation = activeDictation {
-            dictation.toggle(currentDraft: text)
-        }
+        activeDictation?.retryAfterFailure(currentDraft: text)
     }
 
     // MARK: Row 2

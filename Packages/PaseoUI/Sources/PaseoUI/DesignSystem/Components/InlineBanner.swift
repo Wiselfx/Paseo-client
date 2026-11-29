@@ -14,6 +14,7 @@ struct InlineBanner: View {
     private let title: String
     private let message: String?
     private let systemImage: String?
+    private let secondaryAction: (String, () -> Void)?
     private let action: (String, () -> Void)?
     private let onDismiss: (() -> Void)?
 
@@ -22,6 +23,7 @@ struct InlineBanner: View {
         title: String,
         message: String? = nil,
         systemImage: String? = nil,
+        secondaryAction: (String, () -> Void)? = nil,
         action: (String, () -> Void)? = nil,
         onDismiss: (() -> Void)? = nil
     ) {
@@ -29,6 +31,7 @@ struct InlineBanner: View {
         self.title = title
         self.message = message
         self.systemImage = systemImage
+        self.secondaryAction = secondaryAction
         self.action = action
         self.onDismiss = onDismiss
     }
@@ -51,6 +54,16 @@ struct InlineBanner: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let secondaryAction {
+                Button(action: secondaryAction.1) {
+                    Text(secondaryAction.0)
+                        .frame(minWidth: Metrics.hitSize, minHeight: Metrics.hitSize)
+                        .contentShape(.rect)
+                }
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(titleColor)
+                .buttonStyle(.plain)
+            }
             if let action {
                 Button(action: action.1) {
                     Text(action.0)
@@ -74,7 +87,8 @@ struct InlineBanner: View {
             }
         }
         .padding(.horizontal, Space.md)
-        .padding(.vertical, onDismiss == nil && action == nil ? Space.md : 0)
+        .padding(
+            .vertical, onDismiss == nil && action == nil && secondaryAction == nil ? Space.md : 0)
         .frame(minHeight: 44)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(fill, in: .rect(cornerRadius: Radius.md))
