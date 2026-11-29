@@ -28,6 +28,8 @@ struct ComposerAttachmentPill: View {
     let onRemove: () -> Void
     let onRetry: () -> Void
     let onTapImage: (UIImage) -> Void
+    /// Opens the review's comments in the Changes page.
+    let onOpenReview: () -> Void
 
     /// The thumbnail tile's edge length (the file and forge pills are 56 pt tall).
     static let tileSize: CGFloat = 56
@@ -45,7 +47,17 @@ struct ComposerAttachmentPill: View {
 
     @ViewBuilder private var pill: some View {
         if case .attached(let attachment) = item.phase {
-            AttachmentForgePill(item: item, attachment: attachment)
+            if case .review = attachment {
+                Button {
+                    onOpenReview()
+                } label: {
+                    AttachmentForgePill(item: item, attachment: attachment)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open review attachment")
+            } else {
+                AttachmentForgePill(item: item, attachment: attachment)
+            }
         } else if case .decoding = item.phase {
             decodingTile
         } else if item.isImage, let thumbnail = item.thumbnail {
@@ -86,6 +98,7 @@ struct ComposerAttachmentPill: View {
         case .forgeChangeRequest(let forge):
             return "Remove \(forge.forge?.lowercased() == "gitlab" ? "MR" : "PR") \(forge.number)"
         case .forgeIssue(let forge): return "Remove issue \(forge.number)"
+        case .review: return "Remove review attachment"
         default: return "Remove \(item.fileName)"
         }
     }

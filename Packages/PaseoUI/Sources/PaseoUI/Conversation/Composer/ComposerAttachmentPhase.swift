@@ -25,7 +25,8 @@ enum ComposerAttachmentPhase: Equatable {
     case uploading
     /// Uploaded; the daemon-side reference.
     case done(AgentAttachment.UploadedFileAttachment)
-    /// A structured attachment (forge issue/change request) that needs no upload: ready now.
+    /// A structured attachment (forge issue/change request, or the workspace review) that needs
+    /// no upload: ready now.
     case attached(AgentAttachment)
     /// The upload failed; retry sets it back to `.pending`.
     case failed(String)

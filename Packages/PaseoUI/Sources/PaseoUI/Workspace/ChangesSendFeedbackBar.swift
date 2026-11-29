@@ -3,8 +3,10 @@ import PaseoStore
 import SwiftUI
 
 /// "Send feedback (N)": sends the displayed diff's review drafts to a workspace agent (the open
-/// chat's by default), and offers to clear drafts that no longer match the diff. Renders nothing
-/// without drafts.
+/// chat's by default), and offers to clear drafts that no longer match the diff. While drafts
+/// exist, the same drafts are published into the workspace agents' composers as one editable
+/// "Review" pill, so the reader can add their own prompt or remove it before sending. Renders
+/// nothing (but keeps that pill in sync) without drafts.
 struct ChangesSendFeedbackBar: View {
     let session: HostSession
     let checkout: CheckoutStore
@@ -20,47 +22,122 @@ struct ChangesSendFeedbackBar: View {
 
     var body: some View {
         let draftCount = WorkspaceReviewDrafts.shared.count(for: reviewKey)
-        if draftCount > 0 {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                HStack(spacing: 10) {
-                    if let defaultRecipient {
-                        sendButton(to: defaultRecipient, draftCount: draftCount)
-                    } else {
-                        Text("Open an agent in this workspace to send feedback.")
-                            .font(.paseo(.caption))
-                            .foregroundStyle(Palette.secondaryInk)
-                    }
-                    if let feedbackError {
-                        Text(feedbackError)
-                            .font(.paseo(.caption))
-                            .foregroundStyle(Palette.failureInk)
-                            .lineLimit(2)
-                    }
-                }
-                .padding(.top, 2)
-                // One `buildAll` per evaluation: the stale set feeds the text, the label and Clear.
-                let stale = staleDrafts
-                if !stale.isEmpty {
-                    HStack(spacing: 6) {
-                        Text("^[\(stale.count) comment](inflect: true) no longer matching this diff")
-                            .font(.paseo(.caption))
-                            .foregroundStyle(Palette.secondaryInk)
-                        Button("Clear") {
-                            Haptics.light()
-                            for draft in stale {
-                                WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
-                            }
+        Group {
+            if draftCount > 0 {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    HStack(spacing: 10) {
+                        if let defaultRecipient {
+                            sendButton(to: defaultRecipient, draftCount: draftCount)
+                        } else {
+                            Text("Open an agent in this workspace to send feedback.")
+                                .font(.paseo(.caption))
+                                .foregroundStyle(Palette.secondaryInk)
                         }
-                        .font(.paseo(.caption, weight: .medium))
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear stale comments")
-                        .accessibilityIdentifier("changes.staleDrafts.clear")
+                        if let feedbackError {
+                            Text(feedbackError)
+                                .font(.paseo(.caption))
+                                .foregroundStyle(Palette.failureInk)
+                                .lineLimit(2)
+                        }
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(
-                        Text("^[\(stale.count) comment](inflect: true) no longer matching this diff"))
+                    .padding(.top, 2)
+                    // One `buildAll` per evaluation: the stale set feeds the text, the label and
+                    // Clear.
+                    let stale = staleDrafts
+                    if !stale.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(
+                                "^[\(stale.count) comment](inflect: true) no longer matching this diff"
+                            )
+                            .font(.paseo(.caption))
+                            .foregroundStyle(Palette.secondaryInk)
+                            Button("Clear") {
+                                Haptics.light()
+                                for draft in stale {
+                                    WorkspaceReviewDrafts.shared.delete(
+                                        key: reviewKey, id: draft.id)
+                                }
+                            }
+                            .font(.paseo(.caption, weight: .medium))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Clear stale comments")
+                            .accessibilityIdentifier("changes.staleDrafts.clear")
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(
+                            Text(
+                                "^[\(stale.count) comment](inflect: true) no longer matching this diff"
+                            ))
+                    }
                 }
             }
+        }
+        .task(id: reviewSync) { publishReviewPill() }
+    }
+
+    /// What a mounted Changes page publishes into the workspace's composers: the review drafts
+    /// become one editable pill in each agent composer there (upstream publishes the attachment
+    /// into the workspace scope too). The id tracks every draft edit and diff reload, so the
+    /// pill's content follows them.
+    private struct ReviewSync: Hashable {
+        let agentIds: [String]
+        let key: WorkspaceReviewDraftKey
+        let mode: String
+        let baseRef: String?
+        let diffPhase: String
+        /// The diff's revision, not its files: it changes on every reload without making every
+        /// body pass compare the whole diff.
+        let revision: Int
+        let comments: [WorkspaceReviewDraftComment]
+    }
+
+    private var reviewSync: ReviewSync {
+        ReviewSync(
+            agentIds: recipients.map(\.id), key: reviewKey, mode: compare.mode, baseRef: baseRef,
+            diffPhase: diffPhaseToken, revision: extras.snapshot?.revision ?? -1,
+            comments: WorkspaceReviewDrafts.shared.comments(for: reviewKey))
+    }
+
+    /// `WorkspaceGitExtras.DiffPhase` is not `Hashable`; the id only needs to change when it does.
+    private var diffPhaseToken: String {
+        switch extras.diffPhase {
+        case .idle: "idle"
+        case .loading: "loading"
+        case .ready: "ready"
+        case .failed: "failed"
+        }
+    }
+
+    /// Mirrors the drafts into the workspace agents' composers as editable pills (upstream's
+    /// workspace review attachment). Nothing is published while the diff is still loading; a
+    /// scope that emptied removes the pills.
+    private func publishReviewPill() {
+        let agentIds = recipients.map(\.id)
+        guard !agentIds.isEmpty else { return }
+        let comments = WorkspaceReviewDrafts.shared.comments(for: reviewKey)
+        guard !comments.isEmpty else {
+            for id in agentIds {
+                ComposerAttachmentStore.shared.clearReview(reviewKey, for: id)
+            }
+            return
+        }
+        // A reload keeps the previous pill (no flicker); a failed diff has nothing to anchor
+        // to, so the pill goes.
+        switch extras.diffPhase {
+        case .ready: break
+        case .failed:
+            for id in agentIds {
+                ComposerAttachmentStore.shared.clearReview(reviewKey, for: id)
+            }
+            return
+        case .idle, .loading: return
+        }
+        let attachment = WorkspaceReviewAttachmentBuilder.buildAttachment(
+            comments: comments, files: extras.files, cwd: checkout.cwd,
+            mode: compare.mode, baseRef: baseRef)
+        for id in agentIds {
+            ComposerAttachmentStore.shared.syncReview(
+                attachment, reviewDraftKey: reviewKey, for: id)
         }
     }
 

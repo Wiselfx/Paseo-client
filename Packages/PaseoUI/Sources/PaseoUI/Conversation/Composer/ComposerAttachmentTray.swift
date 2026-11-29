@@ -15,6 +15,9 @@ struct ComposerAttachmentTray: View {
     let onRemove: (UUID) -> Void
     let onRetry: (UUID) -> Void
     let onTapImage: (UIImage) -> Void
+    /// Opens the workspace's Changes page to edit a review pill's comments. No-op in a draft,
+    /// and for pills that carry no editable content.
+    let onOpenReview: () -> Void
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -25,7 +28,8 @@ struct ComposerAttachmentTray: View {
                         uploads: uploads,
                         onRemove: { onRemove(item.id) },
                         onRetry: { onRetry(item.id) },
-                        onTapImage: onTapImage)
+                        onTapImage: onTapImage,
+                        onOpenReview: onOpenReview)
                 }
             }
             .padding(.vertical, 2)

@@ -80,6 +80,7 @@ struct ComposerView: View {
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shellDrawer) private var shellDrawer
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
     @AppStorage(PaseoSettingsKeys.queueHintSeen) private var queueHintSeen = false
@@ -352,7 +353,8 @@ struct ComposerView: View {
                         uploads: store?.uploads ?? draftHost?.fileUploader,
                         onRemove: removeAttachment,
                         onRetry: retryAttachment,
-                        onTapImage: { image in viewedImage = ViewedAttachmentImage(image: image) })
+                        onTapImage: { image in viewedImage = ViewedAttachmentImage(image: image) },
+                        onOpenReview: openReview)
                 }
                 if composerExpanded, activeDictation?.isDenied == true {
                     ComposerDictationDeniedBanner()
@@ -811,6 +813,14 @@ struct ComposerView: View {
         }
         guard let session = draftHost else { return }
         draftTray.retry(id, session: session)
+    }
+
+    /// The review pill's tap opens the workspace Changes page, where the comments are edited
+    /// (upstream's `composer.attachments.openReview`). A draft has no workspace panel to open.
+    private func openReview() {
+        guard let workspaceId = store?.agent?.workspaceId else { return }
+        WorkspacePanel.requestPage(.changes, workspaceId: workspaceId)
+        shellDrawer?.open(.panel)
     }
 
     private func pasteImageFromClipboard() {

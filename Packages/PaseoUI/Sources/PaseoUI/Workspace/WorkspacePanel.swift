@@ -70,7 +70,19 @@ struct WorkspacePanel: View {
         // The last page is remembered per workspace; a notification tap lands on Terminal.
         let initial: Page = initialTerminalId != nil ? .terminal : .agents
         let id = workspace?.id ?? "none"
-        _page = AppStorage(wrappedValue: initial, "paseo.panel.page.\(id)")
+        _page = AppStorage(wrappedValue: initial, Self.pageKey(id))
+    }
+
+    /// The key the panel's page is remembered under for one workspace.
+    private static func pageKey(_ workspaceId: String) -> String {
+        "paseo.panel.page.\(workspaceId)"
+    }
+
+    /// Asks the panel to open on `page` the next time it shows (and immediately, when it is
+    /// already mounted: `@AppStorage` observes the same defaults). Used by the composer's
+    /// review pill, whose tap opens the diff to edit its comments.
+    static func requestPage(_ page: Page, workspaceId: String) {
+        UserDefaults.standard.set(page.rawValue, forKey: pageKey(workspaceId))
     }
 
     enum Page: String, CaseIterable {

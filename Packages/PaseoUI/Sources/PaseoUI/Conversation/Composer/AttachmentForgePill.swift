@@ -6,7 +6,8 @@ import UIKit
 import UniformTypeIdentifiers
 import PaseoStore
 
-/// A forge issue/change-request pill: kind icon, "#42" and the kind word.
+/// A structured attachment pill: a forge issue/change request ("#42" and the kind word) or the
+/// workspace review ("Review" and its comment count).
 struct AttachmentForgePill: View {
     let item: ComposerAttachmentItem
     let attachment: AgentAttachment
@@ -43,16 +44,20 @@ struct AttachmentForgePill: View {
         switch attachment {
         case .forgeChangeRequest: "arrow.triangle.branch"
         case .forgeIssue: "exclamationmark.circle"
+        case .review: "text.bubble"
         default: "doc"
         }
     }
 
-    /// "Pull request", "Merge request" or "Issue": under the number, and in the pill's spoken label.
+    /// "Pull request", "Merge request", "Issue" or "N comments": under the title, and in the
+    /// pill's spoken label. The review subtitle is upstream's `message.attachments.comments*`.
     static func kindWord(_ attachment: AgentAttachment) -> String {
         switch attachment {
         case .forgeChangeRequest(let forge):
             forge.forge?.lowercased() == "gitlab" ? "Merge request" : "Pull request"
         case .forgeIssue: "Issue"
+        case .review(let review):
+            review.comments.count == 1 ? "1 comment" : "\(review.comments.count) comments"
         default: "Attachment"
         }
     }
