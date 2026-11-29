@@ -5,12 +5,17 @@ import SwiftUI
 /// header as a key/value table and renders only the body; an unreadable header leaves the source
 /// whole (see `MarkdownFrontMatterDocument.parse`).
 struct FileMarkdownRenderedPreview: View {
-    let text: String
+    /// Parsed once per source, like upstream's `useMemo([source])`, rather than on every
+    /// `body` evaluation (colour scheme, Dynamic Type and link-environment changes each run it).
+    private let document: MarkdownFrontMatterDocument
 
     @Environment(\.openURL) private var openURL
 
+    init(text: String) {
+        document = MarkdownFrontMatterDocument.parse(text)
+    }
+
     var body: some View {
-        let document = MarkdownFrontMatterDocument.parse(text)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !document.rows.isEmpty {

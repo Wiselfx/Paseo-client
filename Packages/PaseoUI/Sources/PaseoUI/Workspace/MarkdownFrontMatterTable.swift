@@ -66,10 +66,10 @@ struct MarkdownFrontMatterTable: View {
             let keyWidth = min(180, bounds.width * 0.3)
             let valueWidth = max(0, bounds.width - keyWidth)
             subviews[0].place(
-                at: bounds.origin,
+                at: bounds.origin, anchor: .topLeading,
                 proposal: ProposedViewSize(width: keyWidth, height: bounds.height))
             subviews[1].place(
-                at: CGPoint(x: bounds.minX + keyWidth, y: bounds.minY),
+                at: CGPoint(x: bounds.minX + keyWidth, y: bounds.minY), anchor: .topLeading,
                 proposal: ProposedViewSize(width: valueWidth, height: bounds.height))
         }
     }

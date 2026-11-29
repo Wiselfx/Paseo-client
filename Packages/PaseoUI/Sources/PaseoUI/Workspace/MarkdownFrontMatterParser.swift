@@ -243,8 +243,6 @@ struct MarkdownFrontMatterParser {
     private mutating func parseTopLevelMapping() -> [Entry]? {
         guard let value = parseBlock(indent: 0), !failed, atEnd() else { return nil }
         guard case .mapping(let entries) = value else { return nil }
-        var seen = Set<String>()
-        for entry in entries where !seen.insert(entry.key).inserted { return nil }
         return entries
     }
 
@@ -253,14 +251,22 @@ struct MarkdownFrontMatterParser {
     private mutating func parseBlock(indent: Int) -> Value? {
         skipTrivia()
         guard !failed, index < lines.count, lines[index].indent == indent else { return nil }
-        if Self.isSequenceEntry(lines[index].content) {
+        let line = lines[index]
+        if Self.isSequenceEntry(line.content) {
             return parseSequence(indent: indent)
+        }
+        // A flow collection can be a block node on its own line: a root flow mapping
+        // (`{a: 1}`), or a mapping's value written as `key:` then `{a: 1}`.
+        if line.content.hasPrefix("{") || line.content.hasPrefix("[") {
+            index += 1
+            return parseValue(line.content, parentIndent: indent)
         }
         return parseMapping(indent: indent)
     }
 
     private mutating func parseMapping(indent: Int) -> Value? {
         var entries: [Entry] = []
+        var seen = Set<String>()
         while true {
             skipTrivia()
             guard !failed else { return nil }
@@ -271,6 +277,10 @@ struct MarkdownFrontMatterParser {
             guard !Self.isSequenceEntry(line.content),
                 let (key, rest) = Self.splitKey(line.content)
             else { return nil }
+            // `yaml.parseDocument` treats a duplicate key at any depth as an error, and
+            // upstream then shows the source whole. Ours must reject it too, not render a
+            // table that silently drops or keeps one of the values.
+            guard seen.insert(key).inserted else { return nil }
             index += 1
             guard let value = parseValue(rest, parentIndent: indent) else { return nil }
             entries.append(Entry(key: key, value: value))
@@ -427,6 +437,9 @@ struct MarkdownFrontMatterParser {
     /// Splits `key: rest` at the first colon followed by whitespace or the line's end, ignoring
     /// colons inside quotes.
     private static func splitKey(_ content: String) -> (key: String, rest: String)? {
+        // `{` and `[` start a flow collection, never a block mapping key. Without this,
+        // `{a: 1, b: 2}` would be read as the bogus key `{a` with value `1, b: 2}`.
+        guard content.first != "{", content.first != "[" else { return nil }
         var single = false
         var double = false
         var escaped = false
@@ -716,8 +729,10 @@ struct MarkdownFrontMatterParser {
             parts.removeLast()
         }
         var entries: [Entry] = []
+        var seen = Set<String>()
         for part in parts {
             guard let (key, rawValue) = splitFlowEntry(part) else { return nil }
+            guard seen.insert(key).inserted else { return nil }
             let trimmedValue = rawValue.trimmingCharacters(in: .whitespaces)
             let value: Value
             if trimmedValue.isEmpty {
