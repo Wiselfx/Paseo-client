@@ -13,6 +13,9 @@ enum SettingsRoute: Hashable {
     case overview
     case hosts
     case hostDetail(UUID)
+    /// The host's Devices page: Relay and Tailscale.
+    case devices
+    /// The relay pairing code, pushed from Devices.
     case pairDevice
     case agents
     case metadata
@@ -37,6 +40,7 @@ enum SettingsRoute: Hashable {
         case .overview: "Overview"
         case .hosts: "Hosts"
         case .hostDetail: nil
+        case .devices: "Devices" // en.ts:1964 devices.title
         case .pairDevice: "Pair a device" // en.ts:2916 settings.host.pairDevices.rowTitle
         case .agents: "Agents"
         case .metadata: "Metadata"
@@ -62,6 +66,7 @@ enum SettingsRoute: Hashable {
         case .overview: "server.rack"
         case .hosts: "network"
         case .hostDetail: nil
+        case .devices: "desktopcomputer"
         case .pairDevice: "qrcode"
         case .agents: "person.2"
         case .metadata: "wand.and.stars"

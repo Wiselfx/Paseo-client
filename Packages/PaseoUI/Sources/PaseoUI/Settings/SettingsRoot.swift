@@ -43,9 +43,7 @@ struct SettingsRoot: View {
                         .overview, value: session.serverInfo?.hostname ?? "Paseo host",
                         identifier: "settings.route.overview")
                     routeRow(.hosts, value: hostsSummary, identifier: "settings.route.hosts")
-                    if hostSettings.supportsPairingOffer {
-                        routeRow(.pairDevice, identifier: "settings.route.pairDevice")
-                    }
+                    routeRow(.devices, identifier: "settings.route.devices")
                     routeRow(.agents, value: agentsSummary, identifier: "settings.route.agents")
                     routeRow(.metadata, value: metadataSummary, identifier: "settings.route.metadata")
                     routeRow(.voice, value: voiceSummary, identifier: "settings.route.voice")
@@ -116,6 +114,7 @@ struct SettingsRoot: View {
         case .overview: OverviewPage(session: session)
         case .hosts: HostsPage(session: session)
         case .hostDetail(let id): HostDetailPage(hostID: id)
+        case .devices: DevicesPage(session: session)
         case .pairDevice: PairDevicePage(session: session)
         case .agents: AgentsPage(session: session)
         case .metadata: MetadataPage(session: session)

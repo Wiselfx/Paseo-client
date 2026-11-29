@@ -38,6 +38,8 @@ public final class HostSession {
     public let schedules: SchedulesStore
     /// Host config, presence, slash commands and push registration for this daemon.
     public private(set) var hostSettings: HostSettingsStore
+    /// Tailscale status and the switch that adds or removes this host's tailnet listener.
+    public let tailscale: TailscaleStore
     /// Host Voice settings + local speech models (M13). Reads/writes through hostSettings.
     public let voiceSettings: VoiceSettingsStore
     /// Realtime voice mode transport + playback state machine (M15).
@@ -125,6 +127,7 @@ public final class HostSession {
         self.schedules = SchedulesStore(client: client)
         let hostSettings = HostSettingsStore(client: client)
         self.hostSettings = hostSettings
+        self.tailscale = TailscaleStore(client: client)
         self.workspaceDirectory = WorkspaceDirectory(client: client)
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
@@ -349,6 +352,7 @@ public final class HostSession {
             agentControl.serverInfoChanged(info)
             schedules.serverInfoChanged(info)
             hostSettings.serverInfoChanged(info)
+            tailscale.serverInfoChanged(info)
             voiceSettings.serverInfoChanged(info)
             voiceSession.serverInfoChanged(info)
             importSession.serverInfoChanged(info)

@@ -58,6 +58,7 @@ public struct ConnectView: View {
     }
 
     private var connecting: Bool { status == .connecting }
+    private static let tailscaleDownloadURL = URL(string: "https://tailscale.com/download")
     private var uriState: ConnectionURI.Result { ConnectionURI.parse(connectionURI) }
     private var trimmedHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var portNumber: Int? {
@@ -133,12 +134,21 @@ public struct ConnectView: View {
                                 status: status, canConnect: canConnect, action: onConnect)
                         }
                         Spacer(minLength: 24)
-                        Text(
-                            "Use your machine's LAN or Tailscale address. Set a password with `paseo daemon set-password`."
-                        )
-                        .font(.paseo(.caption))
-                        .foregroundStyle(Palette.captionInk)
-                        .multilineTextAlignment(.center)
+                        VStack(spacing: 6) {
+                            Text(
+                                "Use your machine's LAN or Tailscale address. Set a password with `paseo daemon set-password`."
+                            )
+                            .font(.paseo(.caption))
+                            .foregroundStyle(Palette.captionInk)
+                            .multilineTextAlignment(.center)
+                            // en.ts:1972 devices.tailscale.install — the one Tailscale action that
+                            // needs no connected host, so it belongs on the pre-connect screen.
+                            if let download = Self.tailscaleDownloadURL {
+                                Link("Get Tailscale", destination: download)
+                                    .font(.paseo(.caption, weight: .medium))
+                                    .accessibilityIdentifier("connect.tailscaleInstall")
+                            }
+                        }
                         .padding(.horizontal, 32)
                         .padding(.bottom, 12)
                     }
