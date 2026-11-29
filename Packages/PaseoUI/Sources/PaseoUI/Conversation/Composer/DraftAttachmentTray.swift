@@ -103,22 +103,7 @@ final class DraftAttachmentTray {
     /// A forge issue/change request picked or auto-attached: no bytes and no upload, so the
     /// phase rides straight to the create request as a structured attachment.
     func addForge(_ attachment: AgentAttachment) {
-        let (fileName, mimeType): (String, String)
-        switch attachment {
-        case .forgeChangeRequest(let forge):
-            fileName = "#\(forge.number)"
-            mimeType = forge.mimeType
-        case .forgeIssue(let forge):
-            fileName = "#\(forge.number)"
-            mimeType = forge.mimeType
-        default:
-            fileName = "Attachment"
-            mimeType = "application/octet-stream"
-        }
-        items.append(
-            ComposerAttachmentItem(
-                fileName: fileName, mimeType: mimeType, byteCount: 0, data: Data(),
-                thumbnail: nil, phase: .attached(attachment)))
+        items.append(.forge(attachment))
     }
 
     // MARK: Changing

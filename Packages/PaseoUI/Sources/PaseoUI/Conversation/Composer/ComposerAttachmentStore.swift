@@ -32,22 +32,7 @@ final class ComposerAttachmentStore {
     /// Adds a forge issue/change request pick from the search sheet. No bytes, no upload:
     /// the phases ride straight to `sendWithAttachments` as structured attachments.
     func addForge(_ attachment: AgentAttachment, to id: String, store: ConversationStore) {
-        let (fileName, mimeType): (String, String)
-        switch attachment {
-        case .forgeChangeRequest(let forge):
-            fileName = "#\(forge.number)"
-            mimeType = forge.mimeType
-        case .forgeIssue(let forge):
-            fileName = "#\(forge.number)"
-            mimeType = forge.mimeType
-        default:
-            fileName = "Attachment"
-            mimeType = "application/octet-stream"
-        }
-        let item = ComposerAttachmentItem(
-            fileName: fileName, mimeType: mimeType, byteCount: 0, data: Data(), thumbnail: nil,
-            phase: .attached(attachment))
-        add(item, to: id, store: store)
+        add(.forge(attachment), to: id, store: store)
     }
 
     /// Retry for a failed item. Only an item that still has bytes can be re-sent: the retry button

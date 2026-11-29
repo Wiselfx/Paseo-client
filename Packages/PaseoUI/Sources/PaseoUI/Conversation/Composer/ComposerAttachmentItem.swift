@@ -17,5 +17,26 @@ struct ComposerAttachmentItem: Identifiable {
     var phase: ComposerAttachmentPhase = .pending
 
     var isImage: Bool { thumbnail != nil }
+
+    /// A forge issue/change request as a tray item: no bytes and no upload, so it rides straight
+    /// to the send/create request as a structured attachment. Shared by the picker's store and
+    /// the new-agent draft tray.
+    static func forge(_ attachment: AgentAttachment) -> ComposerAttachmentItem {
+        let (fileName, mimeType): (String, String)
+        switch attachment {
+        case .forgeChangeRequest(let forge):
+            fileName = "#\(forge.number)"
+            mimeType = forge.mimeType
+        case .forgeIssue(let forge):
+            fileName = "#\(forge.number)"
+            mimeType = forge.mimeType
+        default:
+            fileName = "Attachment"
+            mimeType = "application/octet-stream"
+        }
+        return ComposerAttachmentItem(
+            fileName: fileName, mimeType: mimeType, byteCount: 0, data: Data(),
+            thumbnail: nil, phase: .attached(attachment))
+    }
 }
 #endif
