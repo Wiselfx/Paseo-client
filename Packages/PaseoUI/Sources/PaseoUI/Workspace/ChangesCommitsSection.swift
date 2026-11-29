@@ -33,9 +33,13 @@ struct ChangesCommitsSection: View {
                         .padding(.bottom, Space.sm)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(gitActions.commits) { commit in
+                        ForEach(gitActions.commits.enumerated(), id: \.element.id) { index, commit in
                             VStack(spacing: 0) {
-                                ChangesCommitRow(commit: commit) { onOpen(commit) }
+                                ChangesCommitRow(
+                                    commit: commit,
+                                    isFirst: index == 0,
+                                    isLast: index == gitActions.commits.count - 1
+                                ) { onOpen(commit) }
                                 ClaudeDivider()
                                     .padding(.leading, Space.xl)
                                     .opacity(commit.id == gitActions.commits.last?.id ? 0 : 1)
