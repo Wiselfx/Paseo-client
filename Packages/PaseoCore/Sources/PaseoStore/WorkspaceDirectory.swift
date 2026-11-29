@@ -29,6 +29,7 @@ public final class WorkspaceDirectory {
     public private(set) var isLoading = false
     public private(set) var hasLoaded = false
     public private(set) var isAddingProject = false
+    public private(set) var isCreatingProjectDirectory = false
     public private(set) var isCreatingWorkspace = false
     public private(set) var isCloning = false
     /// Last repository-search outcome, so the clone sheet can explain `gh` problems.
@@ -37,6 +38,7 @@ public final class WorkspaceDirectory {
     // Capability flags, computed once per `server_info` and exposed as plain Bools.
     public private(set) var supportsProjectList = false
     public private(set) var supportsProjectAdd = false
+    public private(set) var supportsCreateDirectory = false
     public private(set) var supportsProjectRemove = false
     public private(set) var supportsWorkspaceCreate = false
     public private(set) var supportsGithubClone = false
@@ -175,6 +177,70 @@ public final class WorkspaceDirectory {
         } catch {
             actionError = paseoStoreErrorText(error)
             return nil
+        }
+    }
+
+    /// Creates a new folder under `parentPath` on the host and registers it as a project.
+    /// Requires `features.projectCreateDirectory`. Returns nil with `actionError` set on refusal.
+    public func createProjectDirectory(
+        parentPath: String, name: String
+    ) async -> WorkspaceProjectDescriptor? {
+        guard supportsCreateDirectory else {
+            actionError = "This daemon cannot create folders."
+            return nil
+        }
+        let parent = parentPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folderName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !parent.isEmpty, !folderName.isEmpty else {
+            actionError = "A folder name and location are required."
+            return nil
+        }
+        isCreatingProjectDirectory = true
+        defer { isCreatingProjectDirectory = false }
+        do {
+            let response = try await client.send(
+                ProjectCreateDirectoryRequest(parentPath: parent, name: folderName))
+            guard let project = response.project else {
+                actionError = response.error ?? "The daemon did not create the folder."
+                return nil
+            }
+            upsert(project)
+            actionError = nil
+            return project
+        } catch {
+            actionError = paseoStoreErrorText(error)
+            return nil
+        }
+    }
+
+    /// Lists the child folder names of `path` on the host. `path` may be `~`, a POSIX absolute
+    /// path or a Windows path; the daemon resolves it against its own home. Throws the daemon's
+    /// own text when it refuses the listing.
+    ///
+    /// The daemon labels a symlink as a file (`file-explorer/service.ts` classifies with
+    /// `dirent.isDirectory()`), so a folder reached through a link is not listed here. The Add
+    /// project browser also accepts a typed path, so a linked folder can be entered by its own
+    /// address.
+    public func listFolders(in path: String) async throws -> [String] {
+        let target = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else {
+            throw WorkspaceDirectoryListError("Enter a folder path.")
+        }
+        do {
+            let response = try await client.send(
+                FileExplorerRequest(cwd: target, mode: .list, path: "."))
+            guard let directory = response.directory else {
+                throw WorkspaceDirectoryListError(
+                    response.error ?? "The host did not list this folder.")
+            }
+            return directory.entries
+                .filter(\.isDirectory)
+                .map(\.name)
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        } catch let error as WorkspaceDirectoryListError {
+            throw error
+        } catch {
+            throw WorkspaceDirectoryListError(paseoStoreErrorText(error))
         }
     }
 
@@ -334,7 +400,9 @@ public final class WorkspaceDirectory {
         }
     }
 
-    /// Clones `repo` into `targetDirectory` on the host and registers it as a project.
+    /// Clones `repo` (a GitHub `owner/repo` or a complete Git URL) into a new folder under
+    /// `targetDirectory` on the host — the daemon appends the repository's name — and registers
+    /// it as a project.
     public func cloneGithubProject(
         repo: String,
         into targetDirectory: String,
@@ -371,6 +439,7 @@ public final class WorkspaceDirectory {
     internal func update(serverInfo: ServerInfo?) {
         supportsProjectList = serverInfo?.hasFeature("projectList") ?? false
         supportsProjectAdd = serverInfo?.hasFeature("projectAdd") ?? false
+        supportsCreateDirectory = serverInfo?.hasFeature("projectCreateDirectory") ?? false
         supportsProjectRemove = serverInfo?.hasFeature("projectRemove") ?? false
         supportsWorkspaceCreate = serverInfo?.hasFeature("workspaceMultiplicity") ?? false
         supportsGithubClone = serverInfo?.hasFeature("projectGithubClone") ?? false
@@ -568,6 +637,13 @@ public final class WorkspaceDirectory {
         workspaces[index].pinnedAt = pinnedAt
         sortWorkspaces()
     }
+}
+
+/// A folder listing refusal carrying the daemon's own text, for the Add project browser.
+public struct WorkspaceDirectoryListError: LocalizedError, Sendable {
+    public var message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
 }
 
 /// A project row plus its workspaces, for a grouped sidebar.

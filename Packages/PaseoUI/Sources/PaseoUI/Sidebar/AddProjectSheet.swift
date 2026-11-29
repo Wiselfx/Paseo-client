@@ -1,12 +1,13 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 import SwiftUI
 import UIKit
 
-/// Add a project: paste a path to an existing folder, or clone a repository from GitHub
-/// (repository search, debounced; destination field; progress state). Both paths end in the new
-/// project's workspace being ready: the clone flow creates a `.local` workspace for the freshly
-/// registered project before dismissing.
+/// Add a project three ways: open an existing folder (typed path or a host folder browser),
+/// create a new folder under a chosen parent, or clone from GitHub (repository search, a pasted
+/// Git URL, or `owner/repo` over HTTPS or SSH). Clone creates a `.local` workspace for the fresh
+/// project before dismissing.
 ///
 /// "Stars" are not on the wire (`GithubRepository` carries id/name/owner/description/visibility/
 /// updatedAt), so rows show owner/name, description, a Private chip when applicable, and the
@@ -21,16 +22,26 @@ struct AddProjectSheet: View {
     @State private var search = ""
     @State private var results: [GithubRepository] = []
     @State private var searchState: SearchState = .idle
-    @State private var selected: GithubRepository?
-    @State private var destination = ""
-    @State private var cloneProtocol: GithubCloneProtocol = .https
+    @State private var selected: CloneChoice?
+    @State private var cloneLocation = ""
     @State private var searchTask: Task<Void, Never>?
+    @State private var folderName = ""
+    @State private var location = ""
+    /// The one folder browser the sheet can push; each tab opens it for its own path.
+    @State private var browserDestination: BrowserDestination?
 
     enum Mode: String, CaseIterable, Identifiable {
         case folder
         case github
+        case newFolder
         var id: String { rawValue }
-        var title: String { self == .folder ? "Add folder" : "Clone from GitHub" }
+        var title: String {
+            switch self {
+            case .folder: return "Existing"
+            case .github: return "Clone"
+            case .newFolder: return "New folder"
+            }
+        }
     }
 
     enum SearchState: Equatable {
@@ -38,6 +49,13 @@ struct AddProjectSheet: View {
         case searching
         case empty
         case failed(String)
+    }
+
+    /// The folder browser the sheet pushes, and which tab's path its choice fills.
+    private enum BrowserDestination: Hashable {
+        case existingFolder
+        case newFolderLocation
+        case cloneLocation
     }
 
     private var directory: WorkspaceDirectory { session.workspaceDirectory }
@@ -52,16 +70,35 @@ struct AddProjectSheet: View {
                     switch mode {
                     case .folder: folderMode
                     case .github: githubMode
+                    case .newFolder: newFolderMode
                     }
                 }
                 .padding(.horizontal, Space.lg)
                 .padding(.bottom, Space.lg)
             }
             .scrollIndicators(.hidden)
+            .navigationDestination(item: $browserDestination) { destination in
+                switch destination {
+                case .existingFolder:
+                    AddProjectFolderBrowser(
+                        directory: directory, startPath: browseStartPath, title: "Choose folder"
+                    ) { path = $0 }
+                case .newFolderLocation:
+                    AddProjectFolderBrowser(
+                        directory: directory, startPath: locationStartPath,
+                        title: "Choose location"
+                    ) { location = $0 }
+                case .cloneLocation:
+                    AddProjectFolderBrowser(
+                        directory: directory, startPath: cloneLocationStartPath,
+                        title: "Choose location"
+                    ) { cloneLocation = $0 }
+                }
+            }
         }
     }
 
-    /// The bar's one button: add a folder, or clone the picked repository.
+    /// The bar's one button: open a folder, create one, or clone the picked repository.
     private var confirmAction: SheetConfirm? {
         switch mode {
         case .folder:
@@ -70,6 +107,14 @@ struct AddProjectSheet: View {
                 identifier: "addProject.confirm"
             ) {
                 Task { await addFromPath() }
+            }
+        case .newFolder:
+            return SheetConfirm(
+                "Create", isEnabled: canCreateFolder,
+                isWorking: directory.isCreatingProjectDirectory,
+                identifier: "addProject.create"
+            ) {
+                Task { await createFolder() }
             }
         case .github:
             guard let selected else { return nil }
@@ -113,7 +158,7 @@ struct AddProjectSheet: View {
     }
 
     private var availableModes: [Mode] {
-        canClone ? Mode.allCases : [.folder]
+        canClone ? Mode.allCases : [.folder, .newFolder]
     }
 
     // MARK: Folder mode
@@ -135,9 +180,19 @@ struct AddProjectSheet: View {
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .onSubmit {
+                        if canAdd { Task { await addFromPath() } }
+                    }
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
+                RowDivider()
+                ListRow(
+                    title: "Browse folders", systemImage: "folder", accessory: .chevron
+                ) {
+                    browserDestination = .existingFolder
+                }
+                .disabled(directory.isAddingProject)
             }
             Text("The host registers an existing folder as a project. Nothing is created on disk.")
                 .font(.paseo(.caption))
@@ -149,6 +204,135 @@ struct AddProjectSheet: View {
         }
     }
 
+    /// Where the browser opens: the typed path's parent when it is an address, else the default.
+    private var browseStartPath: String {
+        let typed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isOpenableProjectPath(typed) else { return defaultLocation }
+        return parentDirectory(of: typed) ?? typed
+    }
+
+    /// A folder known to exist on the host: a recent project's parent, else the host's home.
+    private var defaultLocation: String {
+        for project in directory.projects {
+            let root = project.projectRootPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parent = parentDirectory(of: root) { return parent }
+        }
+        return "~"
+    }
+
+
+    // MARK: New folder mode
+
+    private var newFolderMode: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RowGroup {
+                HStack(spacing: 12) {
+                    Text("Name")
+                        .font(.paseo(.body))
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 8)
+                    TextField(
+                        "Name", text: $folderName,
+                        prompt: Text("my-project").foregroundStyle(Palette.secondaryInk)
+                    )
+                    .font(.paseo(.body))
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit {
+                        if canCreateFolder { Task { await createFolder() } }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                RowDivider()
+                Button {
+                    browserDestination = .newFolderLocation
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("Location")
+                            .font(.paseo(.body))
+                        Spacer(minLength: 8)
+                        Text(effectiveLocation)
+                            .font(.paseo(.code))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.right")
+                            .font(.glyph(.small, weight: .semibold))
+                            .foregroundStyle(Palette.tertiaryInk)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Location, \(effectiveLocation)")
+                .disabled(!directory.supportsCreateDirectory || directory.isCreatingProjectDirectory)
+            }
+            if directory.supportsCreateDirectory {
+                Text("Creates “\(newFolderDestination)” on the host and registers it as a project.")
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.captionInk)
+                    .padding(.leading, 4)
+            } else {
+                InlineBanner(.info, title: "Update the host to create folders.")
+            }
+            if let newFolderNameError {
+                Text(newFolderNameError)
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.failureInk)
+                    .padding(.leading, 4)
+            }
+            if let actionError = directory.actionError {
+                InlineBanner(.failure, title: actionError)
+            }
+        }
+    }
+
+    private var effectiveLocation: String {
+        let trimmed = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? defaultLocation : trimmed
+    }
+
+    private var locationStartPath: String {
+        let trimmed = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isOpenableProjectPath(trimmed) ? trimmed : defaultLocation
+    }
+
+    /// Why the typed name cannot be a folder; nil while empty or valid.
+    private var newFolderNameError: String? {
+        guard !folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return validateNewFolderName(folderName)
+    }
+
+    private var newFolderDestination: String {
+        guard newFolderNameError == nil else { return effectiveLocation }
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return effectiveLocation }
+        return joinDirectoryPath(effectiveLocation, name)
+    }
+
+    private var canCreateFolder: Bool {
+        directory.supportsCreateDirectory
+            && !directory.isCreatingProjectDirectory
+            && !folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && newFolderNameError == nil
+    }
+
+    private func createFolder() async {
+        guard canCreateFolder else { return }
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            let project = await directory.createProjectDirectory(
+                parentPath: effectiveLocation, name: name)
+        else { return }
+        onDone("Created \(project.projectCustomName ?? project.projectDisplayName)")
+        dismiss()
+    }
 
     private var canAdd: Bool {
         !directory.isAddingProject
@@ -167,13 +351,12 @@ struct AddProjectSheet: View {
 
     private var githubMode: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if canSearch {
-                searchField
-            } else {
-                Text("This host cannot search GitHub repositories.")
-                    .font(.paseo(.callout))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .padding(.vertical, 24)
+            searchField
+            if !canSearch {
+                Text("Search is unavailable on this host. Paste a Git URL or owner/repo.")
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.captionInk)
+                    .padding(.leading, 4)
             }
             if selected == nil {
                 resultsSection
@@ -189,17 +372,22 @@ struct AddProjectSheet: View {
                 .font(.glyph(.regular))
                 .foregroundStyle(Palette.secondaryInk)
             TextField(
-                "Search repositories", text: $search,
-                prompt: Text("Search repositories…").foregroundStyle(Palette.tertiaryInk)
+                "Search GitHub or enter a repository", text: $search,
+                prompt: Text(searchPrompt).foregroundStyle(Palette.tertiaryInk)
             )
             .font(.paseo(.body))
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
-            .onChange(of: search) { _, query in scheduleSearch(query) }
+            .onChange(of: search) { _, query in
+                // A new query invalidates the picked repository (upstream `setAddProjectQuery`).
+                selected = nil
+                if canSearch { scheduleSearch(query) }
+            }
             if searchState == .searching {
                 InlineProgress()
             } else if !search.isEmpty {
                 Button {
+                    searchTask?.cancel()
                     search = ""
                     searchState = .idle
                     results = []
@@ -220,48 +408,56 @@ struct AddProjectSheet: View {
         .padding(.top, 2)
     }
 
+    private var searchPrompt: String {
+        canSearch ? "Search GitHub or paste a Git URL" : "Paste a Git URL or owner/repo"
+    }
+
     @ViewBuilder private var resultsSection: some View {
-        switch searchState {
-        case .idle:
-            Text("Search your repositories to clone one.")
-                .font(.paseo(.footnote))
-                .foregroundStyle(Palette.captionInk)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 24)
-        case .searching:
-            EmptyView()
-        case .empty:
-            Text("No repositories match “\(search)”.")
-                .font(.paseo(.callout))
-                .foregroundStyle(Palette.secondaryInk)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 24)
-        case .failed(let message):
-            InlineBanner(.failure, title: message)
-                .padding(.top, Space.lg)
-        }
-        if !results.isEmpty {
+        let choices = cloneChoices
+        if choices.isEmpty {
+            switch searchState {
+            case .idle:
+                Text(canSearch ? "Search GitHub or paste a Git URL." : "Paste a Git URL or owner/repo.")
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.captionInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 24)
+            case .searching:
+                EmptyView()
+            case .empty:
+                Text("No repositories match “\(search)”.")
+                    .font(.paseo(.callout))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 24)
+            case .failed(let message):
+                InlineBanner(.failure, title: message)
+                    .padding(.top, Space.lg)
+            }
+        } else {
+            if case .failed(let message) = searchState {
+                InlineBanner(.failure, title: message)
+            }
             RowGroup {
-                ForEach(results.enumerated(), id: \.element.id) { index, repo in
-                    resultRow(repo)
-                    if index < results.count - 1 { RowDivider() }
+                ForEach(choices) { choice in
+                    cloneRow(choice)
+                    if choice.id != choices.last?.id { RowDivider() }
                 }
             }
         }
     }
 
-    private func resultRow(_ repo: GithubRepository) -> some View {
+    private func cloneRow(_ choice: CloneChoice) -> some View {
         Button {
-            selected = repo
-            destination = defaultDestination(for: repo)
+            selected = choice
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(repo.nameWithOwner)
+                    Text(choice.title)
                         .font(.paseo(.callout, weight: .medium))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
-                    if repo.visibility == .private {
+                    if choice.visibility == .private {
                         Text("Private")
                             .font(.paseo(.caption2, weight: .semibold))
                             .foregroundStyle(Palette.secondaryInk)
@@ -270,11 +466,13 @@ struct AddProjectSheet: View {
                             .background(Palette.chip, in: .capsule)
                     }
                     Spacer(minLength: 4)
-                    Text(WorkspaceFileFormat.relativeModified(repo.updatedAt))
-                        .font(.paseo(.caption2))
-                        .foregroundStyle(Palette.tertiaryInk)
+                    if let updatedAt = choice.updatedAt {
+                        Text(WorkspaceFileFormat.relativeModified(updatedAt))
+                            .font(.paseo(.caption2))
+                            .foregroundStyle(Palette.tertiaryInk)
+                    }
                 }
-                if let description = repo.description, !description.isEmpty {
+                if let description = choice.description, !description.isEmpty {
                     Text(description)
                         .font(.paseo(.footnote))
                         .foregroundStyle(Palette.secondaryInk)
@@ -287,8 +485,8 @@ struct AddProjectSheet: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(repo.nameWithOwner), select")
-        .paseoFeedback(.selection, trigger: selected == repo) { _, new in new }
+        .accessibilityLabel(choice.accessibilityLabel)
+        .paseoFeedback(.selection, trigger: selected == choice) { _, new in new }
     }
 
     private var destinationSection: some View {
@@ -314,62 +512,79 @@ struct AddProjectSheet: View {
                     Image(systemName: "shippingbox")
                         .font(.glyph(.regular))
                         .foregroundStyle(Palette.secondaryInk)
-                    Text(selected.nameWithOwner)
+                    Text(selected.title)
                         .font(.paseo(.callout, weight: .medium))
                         .lineLimit(1)
                 }
             }
             RowGroup {
-                HStack(spacing: 12) {
-                    Text("Into")
-                        .font(.paseo(.callout))
-                        .accessibilityHidden(true)
-                    Spacer(minLength: 8)
-                    TextField(
-                        "Into", text: $destination,
-                        prompt: Text("~/src/repo").foregroundStyle(Palette.secondaryInk)
-                    )
-                    .font(.paseo(.code))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 52)
-                RowDivider()
-                HStack {
-                    Text("Protocol")
-                        .font(.paseo(.callout))
-                    Spacer(minLength: 8)
-                    Picker("Protocol", selection: $cloneProtocol) {
-                        Text("HTTPS").tag(GithubCloneProtocol.https)
-                        Text("SSH").tag(GithubCloneProtocol.ssh)
+                Button {
+                    browserDestination = .cloneLocation
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("Location")
+                            .font(.paseo(.callout))
+                        Spacer(minLength: 8)
+                        Text(effectiveCloneLocation)
+                            .font(.paseo(.code))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.right")
+                            .font(.glyph(.small, weight: .semibold))
+                            .foregroundStyle(Palette.tertiaryInk)
+                            .accessibilityHidden(true)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 150)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                    .contentShape(.rect)
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clone location, \(effectiveCloneLocation)")
+                .disabled(directory.isCloning)
             }
+            Text("Clones into “\(cloneDestination)”.")
+                .font(.paseo(.caption))
+                .foregroundStyle(Palette.captionInk)
+                .padding(.leading, 4)
             if let actionError = directory.actionError {
                 InlineBanner(.failure, title: actionError)
             }
         }
     }
 
-
-    private func canCloneRepository(_ repository: GithubRepository) -> Bool {
-        !directory.isCloning
-            && !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !repository.nameWithOwner.isEmpty
+    private var effectiveCloneLocation: String {
+        let trimmed = cloneLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? defaultLocation : trimmed
     }
 
-    private func clone(_ repository: GithubRepository) async {
-        let target = destination.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var cloneLocationStartPath: String {
+        let trimmed = cloneLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isOpenableProjectPath(trimmed) ? trimmed : defaultLocation
+    }
+
+    private var cloneDestination: String {
+        guard let selected else { return effectiveCloneLocation }
+        let name = checkoutName(for: selected.nameWithOwner)
+        guard !name.isEmpty else { return effectiveCloneLocation }
+        return joinDirectoryPath(effectiveCloneLocation, name)
+    }
+
+
+    private func canCloneRepository(_ choice: CloneChoice) -> Bool {
+        !directory.isCloning
+            && !effectiveCloneLocation.isEmpty
+            && !choice.cloneURL.isEmpty
+    }
+
+    private func clone(_ choice: CloneChoice) async {
+        let target = effectiveCloneLocation
         guard !target.isEmpty else { return }
+        // The daemon treats the target as the parent folder and appends the repository's name.
         guard
             let project = await directory.cloneGithubProject(
-                repo: repository.nameWithOwner, into: target, protocol: cloneProtocol)
+                repo: choice.cloneURL, into: target,
+                protocol: choice.cloneProtocol ?? .https)
         else { return }
         // The clone produced a project but no workspace; register the local checkout so there is
         // somewhere to land. Failure to do so is not fatal — the project itself was added.
@@ -383,6 +598,12 @@ struct AddProjectSheet: View {
         searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
+            results = []
+            searchState = .idle
+            return
+        }
+        // A pasted remote is cloned as typed; GitHub search cannot answer it.
+        if isCompleteGitRemote(trimmed) {
             results = []
             searchState = .idle
             return
@@ -410,28 +631,42 @@ struct AddProjectSheet: View {
         }
     }
 
-    private func defaultDestination(for repo: GithubRepository) -> String {
-        let parents = suggestedParents()
-        guard let first = parents.first else { return repo.name }
-        return first + "/" + repo.name
+    /// The rows the Clone tab offers, mirroring upstream `buildCloneChoices`: an exact search hit
+    /// for the query comes first and suppresses the typed rows; otherwise the typed rows come
+    /// first and the search results follow.
+    private var cloneChoices: [CloneChoice] {
+        let normalized = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let found = results.map(CloneChoice.init(repository:))
+        let exact = found.filter {
+            $0.nameWithOwner.lowercased() == normalized
+                || $0.cloneURL.lowercased() == normalized
+        }
+        guard exact.isEmpty else { return exact + found.filter { !exact.contains($0) } }
+        return manualCloneChoices(search) + found
     }
 
-    /// Parents of known projects, then home-relative candidates.
-    private func suggestedParents() -> [String] {
-        var parents: [String] = []
-        var used = Set<String>()
-        for project in directory.projects {
-            let root = project.projectRootPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !root.isEmpty else { continue }
-            let parent = (root as NSString).deletingLastPathComponent
-            guard !parent.isEmpty, used.insert(parent).inserted else { continue }
-            parents.append(parent)
+    /// A pasted Git URL, or `owner/repo` once per protocol. Mirrors upstream
+    /// `buildManualGithubRepositoryChoices`.
+    private func manualCloneChoices(_ query: String) -> [CloneChoice] {
+        let repo = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !repo.isEmpty else { return [] }
+        if isCompleteGitRemote(repo) {
+            return [
+                CloneChoice(
+                    id: "manual:\(repo)", nameWithOwner: remoteDisplayName(repo),
+                    cloneURL: repo, cloneProtocol: nil,
+                    description: "Clone this repository URL", visibility: nil, updatedAt: nil)
+            ]
         }
-        for fallback in ["~/src", "~/Developer", "~/projects", "~"]
-        where used.insert(fallback).inserted {
-            parents.append(fallback)
+        guard let nameWithOwner = shorthandRepositoryName(repo) else { return [] }
+        return [GithubCloneProtocol.https, .ssh].map { proto in
+            CloneChoice(
+                id: "manual:\(proto.rawValue):\(nameWithOwner)", nameWithOwner: nameWithOwner,
+                cloneURL: nameWithOwner, cloneProtocol: proto,
+                description: "Clone \(nameWithOwner) via \(proto.rawValue.uppercased())",
+                visibility: nil, updatedAt: nil)
         }
-        return parents
     }
 }
+
 #endif
