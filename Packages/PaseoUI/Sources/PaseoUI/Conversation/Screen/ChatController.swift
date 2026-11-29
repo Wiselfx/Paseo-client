@@ -41,10 +41,18 @@ extension EnvironmentValues {
     var showContextSheet = false
     var showFullScreenComposer = false
     var openFilePath: String?
+    /// The line or line range the link that opened `openFilePath` named (RC22); nil for a
+    /// plain file link.
+    var openFileLine: FileLineTarget?
     /// `openFilePath` as the file-viewer sheet's presentation flag: dismissing clears the path.
     var isFileViewerOpen: Bool {
         get { openFilePath != nil }
-        set { if !newValue { openFilePath = nil } }
+        set {
+            if !newValue {
+                openFilePath = nil
+                openFileLine = nil
+            }
+        }
     }
 
     // Find.
@@ -628,7 +636,8 @@ extension EnvironmentValues {
         onNewAgent?(draft)
     }
 
-    func openFileViewer(at path: String) {
+    func openFileViewer(at path: String, line: FileLineTarget? = nil) {
+        openFileLine = line
         openFilePath = path
     }
 
@@ -1357,8 +1366,9 @@ extension EnvironmentValues {
                 self.handleMarkdown(action)
                 return .handled
             }
-            if let path = FilePathLinks.path(from: url) {
-                self.openFileViewer(at: self.fileLinkDisplayPath(path))
+            if let target = FilePathLinks.target(from: url) {
+                self.openFileViewer(
+                    at: self.fileLinkDisplayPath(target.path), line: target.line)
                 return .handled
             }
             host(url)

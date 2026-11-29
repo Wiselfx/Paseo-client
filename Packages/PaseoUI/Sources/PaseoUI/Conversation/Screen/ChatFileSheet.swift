@@ -21,7 +21,8 @@ struct ChatFileSheet: View {
                     checkout: session.checkout(for: workspace),
                     relPath: controller.openFilePath ?? "",
                     onBack: { controller.openFilePath = nil },
-                    backLabel: "Files")
+                    backLabel: "Files",
+                    lineTarget: controller.openFileLine)
             }
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)

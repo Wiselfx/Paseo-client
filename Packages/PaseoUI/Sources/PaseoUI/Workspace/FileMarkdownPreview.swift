@@ -7,6 +7,8 @@ struct FileMarkdownPreview: View {
     let previewAsSource: Bool
     /// The file's size on the host, for the "too large to preview" message.
     let fileSize: Int
+    /// The line a file link named (RC22), revealed when the source is shown.
+    var lineTarget: FileLineTarget? = nil
 
     @Environment(\.openURL) private var openURL
 
@@ -15,7 +17,7 @@ struct FileMarkdownPreview: View {
             LoadingState()
         } else if let text = render?.text {
             if previewAsSource {
-                FileSourceCode(text: text, render: render)
+                FileSourceCode(text: text, render: render, lineTarget: lineTarget)
             } else if text.utf16.count > 200_000 {
                 EmptyState(
                     systemImage: "doc.text", title: "File too large to preview",
