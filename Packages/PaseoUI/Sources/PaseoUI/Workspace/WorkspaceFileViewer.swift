@@ -529,10 +529,10 @@ struct WorkspaceFileViewer: View {
         let name: String
     }
 
+    /// The canonical hljs language for the file, shared with the diff views so both resolve
+    /// extensions and file names (`Dockerfile`, `CMakeLists.txt`, Ruby scripts) the same way.
     private func language(for path: String) -> String? {
-        let ext = path.split(separator: ".", omittingEmptySubsequences: true).last.map { $0.lowercased() }
-        guard let ext, !ext.isEmpty else { return nil }
-        return ext
+        CodeHighlightCore.language(forFile: path)
     }
 }
 extension String {

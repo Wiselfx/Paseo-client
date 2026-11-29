@@ -122,19 +122,22 @@ struct ClaudeDiffView: View {
 
     // MARK: Syntax
 
-    /// Colour the rebuilt old and new documents off the main actor, then split them back onto the
-    /// lines. The plain text is what mounts; the colours arrive without moving anything, exactly
-    /// like a code block. Tokens take precedence over word segments (upstream renders one or the
-    /// other), so a supported language shows syntax colours and an unsupported one keeps emphasis.
+    /// Rebuild the old and new documents and tokenize them off the main actor, then split the
+    /// coloured documents back onto the lines. The plain text is what mounts; the colours arrive
+    /// without moving anything, exactly like a code block. Tokens take precedence over word
+    /// segments (upstream renders one or the other), so a supported language shows syntax colours
+    /// and an unsupported one keeps emphasis.
     private func attachSyntax(request: HighlightRequest, lines: [ClaudeDiffLine]) async {
-        guard let language = Self.language(for: path) else { return }
+        guard let language = CodeHighlightCore.language(forFile: path) else { return }
         let theme: ClaudeCodeSyntaxTheme = request.isDark ? .dark : .light
         let highlighted = await Self.withSyntax(lines, language: language, theme: theme)
         guard !Task.isCancelled, highlightRequest == request else { return }
         syntaxLines = SyntaxLines(request: request, lines: highlighted)
     }
 
-    private static func withSyntax(
+    /// `@concurrent`, so the document rebuild, the join/split and the per-line slicing all run
+    /// off the main actor; only the finished lines hop back.
+    @concurrent private nonisolated static func withSyntax(
         _ lines: [ClaudeDiffLine], language: String, theme: ClaudeCodeSyntaxTheme
     ) async -> [ClaudeDiffLine] {
         let documents = ClaudeDiffLine.syntaxDocuments(lines)
@@ -160,29 +163,41 @@ struct ClaudeDiffView: View {
         var result = lines
         for (offset, entry) in documents.old.enumerated() where offset < oldLines.count {
             if let index = positions[entry.id] {
-                result[index].syntax = prefixed(oldLines[offset], text: lines[index].text)
+                result[index].syntax = prefixed(oldLines[offset], line: lines[index])
             }
         }
         // Context lines belong to both documents; the new side is the one the reader sees.
         for (offset, entry) in documents.new.enumerated() where offset < newLines.count {
             if let index = positions[entry.id] {
-                result[index].syntax = prefixed(newLines[offset], text: lines[index].text)
+                result[index].syntax = prefixed(newLines[offset], line: lines[index])
             }
         }
         return result
     }
 
-    /// The sign is part of the rendered line but not of the highlighted code.
-    private static func prefixed(_ code: AttributedString, text: String) -> AttributedString {
-        guard let sign = text.first else { return code }
-        var out = AttributedString(String(sign))
+    /// The sign is part of the rendered line but not of the highlighted code. `codeText` strips a
+    /// prefix only when the line actually carries one, so re-add exactly that much: an unprefixed
+    /// context line (`diff --git …`, `\ No newline …`) has no sign to add back, and taking its
+    /// first character would duplicate it.
+    nonisolated private static func prefixed(
+        _ code: AttributedString, line: ClaudeDiffLine
+    ) -> AttributedString {
+        let sign: String =
+            switch line.kind {
+            case .added: line.text.hasPrefix("+") ? "+" : ""
+            case .removed: line.text.hasPrefix("-") ? "-" : ""
+            case .context: line.text.hasPrefix(" ") ? " " : ""
+            case .header: ""
+            }
+        guard !sign.isEmpty else { return code }
+        var out = AttributedString(sign)
         out += code
         return out
     }
 
     /// Split a whole-document highlight back into per-line values, keeping the attributes of each
     /// slice. Slicing the document (rather than rebuilding runs) keeps every token's colour exact.
-    private static func splitIntoLines(_ attributed: AttributedString) -> [AttributedString] {
+    nonisolated private static func splitIntoLines(_ attributed: AttributedString) -> [AttributedString] {
         var lines: [AttributedString] = []
         var start = attributed.startIndex
         for index in attributed.characters.indices where attributed.characters[index] == "\n" {
@@ -191,15 +206,6 @@ struct ClaudeDiffView: View {
         }
         lines.append(AttributedString(attributed[start...]))
         return lines
-    }
-
-    /// The highlighter language for a path. Dockerfiles have no extension, so the whole file name
-    /// is passed through as upstream does (a Dockerfile diff highlights by name, not suffix).
-    private static func language(for path: String) -> String? {
-        let name = (path as NSString).lastPathComponent.lowercased()
-        if name == "dockerfile" || name.hasPrefix("dockerfile.") { return "dockerfile" }
-        let language = (path as NSString).pathExtension.lowercased()
-        return language.isEmpty ? nil : language
     }
 }
 #endif

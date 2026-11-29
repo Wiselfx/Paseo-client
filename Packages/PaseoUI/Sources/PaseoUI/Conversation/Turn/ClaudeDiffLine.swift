@@ -4,7 +4,7 @@ import PaseoStore
 import SwiftUI
 
 /// One line of a diff, classified for colouring.
-struct ClaudeDiffLine: Identifiable, Equatable {
+struct ClaudeDiffLine: Identifiable, Equatable, Sendable {
     enum Kind { case added, removed, context, header }
     let id: Int
     let kind: Kind
@@ -58,13 +58,15 @@ struct ClaudeDiffLine: Identifiable, Equatable {
     }
 
     /// Split into runs of word characters and runs of everything else. Matching the upstream
-    /// `splitIntoWords`, consecutive non-word characters stay one run.
+    /// `splitIntoWords`, consecutive non-word characters stay one run. Upstream tests `/\w/`,
+    /// which is ASCII-only, so a non-ASCII identifier breaks at its first non-ASCII character.
     private static func splitIntoWords(_ text: String) -> [String] {
         var words: [String] = []
         var current = ""
         var inWord = false
         for character in text {
-            let isWord = character.isLetter || character.isNumber || character == "_"
+            let isWord =
+                character.isASCII && (character.isLetter || character.isNumber || character == "_")
             if isWord {
                 if !inWord, !current.isEmpty {
                     words.append(current)
@@ -85,15 +87,18 @@ struct ClaudeDiffLine: Identifiable, Equatable {
         return words
     }
 
-    /// LCS alignment of the two word lists into changed/unchanged runs. Nil when the pair is too
-    /// large or further apart than upstream's `maxEditLength: 64`; the caller then keeps it plain.
+    /// LCS alignment of the two word lists into changed/unchanged runs. Nil when the pair is
+    /// further apart than upstream's `maxEditLength: 64`; the caller then keeps it plain.
     private static func wordSegments(
         before: String, after: String
     ) -> (before: [ClaudeDiffSegment], after: [ClaudeDiffSegment])? {
         let old = splitIntoWords(before)
         let new = splitIntoWords(after)
         let columns = new.count + 1
-        guard old.count * new.count <= 65_536 else { return nil }
+        // No word-count cap: the pair is already bounded to 1024 UTF-16 units, so the table is at
+        // most ~513 x 513 Int16 (~0.5 MB) for a pathological alternating-character line. Upstream
+        // bounds only the combined content and the edit distance, and a long word-heavy line with
+        // a small edit must still get emphasis.
         var table = [Int16](repeating: 0, count: (old.count + 1) * columns)
         if !old.isEmpty, !new.isEmpty {
             for i in stride(from: old.count - 1, through: 0, by: -1) {
