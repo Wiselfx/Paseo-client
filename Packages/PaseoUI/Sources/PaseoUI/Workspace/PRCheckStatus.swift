@@ -19,6 +19,13 @@ enum PRCheckStatus {
         }
     }
 
+    /// The colour a status reads in: failure, success, or the caller's running tone.
+    static func tone(_ status: String?, unknown: Color = Palette.warning) -> Color {
+        if isFailing(status) { return Palette.failureInk }
+        if isPassing(status) { return Palette.successInk }
+        return unknown
+    }
+
     /// "2 failing · 1 running · 9 passed", or nil with no checks.
     static func rollup(_ checks: [CheckoutPrCheck]) -> String? {
         guard !checks.isEmpty else { return nil }
