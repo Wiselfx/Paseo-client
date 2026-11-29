@@ -17,7 +17,9 @@ final class VoiceAudioEngine {
     var onCapturePCM: (Data) -> Void = { _ in }
     /// Fired per input buffer with the eased 0…1 mic level; the store smooths/publishes it.
     var onVolumeLevel: (Double) -> Void = { _ in }
-    /// Fired when the OS interrupts the audio route (call, route change, Siri).
+    /// Fired when an interruption means the lane cannot continue: the OS will not resume the
+    /// audio session (upstream's "blocked" event), so the caller ends voice mode. A resumable
+    /// interruption pauses and resumes capture in place instead.
     var onInterruption: () -> Void = {}
 
     /// Voice mode's levels (D2 §4): the composer's bars read it, and the store's 0…1 telemetry
@@ -366,7 +368,8 @@ final class VoiceAudioEngine {
     }
 
     /// Route change: the input device or its format may have changed, so the old tap would
-    /// deliver silence or a format the converter can't use. Reinstall it.
+    /// deliver silence or a format the converter can't use. Reinstall it and bring capture back,
+    /// like upstream's configuration-change restart (`checkEngineIsRunning`).
     private func reinstallTapForRouteChange() {
         guard isCapturing else { return }
         VoiceLog.log.info("capture: route changed, reinstalling the tap")
@@ -376,6 +379,9 @@ final class VoiceAudioEngine {
             try prepareGraph()
             installInputTap()
             try engine.start()
+            // A route change during a paused lane (e.g. the tail of an interruption) must not
+            // leave the voice-processing input muted once capture is running again.
+            setVoiceProcessingInputMuted(false)
         } catch {
             // A failed restart leaves capture dead; the user sees the mic not working
             // and can stop/start voice mode, which rebuilds the whole session.
@@ -385,30 +391,65 @@ final class VoiceAudioEngine {
         }
     }
 
+    /// Upstream `handleAudioSessionInterruption` (`expo-two-way-audio/ios/AudioEngine.swift`):
+    /// `.began` pauses recording and playback but keeps the lane up, and the JS runtime is told
+    /// only when the session will not come back (`.ended` without `.shouldResume`, which the
+    /// native module reports as "blocked"). Mirror that: pause the mic and player here, resume
+    /// them on `.shouldResume`, and end voice mode only when the system refuses to resume.
     private func handleInterruption(
         type: AVAudioSession.InterruptionType, options: AVAudioSession.InterruptionOptions
     ) {
         switch type {
         case .began:
-            VoiceLog.log.info("interruption: began, playback stopped and mic muted")
+            VoiceLog.log.info("interruption: began, capture paused and playback stopped")
             stopPlayback()
-            onInterruption()
+            // Upstream `toggleRecording(false)`: the lane stays up, the mic stops feeding.
+            setVoiceProcessingInputMuted(true)
         case .ended:
             // Only resume when the system says so (call ended and media was playing).
             if options.contains(.shouldResume) {
-                VoiceLog.log.info("interruption: ended with shouldResume, restarting the lane")
+                VoiceLog.log.info("interruption: ended with shouldResume, resuming the lane")
                 Task { [weak self] in
                     guard let self else { return }
-                    try? await self.activateSession()
-                    if self.isCapturing { try? self.ensureEngineRunning() }
-                    if self.playerAttached { self.player.play() }
+                    do {
+                        try await self.activateSession()
+                    } catch {
+                        // Starting the engine would silently re-take a session we could not
+                        // activate, so treat this like a blocked interruption and end the lane.
+                        VoiceLog.log.error("interruption: session did not reactivate, ending voice mode")
+                        self.onInterruption()
+                        return
+                    }
+                    guard self.isCapturing else { return }
+                    self.resumeCaptureAfterInterruption()
                 }
             } else {
-                VoiceLog.log.info("interruption: ended without shouldResume")
+                // Upstream reports this as "blocked": the system will not resume the session, so
+                // the client ends voice mode instead of leaving a dead lane on screen.
+                VoiceLog.log.info("interruption: ended without shouldResume, ending voice mode")
+                onInterruption()
             }
         @unknown default:
             break
         }
+    }
+
+    /// Brings capture back after a resumable interruption. The tap and graph are intact (the
+    /// system only suspended the engine), so this restarts the engine and unmutes the
+    /// voice-processing input; a failed restart means the session never came back and the lane
+    /// should end rather than sit there muted.
+    private func resumeCaptureAfterInterruption() {
+        do {
+            try ensureEngineRunning()
+        } catch {
+            let nsError = error as NSError
+            VoiceLog.log.error(
+                "interruption: capture did not resume — \(nsError.domain, privacy: .public) \(nsError.code)")
+            onInterruption()
+            return
+        }
+        setVoiceProcessingInputMuted(false)
+        VoiceLog.log.info("interruption: capture resumed")
     }
 
     private func observeAudioEvents() {

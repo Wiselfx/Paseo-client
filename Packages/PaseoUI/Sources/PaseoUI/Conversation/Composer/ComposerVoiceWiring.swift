@@ -129,7 +129,10 @@ struct ComposerVoiceWiring: ViewModifier {
                 voice.handleCaptureVolume(level)
             }
             controller.voiceEngine.onInterruption = {
-                voice.setMuted(true)
+                // Upstream wires `onInterruption` to `runtime.stopVoice()`: a blocked interruption
+                // (the system will not resume the session) ends voice mode. Muting the lane here
+                // left a silent, unmutable lane up once the call ended — the old DV27 bug.
+                Task { await voice.stop() }
             }
         }
 
