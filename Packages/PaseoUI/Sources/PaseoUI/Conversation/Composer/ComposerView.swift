@@ -471,7 +471,8 @@ struct ComposerView: View {
             showsVoiceEntry:
                 !isDraft && !voiceLive && !voiceStarting && store?.isRunning != true
                 && !hasUploadingAttachment && draftIsBlank && readyAttachments.isEmpty
-                && voiceCanStart && voice?.isVoiceSwitching != true,
+                && voiceCanStart && voice?.isVoiceSwitching != true
+                && dictation?.isListening != true,
             onRequestVoice: { fullScreenVoiceRequest = .voice })
     }
 

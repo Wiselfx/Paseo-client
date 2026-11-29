@@ -61,10 +61,12 @@ struct FullScreenComposer: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done", systemImage: "checkmark", action: dismissKeepingDraft)
                     }
-                    // The mic and the voice entry sit next to Send, on the text rail's trailing
+                    // The mic and the voice entry sit next to Send on the text rail's trailing
                     // edge. They are toolbar items, not a hand-built row, so they survive the
-                    // keyboard, Dynamic Type and the window.
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                    // keyboard, Dynamic Type and the window. The group keeps Send's confirming
+                    // role (`.confirmationAction`) while declaration order keeps it trailing and
+                    // adjacent; iPhone Duo's vertical bar arranges by role, not by side.
+                    ToolbarItemGroup(placement: .confirmationAction) {
                         if voiceControls.showsMic {
                             micButton
                         }
@@ -87,30 +89,27 @@ struct FullScreenComposer: View {
     /// Upstream `handleVoicePress`: an active dictation stops in place; otherwise the mic leaves
     /// full screen and starts dictation under the cover (`startDictationIfAvailableImpl`).
     private var micButton: some View {
-        Button {
+        Button(
+            voiceControls.isDictating ? "Stop dictation" : "Dictate",
+            systemImage: voiceControls.isDictating ? "mic.fill" : "mic"
+        ) {
             if voiceControls.isDictating {
                 voiceControls.onStopDictation()
             } else {
                 voiceControls.onRequestDictation()
                 dismiss()
             }
-        } label: {
-            Image(systemName: voiceControls.isDictating ? "mic.fill" : "mic")
         }
-        .accessibilityLabel(voiceControls.isDictating ? "Stop dictation" : "Dictate")
         .accessibilityIdentifier("composer.fullscreen.dictate")
     }
 
     /// The inline composer's trailing voice entry (its primary disc while the draft is empty).
     /// Starting voice leaves full screen first, like the mic: the voice bar is on the inline card.
     private var voiceEntryButton: some View {
-        Button {
+        Button("Enable Voice mode", systemImage: "waveform") {
             voiceControls.onRequestVoice()
             dismiss()
-        } label: {
-            Image(systemName: "waveform")
         }
-        .accessibilityLabel("Enable Voice mode")
         .accessibilityIdentifier("composer.fullscreen.voice")
     }
 
