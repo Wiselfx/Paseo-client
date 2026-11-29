@@ -14,6 +14,8 @@ struct SidebarDerivations {
     let labelCatalog: [WorkspaceLabelDefinition]
     /// The active label-filter keys, parsed once for the whole pass instead of once per row.
     let labelFilterKeys: Set<String>
+    /// The previous pass's status-entry dates (status grouping only).
+    let statusActivity: SidebarStatusActivityCache
     let supportsPinning: Bool
     let supportsLabels: Bool
     let actions: SidebarRowActions
@@ -38,6 +40,7 @@ extension PaseoSidebar {
             agentsByWorkspace: agentsByWorkspace, activityDates: activityDates,
             now: Date(), labelCatalog: session.labels.labels,
             labelFilterKeys: Self.decodeLabelFilterKeys(labelFilter),
+            statusActivity: statusActivity,
             supportsPinning: session.workspaceDirectory.supportsWorkspacePinning,
             supportsLabels: session.labels.supportsLabels,
             actions: SidebarRowActions(sidebar: self))
@@ -402,30 +405,56 @@ extension PaseoSidebar {
     }
 
     /// When the workspace entered the bucket it is grouped under. An agent-derived bucket takes
-    /// the newest matching agent's `attentionTimestamp` (or `updatedAt`), like upstream's
-    /// effective status; a quiet workspace keeps the daemon's `statusEnteredAt`.
+    /// the newest matching agent's stamp (see `agentStatusStamp`), like upstream's effective
+    /// status; a quiet workspace keeps the daemon's `statusEnteredAt`. The date is frozen while
+    /// the same agent stays in the same bucket, so a turn streaming `updatedAt` cannot re-sort
+    /// the Working group (upstream `buildWorkspaceAgentActivityIndex`'s previous-pass reuse).
     func statusEnteredDate(
         _ workspace: WorkspaceDescriptor, bucket: SidebarStatusBucket,
         derivations: SidebarDerivations
     ) -> Date? {
         if bucket != .done,
-            let date = newestAgentStatusDate(
+            let entry = newestAgentStatusEntry(
                 in: derivations.agentsByWorkspace[workspace.id] ?? [], bucket: bucket)
         {
-            return date
+            return derivations.statusActivity.enteredDate(
+                workspaceId: workspace.id, bucket: bucket, agentId: entry.agentId,
+                rawDate: entry.date)
         }
+        // The workspace dates its own bucket; drop any remembered agent entry so a later
+        // re-entry starts a fresh clock.
+        derivations.statusActivity.enteredDate(
+            workspaceId: workspace.id, bucket: bucket, agentId: nil, rawDate: nil)
         return workspace.statusEnteredAt.flatMap(PaseoDate.parse)
     }
 
-    func newestAgentStatusDate(in agents: [AgentSnapshot], bucket: SidebarStatusBucket) -> Date? {
-        var newest: Date?
+    /// The newest agent carrying `bucket`, with the id that determined it.
+    func newestAgentStatusEntry(
+        in agents: [AgentSnapshot], bucket: SidebarStatusBucket
+    ) -> (agentId: String, date: Date)? {
+        var newest: (agentId: String, date: Date)?
         for agent in agents where bucket.carries(agent) {
-            guard let date = PaseoDate.parse(agent.attentionTimestamp ?? agent.updatedAt) else {
-                continue
+            guard let stamp = agentStatusStamp(agent, bucket: bucket),
+                let date = PaseoDate.parse(stamp)
+            else { continue }
+            if let current = newest {
+                if date > current.date { newest = (agent.id, date) }
+            } else {
+                newest = (agent.id, date)
             }
-            newest = max(newest ?? date, date)
         }
         return newest
+    }
+
+    /// When an agent entered `bucket`: an attention stamp is fixed when the attention was
+    /// raised, and a running agent's turn start is fixed for the turn. `updatedAt` advances as a
+    /// turn streams, so it is only the fallback.
+    func agentStatusStamp(_ agent: AgentSnapshot, bucket: SidebarStatusBucket) -> String? {
+        if let attention = agent.attentionTimestamp, !attention.isEmpty { return attention }
+        if bucket == .working, let startedAt = agent.activeTurn?.startedAt, !startedAt.isEmpty {
+            return startedAt
+        }
+        return agent.updatedAt
     }
 
     /// A workspace's project, using the same custom-name override as the project headers.

@@ -44,14 +44,15 @@ enum SidebarStatusBucket: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// The same ink the row's `StatusDot` uses for this state.
+    /// The same ink the row's `StatusDot` uses, selected through `dotState` so the header and
+    /// the rows under it cannot disagree about what a bucket looks like.
     var tint: Color {
-        switch self {
-        case .needsInput: Palette.orange
+        switch dotState {
+        case .attention: Palette.orange
         case .failed: Palette.failureInk
-        case .readyToReview: Palette.unread
-        case .working: Palette.ink
-        case .done: Palette.captionInk
+        case .unread: Palette.unread
+        case .running: Palette.ink
+        case .idle: Palette.captionInk
         }
     }
 

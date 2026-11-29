@@ -11,6 +11,16 @@ struct SidebarDirectoryHost: View {
     var body: some View {
         let _ = PaseoPerf.body("SidebarDirectory")
         sidebar.directory(derivations: sidebar.sidebarDerivations())
+            // A label renamed or deleted elsewhere must stop filtering instead of emptying the
+            // sidebar. `reconcileLabelFilter` gates on `.ready`, so a still-loading catalog
+            // cannot erase the stored choice. Both hooks are needed: the catalog may become
+            // authoritative without its contents changing (an empty catalog).
+            .onChange(of: sidebar.session.labels.labels, initial: true) { _, labels in
+                sidebar.reconcileLabelFilter(available: labels)
+            }
+            .onChange(of: sidebar.session.labels.phase) { _, _ in
+                sidebar.reconcileLabelFilter(available: sidebar.session.labels.labels)
+            }
     }
 }
 #endif

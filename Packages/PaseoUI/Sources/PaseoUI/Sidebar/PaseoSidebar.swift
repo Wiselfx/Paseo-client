@@ -54,6 +54,8 @@ struct PaseoSidebar: View {
     var preferences: SidebarPreferences { state.preferences }
     /// The workspace archive flow: the risk check and the two confirmations.
     var archive: WorkspaceArchiveActions { state.archive }
+    /// The previous directory pass's status-entry dates (status grouping only).
+    var statusActivity: SidebarStatusActivityCache { state.statusActivity }
     @AppStorage(PaseoSettingsKeys.yourName) private var name = ""
     @AppStorage("paseo.sidebar.sort") var sidebarSort: SidebarSort = .activity
     @AppStorage("paseo.sidebar.showBranch") var showBranch = true
@@ -63,7 +65,7 @@ struct PaseoSidebar: View {
     @AppStorage("paseo.sidebar.groupBy") var sidebarGrouping: SidebarGrouping = .project
     /// Running workspaces float to the top of their group. Default on.
     @AppStorage("paseo.sidebar.activeFirst") var activeFirst = true
-    /// The sidebar label filter: the raw label name, or "" for All (one at a time, by design).
+    /// The sidebar label filter: a JSON array of `workspaceLabelKey`s, or "" for All.
     @AppStorage("paseo.sidebar.labelFilter") var labelFilter = ""
     /// Shared with the Settings → Sidebar toggle, which owns this row. Hidden by default.
     @AppStorage("paseo.usage.showInSidebar") var showUsageInSidebar = false

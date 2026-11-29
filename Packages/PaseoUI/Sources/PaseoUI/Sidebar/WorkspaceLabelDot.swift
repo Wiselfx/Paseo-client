@@ -164,6 +164,20 @@ extension PaseoSidebar {
         return !workspaceKeys.isDisjoint(with: keys)
     }
 
+    /// Drops filter keys the authoritative catalog no longer contains — a label renamed or
+    /// deleted on another client — instead of hiding every workspace with them. "Unlabelled"
+    /// always survives. Upstream `reconcileLabelFilter`, gated on a loaded catalog: while the
+    /// store is still loading, its empty list must not erase the stored choice.
+    func reconcileLabelFilter(available: [WorkspaceLabelDefinition]) {
+        guard session.labels.phase == .ready else { return }
+        let current = labelFilterKeys
+        guard !current.isEmpty else { return }
+        let allowed = Set(available.map { workspaceLabelKey($0.name) })
+        let kept = Set(current.filter { $0.isEmpty || allowed.contains($0) })
+        guard kept != current else { return }
+        labelFilter = Self.encodeLabelFilterKeys(kept)
+    }
+
     func toggleLabelFilter(_ name: String) {
         toggleLabelFilterKey(workspaceLabelKey(name))
     }

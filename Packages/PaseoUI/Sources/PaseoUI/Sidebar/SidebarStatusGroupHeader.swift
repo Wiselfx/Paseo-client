@@ -30,6 +30,7 @@ struct SidebarStatusGroupHeader: View {
             }
             .padding(.top, 18)
             .padding(.bottom, 6)
+            .frame(minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

@@ -2,8 +2,8 @@
 import Observation
 import PaseoStore
 
-/// The drawer's transient presentation state and its two long-lived owners, held by
-/// `PaseoSidebar` in one private `@State`.
+/// The drawer's transient presentation state and its long-lived owners, held by `PaseoSidebar`
+/// in one private `@State`.
 ///
 /// `@State` properties that other files' extensions read cannot be `private`, and a non-private
 /// `@State` re-runs its initial expression on every rebuild of the view: `SidebarPreferences()`
@@ -22,5 +22,9 @@ final class SidebarState {
     let preferences = SidebarPreferences()
     /// The workspace archive flow: the risk check and the two confirmations. Observable on its own.
     let archive = WorkspaceArchiveActions()
+    /// The previous directory pass's status-entry dates, so a Workspace group does not re-sort
+    /// while its agent streams. A plain `let`: the reference never changes, so Observation has
+    /// nothing to track, and the cache is updated from `body` without invalidating it.
+    let statusActivity = SidebarStatusActivityCache()
 }
 #endif
