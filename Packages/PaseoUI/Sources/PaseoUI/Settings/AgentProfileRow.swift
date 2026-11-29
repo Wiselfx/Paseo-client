@@ -2,40 +2,55 @@
 import PaseoStore
 import SwiftUI
 
-/// One saved agent profile: name, a provider/model/mode/thinking summary, optional notes and the
-/// move, edit and delete controls. The summary is resolved here from the catalogue, so only a
-/// row whose inputs changed re-runs those lookups.
+/// One saved agent profile: its icon, name, a provider/model/mode/thinking summary, optional
+/// notes, and a menu with edit, duplicate, reorder and remove. The summary is resolved here from
+/// the catalogue, so only a row whose inputs changed re-runs those lookups.
 struct AgentProfileRow: View {
     let profile: AgentProfile
     let catalog: AgentControlStore
     let isFirst: Bool
     let isLast: Bool
-    let onMove: (Int) -> Void
+    /// False while search results are filtered: order is not the stored order, so moving is off.
+    let canReorder: Bool
     let onEdit: () -> Void
+    let onDuplicate: () -> Void
+    let onMove: (Int) -> Void
+    let onMoveToTop: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: Space.sm) {
-                    Text(profile.name)
-                        .font(.paseo(.body))
-                        .lineLimit(1)
-                        .accessibilityIdentifier("settings.profiles.name.\(profile.id)")
-                    Text(summary)
-                        .font(.paseo(.codeCaption))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        let summary = AgentProfileSummary.line(profile, catalog: catalog)
+        HStack(alignment: .top, spacing: Space.md) {
+            Button(action: onEdit) {
+                HStack(alignment: .top, spacing: Space.md) {
+                    ProfileGlyph(
+                        icon: profile.icon, provider: profile.provider, catalog: catalog)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(profile.name)
+                            .font(.paseo(.body))
+                            .lineLimit(1)
+                            .accessibilityIdentifier("settings.profiles.name.\(profile.id)")
+                        Text(summary)
+                            .font(.paseo(.codeCaption))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let notes = profile.notes, !notes.isEmpty {
+                            Text(notes)
+                                .font(.paseo(.footnote))
+                                .foregroundStyle(Palette.secondaryInk)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let notes = profile.notes, !notes.isEmpty {
-                    Text(notes)
-                        .font(.paseo(.footnote))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .lineLimit(2)
-                }
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(profile.name), \(summary)")
+            .accessibilityHint("Edit profile")
+
             actions
         }
         .padding(.horizontal, Space.lg)
@@ -44,79 +59,69 @@ struct AgentProfileRow: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 0) {
-            moveButton(offset: -1, isDisabled: isFirst)
-            moveButton(offset: 1, isDisabled: isLast)
-            Button(action: onEdit) {
-                Image(systemName: "pencil")
-                    .font(.glyph(.regular, weight: .light))
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+        Menu {
+            Button {
+                onEdit()
+            } label: {
+                Label("Edit profile", systemImage: "pencil")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Edit \(profile.name)")
             .accessibilityIdentifier("settings.profiles.edit.\(profile.id)")
-            Button(action: onDelete) {
-                Image(systemName: "trash")
-                    .font(.glyph(.regular, weight: .light))
-                    .foregroundStyle(Palette.failureInk)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Delete \(profile.name)")
-            .accessibilityIdentifier("settings.profiles.delete.\(profile.id)")
-        }
-    }
 
-    private func moveButton(offset: Int, isDisabled: Bool) -> some View {
-        Button {
-            Haptics.light()
-            onMove(offset)
+            Button {
+                onDuplicate()
+            } label: {
+                Label("Duplicate", systemImage: "plus.square.on.square")
+            }
+            .accessibilityIdentifier("settings.profiles.duplicate.\(profile.id)")
+
+            if canReorder, !isFirst || !isLast {
+                Divider()
+                if !isFirst {
+                    Button {
+                        Haptics.light()
+                        onMove(-1)
+                    } label: {
+                        Label("Move up", systemImage: "arrow.up")
+                    }
+                    .accessibilityIdentifier("settings.profiles.move.up.\(profile.id)")
+                }
+                if !isLast {
+                    Button {
+                        Haptics.light()
+                        onMove(1)
+                    } label: {
+                        Label("Move down", systemImage: "arrow.down")
+                    }
+                    .accessibilityIdentifier("settings.profiles.move.down.\(profile.id)")
+                }
+                if !isFirst {
+                    Button {
+                        Haptics.light()
+                        onMoveToTop()
+                    } label: {
+                        Label("Move to top", systemImage: "arrow.up.to.line")
+                    }
+                    .accessibilityIdentifier("settings.profiles.move.top.\(profile.id)")
+                }
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("Remove", systemImage: "trash")
+            }
+            .accessibilityIdentifier("settings.profiles.delete.\(profile.id)")
         } label: {
-            Image(systemName: offset < 0 ? "chevron.up" : "chevron.down")
+            Image(systemName: "ellipsis")
                 .font(.glyph(.regular, weight: .regular))
-                .foregroundStyle(isDisabled ? Palette.tertiaryInk.opacity(0.4) : Palette.tertiaryInk)
+                .foregroundStyle(Palette.tertiaryInk)
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .accessibilityLabel(offset < 0 ? "Move \(profile.name) up" : "Move \(profile.name) down")
-        .accessibilityIdentifier("settings.profiles.move.\(offset < 0 ? "up" : "down").\(profile.id)")
-    }
-
-    // MARK: Summary line
-
-    private var summary: String {
-        var parts = [profile.provider]
-        if let model = profile.model, !model.isEmpty {
-            parts.append(modelName(model))
-        }
-        if let modeId = profile.modeId, !modeId.isEmpty,
-            let mode = modeLabel(modeId) {
-            parts.append(mode)
-        }
-        if let thinkingId = profile.thinkingOptionId, !thinkingId.isEmpty {
-            parts.append(thinkingLabel(optionId: thinkingId))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private func modelName(_ modelID: String) -> String {
-        catalog.models(forProvider: profile.provider).first { $0.id == modelID }?.label ?? modelID
-    }
-
-    private func modeLabel(_ modeId: String) -> String? {
-        catalog.modes(forProvider: profile.provider).first { $0.id == modeId }?.label ?? modeId
-    }
-
-    private func thinkingLabel(optionId: String) -> String {
-        let effectiveModel = profile.model ?? catalog.defaultModel(forProvider: profile.provider)?.id
-        let options = effectiveModel.map {
-            catalog.thinkingOptions(forProvider: profile.provider, modelId: $0)
-        } ?? []
-        return options.first { $0.id == optionId }?.label ?? optionId
+        .accessibilityLabel("Actions for \(profile.name)")
+        .accessibilityIdentifier("settings.profiles.menu.\(profile.id)")
     }
 }
 #endif

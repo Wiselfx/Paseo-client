@@ -156,3 +156,43 @@ public extension AgentFeature {
     }
 }
 
+
+// Source: messages.ts `ListProviderFeaturesRequestMessageSchema`,
+// `ListProviderFeaturesResponseMessageSchema` (`list_provider_features_request`, :3321 and :6962).
+// COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. The daemon answers this from
+// its provider controls, folding legacy `featureValues` on the way.
+
+/// Lists the provider features a draft would offer, so a profile editor can draw its switches.
+public struct ListProviderFeaturesRequest: PaseoRequest {
+    public static let type = "list_provider_features_request"
+    public static let responseType = "list_provider_features_response"
+    public var requestId = ""
+    public var draftConfig: AgentDraftConfig
+
+    public init(draftConfig: AgentDraftConfig) {
+        self.draftConfig = draftConfig
+    }
+
+    public struct Response: Decodable, Sendable {
+        public var requestId: String
+        public var provider: String
+        public var features: [AgentFeature]
+        public var error: String?
+        public var fetchedAt: String?
+
+        private enum K: String, CodingKey {
+            case requestId, provider, features, error, fetchedAt
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            requestId = try c.decodeIfPresent(String.self, forKey: .requestId) ?? ""
+            provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
+            // A missing or malformed feature must not sink the list: `AgentFeature` already
+            // decodes unknown shapes as `.unknown`, and the array tolerates absence.
+            features = (try? c.decodeIfPresent([AgentFeature].self, forKey: .features)) ?? []
+            error = try? c.decodeIfPresent(String.self, forKey: .error)
+            fetchedAt = try? c.decodeIfPresent(String.self, forKey: .fetchedAt)
+        }
+    }
+}

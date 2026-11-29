@@ -17,26 +17,33 @@ import Foundation
 // Source: packages/protocol/src/agent-profile.ts `AgentProfileSchema`
 
 /// A named launch bundle: provider plus the agent-config values a client would otherwise set one
-/// control at a time. Field names mirror `AgentSessionConfig`. Profiles carry no system prompt.
+/// control at a time. Field names mirror `AgentSessionConfig`.
 public struct AgentProfile: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
-    /// A key into the client's icon registry, not a glyph.
+    /// A key into the client's icon registry, not a glyph. Unknown keys draw the default.
     public var icon: String?
-    /// An identity colour name shared with host badges.
+    /// An identity colour name shared with host badges. Unknown values draw unthemed.
     public var color: String?
     public var provider: String
     public var model: String?
     public var modeId: String?
     public var thinkingOptionId: String?
+    /// COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. Read as `options`.
+    /// Older profiles store their provider switches here; the daemon folds them into `options`.
     public var featureValues: [String: JSONValue]?
+    /// Provider options applied when the profile creates an agent.
+    public var options: [String: JSONValue]?
+    /// Creation-only system prompt applied when starting a new agent from this profile.
+    public var systemPrompt: String?
     /// Free text surfaced to orchestrating agents by the `list_profiles` MCP tool.
     public var notes: String?
 
     public init(
         id: String, name: String, icon: String? = nil, color: String? = nil, provider: String,
         model: String? = nil, modeId: String? = nil, thinkingOptionId: String? = nil,
-        featureValues: [String: JSONValue]? = nil, notes: String? = nil
+        featureValues: [String: JSONValue]? = nil, options: [String: JSONValue]? = nil,
+        systemPrompt: String? = nil, notes: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -47,6 +54,8 @@ public struct AgentProfile: Codable, Sendable, Hashable, Identifiable {
         self.modeId = modeId
         self.thinkingOptionId = thinkingOptionId
         self.featureValues = featureValues
+        self.options = options
+        self.systemPrompt = systemPrompt
         self.notes = notes
     }
 }
@@ -684,11 +693,16 @@ public struct AgentDraftConfig: Encodable, Sendable, Hashable {
     public var modeId: String?
     public var model: String?
     public var thinkingOptionId: String?
+    /// COMPAT(featureValues): older clients send the provider switches here; the daemon folds
+    /// them into `providerOptions`.
     public var featureValues: [String: JSONValue]?
+    /// The provider's option values for this draft, including a profile's saved features.
+    public var providerOptions: [String: JSONValue]?
 
     public init(
         provider: String, cwd: String, modeId: String? = nil, model: String? = nil,
-        thinkingOptionId: String? = nil, featureValues: [String: JSONValue]? = nil
+        thinkingOptionId: String? = nil, featureValues: [String: JSONValue]? = nil,
+        providerOptions: [String: JSONValue]? = nil
     ) {
         self.provider = provider
         self.cwd = cwd
@@ -696,6 +710,7 @@ public struct AgentDraftConfig: Encodable, Sendable, Hashable {
         self.model = model
         self.thinkingOptionId = thinkingOptionId
         self.featureValues = featureValues
+        self.providerOptions = providerOptions
     }
 }
 
