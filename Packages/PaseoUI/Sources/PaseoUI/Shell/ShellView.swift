@@ -224,6 +224,7 @@ public struct ShellView: View {
                             addProjectRequested = true
                             drawer.open(.sidebar)
                         },
+                        onSelectAgent: { agentId in select(agentId) },
                         onSubmit: { submission in submitDraft(submission) }
                     )
                     // The draft's own id is the view's identity: focus and attachment tray never

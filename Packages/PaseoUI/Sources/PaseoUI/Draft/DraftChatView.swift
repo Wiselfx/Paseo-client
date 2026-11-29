@@ -13,6 +13,8 @@ struct DraftChatView: View {
     var onOpenPanel: (() -> Void)?
     /// No workspaces on this host: the hero asks for a project instead of offering a composer.
     var onAddProject: () -> Void
+    /// An imported session's agent, to show in place of the draft.
+    var onSelectAgent: (String) -> Void
     /// The composer's send; the shell owns creation (D2 §3).
     var onSubmit: (DraftSubmission) -> Void
 
@@ -21,6 +23,8 @@ struct DraftChatView: View {
     @State private var composerFocused = false
     /// The composer field's line limit, from the space this page offers (see `ChatScreen`).
     @State private var composerLineLimit = ComposerFieldLimit.unmeasured
+    /// The Import session sheet, from the pill above the composer.
+    @State private var showImportSheet = false
 
     /// The shell's drawer, nil outside the shell. The sidebar button toggles through it (N3 F).
     @Environment(\.shellDrawer) private var shellDrawer
@@ -57,6 +61,17 @@ struct DraftChatView: View {
                 DraftAddProjectAction(onAddProject: onAddProject)
             } else {
                 DraftWorkspaceLine(session: session, draft: draft)
+                if showsImportPill {
+                    // Above the composer, as upstream's draft tab does; the sheet keeps the
+                    // draft's workspace as its "This workspace" scope.
+                    HStack {
+                        DraftImportPill(onPress: openImportSheet)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Space.lg)
+                    .padding(.top, Space.xs)
+                    .padding(.bottom, Space.sm)
+                }
                 // The one composer (R6 §5): the draft's card is `ComposerView` in `.draft` mode — a
                 // one-line pill at rest, the two-row card once it has focus, text, an attachment or
                 // an error. Send hands the prompt to the shell, which creates the agent and swaps
@@ -77,6 +92,29 @@ struct DraftChatView: View {
         }
         .task { await loadCatalogue() }
         .onChange(of: session.agentControl.providers) { _, _ in seedIfNeeded() }
+        .sheet(isPresented: $showImportSheet) {
+            ImportSessionSheet(
+                session: session,
+                cwd: draft.cwd.isEmpty ? nil : draft.cwd,
+                workspaceId: draft.workspaceId,
+                onImported: openImportedAgent)
+        }
+    }
+
+    /// The pill is offered only when the daemon can import at all, and never while the draft is
+    /// creating its agent (upstream hides it while submitting).
+    private var showsImportPill: Bool {
+        session.agentControl.isSupported && !draft.isCreating
+    }
+
+    private func openImportSheet() {
+        showImportSheet = true
+    }
+
+    /// The sheet dismisses itself; the shell then swaps the draft for the imported agent.
+    private func openImportedAgent(_ agentId: String) {
+        showImportSheet = false
+        onSelectAgent(agentId)
     }
 
     /// The sidebar button toggles, as the chat header's does (N1 B, N3 F): it closes the sidebar
