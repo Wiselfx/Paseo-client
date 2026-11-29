@@ -139,6 +139,7 @@ struct SettingsRoot: View {
                         routeRow(
                             .providers, value: providersSummary(activeSession),
                             identifier: "settings.route.providers")
+                        routeRow(.plugins, identifier: "settings.route.plugins")
                     } else if scopeFailed {
                         InlineBanner(
                             .failure, title: "Couldn't connect to this host",
@@ -338,6 +339,8 @@ struct SettingsRoot: View {
         case .project(let id): ProjectPage(session: session, projectID: id)
         case .providers: ProvidersPage(session: session)
         case .provider(let id): ProviderPage(session: session, providerID: id)
+        case .plugins: PluginGalleryPage(session: session)
+        case .pluginListing(let id): PluginListingPage(session: session, listingID: id)
         case .about: AboutPage(session: session)
         case .diagnostics: DiagnosticsPage(session: session)
         case .help: HelpPage(session: session)

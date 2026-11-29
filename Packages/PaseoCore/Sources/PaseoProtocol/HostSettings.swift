@@ -166,6 +166,8 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
     public var appendSystemPrompt: String
     public var terminalProfiles: [TerminalProfile]?
     public var agentProfiles: [AgentProfile]?
+    /// The host-wide plugin switch. Plugins are off unless the user turns them on; only the
+    /// Plugins settings page writes it (`globalTitle`/`globalHint` upstream).
     public var pluginsEnabled: Bool?
     /// Read-only through `set_daemon_config_request`, but useful for diagnostics.
     public var hostnames: JSONValue?
@@ -321,6 +323,8 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
     public var appendSystemPrompt: String?
     public var terminalProfiles: [TerminalProfile]?
     public var agentProfiles: [AgentProfile]?
+    /// The host-wide plugin switch. Plugins are off unless the user turns them on; a nil patch
+    /// field leaves the saved value alone, so other config writes never flip plugins.
     public var pluginsEnabled: Bool?
     /// Speech settings (`config.features`), as a deep-partial JSON object. The Voice page
     /// only ever sets the speech subtree; keys the daemon owns are untouched.
