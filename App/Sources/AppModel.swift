@@ -423,9 +423,11 @@ final class AppModel {
         pendingDeepLink = .agent(serverID: serverID, agentID: agentID)
     }
 
-    /// Nudges every connected host. The primary keeps its existing toast-driven retry loop.
+    /// Nudges every connected host, and retries saved hosts that never connected (a password
+    /// rejection or an offline machine is not retried until the next foreground).
     func reconnectHosts() {
         fleet.reconnectAll()
+        startBackgroundConnects()
     }
 
     /// The saved-host id this session is connected to (nil before the first successful

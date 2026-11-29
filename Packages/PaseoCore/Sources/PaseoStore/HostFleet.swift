@@ -121,13 +121,14 @@ public final class HostFleet {
                         projectName: session.projects[agent.id]?.projectName, agent: agent))
             }
         }
-        rows.sort { left, right in
-            let leftRunning = left.agent.status == .running
-            let rightRunning = right.agent.status == .running
+        // Parse each timestamp once, not twice per comparison (upstream does the same:
+        // use-aggregated-agents.ts:128 sorts on a precomputed date and a running flag).
+        let dated = rows.map { (row: $0, date: PaseoDate.parse($0.agent.updatedAt)) }
+        return dated.sorted { left, right in
+            let leftRunning = left.row.agent.status == .running
+            let rightRunning = right.row.agent.status == .running
             if leftRunning != rightRunning { return leftRunning }
-            let leftDate = PaseoDate.parse(left.agent.updatedAt)
-            let rightDate = PaseoDate.parse(right.agent.updatedAt)
-            switch (leftDate, rightDate) {
+            switch (left.date, right.date) {
             case let (leftDate?, rightDate?) where leftDate != rightDate:
                 return leftDate > rightDate
             case (_?, nil):
@@ -135,10 +136,9 @@ public final class HostFleet {
             case (nil, _?):
                 return false
             default:
-                return left.id < right.id
+                return left.row.id < right.row.id
             }
-        }
-        return rows
+        }.map(\.row)
     }
 
     // MARK: Mutating
