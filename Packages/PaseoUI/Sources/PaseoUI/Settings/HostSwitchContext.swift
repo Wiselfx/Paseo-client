@@ -13,6 +13,13 @@ public final class HostSwitchContext {
     public var addHost: () -> Void = {}
     public var forgetHost: (UUID) -> Void = { _ in }
     public var renameHost: (UUID, String) -> Void = { _, _ in }
+    /// Removes one saved connection route from a host (ST11), upstream `removeConnection`.
+    /// The app drops the host when this was its last route.
+    public var removeRoute: (UUID, String) -> Void = { _, _ in }
+    /// Round-trip latency in milliseconds for a route, measured on demand through the live
+    /// socket (ST11). This client holds one connection at a time, so only the current host's
+    /// active route can answer; every other route returns nil and shows "—".
+    public var measureRouteLatency: (UUID, String) async -> Double? = { _, _ in nil }
     /// The live connection status behind a saved host's dot (SA48). The app owns the only
     /// connection, so it answers for the current host and reports the rest as offline. The app
     /// reads its phase and the session's connection inside this closure while a row draws, so

@@ -51,18 +51,32 @@ final class SavedHosts {
     }
 
     /// Most recent first, ready for the picker entries. Relay rows show the relay endpoint
-    /// as their line (the WebSocket URL is routing detail).
-    func entries(current: UUID?) -> [HostSwitchEntry] {
+    /// as their line (the WebSocket URL is routing detail). Each entry carries its saved
+    /// routes (ST11); `activeRouteID` is the connection the live socket actually uses, which
+    /// is not always a relay host's relay route — a direct connect to a known daemon merges
+    /// into the relay row and stays on its direct route.
+    func entries(current: UUID?, activeRouteID: String? = nil) -> [HostSwitchEntry] {
         hosts
             .sorted {
                 ($0.lastConnectedAt ?? .distantPast) > ($1.lastConnectedAt ?? .distantPast)
             }
-            .map {
-                HostSwitchEntry(
-                    id: $0.id, label: $0.label,
-                    urlLine: $0.isRelay ? ($0.relayEndpoint ?? $0.url) : $0.url,
-                    lastConnectedAt: $0.lastConnectedAt, isCurrent: $0.id == current,
-                    isRelay: $0.isRelay)
+            .map { host in
+                let connections = host.connections
+                let activeID = host.id == current ? activeRouteID : nil
+                return HostSwitchEntry(
+                    id: host.id, label: host.label,
+                    urlLine: host.isRelay ? (host.relayEndpoint ?? host.url) : host.url,
+                    lastConnectedAt: host.lastConnectedAt, isCurrent: host.id == current,
+                    isRelay: host.isRelay,
+                    routes: connections.map { connection in
+                        HostSwitchEntry.Route(
+                            id: connection.id,
+                            kind: connection.kind == .relay
+                                ? HostSwitchEntry.Route.Kind.relay
+                                : HostSwitchEntry.Route.classifyDirectEndpoint(connection.endpoint),
+                            endpoint: HostSwitchEntry.Route.displayEndpoint(connection.endpoint),
+                            isActive: connection.id == activeID)
+                    })
             }
     }
 
@@ -197,6 +211,35 @@ final class SavedHosts {
     func forget(_ id: UUID) {
         hosts.removeAll { $0.id == id }
         persist()
+    }
+
+    /// Removes one saved route from a host, upstream `removeConnection`
+    /// (packages/app/src/runtime/host-runtime.ts:2550-2580). Removing the only route removes
+    /// the host; that case is left to the caller so it can clear the host's Keychain secret
+    /// and relay pins (`AppModel.removeSavedRoute`). Returns true when the host was removed.
+    ///
+    /// A relay route removed from a row that also has a direct route promotes that direct
+    /// route to the host's primary address; the row stops being a relay host. The caller
+    /// moves the relay password to the host account first.
+    @discardableResult
+    func removeRoute(_ routeID: String, from hostID: UUID) -> Bool {
+        guard let index = hosts.firstIndex(where: { $0.id == hostID }),
+            let connection = hosts[index].connections.first(where: { $0.id == routeID })
+        else { return false }
+        guard hosts[index].connections.count > 1 else {
+            forget(hostID)
+            return true
+        }
+        if connection.kind == .relay {
+            // Keeps the daemon id as `directServerID`, so re-pairing the relay folds into this
+            // row instead of adding a second row for the same daemon (upstream keeps the
+            // profile's `serverId`).
+            hosts[index].promoteMergedDirectRoute()
+        } else {
+            hosts[index].directURL = nil
+        }
+        persist()
+        return false
     }
 
     // MARK: Passwords

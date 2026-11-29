@@ -88,6 +88,14 @@ public final class HostSession {
         (client as? DaemonConnection)?.endpoint.relay != nil
     }
 
+    /// Round-trip latency of the live socket in milliseconds (ST11's route list). Nil when the
+    /// session is not on a `DaemonConnection` or the probe times out. Upstream
+    /// `client.measureLatency`: a ping and its pong, never a teardown.
+    public func measureLatency() async -> Double? {
+        guard let connection = client as? DaemonConnection else { return nil }
+        return await connection.measureLatency()
+    }
+
     /// Reconnects without waiting: skips the backoff while reconnecting, and starts a fresh
     /// connect after a refusal (the host may have come back with the same credentials). The
     /// shell calls it on foreground, on a network change and on a slow timer while not connected.
