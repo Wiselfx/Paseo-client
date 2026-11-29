@@ -1,7 +1,8 @@
 import Foundation
 
 // Host settings: the daemon's mutable config, provider enable switches, agent profiles,
-// client presence heartbeats, push-token registration and the slash-command menu.
+// client presence heartbeats, per-device notification preferences, push-token registration and
+// the slash-command menu.
 //
 // Source: messages.ts `MutableDaemonConfigSchema`, `MutableDaemonConfigPatchSchema`,
 // `GetDaemonConfigRequestMessageSchema`, `GetDaemonConfigResponseMessageSchema`,
@@ -9,7 +10,7 @@ import Foundation
 // `DaemonConfigChangedStatusPayloadSchema`, `ClientHeartbeatMessageSchema`,
 // `RegisterPushTokenMessageSchema`, `PushUnregisterRequestSchema`,
 // `PushUnregisterResponseSchema`, `ListCommandsRequestSchema`, `ListCommandsResponseSchema`,
-// `AgentProfileSchema`.
+// `AgentProfileSchema`; protocol/src/notification-preferences.ts `NotificationPreferences`.
 
 // MARK: - Profiles
 
@@ -462,6 +463,159 @@ public struct ClientHeartbeat: PaseoOutboundMessage {
     }
 }
 
+// MARK: - Notification preferences
+
+// Source: protocol/src/notification-preferences.ts `NotificationPreferences`,
+// `DEFAULT_NOTIFICATION_PREFERENCES`, `normalizeNotificationPreferences` and
+// `shouldDeliverNotification`.
+
+/// Per-device notification preferences. The app persists them locally and sends them with the
+/// push token; the daemon decides push delivery from its stored copy. Every field has an upstream
+/// default, and decoding mirrors `normalizeNotificationPreferences`: a missing or malformed field
+/// falls back to its default instead of failing the whole object.
+public struct NotificationPreferences: Codable, Sendable, Hashable {
+    public struct Events: Codable, Sendable, Hashable {
+        /// `events.agentPermission`; default true.
+        public var agentPermission: Bool
+        /// `events.agentError`; default true (error pushes are eligible upstream).
+        public var agentError: Bool
+        /// `events.agentFinished`; default false, so a finished turn does not push.
+        public var agentFinished: Bool
+        /// `events.terminalNeedsInput`; default true.
+        public var terminalNeedsInput: Bool
+        /// `events.terminalFinished`; default false.
+        public var terminalFinished: Bool
+
+        public init(
+            agentPermission: Bool = true, agentError: Bool = true, agentFinished: Bool = false,
+            terminalNeedsInput: Bool = true, terminalFinished: Bool = false
+        ) {
+            self.agentPermission = agentPermission
+            self.agentError = agentError
+            self.agentFinished = agentFinished
+            self.terminalNeedsInput = terminalNeedsInput
+            self.terminalFinished = terminalFinished
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case agentPermission, agentError, agentFinished, terminalNeedsInput, terminalFinished
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Events()
+            self.init(
+                agentPermission: (try? c.decodeIfPresent(Bool.self, forKey: .agentPermission))
+                    ?? d.agentPermission,
+                agentError: (try? c.decodeIfPresent(Bool.self, forKey: .agentError))
+                    ?? d.agentError,
+                agentFinished: (try? c.decodeIfPresent(Bool.self, forKey: .agentFinished))
+                    ?? d.agentFinished,
+                terminalNeedsInput: (try? c.decodeIfPresent(Bool.self, forKey: .terminalNeedsInput))
+                    ?? d.terminalNeedsInput,
+                terminalFinished: (try? c.decodeIfPresent(Bool.self, forKey: .terminalFinished))
+                    ?? d.terminalFinished
+            )
+        }
+    }
+
+    public struct Plugins: Codable, Sendable, Hashable {
+        /// `plugins.enabled`; default true.
+        public var enabled: Bool
+        /// Plugin ids muted on this device. Kept trimmed, non-empty, unique and sorted.
+        public var muted: [String]
+
+        public init(enabled: Bool = true, muted: [String] = []) {
+            self.enabled = enabled
+            self.muted = Self.normalized(muted)
+        }
+
+        private enum CodingKeys: String, CodingKey { case enabled, muted }
+
+        /// Trims, drops empties, de-duplicates and sorts, matching `normalizeNotificationPreferences`.
+        public static func normalized(_ ids: [String]) -> [String] {
+            let trimmed = ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return Array(Set(trimmed)).sorted()
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // Upstream keeps only string ids from `muted`, dropping any other JSON value.
+            let rawMuted = (try? c.decodeIfPresent([JSONValue].self, forKey: .muted)) ?? []
+            let muted = rawMuted.compactMap { value -> String? in
+                guard case .string(let id) = value else { return nil }
+                return id
+            }
+            self.init(
+                enabled: (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true,
+                muted: muted
+            )
+        }
+    }
+
+    /// Master switch (`preferences.enabled`); default true.
+    public var enabled: Bool
+    public var events: Events
+    public var plugins: Plugins
+
+    public init(enabled: Bool = true, events: Events = Events(), plugins: Plugins = Plugins()) {
+        self.enabled = enabled
+        self.events = events
+        self.plugins = plugins
+    }
+
+    /// Upstream `DEFAULT_NOTIFICATION_PREFERENCES`.
+    public static let `default` = NotificationPreferences()
+
+    private enum CodingKeys: String, CodingKey { case enabled, events, plugins }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = NotificationPreferences.default
+        self.init(
+            enabled: (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? d.enabled,
+            events: (try? c.decodeIfPresent(Events.self, forKey: .events)) ?? d.events,
+            plugins: (try? c.decodeIfPresent(Plugins.self, forKey: .plugins)) ?? d.plugins
+        )
+    }
+
+    /// Upstream `shouldDeliverNotification`. The master switch stops everything; otherwise the
+    /// matching event switch decides, and plugins add their own enabled switch plus a mute list.
+    public func shouldDeliver(_ target: NotificationDeliveryKind) -> Bool {
+        guard enabled else { return false }
+        switch target {
+        case .agent(let reason):
+            switch reason {
+            case .permission: return events.agentPermission
+            case .error: return events.agentError
+            case .finished: return events.agentFinished
+            }
+        case .terminal(let reason):
+            switch reason {
+            case .needsInput: return events.terminalNeedsInput
+            case .finished: return events.terminalFinished
+            }
+        case .plugin(let pluginId):
+            guard plugins.enabled else { return false }
+            return !plugins.muted.contains(pluginId)
+        }
+    }
+}
+
+/// What an attention or push event is about, mirroring upstream `NotificationKind`.
+public enum NotificationDeliveryKind: Sendable, Hashable {
+    public enum AgentReason: String, Sendable, Hashable { case permission, error, finished }
+    public enum TerminalReason: String, Sendable, Hashable {
+        case needsInput = "needs_input"
+        case finished
+    }
+
+    case agent(AgentReason)
+    case terminal(TerminalReason)
+    case plugin(pluginId: String)
+}
+
 // MARK: - Push registration
 
 // Source: messages.ts `RegisterPushTokenMessageSchema`
@@ -471,7 +625,13 @@ public struct ClientHeartbeat: PaseoOutboundMessage {
 public struct RegisterPushToken: PaseoOutboundMessage {
     public static let type = "register_push_token"
     public var token: String
-    public init(token: String) { self.token = token }
+    /// Per-device delivery preferences. The daemon stores them with the token lease and uses them
+    /// to decide push delivery. Omitted for daemons without `features.pushNotificationPreferences`.
+    public var preferences: NotificationPreferences?
+    public init(token: String, preferences: NotificationPreferences? = nil) {
+        self.token = token
+        self.preferences = preferences
+    }
 }
 
 // Source: messages.ts `PushUnregisterRequestSchema`, `PushUnregisterResponseSchema`

@@ -35,6 +35,10 @@ public final class HostSettingsStore {
     public private(set) var supportsProfiles = false
     /// `features.pushTokenRevocation`: only capable daemons accept `push.unregister.request`.
     public private(set) var supportsPushTokenRevocation = false
+    /// `features.pushNotificationPreferences`: only capable daemons keep per-device preferences
+    /// with the push token (COMPAT, daemon v0.18.0). Older hosts get a token-only registration,
+    /// which they still filter with their legacy rules.
+    public private(set) var supportsPushNotificationPreferences = false
     /// `features.daemonDiagnostics`: only capable daemons answer `diagnostics.request`.
     public private(set) var supportsDaemonDiagnostics = false
     /// `features.daemonStatusRpc`: only capable daemons answer `daemon.get_pairing_offer`.
@@ -758,14 +762,21 @@ public final class HostSettingsStore {
     // MARK: Push
 
     /// Registers an Expo push token. Fire-and-forget: the daemon sends no response.
-    public func registerPushToken(_ token: String) async {
+    ///
+    /// `preferences` is attached only when the host advertises `pushNotificationPreferences`;
+    /// older daemons get the token alone, matching upstream's `register` in
+    /// `push-notifications/internal/subscriptions.ts`.
+    public func registerPushToken(
+        _ token: String, preferences: NotificationPreferences? = nil
+    ) async {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             error = "A push token is required."
             return
         }
+        let payload = supportsPushNotificationPreferences ? preferences : nil
         do {
-            try await client.send(RegisterPushToken(token: trimmed))
+            try await client.send(RegisterPushToken(token: trimmed, preferences: payload))
             error = nil
         } catch {
             self.error = hostSettingsErrorText(error)
@@ -803,6 +814,7 @@ public final class HostSettingsStore {
     internal func serverInfoChanged(_ info: ServerInfo?) {
         supportsProfiles = info?.hasFeature("agentProfiles") ?? false
         supportsPushTokenRevocation = info?.hasFeature("pushTokenRevocation") ?? false
+        supportsPushNotificationPreferences = info?.hasFeature("pushNotificationPreferences") ?? false
         supportsDaemonDiagnostics = info?.hasFeature("daemonDiagnostics") ?? false
         supportsPairingOffer = info?.hasFeature("daemonStatusRpc") ?? false
         supportsRelayConfig = info?.hasFeature("relayConfig") ?? false
