@@ -146,6 +146,10 @@ import Testing
         #expect(workspace.matches("payments"))
         #expect(workspace.matches("billing-cleanup"))
         #expect(workspace.matches("totals"))
+        // Every query word must hit some field, but words may spread across fields.
+        #expect(workspace.matches("billing totals"))
+        #expect(workspace.matches("cleanup fix totals"))
+        #expect(!workspace.matches("billing receipts"))
         #expect(!workspace.matches("receipts"))
         #expect(!workspace.matches(""))
     }

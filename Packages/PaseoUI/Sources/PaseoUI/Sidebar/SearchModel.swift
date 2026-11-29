@@ -23,7 +23,8 @@ import UIKit
         let agent: AgentSnapshot?
         let workspace: WorkspaceDescriptor?
         /// Set on an archived-workspace row; `workspace` is nil because the directory no longer
-        /// lists it. Activating the row restores it before opening its newest agent.
+        /// lists it. Activating the row restores it when the host can, then opens its newest
+        /// agent; otherwise it opens that agent directly.
         let archivedWorkspace: ArchivedWorkspace?
         let fileRow: MentionIndexRow?
         let action: CommandAction?

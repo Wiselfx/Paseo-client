@@ -244,7 +244,7 @@ struct CommandCenterSheet: View {
             openAgent(agent)
         case .workspace:
             if let archived = row.archivedWorkspace {
-                restoreArchivedWorkspace(archived)
+                openArchivedWorkspace(archived)
             } else if let workspace = row.workspace {
                 openWorkspace(workspace)
             }
@@ -275,12 +275,10 @@ struct CommandCenterSheet: View {
             return
         }
         Task {
-            if await session.agentLifecycle.unarchive(agentId: agent.id) {
-                await session.refreshAgents()
-                onOpenAgent(agent.id)
-            } else {
-                showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
+            if await openArchivedAgent(agent.id) {
+                return
             }
+            showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
         }
     }
 
@@ -299,68 +297,79 @@ struct CommandCenterSheet: View {
             .max { SearchModel.recency($0) < SearchModel.recency($1) }
         if let archived = archivedNewest {
             Task {
-                if await session.agentLifecycle.unarchive(agentId: archived.id) {
-                    await session.refreshAgents()
-                    onOpenAgent(archived.id)
-                } else {
-                    showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
+                if await openArchivedAgent(archived.id) {
+                    return
                 }
+                showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
             }
             return
         }
         onNewAgent(workspace)
     }
 
-    /// Restores a workspace the user found in the archived results, then opens its newest agent.
-    /// The daemon's restore brings the workspace's archived agents back too; the explicit
-    /// unarchive covers a host that restores the workspace but still reports its agent archived,
-    /// so the chat has a live agent to open.
-    private func restoreArchivedWorkspace(_ archived: ArchivedWorkspace) {
+    /// Unarchives an agent and opens it, false when the daemon refuses.
+    @discardableResult
+    private func openArchivedAgent(_ agentId: String) async -> Bool {
+        guard await session.agentLifecycle.unarchive(agentId: agentId) else { return false }
+        await session.refreshAgents()
+        onOpenAgent(agentId)
+        return true
+    }
+
+    /// Opens a workspace the user found in the archived results. A host that can restore it
+    /// (`workspaceArchiveUndo`) does so first — that brings back the workspace record and the
+    /// agents its archive took down — then opens its newest agent. A host that cannot, or a
+    /// daemon that rejects the restore (a workspace it no longer knows), opens the newest agent
+    /// directly as upstream does; the chat then offers recovery, instead of the row being a dead
+    /// end.
+    private func openArchivedWorkspace(_ archived: ArchivedWorkspace) {
         Task {
             let directory = session.workspaceDirectory
-            guard await directory.restoreArchivedWorkspace(archived.workspaceId) else {
-                showToast(directory.actionError ?? "Couldn't restore the workspace.")
+            var restoreError: String?
+            if directory.supportsWorkspaceArchiveUndo {
+                if await directory.restoreArchivedWorkspace(archived.workspaceId) {
+                    await directory.reload()
+                    await session.refreshAgents()
+                    await session.agentLifecycle.load()
+                    let refreshed = session.agentLifecycle.entries
+                        .filter { $0.workspaceId == archived.workspaceId }
+                        .max { SearchModel.recency($0) < SearchModel.recency($1) }
+                    // The search page that found the workspace may not be the first history page
+                    // the store reloads, so fall back to the agent the row carried.
+                    guard let agentId = refreshed?.id ?? archived.agents.first?.id else {
+                        return
+                    }
+                    if refreshed?.archivedAt != nil || refreshed == nil {
+                        _ = await session.agentLifecycle.unarchive(agentId: agentId)
+                        await session.refreshAgents()
+                    }
+                    onOpenAgent(agentId)
+                    return
+                }
+                restoreError = directory.actionError
+            }
+            if let agent = archived.agents.first, await openArchivedAgent(agent.id) {
                 return
             }
-            await directory.reload()
-            await session.refreshAgents()
-            await session.agentLifecycle.load()
-            let refreshed = session.agentLifecycle.entries
-                .filter { $0.workspaceId == archived.workspaceId }
-                .max { SearchModel.recency($0) < SearchModel.recency($1) }
-            // The search page that found the workspace may not be the first history page the
-            // store reloads, so fall back to the agent the row carried.
-            guard let agentId = refreshed?.id ?? archived.agents.first?.id else { return }
-            if refreshed?.archivedAt != nil || refreshed == nil {
-                _ = await session.agentLifecycle.unarchive(agentId: agentId)
-                await session.refreshAgents()
-            }
-            onOpenAgent(agentId)
+            showToast(restoreError ?? "Couldn't open the workspace.")
         }
     }
 
-    /// The host's history search folded into archived workspaces. Hosts that predate the search
-    /// feature, and a failed query, fall back to the history already loaded, so a query still
-    /// shows what is known locally.
+    /// The host's history search folded into archived workspaces. Upstream treats this as a host
+    /// search only: a host that predates `agentHistorySearch`, or a failed query, contributes no
+    /// archived rows (a local page would be stale and partial), so a query shows none.
     private func searchArchivedWorkspaces(
         _ query: String
     ) async -> (workspaces: [ArchivedWorkspace], matchedByHost: Bool) {
-        let activeIds = Set(session.workspaceDirectory.workspaces.map(\.id))
-        if session.serverInfo?.hasFeature("agentHistorySearch") == true,
+        guard session.serverInfo?.hasFeature("agentHistorySearch") == true,
             let result = await session.agentLifecycle.searchHistory(query)
-        {
-            return (
-                groupArchivedWorkspaces(
-                    entries: result.agents, placements: result.placements,
-                    activeWorkspaceIds: activeIds),
-                true)
-        }
+        else { return ([], false) }
+        let activeIds = Set(session.workspaceDirectory.workspaces.map(\.id))
         return (
             groupArchivedWorkspaces(
-                entries: session.agentLifecycle.entries,
-                placements: session.agentLifecycle.placements,
+                entries: result.agents, placements: result.placements,
                 activeWorkspaceIds: activeIds),
-            false)
+            true)
     }
 
     private func run(_ action: SearchModel.CommandAction) {

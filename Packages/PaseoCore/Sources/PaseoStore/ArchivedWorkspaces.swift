@@ -51,16 +51,22 @@ public struct ArchivedWorkspace: Sendable, Equatable, Identifiable {
         self.agents = agents
     }
 
-    /// The workspace's name, project, branch, or one of its agent titles matches `query`.
-    /// `query` is expected to be trimmed. Mirrors upstream's four searchable fields.
+    /// True when every whitespace-separated word of `query` occurs in the workspace's name,
+    /// project, branch, or one of its agent titles. `query` is expected to be trimmed.
+    ///
+    /// Word-by-word, not one contiguous substring: upstream's local match
+    /// (`searchFieldsMatchClass` → `tokenizeQuery`) requires each token to hit some field, so
+    /// "billing totals" finds a "Billing cleanup" workspace with a "Fix totals" agent. Matching
+    /// is case- and diacritic-insensitive (`localizedStandardContains`).
     public func matches(_ query: String) -> Bool {
-        if query.isEmpty { return false }
-        if name.localizedStandardContains(query) { return true }
-        if let projectName, projectName.localizedStandardContains(query) { return true }
-        if let branch, branch.localizedStandardContains(query) { return true }
-        return agents.contains { agent in
-            guard let title = agent.title else { return false }
-            return title.localizedStandardContains(query)
+        let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !tokens.isEmpty else { return false }
+        var fields = [name]
+        if let projectName { fields.append(projectName) }
+        if let branch { fields.append(branch) }
+        fields.append(contentsOf: agents.compactMap(\.title))
+        return tokens.allSatisfy { token in
+            fields.contains { $0.localizedStandardContains(token) }
         }
     }
 }

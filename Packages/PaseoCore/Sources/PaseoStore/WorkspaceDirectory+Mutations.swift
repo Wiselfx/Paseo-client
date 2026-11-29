@@ -183,11 +183,13 @@ extension WorkspaceDirectory {
                 setActionError(response.error ?? rejection)
                 return false
             }
-            if let snapshot = lastArchiveSnapshot,
-                snapshot.id == workspaceId,
-                !workspaces.contains(where: { $0.id == workspaceId })
-            {
-                restoreWorkspace(snapshot)
+            if let snapshot = lastArchiveSnapshot, snapshot.id == workspaceId {
+                if !workspaces.contains(where: { $0.id == workspaceId }) {
+                    restoreWorkspace(snapshot)
+                }
+                // A snapshot for this workspace is spent whether or not it was needed: the
+                // daemon's push may already have re-added the row. A snapshot for another
+                // workspace (a search restore never holds one) is left alone.
                 lastArchiveSnapshot = nil
             }
             setActionError(nil)
