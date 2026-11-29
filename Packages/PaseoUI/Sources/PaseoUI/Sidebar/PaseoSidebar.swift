@@ -73,6 +73,9 @@ struct PaseoSidebar: View {
     @AppStorage("paseo.sidebar.showSchedules") var showSchedules = true
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.toast) var toast
+    /// Settings-only host sessions live for the Settings visit (ST13): the sheet's dismissal
+    /// closes them. Nil in previews/tests, where the default no-op is fine.
+    @Environment(\.hostSwitch) private var hostSwitch
     /// R5's drawer, for the ⌘K hook: the sidebar owns the Search sheet.
     @Environment(\.shellDrawer) private var shellDrawer
     /// Upstream refreshes its reports on an interval only while the summary is on screen and the
@@ -144,7 +147,10 @@ struct PaseoSidebar: View {
             consumeAddProjectRequest()
         }
         return chrome
-            .sheet(item: $state.sheet) { sheetContent($0) }
+            .sheet(
+                item: $state.sheet,
+                onDismiss: { hostSwitch?.endSettingsSessions() }
+            ) { sheetContent($0) }
             .modifier(SidebarRenameAlerts(state: state, session: session))
             .workspaceArchiveDialogs(archive, session: session)
             .modifier(SidebarProjectRemovalDialog(state: state, session: session))

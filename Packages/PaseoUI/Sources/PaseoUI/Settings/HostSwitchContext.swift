@@ -19,6 +19,10 @@ public final class HostSwitchContext {
     /// connection for the host and returns its session; nil when the host is gone or unreachable.
     /// Never switches the live session.
     public var settingsSession: (UUID) async -> HostSession? = { _ in nil }
+    /// Closes the settings-only sessions opened through `settingsSession`, called when the
+    /// Settings sheet is dismissed so they live for the visit that needed them and no longer.
+    /// Never touches the live/workspace session.
+    public var endSettingsSessions: () -> Void = {}
 
     public init() {}
 

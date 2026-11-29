@@ -52,10 +52,19 @@ struct SettingsRoot: View {
     }
 
     /// The session every host-scoped row and page reads. The connected host reuses the live
-    /// session; another host waits for its settings-only session.
+    /// session; another host waits for its settings-only session. A cached remote session whose
+    /// socket has closed (the live host switched away, or its cached session was torn down) is
+    /// not a usable session; the prepare task reloads it.
     private var activeSession: HostSession? {
         guard isScopedToRemote else { return session }
-        return remoteSessionHostID == scopedHostID ? remoteSession : nil
+        guard remoteSessionHostID == scopedHostID, remoteSessionConnected else { return nil }
+        return remoteSession
+    }
+
+    private var remoteSessionConnected: Bool {
+        guard let remoteSession else { return false }
+        if case .connected = remoteSession.connection { return true }
+        return false
     }
 
     private var scopedHost: HostSwitchEntry? {
@@ -65,6 +74,18 @@ struct SettingsRoot: View {
 
     private var scopedHostLabel: String {
         scopedHost?.label ?? session.serverInfo?.hostname ?? "Paseo host"
+    }
+
+    /// The host the Disconnect button acts on: always the live workspace host, which is not the
+    /// one shown while another host is scoped. Naming it keeps the danger action honest.
+    private var liveHostLabel: String {
+        hostSwitch?.currentEntry?.label ?? session.serverInfo?.hostname ?? "this host"
+    }
+
+    /// Names the live host when Settings is showing another one, so the row cannot read as
+    /// closing the scoped host's connection.
+    private var disconnectTitle: String {
+        isScopedToRemote ? "Disconnect from \(liveHostLabel)" : "Disconnect"
     }
 
     var body: some View {
@@ -148,7 +169,9 @@ struct SettingsRoot: View {
                     Button(role: .destructive) {
                         confirmDisconnect = true
                     } label: {
-                        Text("Disconnect")
+                        // The action closes the live connection, so name that host whenever
+                        // Settings is showing a different one.
+                        Text(disconnectTitle)
                             .frame(maxWidth: .infinity, alignment: .center)
                             .frame(minHeight: 44)
                             .contentShape(.rect)
@@ -157,7 +180,7 @@ struct SettingsRoot: View {
                     .accessibilityIdentifier("settings.disconnect")
                     // On the trigger, not the sheet, so the dialog animates from the button.
                     .confirmationDialog(
-                        "Disconnect from this host?",
+                        "Disconnect from \(liveHostLabel)?",
                         isPresented: $confirmDisconnect,
                         titleVisibility: .visible
                     ) {
@@ -167,7 +190,9 @@ struct SettingsRoot: View {
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("The connection to the host will be closed. Your settings are kept.")
+                        Text(
+                            "The connection to \(liveHostLabel) will be closed. Your settings are kept."
+                        )
                     }
                 }
             }
@@ -175,10 +200,19 @@ struct SettingsRoot: View {
                 destination(route)
             }
         }
-        // Re-runs when the picker changes, so the host section swaps to the chosen host's session.
-        // Follows the same visit-scoped choice as upstream's settings selection store.
-        .task(id: selectedSettingsHostID) {
+        // Re-runs when the picker or the live host changes, so the host section swaps to the
+        // chosen host's session. Follows the same visit-scoped choice as upstream's settings
+        // selection store.
+        .task(id: [selectedSettingsHostID, currentHostID]) {
             await prepareScope()
+        }
+        // The live host changed (Settings → Hosts switch, a forget-and-reconnect, a deep link):
+        // a cached settings-only session may now be the live one or have been torn down, so
+        // drop it and let the prepare task reload for the new scope.
+        .onChange(of: currentHostID) { _, _ in
+            remoteSession = nil
+            remoteSessionHostID = nil
+            scopeFailed = false
         }
     }
 
@@ -228,7 +262,7 @@ struct SettingsRoot: View {
             await prepare(session)
             return
         }
-        if remoteSessionHostID != scopedHostID || remoteSession == nil {
+        if remoteSessionHostID != scopedHostID || !remoteSessionConnected {
             remoteSessionHostID = nil
             remoteSession = nil
             scopeFailed = false

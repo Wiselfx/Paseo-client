@@ -63,6 +63,10 @@ final class AppModel {
     /// pages. Keyed by saved-host id; closed when the host is forgotten, becomes the live host,
     /// or the app disconnects.
     private var settingsSessions: [UUID: (connection: DaemonConnection, session: HostSession)] = [:]
+    /// Sessions still connecting, one per host. A fast picker change cancels and restarts the
+    /// view's prepare task; both callers await the same connection instead of opening a second
+    /// socket for one host. The token lets a task only clear its own slot, never a newer one.
+    private var settingsSessionTasks: [UUID: (token: UUID, task: Task<HostSession?, Never>)] = [:]
 
     private enum Keys {
         static let host = "daemon.host"
@@ -257,6 +261,12 @@ final class AppModel {
         self.connection = connection
         do {
             let serverInfo = try await connection.connect()
+            // Before the upsert rewrites ids (a direct row can merge into its relay row), close
+            // any settings-only socket for this daemon or the row being connected. Otherwise the
+            // same daemon stays open twice: once as the live session, once as Settings' auxiliary
+            // one, under the same client id.
+            closeSettingsSessions(forDaemon: relayOffer?.serverID ?? serverInfo.serverId)
+            if let existingSavedID { closeSettingsSession(for: existingSavedID) }
             let savedID: UUID
             if let relayOffer {
                 // S4: a changed daemon key must not inherit the old key's password.
@@ -284,6 +294,10 @@ final class AppModel {
                     SavedHosts.savePassword(password, for: savedID)
                 }
             }
+            // The host becoming live (a switch from Settings → Hosts, a deep link or a
+            // reconnect after removing the current host) must not keep an auxiliary socket
+            // open for the same daemon.
+            closeSettingsSessions(duplicating: savedID)
             currentHostID = savedID
             refreshHostContext()
             // First successful connection completes the first-run welcome.
@@ -339,8 +353,6 @@ final class AppModel {
     /// Switch host: close the current session cleanly, open the other. One live host at a time.
     func switchToHost(_ id: UUID) {
         guard id != currentHostID else { return }
-        // The host is becoming the live one; its settings-only session would duplicate it.
-        closeSettingsSession(for: id)
         Task { await connectToSaved(id) }
     }
 
@@ -367,6 +379,27 @@ final class AppModel {
         if let cached = settingsSessions[id] {
             return cached.session
         }
+        if let inFlight = settingsSessionTasks[id] {
+            return await inFlight.task.value
+        }
+        guard savedHosts.host(id) != nil else { return nil }
+        let token = UUID()
+        let task = Task { @MainActor [weak self] () -> HostSession? in
+            guard let self else { return nil }
+            let session = await self.openSettingsSession(for: id)
+            // Only clear our own slot: a newer open for this host may already have replaced it.
+            if self.settingsSessionTasks[id]?.token == token {
+                self.settingsSessionTasks[id] = nil
+            }
+            return session
+        }
+        settingsSessionTasks[id] = (token: token, task: task)
+        return await task.value
+    }
+
+    /// Opens and caches one host's settings-only session. Runs inside the in-flight task, so a
+    /// Settings visit ending mid-connect cancels it before it publishes a socket no screen reads.
+    private func openSettingsSession(for id: UUID) async -> HostSession? {
         guard let saved = savedHosts.host(id) else { return nil }
         let endpoint: DaemonEndpoint
         if saved.isRelay {
@@ -389,23 +422,53 @@ final class AppModel {
             connection.disconnect()
             return nil
         }
+        // The Settings visit may have ended while the socket was connecting.
+        guard !Task.isCancelled else {
+            connection.disconnect()
+            return nil
+        }
         let session = HostSession(client: connection)
         settingsSessions[id] = (connection: connection, session: session)
         await session.start()
         return session
     }
 
-    /// Tears down one host's settings-only session. Safe to call for the live host.
+    /// Tears down one host's settings-only session (connected or still connecting). Safe to call
+    /// for the live host.
     private func closeSettingsSession(for id: UUID) {
+        settingsSessionTasks.removeValue(forKey: id)?.task.cancel()
         settingsSessions.removeValue(forKey: id)?.connection.disconnect()
     }
 
-    /// Closes every settings-only session (app disconnect, connect-form flow).
+    /// Closes every settings-only session (Settings dismissed, app disconnect, connect-form flow).
     private func closeAllSettingsSessions() {
-        for entry in settingsSessions.values {
-            entry.connection.disconnect()
-        }
+        for entry in settingsSessionTasks.values { entry.task.cancel() }
+        settingsSessionTasks.removeAll()
+        for entry in settingsSessions.values { entry.connection.disconnect() }
         settingsSessions.removeAll()
+    }
+
+    /// Closes settings-only sessions that a host becoming live would duplicate (ST13): its own
+    /// entry and any other saved row resolving to the same daemon, including one still connecting.
+    private func closeSettingsSessions(duplicating savedID: UUID) {
+        let serverID = savedHosts.host(savedID)?.serverID
+        let ids = Set(settingsSessions.keys).union(settingsSessionTasks.keys)
+        for id in ids {
+            let sameRow = id == savedID
+            let sameDaemon = serverID != nil && savedHosts.host(id)?.serverID == serverID
+            if sameRow || sameDaemon { closeSettingsSession(for: id) }
+        }
+    }
+
+    /// Closes every settings-only session for one daemon identity (ST13), by saved row's known
+    /// server id. Used before a connect rewrites saved-row ids, so a row about to merge away is
+    /// still matched.
+    private func closeSettingsSessions(forDaemon serverID: String?) {
+        guard let serverID, !serverID.isEmpty else { return }
+        let ids = Set(settingsSessions.keys).union(settingsSessionTasks.keys)
+        for id in ids where savedHosts.host(id)?.serverID == serverID {
+            closeSettingsSession(for: id)
+        }
     }
 
     /// The saved-host id this session is connected to (nil before the first successful
@@ -452,6 +515,7 @@ final class AppModel {
         hostContext.settingsSession = { [weak self] id in
             await self?.settingsSession(for: id)
         }
+        hostContext.endSettingsSessions = { [weak self] in self?.closeAllSettingsSessions() }
     }
 
     private func refreshHostContext() {
