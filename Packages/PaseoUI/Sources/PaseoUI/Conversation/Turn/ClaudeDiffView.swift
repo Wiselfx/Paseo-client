@@ -75,12 +75,12 @@ struct ClaudeDiffView: View {
     var body: some View {
         let parsed = self.lines
         let request = highlightRequest
-        let lines: [ClaudeDiffLine]
-        if let syntaxLines, syntaxLines.request == request {
-            lines = syntaxLines.lines
-        } else {
-            lines = parsed
-        }
+        let lines: [ClaudeDiffLine] =
+            if let syntaxLines, syntaxLines.request == request {
+                syntaxLines.lines
+            } else {
+                parsed
+            }
         VStack(alignment: .leading, spacing: 0) {
             Text(path)
                 .font(.paseo(.codeSmall))
@@ -202,7 +202,7 @@ struct ClaudeDiffView: View {
         var start = attributed.startIndex
         for index in attributed.characters.indices where attributed.characters[index] == "\n" {
             lines.append(AttributedString(attributed[start..<index]))
-            start = attributed.index(after: index)
+            start = attributed.characters.index(after: index)
         }
         lines.append(AttributedString(attributed[start...]))
         return lines
