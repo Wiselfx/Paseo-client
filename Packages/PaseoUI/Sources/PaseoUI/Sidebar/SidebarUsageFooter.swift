@@ -4,9 +4,10 @@ import SwiftUI
 
 /// The sidebar footer's usage block, in its own view (H4 §2, R-1).
 ///
-/// It reads the usage store — the narrow `@Observable` child — and nothing else, so a load, a
-/// failure or a phase change re-evaluates this block and never the sidebar's page. While the
-/// toggle is off it reads no store state at all, so it costs nothing in the common case.
+/// It reads the usage store — the narrow `@Observable` child — and the device's usage preferences,
+/// and nothing else, so a load, a failure, a phase change or a pin re-evaluates this block and
+/// never the sidebar's page. While the toggle is off it reads no store state at all, so it costs
+/// nothing in the common case.
 ///
 /// The block is never empty while the toggle is on: one line of meters, or one line of state.
 /// Both are single `.caption` rows at `SidebarMetrics.usageLineHeight`, so the footer keeps its
@@ -25,12 +26,19 @@ struct SidebarUsageFooter: View {
     /// The page's route to the usage sheet (the block presents nothing of its own).
     let onOpenUsage: () -> Void
 
+    /// The device's usage preferences: which windows are pinned and which accounts are on. The
+    /// store is shared with Settings → Host → Usage and the sheet, so a change there is already
+    /// in effect here; only this block observes it, never the sidebar's page (H4 §2).
+    @State private var preferences = UsagePreferencesStore.shared
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if showInSidebar {
             // Built once per body, and only while the block is on screen.
-            let lines = Self.lines(for: hostUsage.reports, now: now)
+            let reports = preferences.reportsOn(hostUsage.reports)
+            let lines = Self.lines(
+                for: reports, preferences: preferences.preferences, now: now)
             VStack(spacing: 4) {
                 if lines.isEmpty {
                     statusLine
@@ -55,7 +63,7 @@ struct SidebarUsageFooter: View {
 
     // MARK: One meter
 
-    /// A meter the footer can draw: a provider's summary window, with every string the row shows.
+    /// A meter the footer can draw: one pinned window, with every string the row shows.
     struct Line: Identifiable {
         let id: String
         let source: String
@@ -63,27 +71,30 @@ struct SidebarUsageFooter: View {
         let display: UsageWindowDisplay
     }
 
-    /// A report's summary windows (or its first window) that have a figure to draw. A window the
-    /// host reports with only `remainingPct` still has one: `UsageModel.usedPercent` derives it
-    /// (model.ts:7-11) and `displayPercent` reads that one function.
-    static func lines(for reports: [UsageReportEntry], now: Date) -> [Line] {
-        reports.flatMap { report -> [Line] in
+    /// A report's pinned windows that have a figure to draw. A window the host reports with only
+    /// `remainingPct` still has one: `UsageModel.usedPercent` derives it (model.ts:7-11) and
+    /// `displayPercent` reads that one function. With no explicit selection the pins are the
+    /// defaults `UsagePreferences.effectivePins` resolves, so the block looks the same as before
+    /// the user's first edit. Accounts turned off never reach this function.
+    static func lines(
+        for reports: [UsageReportEntry], preferences: UsagePreferences, now: Date
+    ) -> [Line] {
+        let pins = preferences.effectivePins(reports)
+        return reports.flatMap { report -> [Line] in
             guard case .available(let available) = report.report else { return [] }
-            return summaryWindows(available).compactMap { window in
-                let display = UsageModel.display(window, as: .used, now: now)
+            let pinned = Set(
+                pins.filter { $0.sourceId == report.sourceId }.map(\.windowId))
+            return available.windows.compactMap { window in
+                guard pinned.contains(window.id) else { return nil }
+                let display = UsageModel.display(
+                    window, as: preferences.displayAs, now: now)
                 guard display.percent != nil else { return nil }
                 return Line(
-                    id: "\(report.sourceId).\(window.id)",
-                    source: report.sourceLabel,
+                    id: "\(report.id).\(window.id)",
+                    source: UsageFormat.accountName(report),
                     display: display)
             }
         }
-    }
-
-    private static func summaryWindows(_ available: AvailableUsageReport) -> [ProviderUsageWindow] {
-        let flagged = available.windows.filter { $0.summary == true }
-        if flagged.isEmpty { return Array(available.windows.prefix(1)) }
-        return Array(flagged.prefix(2))
     }
 
     private func meterLine(_ line: Line, among lines: [Line]) -> some View {
@@ -127,10 +138,12 @@ struct SidebarUsageFooter: View {
     private func labelText(_ line: Line) -> String { "\(line.source) · \(line.display.label)" }
 
     /// The compact visible text, "21% · resets 3h": the sidebar line is one short row, so it
-    /// drops "used" and "in" and keeps the countdown's first unit. The numbers are the same ones
-    /// the spoken label reads in full (`fullText`).
+    /// drops "used" or "left" and the word "in" from the countdown, keeping its first unit. The
+    /// numbers are the same ones the spoken label reads in full (`fullText`).
     private func trailing(_ display: UsageWindowDisplay) -> String {
-        let value = display.value.replacing(" used", with: "")
+        let value = display.value
+            .replacing(" used", with: "")
+            .replacing(" left", with: "")
         guard let countdown = display.countdown else { return value }
         if display.isAtRisk { return "\(value) · \(countdown)" }
         let words = countdown.replacing("resets in ", with: "resets ")

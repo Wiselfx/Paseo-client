@@ -243,6 +243,14 @@ public enum UsageFormat {
 
     // MARK: - Window and balance labels (format.ts:7-27)
 
+    /// The source with its account in parentheses: "Claude (work)" (format.ts:17-19). The one
+    /// name every usage surface uses for an account, so two accounts of one source never read
+    /// alike.
+    public static func accountName(_ entry: UsageReportEntry) -> String {
+        guard let account = entry.accountLabel, !account.isEmpty else { return entry.sourceLabel }
+        return "\(entry.sourceLabel) (\(account))"
+    }
+
     /// Upstream's own names for the windows and balances it knows, else the source's label
     /// (format.ts:7-27). Only translated when the host sent upstream's English default.
     public static func providerUsageLabel(id: String, label: String) -> String {

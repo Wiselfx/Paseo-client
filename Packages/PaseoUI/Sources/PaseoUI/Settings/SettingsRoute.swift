@@ -19,6 +19,7 @@ enum SettingsRoute: Hashable {
     case metadataModel
     case voice
     case workspaces
+    case usage
     case projects
     case project(String)
     case providers
@@ -43,6 +44,7 @@ enum SettingsRoute: Hashable {
         case .metadataModel: "Model"
         case .voice: "Voice"
         case .workspaces: "Workspaces"
+        case .usage: "Usage"
         case .projects: "Projects"
         case .project: nil
         case .providers: "Providers"
@@ -68,6 +70,7 @@ enum SettingsRoute: Hashable {
         case .metadataModel: "cpu"
         case .voice: "mic"
         case .workspaces: "square.stack"
+        case .usage: "chart.bar"
         case .projects: "folder"
         case .project: nil
         case .providers: "square.stack.3d.up"

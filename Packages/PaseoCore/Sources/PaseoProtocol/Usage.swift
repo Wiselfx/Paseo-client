@@ -325,6 +325,9 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
     /// COMPAT(usageLoginErrors): added upstream in v0.11.0. One entry per harness whose login
     /// could not be used while the report itself is `unavailable`.
     public var loginErrors: [LoginError]?
+    /// The host's hint that this account starts off (a source whose hinted providers are inactive).
+    /// Absent means on; an explicit user choice still wins (`preferences.ts:211-217`).
+    public var defaultEnabled: Bool?
 
     public struct LastSuccessful: Sendable, Hashable, Decodable {
         public var fetchedAt: String
@@ -350,7 +353,8 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
     public init(
         id: String, accountLabel: String? = nil, fetchedAt: String, sourceId: String,
         sourceLabel: String, icon: String? = nil, report: UsageReport, successfulAt: String? = nil,
-        lastSuccessful: LastSuccessful? = nil, loginErrors: [LoginError]? = nil
+        lastSuccessful: LastSuccessful? = nil, loginErrors: [LoginError]? = nil,
+        defaultEnabled: Bool? = nil
     ) {
         self.id = id
         self.accountLabel = accountLabel
@@ -362,11 +366,12 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
         self.successfulAt = successfulAt
         self.lastSuccessful = lastSuccessful
         self.loginErrors = loginErrors
+        self.defaultEnabled = defaultEnabled
     }
 
     private enum K: String, CodingKey {
         case id, account, fetchedAt, sourceId, sourceLabel, icon, report, successfulAt,
-            lastSuccessful, loginErrors
+            lastSuccessful, loginErrors, defaultEnabled
     }
 
     private struct Account: Decodable {
@@ -385,6 +390,7 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
         successfulAt = try c.decodeIfPresent(String.self, forKey: .successfulAt)
         lastSuccessful = try c.decodeIfPresent(LastSuccessful.self, forKey: .lastSuccessful)
         loginErrors = try c.decodeIfPresent([LoginError].self, forKey: .loginErrors)
+        defaultEnabled = try c.decodeIfPresent(Bool.self, forKey: .defaultEnabled)
     }
 }
 

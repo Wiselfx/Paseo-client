@@ -59,16 +59,6 @@ struct OverviewPage: View {
                     .panelRow()
                     .disabled(configControlsDisabled)
                     .accessibilityIdentifier("settings.config.Terminal agent hooks")
-                    ListRow(
-                        title: "Usage tracking",
-                        accessory: ListRow.Accessory.toggle(
-                            configBinding(
-                                get: { $0.usage?.enabled ?? false },
-                                set: { $0.usage = .init(enabled: $1) }))
-                    )
-                    .panelRow()
-                    .disabled(configControlsDisabled)
-                    .accessibilityIdentifier("settings.config.Usage tracking")
                 } label: {
                     Text("Advanced")
                         .font(.paseo(.body))
