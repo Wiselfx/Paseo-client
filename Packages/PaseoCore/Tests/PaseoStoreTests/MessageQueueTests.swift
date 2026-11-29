@@ -48,7 +48,7 @@ import Testing
         queue.enqueue("b")
         queue.enqueue("c")
         let taken = queue.take(queue.messages[1].id)
-        #expect(taken == "b")
+        #expect(taken?.text == "b")
         #expect(queue.messages.map(\.text) == ["a", "c"])
         let missing = queue.take(UUID())
         #expect(missing == nil)
@@ -109,14 +109,14 @@ import Testing
         queue.enqueue("three")
         // "Send now" on a middle message: it is taken, the rest keep their order.
         let cut = queue.take(queue.messages[1].id)
-        #expect(cut == "two")
+        #expect(cut?.text == "two")
         queue.finishSending() // no-op when not sending; must not corrupt state
         #expect(queue.messages.map(\.text) == ["one", "three"])
         // The queue is independent of an in-flight head send.
         let head = queue.dequeueNext(isIdle: true)
         #expect(head?.text == "one")
         let cutAgain = queue.take(queue.messages[0].id)
-        #expect(cutAgain == "three") // still takes while the head send is in flight
+        #expect(cutAgain?.text == "three") // still takes while the head send is in flight
         #expect(queue.messages.isEmpty)
     }
 
@@ -126,7 +126,7 @@ import Testing
         queue.enqueue("two")
         _ = queue.dequeueNext(isIdle: true) // marks isSending
         let cut = queue.take(queue.messages[0].id)
-        #expect(cut == "two")
+        #expect(cut?.text == "two")
         #expect(queue.isSending) // unchanged: take is not a send of its own
         queue.finishSending()
         #expect(!queue.isSending)
@@ -141,5 +141,63 @@ import Testing
         queue.edit(queue.messages[2].id, to: "C")
         queue.remove(queue.messages[1].id)
         #expect(queue.messages.map(\.text) == ["a", "C", "d"])
+    }
+
+    // MARK: Attachments (CP31)
+
+    private let file = AgentAttachment.uploadedFile(
+        .init(
+            id: "f1", fileName: "notes.pdf", mimeType: "application/pdf", size: 42,
+            path: "/tmp/f1"))
+
+    @Test func enqueueKeepsTheAttachmentsItWasGiven() {
+        var queue = MessageQueue()
+        queue.enqueue("  see attached  ", attachments: [file])
+        #expect(queue.messages[0].text == "see attached")
+        #expect(queue.messages[0].attachments == [file])
+    }
+
+    @Test func enqueueAllowsAttachmentsWithoutText() {
+        var queue = MessageQueue()
+        #expect(queue.enqueue("   ", attachments: [file]))
+        #expect(queue.messages.count == 1)
+        #expect(queue.messages[0].text == "")
+        #expect(queue.messages[0].attachments == [file])
+        // Still nothing to hold without either.
+        #expect(!queue.enqueue("   "))
+        #expect(!queue.enqueue("", attachments: []))
+    }
+
+    @Test func takeReturnsTheMessageWithItsAttachments() {
+        var queue = MessageQueue()
+        queue.enqueue("text only")
+        queue.enqueue("with file", attachments: [file])
+        let taken = queue.take(queue.messages[1].id)
+        #expect(taken?.text == "with file")
+        #expect(taken?.attachments == [file])
+        #expect(queue.messages.map(\.text) == ["text only"])
+    }
+
+    @Test func editKeepsTheAttachmentsAndDequeueCarriesThem() {
+        var queue = MessageQueue()
+        queue.enqueue("first", attachments: [file])
+        queue.edit(queue.messages[0].id, to: "edited")
+        let head = queue.dequeueNext(isIdle: true)
+        #expect(head?.text == "edited")
+        #expect(head?.attachments == [file])
+    }
+
+    @Test func queuedMessageSurvivesAJSONRoundTrip() throws {
+        let message = MessageQueue.QueuedMessage(text: "keep me", attachments: [file])
+        let data = try JSONEncoder().encode([message])
+        let restored = try JSONDecoder().decode([MessageQueue.QueuedMessage].self, from: data)
+        #expect(restored == [message])
+    }
+
+    @Test func restoredQueueIsIdle() {
+        let message = MessageQueue.QueuedMessage(text: "back", attachments: [file])
+        let queue = MessageQueue(messages: [message])
+        #expect(!queue.isSending)
+        #expect(queue.messages == [message])
     }
 }

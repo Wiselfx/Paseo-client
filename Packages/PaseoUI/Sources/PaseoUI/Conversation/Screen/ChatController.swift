@@ -941,11 +941,11 @@ extension EnvironmentValues {
     }
 
     /// Sends text the reader chose to queue from the timeline.
-    func sendText(_ text: String) {
+    func sendText(_ text: String, attachments: [AgentAttachment] = []) {
         stickToEndForSend()
         Haptics.send()
         Task { [weak self] in
-            await self?.store.send(text)
+            await self?.store.sendWithAttachments(text, attachments: attachments)
         }
     }
 
@@ -955,20 +955,32 @@ extension EnvironmentValues {
         !composerQueue.queue(for: store.agentId).isEmpty
     }
 
-    /// Long-press on the send button: holds the draft back until the running turn ends.
+    /// Long-press on the send button: holds the draft back until the running turn ends. The
+    /// message keeps the attachments that are ready to send (uploaded files and forge picks);
+    /// a pill still decoding or uploading stays in the tray and is not queued, as upstream's
+    /// queue captures only the outgoing attachments (`actions.ts:236-262`).
     func queueDraft(attachments: [ComposerAttachmentItem]) {
-        guard attachments.isEmpty else {
-            showToast("Remove attachments to queue")
-            return
-        }
         let text = trimmedDraft
-        guard !text.isEmpty else { return }
-        composerQueue.mutate(store.agentId) { _ = $0.enqueue(text) }
+        let ready = attachments.compactMap { item -> AgentAttachment? in
+            switch item.phase {
+            case .done(let file): .uploadedFile(file)
+            case .attached(let attachment): attachment
+            case .decoding, .pending, .uploading, .failed: nil
+            }
+        }
+        guard !text.isEmpty || !ready.isEmpty else { return }
+        composerQueue.mutate(store.agentId) { _ = $0.enqueue(text, attachments: ready) }
         store.draft = ""
+        // The queued pills leave the tray with the message that carries them.
+        attachmentStore.consumeDoneAttachments(for: store.agentId)
         Haptics.medium()
     }
 
-    /// A turn ended: dequeue the head and send it.
+    /// A turn ended: dequeue the head and send it, with the attachments it was queued with.
+    /// `steer` because the agent can start a turn of its own in that same idle moment (a
+    /// wake-up after background work); steering folds the message into that turn instead of
+    /// interrupting it, and with no turn running the daemon starts a normal one.
+    /// `Upstream: packages/app/src/runtime/host-runtime.ts:2888-2926`.
     func flushQueuedMessage() {
         var next: MessageQueue.QueuedMessage?
         composerQueue.mutate(store.agentId) { next = $0.dequeueNext(isIdle: true) }
@@ -976,44 +988,52 @@ extension EnvironmentValues {
         stickToEndForSend()
         Task { [weak self] in
             guard let self else { return }
-            await self.store.send(next.text)
+            await self.store.sendWithAttachments(
+                next.text, attachments: next.attachments, behavior: "steer")
             self.composerQueue.mutate(self.store.agentId) { $0.finishSending() }
         }
     }
 
-    /// Moves a queued message back into the draft (replacing it, or appending on a new line).
+    /// Moves a queued message back into the draft (replacing it, or appending on a new line),
+    /// and puts its attachments back in the tray.
     /// Returns true so the composer can focus its field.
     func editQueuedMessage(_ message: MessageQueue.QueuedMessage) -> Bool {
-        var taken: String?
+        var taken: MessageQueue.QueuedMessage?
         composerQueue.mutate(store.agentId) { taken = $0.take(message.id) }
-        guard let text = taken else { return false }
-        if store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            store.draft = text
-        } else {
-            store.draft += "\n" + text
+        guard let taken else { return false }
+        if !taken.text.isEmpty {
+            if store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.draft = taken.text
+            } else {
+                store.draft += "\n" + taken.text
+            }
         }
+        attachmentStore.addReturned(
+            taken.attachments.map(DraftAttachment.init), for: store.agentId)
         return true
     }
 
     /// Immediate steer of a queued message, cutting the line.
     func sendQueuedNow(_ message: MessageQueue.QueuedMessage) {
-        var taken: String?
+        var taken: MessageQueue.QueuedMessage?
         composerQueue.mutate(store.agentId) { taken = $0.take(message.id) }
-        guard let text = taken else { return }
-        sendText(text)
+        guard let taken else { return }
+        sendText(taken.text, attachments: taken.attachments)
     }
 
     // MARK: Saved drafts
 
-    /// Restores the persisted draft when the conversation opens and the store's draft is empty
-    /// (R1.A): the same store the draft screen writes to.
+    /// Restores the persisted draft when the conversation opens (R1.A): the text and the
+    /// attachments that were in the tray, from the same store the draft screen writes to.
+    /// `Upstream: packages/app/src/composer/draft/input-draft.ts:240-255`.
     func seedSavedDraft() {
-        guard store.draft.isEmpty else { return }
-        if let saved = DraftStore.shared.input(for: DraftKey.agent(store.agentId)),
-            !saved.text.isEmpty
-        {
+        guard
+            let saved = DraftStore.shared.input(for: DraftKey.agent(store.agentId))
+        else { return }
+        if store.draft.isEmpty, !saved.text.isEmpty {
             store.draft = saved.text
         }
+        attachmentStore.restore(saved.attachments, for: store.agentId)
     }
 
     /// Every keystroke goes to the draft store; the store coalesces the writes (200 ms) and

@@ -8,7 +8,9 @@ import PaseoStore
 
 /// M6a: composer attachments. Items live in `ComposerAttachmentStore` (app-scope, keyed by
 /// agent id) so the tray survives switching agents; they upload at attach time through the
-/// conversation's `ConversationUpload` (T14), serially, one file at a time. Lost on relaunch.
+/// conversation's `ConversationUpload` (T14), serially, one file at a time. The sendable ones
+/// are also written beside the draft (`DraftStore.editAttachments`), so a relaunch brings the
+/// pills back from their daemon references.
 ///
 /// Images are downscaled to max 2048 px JPEG at 0.85 before upload (HEIC included). Sends go
 /// through `sendWithAttachments` with `.uploadedFile` references.
