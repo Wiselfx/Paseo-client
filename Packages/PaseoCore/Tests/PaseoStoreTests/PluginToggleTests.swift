@@ -130,14 +130,16 @@ struct PluginToggleTests {
 
     @Test func theGlobalSwitchWritesOnlyPluginsEnabled() async throws {
         let (client, settings, store) = try makeStore()
-        var loaded = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
-        loaded.config.pluginsEnabled = true
+        var loadedConfig = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
+        loadedConfig.config.pluginsEnabled = true
+        let loaded = loadedConfig
         client.onSend(GetDaemonConfigRequest.self) { _ in loaded }
         await settings.load()
         #expect(store.pluginsAreOn)
 
-        var patched = try Fixtures.payload("set_daemon_config_response", as: SetDaemonConfigRequest.Response.self)
-        patched.config.pluginsEnabled = false
+        var patchedConfig = try Fixtures.payload("set_daemon_config_response", as: SetDaemonConfigRequest.Response.self)
+        patchedConfig.config.pluginsEnabled = false
+        let patched = patchedConfig
         client.onSend(SetDaemonConfigRequest.self) { _ in patched }
 
         let saved = await store.setPluginsEnabled(false)
@@ -154,8 +156,9 @@ struct PluginToggleTests {
 
     @Test func pluginsStayOffUntilTheUserTurnsThemOn() async throws {
         let (client, settings, store) = try makeStore()
-        var loaded = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
-        loaded.config.pluginsEnabled = false
+        var loadedConfig = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
+        loadedConfig.config.pluginsEnabled = false
+        let loaded = loadedConfig
         client.onSend(GetDaemonConfigRequest.self) { _ in loaded }
         await settings.load()
 
@@ -165,8 +168,9 @@ struct PluginToggleTests {
 
     @Test func aFailedGlobalSwitchStaysOffAndShowsTheError() async throws {
         let (client, settings, store) = try makeStore()
-        var loaded = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
-        loaded.config.pluginsEnabled = false
+        var loadedConfig = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
+        loadedConfig.config.pluginsEnabled = false
+        let loaded = loadedConfig
         client.onSend(GetDaemonConfigRequest.self) { _ in loaded }
         await settings.load()
 
@@ -186,14 +190,16 @@ struct PluginToggleTests {
 
     @Test func theGlobalSwitchRefreshesTheRowsItGates() async throws {
         let (client, settings, store) = try makeStore()
-        var loaded = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
-        loaded.config.pluginsEnabled = false
+        var loadedConfig = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
+        loadedConfig.config.pluginsEnabled = false
+        let loaded = loadedConfig
         client.onSend(GetDaemonConfigRequest.self) { _ in loaded }
         await settings.load()
 
         client.onSend(PluginListRequest.self) { _ in try Fixtures.pluginList(enabled: true) }
-        var patched = try Fixtures.payload("set_daemon_config_response", as: SetDaemonConfigRequest.Response.self)
-        patched.config.pluginsEnabled = true
+        var patchedConfig = try Fixtures.payload("set_daemon_config_response", as: SetDaemonConfigRequest.Response.self)
+        patchedConfig.config.pluginsEnabled = true
+        let patched = patchedConfig
         client.onSend(SetDaemonConfigRequest.self) { _ in patched }
 
         let saved = await store.setPluginsEnabled(true)
