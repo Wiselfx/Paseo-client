@@ -36,7 +36,8 @@ struct TurnPrompt: View {
                 onRewind: rewindable ? { scope in onRewind?(scope, message.messageId ?? "") } : nil,
                 rewindInFlight: rewindInFlight,
                 clientMessageId: message.clientMessageId,
-                sentAt: PaseoDate.parse(row.timestamp)
+                sentAt: PaseoDate.parse(row.timestamp),
+                itemID: row.seqEnd
             )
             .rowAnchor(row.seqEnd)
             .background { FindWash(highlighted: isHighlighted) }
