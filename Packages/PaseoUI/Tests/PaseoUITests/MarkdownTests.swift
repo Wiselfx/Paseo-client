@@ -101,6 +101,87 @@ import Testing
     #expect(MarkdownAction.decodePresentationURL(math.presentationURL!) == math)
     #expect(MarkdownAction.decodePresentationURL(URL(string: "https://example.com")!) == nil)
 }
+@Test func markdownAdmonitionsConsumeTheMarkerAndGenerateATitle() {
+    let doc = MarkdownDocumentModel(source: "> [!NOTE]\n> Heads up\n>\n> - One")
+    #expect(
+        doc.blocks == [
+            .admonition(
+                kind: .note, title: "Note",
+                blocks: [
+                    .paragraph([.text("Heads up")]),
+                    .list(
+                        start: nil,
+                        items: [.init(blocks: [.paragraph([.text("One")])])]),
+                ])
+        ])
+}
+@Test func markdownAdmonitionMarkerMustBeTheWholeLine() {
+    // Upstream's md4c compares the whole line against `[!TYPE]`: trailing text leaves the quote
+    // plain and shows the marker literally.
+    let titled = MarkdownDocumentModel(source: "> [!warning] Be careful\n> Body")
+    #expect(
+        titled.blocks == [
+            .quote([
+                .paragraph([.text("[!warning] Be careful"), .softBreak, .text("Body")])
+            ])
+        ])
+    let url = MarkdownDocumentModel(source: "> [!NOTE] https://example.com")
+    #expect(
+        url.blocks == [
+            .quote([
+                .paragraph([
+                    .text("[!NOTE] "),
+                    .link(
+                        destination: "https://example.com",
+                        children: [.text("https://example.com")]),
+                ])
+            ])
+        ])
+    let empty = MarkdownDocumentModel(source: "> [!tip]")
+    #expect(empty.blocks == [.admonition(kind: .tip, title: "Tip", blocks: [])])
+}
+@Test func markdownAdmonitionMatchesAnyCase() {
+    let doc = MarkdownDocumentModel(source: "> [!WARNING]\n> Body")
+    #expect(
+        doc.blocks == [
+            .admonition(kind: .warning, title: "Warning", blocks: [.paragraph([.text("Body")])])
+        ])
+}
+@Test func markdownAdmonitionMarkerOnlyCountsAtTheStartOfAQuote() {
+    let doc = MarkdownDocumentModel(source: "> Hello [!NOTE]")
+    #expect(
+        doc.blocks == [.quote([.paragraph([.text("Hello [!NOTE]")])])])
+}
+@Test func markdownSoleLinkTargetOnlyMatchesAWholeLinkRun() {
+    let bare = MarkdownDocumentModel(source: "https://a.test")
+    guard case .paragraph(let bareParts) = bare.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(bareParts.soleLinkTarget?.destination == "https://a.test")
+    #expect(bareParts.soleLinkTarget?.label == "https://a.test")
+
+    let mixed = MarkdownDocumentModel(source: "See [A](https://a.test) for more")
+    guard case .paragraph(let mixedParts) = mixed.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(mixedParts.soleLinkTarget == nil)
+
+    let two = MarkdownDocumentModel(source: "[A](https://a.test) [B](https://b.test)")
+    guard case .paragraph(let twoParts) = two.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(twoParts.soleLinkTarget == nil)
+
+    let file = MarkdownDocumentModel(source: "[file](paseo-file://x)")
+    guard case .paragraph(let fileParts) = file.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(fileParts.soleLinkTarget == nil)
+}
 @Test func markdownEmptyAndEscapedMarkersRemainLiteral() {
     #expect(MarkdownDocumentModel(source: " \n ").blocks.isEmpty)
     #expect(

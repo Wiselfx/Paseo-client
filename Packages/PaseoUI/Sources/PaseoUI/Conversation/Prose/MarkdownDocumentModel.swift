@@ -65,7 +65,7 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
                 switch block {
                 case .table: hasTable = true
                 case .code: hasCode = true
-                case .quote(let children): visit(children)
+                case .quote(let children), .admonition(_, _, let children): visit(children)
                 case .list(_, let items):
                     for item in items { visit(item.blocks) }
                 default: break
@@ -92,7 +92,7 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
                     }
                 }
                 versions[blockPath] = hasher.finalize()
-            case .quote(let children):
+            case .quote(let children), .admonition(_, _, let children):
                 versions.merge(Self.tableVersions(for: children, path: blockPath)) { _, nested in nested }
             case .list(_, let items):
                 for (itemIndex, item) in items.enumerated() {

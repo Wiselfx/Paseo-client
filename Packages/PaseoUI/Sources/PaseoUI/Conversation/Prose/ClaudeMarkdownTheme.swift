@@ -67,6 +67,19 @@ import SwiftUI
             return theme
         }
 
+        /// CH22: the ink of an admonition, from upstream's `styles.ts` admonition palette
+        /// (note `accentBright`, tip `statusSuccess`, important `statusMerged`, warning
+        /// `statusWarning`, caution `statusDanger`).
+        func admonitionTint(_ kind: MarkdownAdmonitionKind) -> Color {
+            switch kind {
+            case .note: Palette.accentInk
+            case .tip: Palette.admonitionTipInk
+            case .important: Palette.importantInk
+            case .warning: Palette.admonitionWarningInk
+            case .caution: Palette.admonitionCautionInk
+            }
+        }
+
         /// The face for a run of prose: `font` is the run's base (the body face or one heading of
         /// the ladder), `strong`/`emphasis` the markdown marks on top of it. Returns a real face:
         /// strong is 600 (DSH strong is semibold, not 700), emphasis is the base weight slanted.

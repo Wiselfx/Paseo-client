@@ -22,6 +22,8 @@ struct MarkdownBlockView: View {
                 imageContent(image)
             } else {
                 MarkdownInlineText(content: content, theme: theme)
+                    .markdownLinkMenu(
+                        content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
             }
         case .heading(let level, let content):
             MarkdownInlineText(
@@ -29,7 +31,10 @@ struct MarkdownBlockView: View {
                 font: (theme.headingFonts.isEmpty
                     ? ProseFonts.serif(size: theme.bodySize, relativeTo: .headline, weight: .semibold)
                     : theme.headingFonts[min(max(level - 1, 0), theme.headingFonts.count - 1)])
-            ).accessibilityAddTraits(.isHeader)
+            )
+            .accessibilityAddTraits(.isHeader)
+            .markdownLinkMenu(
+                content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
         case .rule:
             Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule")
         case .quote(let children):
@@ -43,6 +48,9 @@ struct MarkdownBlockView: View {
                         topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: Radius.sm,
                         topTrailingRadius: Radius.sm))
                 .accessibilityIdentifier("markdown.quote")
+        case .admonition(let kind, let title, let children):
+            MarkdownAdmonitionView(
+                kind: kind, title: title, blocks: children, path: path, context: context)
         case .list(let start, let items):
             VStack(alignment: .leading, spacing: theme.listSpacing) {
                 ForEach(items.identifiedItems()) { identified in
@@ -65,7 +73,8 @@ struct MarkdownBlockView: View {
         case .table(let header, let rows, let alignments):
             MarkdownTableView(
                 header: header, rows: rows, alignments: alignments, path: path,
-                contentVersion: context.tableVersions[path] ?? 0, theme: theme
+                contentVersion: context.tableVersions[path] ?? 0, theme: theme,
+                onOpenLink: { context.onAction(.openLink($0)) }
             ).equatable()
         case .unsupported(let kind, let source):
             if let unsupportedContent = context.unsupportedContent {

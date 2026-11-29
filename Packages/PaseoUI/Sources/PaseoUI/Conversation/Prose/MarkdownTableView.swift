@@ -32,6 +32,9 @@ struct MarkdownTableView: View, Equatable {
     /// The table's content version from `MarkdownDocumentModel.tableVersions`.
     let contentVersion: Int
     let theme: ClaudeMarkdownTheme
+    /// Opens a web link from a cell's long-press menu (CH30). Not part of `==`: the closure is a
+    /// stable action, like `ClaudeMarkdownView`'s.
+    var onOpenLink: ((URL) -> Void)? = nil
 
     /// The width this table measured itself offered.
     @State private var measuredViewport: CGFloat = 0
@@ -159,8 +162,8 @@ struct MarkdownTableView: View, Equatable {
                     MarkdownTableCell(
                         cell: row.first ?? [], isHeader: isHeader,
                         alignment: alignments.first ?? .left, rowIndex: index,
-                        rowsCount: rows.count, theme: theme, onExpand: expander(isHeader)
-                    )
+                        rowsCount: rows.count, theme: theme, onExpand: expander(isHeader),
+                        onOpenLink: onOpenLink)
                     .frame(
                         width: plan.widths[0], height: plan.heights[index],
                         alignment: .topLeading)
@@ -181,7 +184,7 @@ struct MarkdownTableView: View, Equatable {
                             MarkdownTableCell(
                                 cell: cell, isHeader: isHeader, alignment: alignment,
                                 rowIndex: index, rowsCount: rows.count, theme: theme,
-                                onExpand: expander(isHeader))
+                                onExpand: expander(isHeader), onOpenLink: onOpenLink)
                         }
                     }
                 }
@@ -206,7 +209,7 @@ struct MarkdownTableView: View, Equatable {
                 MarkdownTableCell(
                     cell: cell, isHeader: isHeader, alignment: alignment,
                     rowIndex: identified.index, rowsCount: rows.count, theme: theme,
-                    onExpand: expander(headerTappable && isHeader))
+                    onExpand: expander(headerTappable && isHeader), onOpenLink: onOpenLink)
             }
         }
     }
