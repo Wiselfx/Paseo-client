@@ -13,6 +13,7 @@ struct AgentsPage: View {
     @FocusState private var appendPromptFocused: Bool
 
     private var hostSettings: HostSettingsStore { session.hostSettings }
+    private var agentSkills: AgentSkillsStore { session.agentSkills }
 
     var body: some View {
         PageList {
@@ -47,17 +48,24 @@ struct AgentsPage: View {
             } header: {
                 Text("System prompt")
             }
-            if let skills = hostSettings.config?.skillsSelection {
-                Section {
+            Section {
+                if !isConnected {
                     ListRow(
-                        title: "Skills",
-                        subtitle: "Installed on the host for orchestrating agents",
-                        accessory: ListRow.Accessory.value(skills.label)
+                        title: "Paseo skills",
+                        subtitle: "Connect to this host to manage orchestration skills.")
+                        .panelRow()
+                } else if agentSkills.supportsSkillManagement {
+                    AgentSkillsRow(skills: agentSkills)
+                        .panelRow()
+                } else {
+                    ListRow(
+                        title: "Paseo skills",
+                        subtitle: "Update this host to manage orchestration skills."
                     )
                     .panelRow()
-                } header: {
-                    Text("Orchestration skills")
                 }
+            } header: {
+                Text("Skills")
             }
             // COMPAT(restartRecovery): the card needs the host's `resumeOnStartupSetting`
             // feature (messages.ts:240-271, daemon v0.14.0); an old host drops the patch.
@@ -100,6 +108,14 @@ struct AgentsPage: View {
                 }
                 .panelRow(Palette.background)
             }
+            if let error = agentSkills.error {
+                Section {
+                    InlineBanner(
+                        .failure, title: error,
+                        action: ("Try again", { Task { await agentSkills.load() } }))
+                        .panelRow(Palette.background)
+                }
+            }
             if let error = hostSettings.error {
                 Section {
                     InlineBanner(
@@ -110,7 +126,10 @@ struct AgentsPage: View {
             }
         }
         .inlinePageTitle("Agents")
-        .refreshable { await hostSettings.load() }
+        .refreshable {
+            await hostSettings.load()
+            await agentSkills.load()
+        }
         .sheet(isPresented: $showResumePromptSheet) { ResumePromptSheet(hostSettings: hostSettings) }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
@@ -124,6 +143,11 @@ struct AgentsPage: View {
     }
 
     // MARK: Shared save helpers
+
+    private var isConnected: Bool {
+        if case .connected = session.connection { return true }
+        return false
+    }
 
     private var configControlsDisabled: Bool {
         hostSettings.isSaving || hostSettings.config == nil

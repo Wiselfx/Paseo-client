@@ -40,6 +40,8 @@ public final class HostSession {
     public private(set) var hostSettings: HostSettingsStore
     /// Host Voice settings + local speech models (M13). Reads/writes through hostSettings.
     public let voiceSettings: VoiceSettingsStore
+    /// Orchestration skills: install/update/uninstall and the selection the daemon installs.
+    public let agentSkills: AgentSkillsStore
     /// Realtime voice mode transport + playback state machine (M15).
     public let voiceSession: VoiceModeSession
     /// Worktree setup observation (running/failed/blocked snapshot per workspace).
@@ -140,6 +142,7 @@ public final class HostSession {
         self.importSession = ImportSessionStore(client: client)
         self.forgeSearch = ForgeSearchStore(client: client)
         self.voiceSettings = VoiceSettingsStore(client: client, hostSettings: hostSettings)
+        self.agentSkills = AgentSkillsStore(client: client)
         self.voiceSession = VoiceModeSession(client: client)
         self.labels.workspaceDirectory = self.workspaceDirectory
     }
@@ -350,6 +353,7 @@ public final class HostSession {
             schedules.serverInfoChanged(info)
             hostSettings.serverInfoChanged(info)
             voiceSettings.serverInfoChanged(info)
+            agentSkills.serverInfoChanged(info)
             voiceSession.serverInfoChanged(info)
             importSession.serverInfoChanged(info)
             forgeSearch.serverInfoChanged(info)
