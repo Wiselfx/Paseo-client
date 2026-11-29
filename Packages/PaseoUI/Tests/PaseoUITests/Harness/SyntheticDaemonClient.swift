@@ -30,6 +30,10 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
         InitiatedResponse(requestId: request.requestId) { try await self.send(request, timeout: timeout) }
     }
 
+    func sendWithoutTimeout<R: PaseoRequest>(_ request: R) async throws -> R.Response {
+        try await send(request, timeout: .seconds(3600))
+    }
+
     func send<M: PaseoOutboundMessage>(_ message: M) async throws {}
 
     func send(binary: Data) async throws {}

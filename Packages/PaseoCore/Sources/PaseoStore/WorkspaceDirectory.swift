@@ -52,6 +52,8 @@ public final class WorkspaceDirectory {
     public private(set) var supportsWorkspaceBaseBranch = false
     /// `features.workspaceArchiveUndo`: archive undo RPC exists (added in v0.15.3).
     public private(set) var supportsWorkspaceArchiveUndo = false
+    /// `features.workspaceRecovery`: inspect/restore RPCs exist (added in v0.1.105).
+    public private(set) var supportsWorkspaceRecovery = false
 
     /// Snapshot of the last optimistically-archived workspace, kept for `undoArchive`. One at a
     /// time: a newer archive overwrites it.
@@ -337,6 +339,7 @@ public final class WorkspaceDirectory {
         supportsWorkspacePinning = serverInfo?.hasFeature("workspacePinning") ?? false
         supportsWorkspaceBaseBranch = serverInfo?.hasFeature("workspaceBaseBranch") ?? false
         supportsWorkspaceArchiveUndo = serverInfo?.hasFeature("workspaceArchiveUndo") ?? false
+        supportsWorkspaceRecovery = serverInfo?.hasFeature("workspaceRecovery") ?? false
     }
 
     /// Mirrors an assignment RPC's answer into the workspace descriptors, so the sidebar shows

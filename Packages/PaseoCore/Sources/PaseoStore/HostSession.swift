@@ -75,6 +75,9 @@ public final class HostSession {
     internal let binaryFileReads: BinaryFileReads
 
     private let client: any DaemonClient
+    /// The socket this session speaks through, for stores in this module that own their own
+    /// request/response state (e.g. `WorkspaceRecoveryStore`). Not public: views still never send.
+    internal var daemonClient: any DaemonClient { client }
     /// Whether the daemon is reached through the relay (G2 §12): relay traffic is slow and
     /// metered, so large media waits for a tap. The same endpoint flag the upload chunking
     /// (R18) already keys off.

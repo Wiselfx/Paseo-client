@@ -46,6 +46,12 @@ public struct ShellView: View {
     @State private var mentionCount = 0
     /// The panel's "Mention in chat", one object for the shell's lifetime (handler set at startup).
     @State private var mentionAction = ChatMentionAction()
+    /// A workspace-recovery sheet, opened by a workspace link to a workspace the hydrated
+    /// directory no longer lists.
+    @State private var recoveryTarget: WorkspaceRecoveryTarget?
+    /// A workspace link that arrived before the directory hydrated: missing-or-not needs the
+    /// loaded list, so the link is replayed when it lands.
+    @State private var pendingWorkspaceLink: PendingWorkspaceLink?
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -113,6 +119,16 @@ public struct ShellView: View {
                 handleDeepLinkTarget()
             }
             .paseoFeedback(.light, trigger: mentionCount)
+            .sheet(item: $recoveryTarget) { target in
+                WorkspaceRecoverySheet(session: session, workspaceId: target.workspaceId) {
+                    // The restored workspace is back in the directory; the sidebar is where it
+                    // lives, since its agents stay archived until unarchived one by one.
+                    drawer.open(.sidebar)
+                }
+                // A second recovery link while the sheet is up must not reuse the first
+                // workspace's store; the id rebuilds the sheet for the new target.
+                .id(target.workspaceId)
+            }
     }
 
     /// The shell's startup wiring, in the order it needs: presence and attention first, then the
@@ -180,6 +196,7 @@ public struct ShellView: View {
                 session: session,
                 selectedAgentId: selectedAgentId,
                 onSelectAgent: { select($0) },
+                onRecoverWorkspace: { presentWorkspaceRecovery($0) },
                 onNewSession: { openNewSession(workspaceId: $0) },
                 onNewAgent: { openNewAgent(workspace: $0) },
                 currentWorkspaceId: currentWorkspaceId,
@@ -318,6 +335,19 @@ public struct ShellView: View {
         switch target.kind {
         case .agent:
             guard let agentId = target.agentId else { return }
+            // The agent can move, so its live workspace wins over the notification's hint; the
+            // hint still serves a cold target whose agent has not joined the list yet.
+            let workspaceId =
+                session.agents.first(where: { $0.id == agentId })?.workspaceId
+                ?? target.workspaceId
+            if let workspaceId, session.workspaceDirectory.hasLoaded,
+                session.workspaceDirectory.workspace(id: workspaceId) == nil
+            {
+                // The workspace is archived or gone: inspect recovery instead of dead-ending on
+                // an agent the missing workspace can no longer show.
+                presentWorkspaceRecovery(workspaceId)
+                return
+            }
             select(agentId)
         case .terminal:
             let workspaceId =
@@ -336,6 +366,8 @@ public struct ShellView: View {
     /// Agent links select the agent (its conversation loads the snapshot, so a stale list entry
     /// is not required). Workspace links pick the workspace's newest agent; a terminal intent
     /// also opens the workspace panel on that terminal, exactly like a terminal notification tap.
+    /// A workspace link whose workspace the hydrated directory no longer lists inspects recovery
+    /// before it dead-ends, when it carries an agent open target.
     /// `open-project` opens the sidebar's Add project sheet; host root keeps the current agent.
     private func handleDeepLinkTarget() {
         guard let link = deepLinkTarget else { return }
@@ -347,20 +379,11 @@ public struct ShellView: View {
             select(agentId)
         case .workspace(_, let workspaceId, let open):
             drawer.close()
-            if case .agent(let agentId) = open {
-                select(agentId)
+            guard session.workspaceDirectory.hasLoaded else {
+                pendingWorkspaceLink = PendingWorkspaceLink(workspaceId: workspaceId, open: open)
                 return
             }
-            guard let agent = session.agents.first(where: { $0.workspaceId == workspaceId }) else {
-                // No agent to show yet: the workspace still exists in the sidebar.
-                drawer.open(.sidebar)
-                return
-            }
-            select(agent.id, closeDrawer: false)
-            if case .terminal(let terminalId) = open {
-                panelTerminalId = terminalId
-                drawer.open(.panel)
-            }
+            openWorkspaceLink(workspaceId, open: open)
         case .host:
             drawer.close()
             if selectedAgentId == nil, let first = session.agents.first { select(first.id) }
@@ -379,6 +402,41 @@ public struct ShellView: View {
             // Offers go through RootView's pairing sheet; unsupported routes get a message there.
             break
         }
+    }
+
+    /// Opens one workspace link once the directory is hydrated. A workspace missing from the
+    /// directory is archived or gone; an agent-open link asks the host whether the workspace can
+    /// be recovered before the link dead-ends. `Upstream: workspace-screen.tsx`
+    /// (`shouldInspectWorkspaceRecovery`: only an agent open target inspects).
+    private func openWorkspaceLink(_ workspaceId: String, open: WorkspaceOpenIntent?) {
+        if session.workspaceDirectory.workspace(id: workspaceId) == nil {
+            if case .agent = open {
+                presentWorkspaceRecovery(workspaceId)
+            } else {
+                // Nothing live to show the other intents in; the sidebar is the way back.
+                drawer.open(.sidebar)
+            }
+            return
+        }
+        if case .agent(let agentId) = open {
+            select(agentId)
+            return
+        }
+        guard let agent = session.agents.first(where: { $0.workspaceId == workspaceId }) else {
+            // No agent to show yet: the workspace still exists in the sidebar.
+            drawer.open(.sidebar)
+            return
+        }
+        select(agent.id, closeDrawer: false)
+        if case .terminal(let terminalId) = open {
+            panelTerminalId = terminalId
+            drawer.open(.panel)
+        }
+    }
+
+    private func presentWorkspaceRecovery(_ workspaceId: String) {
+        guard recoveryTarget?.workspaceId != workspaceId else { return }
+        recoveryTarget = WorkspaceRecoveryTarget(workspaceId: workspaceId)
     }
 
     private func select(_ agentId: String, closeDrawer: Bool = true) {
@@ -475,7 +533,13 @@ public struct ShellView: View {
     /// The directory has loaded: a restored draft learns its workspace's `cwd`, and a draft whose
     /// workspace turned out to be gone falls back to today's launch screen.
     private func directoryLoaded() {
-        if selectedAgentId == nil, draft == nil {
+        // A held workspace link is replayed first, but its screen must not skip the draft
+        // reconciliation below: a cold link is held after `restoreStartupScreen()` already
+        // restored a draft, which still needs its workspace's `cwd` (or to be dropped).
+        let pending = pendingWorkspaceLink
+        pendingWorkspaceLink = nil
+        if let pending { openWorkspaceLink(pending.workspaceId, open: pending.open) }
+        if pending == nil, selectedAgentId == nil, draft == nil {
             restoreStartupScreen()
             return
         }
@@ -486,11 +550,15 @@ public struct ShellView: View {
                 }
             } else if draft.pendingPrompt == nil, draft.text.isEmpty {
                 dropDraft()
-                openStartupFallback()
-                return
+                // The replayed link owns the screen; do not replace it with the launch fallback.
+                if pending == nil {
+                    openStartupFallback()
+                    return
+                }
             }
         }
-        showDefaultDraftIfIdle()
+        // Likewise, a link's screen must not be replaced by a default draft.
+        if pending == nil { showDefaultDraftIfIdle() }
         rememberScreen()
     }
 
@@ -651,6 +719,14 @@ public struct ShellView: View {
         draftOpenedByUser = false
     }
 }
+
+/// A workspace link held until the directory has hydrated, so "missing" means archived rather
+/// than not loaded yet.
+private struct PendingWorkspaceLink: Equatable {
+    var workspaceId: String
+    var open: WorkspaceOpenIntent?
+}
+
 /// The same shell, under the name the app has always used.
 public typealias PaseoShellView = ShellView
 #endif

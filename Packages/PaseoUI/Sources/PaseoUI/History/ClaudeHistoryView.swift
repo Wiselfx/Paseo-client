@@ -12,6 +12,9 @@ struct ClaudeHistoryView: View {
     let onClose: () -> Void
     /// Tap row → the sidebar dismisses this sheet and selects the agent.
     let onOpenAgent: (String) -> Void
+    /// Tap row whose workspace is archived or gone → the shell inspects workspace recovery
+    /// instead of opening a conversation the missing workspace cannot show.
+    let onRecoverWorkspace: (String) -> Void
 
     @Environment(\.toast) private var toast
 
@@ -148,7 +151,15 @@ struct ClaudeHistoryView: View {
     // MARK: Actions
 
     /// A live row opens at once; an archived one shows the row's progress while it unarchives.
+    /// A row whose workspace the hydrated directory no longer lists asks the host to recover the
+    /// workspace instead. Checked before the row's own unarchive: workspace and agent archival are
+    /// separate lifecycles, so a dead-end open must not clear the agent's archived state, and
+    /// workspace recovery deliberately leaves agents archived until each is unarchived explicitly.
     private func requestOpen(_ row: HistoryModel.Row) {
+        if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId) {
+            onRecoverWorkspace(workspaceId)
+            return
+        }
         guard row.archived else {
             onOpenAgent(row.id)
             return
@@ -158,12 +169,28 @@ struct ClaudeHistoryView: View {
             if await lifecycle.unarchive(agentId: row.id) {
                 await session.refreshAgents()
                 unarchivingAgentID = nil
-                onOpenAgent(row.id)
+                // Check again: the directory may not have been hydrated when the row was
+                // tapped, so only now can "missing" mean archived rather than not loaded yet.
+                if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId) {
+                    onRecoverWorkspace(workspaceId)
+                } else {
+                    onOpenAgent(row.id)
+                }
             } else {
                 unarchivingAgentID = nil
                 toast?.show(lifecycle.actionError ?? "Couldn't open the agent.")
             }
         }
+    }
+
+    /// The workspace id to inspect recovery for, when the hydrated directory no longer lists the
+    /// agent's workspace (archived or gone). Nil while the directory is still loading or the
+    /// workspace is present, so ordinary row opening is unchanged.
+    private func recoverableWorkspaceId(_ workspaceId: String?) -> String? {
+        guard let workspaceId, session.workspaceDirectory.hasLoaded,
+            session.workspaceDirectory.workspace(id: workspaceId) == nil
+        else { return nil }
+        return workspaceId
     }
 
     /// R6: confirm only while running; otherwise archive at once and offer Undo.

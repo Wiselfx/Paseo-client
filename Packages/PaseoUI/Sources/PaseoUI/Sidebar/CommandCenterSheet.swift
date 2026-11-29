@@ -15,6 +15,9 @@ struct CommandCenterSheet: View {
 
     /// Opens the agent in the chat (the sidebar dismisses this sheet and selects it).
     let onOpenAgent: (String) -> Void
+    /// A row named an agent whose workspace is archived or gone: the shell inspects recovery for
+    /// it instead of opening a conversation the missing workspace cannot show.
+    let onRecoverWorkspace: (String) -> Void
     /// Starts a session in the given workspace (the shell shows the new-session sheet).
     let onNewAgent: (WorkspaceDescriptor) -> Void
     /// Opens the New workspace sheet (replacing this sheet).
@@ -72,6 +75,10 @@ struct CommandCenterSheet: View {
                     onOpenAgent: { agentId in
                         self.screen = nil
                         onOpenAgent(agentId)
+                    },
+                    onRecoverWorkspace: { workspaceId in
+                        self.screen = nil
+                        onRecoverWorkspace(workspaceId)
                     })
             case .schedules:
                 ClaudeSchedulesView(session: session)
@@ -242,7 +249,14 @@ struct CommandCenterSheet: View {
     }
 
     /// A live agent opens at once; an archived one unarchives first, and a failure is a toast.
+    /// An agent whose workspace the hydrated directory no longer lists asks the host to recover
+    /// the workspace instead: opening it would dead-end, and workspace recovery deliberately
+    /// leaves its agents archived until each is unarchived explicitly.
     private func openAgent(_ agent: AgentSnapshot) {
+        if let workspaceId = recoverableWorkspaceId(agent.workspaceId) {
+            onRecoverWorkspace(workspaceId)
+            return
+        }
         guard agent.archivedAt != nil else {
             onOpenAgent(agent.id)
             return
@@ -250,11 +264,27 @@ struct CommandCenterSheet: View {
         Task {
             if await session.agentLifecycle.unarchive(agentId: agent.id) {
                 await session.refreshAgents()
-                onOpenAgent(agent.id)
+                // Check again: the directory may have hydrated during the unarchive, so only now
+                // can "missing" mean archived rather than not loaded yet.
+                if let workspaceId = recoverableWorkspaceId(agent.workspaceId) {
+                    onRecoverWorkspace(workspaceId)
+                } else {
+                    onOpenAgent(agent.id)
+                }
             } else {
                 showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
             }
         }
+    }
+
+    /// The workspace id to inspect recovery for, when the hydrated directory no longer lists the
+    /// agent's workspace (archived or gone). Nil when the directory is still loading or the
+    /// workspace is present, so ordinary navigation is unchanged.
+    private func recoverableWorkspaceId(_ workspaceId: String?) -> String? {
+        guard let workspaceId, session.workspaceDirectory.hasLoaded,
+            session.workspaceDirectory.workspace(id: workspaceId) == nil
+        else { return nil }
+        return workspaceId
     }
 
     /// The selected workspace's newest agent; an archived one unarchives first; none means a

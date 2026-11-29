@@ -302,6 +302,10 @@ final class FakeDaemonClient: DaemonClient, @unchecked Sendable {
         try await initiate(request, timeout: timeout).value()
     }
 
+    func sendWithoutTimeout<R: PaseoRequest>(_ request: R) async throws -> R.Response {
+        try await initiate(request, timeout: .seconds(3600)).value()
+    }
+
     func send(binary: Data) async throws {
         if let onBinarySend {
             try await onBinarySend(binary)
