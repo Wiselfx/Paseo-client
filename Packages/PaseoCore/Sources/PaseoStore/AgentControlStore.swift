@@ -3,6 +3,13 @@ import Observation
 import PaseoKit
 import PaseoProtocol
 
+/// The answer to a draft's feature listing: the switches, or the daemon's reason it could not
+/// resolve them. A plain enum because the daemon's error is a message string, not an `Error`.
+public enum ProviderFeaturesResult: Sendable {
+    case success([AgentFeature])
+    case failure(String)
+}
+
 /// Everything you do to an agent besides chatting: the provider catalogue for the new-agent
 /// pickers, creating an agent, and routing live permission events to open conversations.
 ///
@@ -103,6 +110,32 @@ public final class AgentControlStore {
     public func defaultModel(forProvider providerId: String) -> AgentModelDefinition? {
         let models = models(forProvider: providerId)
         return models.first { $0.isDefault == true } ?? models.first
+    }
+
+    /// The provider's feature switches for a draft config, for the profile editor.
+    ///
+    /// Resolved in the daemon's home directory (`~`): a profile is host-wide, so its controls
+    /// must not depend on whichever workspace happens to be open. The daemon folds legacy
+    /// `featureValues` into `providerOptions` on the way in, so callers pass whichever field the
+    /// profile stores.
+    public func providerFeatures(
+        provider: String,
+        model: String?,
+        modeId: String?,
+        thinkingOptionId: String?,
+        options: [String: JSONValue]?
+    ) async -> ProviderFeaturesResult {
+        let draft = AgentDraftConfig(
+            provider: provider, cwd: "~", modeId: modeId, model: model,
+            thinkingOptionId: thinkingOptionId, providerOptions: options)
+        do {
+            let response = try await client.send(
+                ListProviderFeaturesRequest(draftConfig: draft))
+            if let error = response.error { return .failure(error) }
+            return .success(response.features)
+        } catch {
+            return .failure(message(for: error))
+        }
     }
 
     // MARK: Creation
