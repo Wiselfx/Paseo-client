@@ -279,6 +279,17 @@ public final class DictationStreamSender {
         partialText = ""
     }
 
+    /// Upstream's interruption path: tell the daemon this stream is over, then forget it while
+    /// keeping the captured audio so Retry can replay it (unlike `cancel`, which drops it).
+    public func abandonForReplay() {
+        if isConnected(), let id = dictationId {
+            let client = self.client
+            Task { _ = try? await client.send(DictationStreamCancel(dictationId: id)) }
+        }
+        resetForReplay()
+        isActive = false
+    }
+
     // MARK: Daemon pushes
 
     func receive(_ event: DictationStreamServerEvent) {
