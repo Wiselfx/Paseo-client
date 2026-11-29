@@ -118,12 +118,16 @@ public struct HostSwitchEntry: Identifiable, Hashable, Sendable {
             if host.hasPrefix("fd7a:115c:a1e0:") { return true }
             let parts = host.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count == 4,
-                parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isNumber } }),
-                let first = Int(parts[0]), let second = Int(parts[1]),
-                (0...255).contains(first), (0...255).contains(second)
+                parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isNumber } })
             else { return false }
+            // Upstream `isTailscaleIpv4` rejects the address unless *every* octet is 0...255, so
+            // `100.64.300.1` is Direct there and must be Direct here too.
+            let octets = parts.compactMap { Int($0) }
+            guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else {
+                return false
+            }
             // RFC 6598 CGNAT, the range Tailscale assigns: 100.64.0.0/10.
-            return first == 100 && (64...127).contains(second)
+            return octets[0] == 100 && (64...127).contains(octets[1])
         }
     }
 }

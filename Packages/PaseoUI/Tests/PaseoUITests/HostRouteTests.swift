@@ -19,6 +19,9 @@ struct HostRouteTests {
         #expect(HostSwitchEntry.Route.classifyDirectEndpoint(".ts.net") == .direct)
         #expect(HostSwitchEntry.Route.classifyDirectEndpoint("100.63.255.255:6767") == .direct)
         #expect(HostSwitchEntry.Route.classifyDirectEndpoint("100.128.0.1:6767") == .direct)
+        // Upstream `isTailscaleIpv4` rejects the address unless every octet is 0...255.
+        #expect(HostSwitchEntry.Route.classifyDirectEndpoint("100.64.300.1:6767") == .direct)
+        #expect(HostSwitchEntry.Route.classifyDirectEndpoint("100.64.1.256:6767") == .direct)
         #expect(HostSwitchEntry.Route.classifyDirectEndpoint("192.168.1.25:6767") == .direct)
         #expect(HostSwitchEntry.Route.classifyDirectEndpoint("relay.paseo.sh:443") == .direct)
         #expect(

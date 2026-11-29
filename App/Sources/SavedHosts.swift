@@ -231,14 +231,10 @@ final class SavedHosts {
             return true
         }
         if connection.kind == .relay {
-            if let directURL = hosts[index].directURL {
-                hosts[index].url = directURL
-            }
-            hosts[index].directURL = nil
-            hosts[index].serverID = nil
-            hosts[index].daemonPublicKeyB64 = nil
-            hosts[index].relayEndpoint = nil
-            hosts[index].relayUseTLS = nil
+            // Keeps the daemon id as `directServerID`, so re-pairing the relay folds into this
+            // row instead of adding a second row for the same daemon (upstream keeps the
+            // profile's `serverId`).
+            hosts[index].promoteMergedDirectRoute()
         } else {
             hosts[index].directURL = nil
         }

@@ -52,6 +52,10 @@ public final class DaemonConnection: DaemonClient, Sendable {
         var reconnectTask: Task<Void, Never>?
         /// Ping round-trip measurements waiting for the daemon's next `pong`.
         var pongWaiters: [UUID: PongWaiter] = [:]
+        /// When the ping whose `pong` has not arrived yet was put on the wire. A probe that
+        /// starts while one is in flight clocks from this send, so it reports that round trip
+        /// instead of a fraction of it (upstream's shared `PingProbe`).
+        var outstandingPingSentAt: ContinuousClock.Instant?
         var attempt = 0
         /// Set by `reconnectNow()`: the reconnect loop skips the rest of its backoff.
         var backoffKicked = false
@@ -200,6 +204,7 @@ public final class DaemonConnection: DaemonClient, Sendable {
             core.keepaliveTasks = []
             core.reconnectTask?.cancel()
             core.reconnectTask = nil
+            core.outstandingPingSentAt = nil
             return (transport, hello, tasks)
         }
 
@@ -351,9 +356,14 @@ public final class DaemonConnection: DaemonClient, Sendable {
 
         let id = UUID()
         let startedAt = ContinuousClock.now
+        let probeSentAt = ContinuousClock.now
         return await withCheckedContinuation { continuation in
             mutex.withLock { core in
-                core.pongWaiters[id] = PongWaiter(startedAt: startedAt, continuation: continuation)
+                // A keepalive ping may already be in flight. Its pong answers this probe too,
+                // and the round trip began at that send, not at this join.
+                let clockStart = core.outstandingPingSentAt.map { min(startedAt, $0) } ?? startedAt
+                core.pongWaiters[id] = PongWaiter(
+                    startedAt: clockStart, continuation: continuation)
             }
             // Both tasks hold the connection so the waiter is always resumed: a probe that
             // outlived its connection would otherwise hang the caller forever.
@@ -363,12 +373,16 @@ public final class DaemonConnection: DaemonClient, Sendable {
                 } catch {
                     return
                 }
+                // This ping may be the outstanding one; do not clock a later probe from it.
+                self.clearOutstandingPing(probeSentAt)
                 self.resolvePongWaiter(id, milliseconds: nil)
             }
             Task { [transport] in
+                self.mutex.withLock { $0.outstandingPingSentAt = probeSentAt }
                 do {
                     try await transport.send(text: #"{"type":"ping"}"#)
                 } catch {
+                    self.clearOutstandingPing(probeSentAt)
                     self.resolvePongWaiter(id, milliseconds: nil)
                 }
             }
@@ -379,6 +393,13 @@ public final class DaemonConnection: DaemonClient, Sendable {
     private func resolvePongWaiter(_ id: UUID, milliseconds: Double?) {
         let waiter = mutex.withLock { $0.pongWaiters.removeValue(forKey: id) }
         waiter?.continuation.resume(returning: milliseconds)
+    }
+
+    /// Forgets an in-flight ping whose send failed, unless a newer ping has replaced it.
+    private func clearOutstandingPing(_ sentAt: ContinuousClock.Instant) {
+        mutex.withLock { core in
+            if core.outstandingPingSentAt == sentAt { core.outstandingPingSentAt = nil }
+        }
     }
 
     private static func milliseconds(_ duration: Duration) -> Double {
@@ -404,6 +425,7 @@ public final class DaemonConnection: DaemonClient, Sendable {
             core.keepaliveTasks = []
             core.reconnectTask?.cancel()
             core.reconnectTask = nil
+            core.outstandingPingSentAt = nil
             return (core.generation, transport, hello, tasks)
         }
 
@@ -621,6 +643,7 @@ public final class DaemonConnection: DaemonClient, Sendable {
             let waiters = mutex.withLock { core -> [PongWaiter] in
                 let waiting = Array(core.pongWaiters.values)
                 core.pongWaiters.removeAll()
+                core.outstandingPingSentAt = nil
                 return waiting
             }
             for waiter in waiters {
@@ -953,6 +976,13 @@ public final class DaemonConnection: DaemonClient, Sendable {
                 }
                 guard let transport = self.liveTransport(generation: generation, transportID: transportID)
                 else { return }
+                let sentAt = ContinuousClock.now
+                self.mutex.withLock { core in
+                    guard core.generation == generation, core.transportID == transportID else {
+                        return
+                    }
+                    core.outstandingPingSentAt = sentAt
+                }
                 do {
                     try await transport.send(text: #"{"type":"ping"}"#)
                 } catch {

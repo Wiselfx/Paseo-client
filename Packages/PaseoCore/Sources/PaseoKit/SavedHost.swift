@@ -108,6 +108,25 @@ public struct SavedHost: Codable, Sendable, Equatable, Identifiable {
         return out
     }
 
+    /// Promotes this relay row's merged direct route (`directURL`) to its primary address, as
+    /// upstream `removeConnection` does when the relay route is removed (host-runtime.ts:2550-2580).
+    /// The row stops being a relay host, and the daemon identity survives in `directServerID`:
+    /// upstream keeps the profile keyed on the daemon's `serverId`, so re-pairing the relay later
+    /// reuses this row (and its saved password) instead of adding a second row for the daemon.
+    ///
+    /// A row with no merged direct route is left untouched.
+    public mutating func promoteMergedDirectRoute() {
+        guard serverID != nil, let directURL = self.directURL else { return }
+        let daemonServerID = serverID ?? directServerID
+        url = directURL
+        self.directURL = nil
+        serverID = nil
+        directServerID = daemonServerID
+        daemonPublicKeyB64 = nil
+        relayEndpoint = nil
+        relayUseTLS = nil
+    }
+
     /// The upstream `host:port` of a direct `ws(s)` URL, loopback folded to `localhost` as upstream
     /// does for stored direct connections (host-connection.ts:537). Nil when the URL names no
     /// host or no explicit port (upstream `normalizeHostPort` requires one).
