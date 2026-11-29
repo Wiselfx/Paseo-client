@@ -11,7 +11,9 @@ import PaseoStore
 /// - The previous matches stay up while the next query is answered.
 /// - "No matching files" is only said once the current query has an answer.
 /// - Hidden paths are hidden unless the tree shows hidden files.
-/// - A failed query says why instead of showing the matches it still has.
+/// - A failed query says why instead of showing the matches it still has. A retry keeps the
+///   last answered matches up (or shows the spinner when there are none), never "No matching
+///   files": a failure does not answer the query.
 @MainActor @Observable
 final class WorkspaceFileFilter {
     /// One match: the path plus the name and folder its row shows.
@@ -95,8 +97,8 @@ final class WorkspaceFileFilter {
             isLoading = false
         } catch {
             guard !Task.isCancelled, token == generation else { return }
-            entries = []
-            answeredQuery = query
+            // A failure answers nothing: keep the last answered matches so a retry shows them
+            // (or the spinner), and "No matching files" stays reserved for a real empty answer.
             self.error = error.localizedDescription
             isLoading = false
         }

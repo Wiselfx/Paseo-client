@@ -157,8 +157,16 @@ struct WorkspaceFilesDirectoryList: View {
             .frame(width: 44, height: 44)
             .contentShape(.rect)
             Menu {
-                Button("New file", systemImage: "doc") { promptNewFile(in: relPath) }
-                Button("New folder", systemImage: "folder") { promptNewFolder(in: relPath) }
+                // Creating while a filter is up clears it first, like upstream's
+                // `handleNewEntry`: the new entry must land in the tree where it can be seen.
+                Button("New file", systemImage: "doc") {
+                    filter.clear()
+                    promptNewFile(in: relPath)
+                }
+                Button("New folder", systemImage: "folder") {
+                    filter.clear()
+                    promptNewFolder(in: relPath)
+                }
             } label: {
                 Image(systemName: "plus")
                     .font(.glyph(.regular, weight: .medium))
@@ -238,7 +246,7 @@ struct WorkspaceFilesDirectoryList: View {
     @ViewBuilder private var filterResults: some View {
         switch filter.presentation(showHidden: showHidden) {
         case .loading:
-            LoadingState()
+            LoadingState("Searching files...")
         case .empty:
             EmptyState(systemImage: "magnifyingglass", title: "No matching files")
                 .padding(.horizontal, Space.xl)
