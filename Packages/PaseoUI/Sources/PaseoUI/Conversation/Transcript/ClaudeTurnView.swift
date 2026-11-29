@@ -35,8 +35,9 @@ struct ClaudeTurnView: View {
     var canForkWorkspace: Bool = false
     /// False for every turn except the most recent one; only that turn never collapses.
     var isLatestTurn: Bool = true
-    /// The user stopped this turn (`ConversationStore.canceledTurnIds`): it shows no "Completed in"
-    /// text. The parent reads the store and passes the flag; the row never reads the store (N5 A).
+    /// The user stopped this turn (`ConversationStore.canceledTurnIds`): it says "Stopped after …"
+    /// instead of a completion time. The parent reads the store and passes the flag; the row never
+    /// reads the store (N5 A).
     var isCanceled: Bool = false
 
     /// Nil until the reader taps, so the default can follow the turn's phase.
@@ -182,6 +183,15 @@ struct ClaudeTurnView: View {
                         // Upstream puts the stats after copy and fork (`turn-footer.tsx:153-190`).
                         TurnMetricsButton(metrics: turn.turnMetrics)
                     }
+                    if let footerDurationLabel {
+                        // Upstream's footer closes with the duration label (`message.tsx`
+                        // AssistantTurnFooter). A turn with work already shows its time in the
+                        // outcome line above, so this fills the answer-only case.
+                        Text(footerDurationLabel)
+                            .font(.paseo(.footnote))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.top, 2)
             }
@@ -268,6 +278,15 @@ struct ClaudeTurnView: View {
             else { return false }
             return !message.text.isEmpty
         }
+    }
+
+    /// The footer's duration label. Upstream always prints "Worked for …" in the turn footer
+    /// (`message.tsx` AssistantTurnFooter); this app already puts the time in the outcome line,
+    /// so the label fills the answer-only case where no outcome line exists. No ended-time swap.
+    var footerDurationLabel: String? {
+        guard !isRunning, !hasWork, let duration = turn.duration else { return nil }
+        let short = DurationText.short(duration)
+        return isCanceled ? "Stopped after \(short)" : DurationText.workedFor(duration)
     }
 
     func toggleWork() {

@@ -5,7 +5,7 @@ import SwiftUI
 /// "Edited 2 files and ran 3 commands · 12s". It is also the turn's only fold control, so the
 /// sentence that says what is folded is the thing that opens it.
 ///
-/// Without countable work it reads "Completed in 12s"; a stopped turn says "Stopped" with its
+/// Without countable work it reads "Worked for 12s"; a stopped turn says "Stopped" with its
 /// time, so the header never shows a lone chevron.
 struct TurnOutcomeLine: View {
     /// `TurnSummary.overviewLabel`, nil when there is nothing to count.
@@ -36,12 +36,12 @@ struct TurnOutcomeLine: View {
         .frame(minHeight: 24)
     }
 
-    /// The time part: short after a summary ("12s"), a sentence on its own ("Completed in 12s").
+    /// The time part: short after a summary ("12s"), a sentence on its own ("Worked for 12s").
     private var timing: String? {
         let short = duration.map(DurationText.short)
         if isCanceled { return short.map { "Stopped after \($0)" } ?? "Stopped" }
         if summary != nil { return short }
-        return duration.map(DurationText.completed)
+        return duration.map(DurationText.workedFor)
     }
 }
 #endif
