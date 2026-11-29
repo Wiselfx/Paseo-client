@@ -15,7 +15,8 @@ struct WorkToolStep: View {
     let findHit: Bool
 
     @State private var userExpanded: Bool?
-    /// The details shown in a sheet on a compact width (a phone, or a narrow iPad split).
+    /// The details shown in a sheet on a compact-width phone. A standard iPhone in landscape also
+    /// stays compact, so it shows the sheet where upstream's 600 pt breakpoint would inline.
     @State private var detailSheet: ToolCallSheetSelection?
     /// Set once a live shell call has opened this step; `isExpanded` then keeps it open.
     @State private var openedLive = false
@@ -34,9 +35,11 @@ struct WorkToolStep: View {
 
     // Once a live shell call has opened, its box stays open when the call lands, so completion
     // changes no height. The turn's end fold removes the box later, in one step. A compact width
-    // never opens the box: the details are a sheet, so a running shell keeps its one line.
+    // never opens the box for a running shell: the details are a sheet, so it keeps its one line.
+    // A find match is the exception: the find flow cannot open a sheet, so it opens inline.
     private var isExpanded: Bool {
-        !usesDetailSheet && (userExpanded ?? (findHit || opensLive || openedLive))
+        let reveal = userExpanded ?? (findHit || opensLive || openedLive)
+        return reveal && (!usesDetailSheet || findHit)
     }
 
     var body: some View {
@@ -78,6 +81,7 @@ struct WorkToolStep: View {
             }
         }
         .paseoFeedback(.selection, trigger: userExpanded)
+        .paseoFeedback(.selection, trigger: detailSheet != nil, condition: { _, open in open })
         .onChange(of: opensLive, initial: true) { _, live in
             if live { openedLive = true }
         }

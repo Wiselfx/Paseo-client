@@ -13,7 +13,8 @@ struct WorkFileStep: View {
     let onOpenFile: (String) -> Void
 
     @State private var userExpanded: Bool?
-    /// The run's calls shown in a sheet on a compact width (a phone, or a narrow iPad split).
+    /// The run's calls shown in a sheet on a compact-width phone. A standard iPhone in landscape
+    /// also stays compact, so it shows the sheet where upstream's 600 pt breakpoint would inline.
     @State private var detailSheet: ToolCallSheetSelection?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -22,7 +23,12 @@ struct WorkFileStep: View {
     /// and expands them inline only on a wide layout. The size class is that same choice here.
     private var usesDetailSheet: Bool { horizontalSizeClass == .compact }
 
-    private var isExpanded: Bool { !usesDetailSheet && (userExpanded ?? findHit) }
+    // A find match opens the details inline even on a compact width, because the find flow cannot
+    // open a sheet; every other compact tap presents the sheet instead.
+    private var isExpanded: Bool {
+        let reveal = userExpanded ?? findHit
+        return reveal && (!usesDetailSheet || findHit)
+    }
     private var last: ToolCall? { call.calls.last }
     private var running: Bool { last?.status == .running }
     private var failed: Bool { last?.status == .failed }
@@ -115,6 +121,7 @@ struct WorkFileStep: View {
             }
         }
         .paseoFeedback(.selection, trigger: userExpanded)
+        .paseoFeedback(.selection, trigger: detailSheet != nil, condition: { _, open in open })
         .sheet(item: $detailSheet, content: ToolCallSheet.init)
     }
 
