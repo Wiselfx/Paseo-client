@@ -35,6 +35,10 @@ public final class TailscaleStore {
     public private(set) var status: TailscaleStatus?
     /// `server_info.features.tailscale`: the host can add and remove its tailnet listener.
     public private(set) var supportsTailscale = false
+    /// A `server_info` has arrived, so `supportsTailscale` reflects the host rather than "unknown".
+    public private(set) var hasServerInfo = false
+    /// The socket is `.connected`. Upstream drops the whole control while the host is offline.
+    public private(set) var isHostOnline = false
     /// When `status` last came from the host. A refresh error submitted before it is stale.
     public private(set) var statusUpdatedAt: Date?
     /// The last automatic status read failed. Kept apart from a manual refresh failure.
@@ -45,6 +49,11 @@ public final class TailscaleStore {
     public private(set) var isChanging = false
 
     private let client: any DaemonClient
+    /// Bumped whenever a toggle, a manual refresh, or a connection change starts. A background
+    /// poll that began under an older epoch did not see that event, so its answer is stale and is
+    /// discarded. Upstream cancels the in-flight status query before each mutation
+    /// (`queryClient.cancelQueries`, `tailscale-row.tsx`).
+    private var statusEpoch = 0
     private var refreshError = false
     private var refreshSubmittedAt: Date?
     private var changeError = false
@@ -58,7 +67,20 @@ public final class TailscaleStore {
     // MARK: Capability
 
     public func serverInfoChanged(_ info: ServerInfo?) {
+        hasServerInfo = info != nil
         supportsTailscale = info?.hasFeature("tailscale") ?? false
+    }
+
+    /// Socket state. Upstream renders the control only while the host is `online`; offline the row
+    /// shows "Host is not connected" and no switch, so a tap cannot fail against a dead socket.
+    internal func handle(connection state: ConnectionState) {
+        switch state {
+        case .connected: isHostOnline = true
+        case .idle, .connecting, .reconnecting, .failed: isHostOnline = false
+        }
+        // An in-flight read belongs to the socket that just went away (or to the moment before
+        // this one came up); never let it land on the new connection's state.
+        statusEpoch &+= 1
     }
 
     // MARK: Reads
@@ -72,15 +94,20 @@ public final class TailscaleStore {
     /// One background read, on the 2 s poll or when the page returns. Failures are reported
     /// through `statusError` (which only shows when there is no status to show).
     public func pollStatus() async {
-        guard supportsTailscale else { return }
+        guard supportsTailscale, !isBusy else { return }
+        let epoch = statusEpoch
         do {
             let response = try await client.send(DaemonGetStatusRequest(includeProviders: false))
+            // A toggle, refresh, or reconnect happened while this read was in flight; its
+            // answer predates them, so it must not overwrite the newer state.
+            guard epoch == statusEpoch else { return }
             guard let tailscale = response.tailscale else {
                 statusError = true
                 return
             }
             apply(tailscale)
         } catch {
+            guard epoch == statusEpoch else { return }
             statusError = true
         }
     }
@@ -88,7 +115,8 @@ public final class TailscaleStore {
     /// The explicit Refresh button. A failure is surfaced even when an older status is loaded,
     /// until a newer status replaces it (upstream `refreshError`/`refreshSubmittedAt`).
     public func refreshStatus() async {
-        guard supportsTailscale, !isRefreshing, !isChanging else { return }
+        guard supportsTailscale, !isBusy else { return }
+        statusEpoch &+= 1
         isRefreshing = true
         refreshError = false
         refreshSubmittedAt = Date()
@@ -113,7 +141,8 @@ public final class TailscaleStore {
     /// Upstream repeats the question over the status the host just reported.
     @discardableResult
     public func setEnabled(_ enabled: Bool, confirmed: Bool) async -> Bool {
-        guard supportsTailscale, !isChanging else { return false }
+        guard supportsTailscale, !isBusy else { return false }
+        statusEpoch &+= 1
         isChanging = true
         changeError = false
         changeErrorEnabled = nil

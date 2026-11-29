@@ -112,30 +112,5 @@ public struct DaemonTailscaleSetRequest: PaseoRequest {
     }
 }
 
-/// Source: messages.ts `DaemonGetStatusRequestSchema`, `DaemonGetStatusResponseSchema`.
-/// Gated on `features.daemonStatusRpc`; the `tailscale` field additionally needs
-/// `features.tailscale`. The response carries many daemon facts this client does not read;
-/// `Codable` ignores them.
-public struct DaemonGetStatusRequest: PaseoRequest {
-    public static let type = "daemon.get_status.request"
-    public static let responseType = "daemon.get_status.response"
-    public var requestId = ""
-    /// The app never renders provider availability here; skipping the probe keeps the 2 s status
-    /// poll cheap (upstream `getDaemonStatus({ includeProviders: false })`).
-    public var includeProviders: Bool
-
-    public init(includeProviders: Bool = false) {
-        self.includeProviders = includeProviders
-    }
-
-    public struct Response: Decodable, Sendable {
-        public var requestId: String
-        /// Absent on daemons older than v0.16.0.
-        public var tailscale: TailscaleStatus?
-
-        public init(requestId: String, tailscale: TailscaleStatus?) {
-            self.requestId = requestId
-            self.tailscale = tailscale
-        }
-    }
-}
+// `DaemonGetStatusRequest` and its response live in DaemonStatus.swift: the update flow reads
+// the same message for the worker's pid and version.

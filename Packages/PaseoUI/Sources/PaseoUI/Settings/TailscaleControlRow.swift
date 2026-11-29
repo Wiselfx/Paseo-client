@@ -56,6 +56,9 @@ struct TailscaleControlRow: View {
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.md)
         .frame(minHeight: 44)
+        // Deliberately on the row, not the Toggle: the confirmation can also be raised by the
+        // host's answer to an earlier tap (`confirmationRequired`), after the in-flight change
+        // has settled, so the row is the stable anchor for both paths.
         .confirmationDialog(
             // en.ts:1985-1988 confirmTitle / confirmMessage / confirmAction
             "Turn off Tailscale?",

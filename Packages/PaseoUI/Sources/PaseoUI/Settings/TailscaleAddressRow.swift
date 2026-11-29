@@ -27,8 +27,9 @@ struct TailscaleAddressRow: View {
                     .font(.paseo(.footnote, weight: .medium))
                     .foregroundStyle(Palette.secondaryInk)
             }
-            .padding(.leading, Space.lg + 24)
-            .padding(.trailing, Space.lg)
+            // Same horizontal rail as the row above: upstream's `NestedSettingsRows` keeps the
+            // card's padding and changes only the vertical density and text size.
+            .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)
             .frame(minHeight: 44)
             .contentShape(.rect)

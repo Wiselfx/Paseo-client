@@ -12,6 +12,14 @@ struct DevicesPage: View {
 
     @Environment(\.scenePhase) private var scenePhase
 
+    /// The poll task restarts when the app becomes active or the host reconnects; both events
+    /// must read at once rather than wait up to 2 s for the next tick.
+    private struct PollKey: Equatable {
+        let active: Bool
+        let online: Bool
+        let supported: Bool
+    }
+
     var body: some View {
         PageList {
             Section {
@@ -29,10 +37,18 @@ struct DevicesPage: View {
             }
         }
         .inlinePageTitle("Devices")
-        .task(id: scenePhase) {
+        .task(
+            id: PollKey(
+                active: scenePhase == .active,
+                online: session.tailscale.isHostOnline,
+                supported: session.tailscale.supportsTailscale)
+        ) {
             // Same cadence as upstream (`refetchInterval: 2_000`), and the loop only runs while
-            // this page is on screen and the app is active; becoming active reads at once.
-            guard scenePhase == .active else { return }
+            // this page is on screen, the app is active, and the host is connected; the
+            // disconnected row has nothing to read and must not show a read failure.
+            guard scenePhase == .active, session.tailscale.isHostOnline,
+                session.tailscale.supportsTailscale
+            else { return }
             await session.tailscale.pollStatus()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))

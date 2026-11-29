@@ -345,6 +345,7 @@ public final class HostSession {
 
     private func handle(state: ConnectionState) async {
         connection = state
+        tailscale.handle(connection: state)
         await terminals.handle(connection: state)
         switch state {
         case .connected(let info):

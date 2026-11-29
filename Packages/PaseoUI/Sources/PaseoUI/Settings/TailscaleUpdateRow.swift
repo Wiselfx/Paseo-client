@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-import PaseoStore
 import SwiftUI
 
 /// A host older than v0.16.0: the switch is drawn disabled and the row offers the update page,
