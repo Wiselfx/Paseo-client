@@ -24,14 +24,39 @@ enum SyntheticHistory {
         }
     }
 
-    static func page(turns: Int) throws -> FetchAgentTimelineRequest.Response {
+    /// A 300-character `grep` line, the shape of command that used to come out whole in the status line.
+    static let longGrepCommand =
+        "grep -rnE \"(ClaudeLiveStatusLine|ClaudeActivity|ClaudeReasoningClause|ClaudeSweepLabel|ButterflyLoader)\" "
+        + "--include=*.swift --include=*.md --exclude-dir=.build --exclude-dir=DerivedData "
+        + "Packages/PaseoUI/Sources/PaseoUI/Conversation/Turn Packages/PaseoUI/Sources/PaseoUI/DesignSystem "
+        + "Packages/PaseoUI/Tests/PaseoUITests | sort -u | head -200"
+
+    /// `runningTail` leaves the last turn open: its answer is dropped, its newest step is a running
+    /// shell call with `longGrepCommand`, and the page's agent snapshot names it the active turn, so
+    /// the store builds it `.running` and the transcript shows the live status line under it.
+    static func page(turns: Int, runningTail: Bool = false) throws -> FetchAgentTimelineRequest.Response {
+        var perTurn = (0..<turns).map { items(forTurn: $0) }
+        if runningTail, !perTurn.isEmpty {
+            var open = perTurn[turns - 1].filter { ($0["type"] as? String) != "assistant_message" }
+            open.append([
+                "type": "tool_call", "callId": "call-live", "name": "Bash", "status": "running",
+                "error": NSNull(), "detail": ["type": "shell", "command": longGrepCommand, "cwd": "/work/repo"],
+            ])
+            perTurn[turns - 1] = open
+        }
+        return try page(turnItems: perTurn, activeTurn: runningTail ? turns - 1 : nil)
+    }
+
+    /// One page whose turn `i` holds `turnItems[i]`; `activeTurn` is the index of the turn the agent
+    /// is running, if any.
+    static func page(turnItems: [[[String: Any]]], activeTurn: Int?) throws -> FetchAgentTimelineRequest.Response {
         var entries: [[String: Any]] = []
         var seq = firstSeq
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        for index in 0..<turns {
+        for (index, items) in turnItems.enumerated() {
             let turnId = "turn-\(index)"
-            for item in items(forTurn: index) {
+            for item in items {
                 let stamp = formatter.string(from: Date(timeIntervalSince1970: 1_790_000_000 + Double(seq) * 3))
                 entries.append([
                     "provider": "synthetic", "item": item, "turnId": turnId, "timestamp": stamp,
@@ -40,7 +65,7 @@ enum SyntheticHistory {
                 seq += 1
             }
         }
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "requestId": "synthetic-tail", "agentId": agentId, "direction": "tail", "epoch": epoch,
             "reset": false, "staleCursor": false, "gap": false,
             "window": ["minSeq": firstSeq, "maxSeq": seq - 1, "nextSeq": seq],
@@ -48,6 +73,14 @@ enum SyntheticHistory {
             "endCursor": ["epoch": epoch, "seq": seq - 1],
             "hasOlder": false, "hasNewer": false, "entries": entries,
         ]
+        if let activeTurn {
+            payload["agent"] = [
+                "id": agentId, "provider": "claude", "cwd": "/work/repo", "status": "running",
+                "createdAt": "2026-11-01T10:00:00.000Z", "updatedAt": "2026-11-01T10:00:00.000Z",
+                "activeTurn": ["turnId": "turn-\(activeTurn)"],
+                "availableModes": [Any](), "pendingPermissions": [Any](),
+            ] as [String: Any]
+        }
         let data = try JSONSerialization.data(withJSONObject: payload)
         return try JSONDecoder().decode(FetchAgentTimelineRequest.Response.self, from: data)
     }

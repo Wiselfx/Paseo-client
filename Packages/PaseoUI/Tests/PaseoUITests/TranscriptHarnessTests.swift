@@ -79,6 +79,18 @@ final class TranscriptHarnessTests: XCTestCase {
     // MARK: Test
 
     func testScrollUpThroughHistory() async throws {
+        try await measureScrollUp(runningTail: false)
+    }
+
+    /// The same measurement with the last turn running: the live status line (the loader, the
+    /// phrase, the clock) shows at the bottom of the transcript for the whole run, so any motion it
+    /// causes in the cells reads as unexplained motion. Compare with the same run on a revision
+    /// with another loader.
+    func testScrollUpWithLiveStatusLine() async throws {
+        try await measureScrollUp(runningTail: true)
+    }
+
+    private func measureScrollUp(runningTail: Bool) async throws {
         let outDirectory =
             ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
             ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("transcript-harness")
@@ -87,7 +99,7 @@ final class TranscriptHarnessTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: Self.turnHeightKey)
 
         let turnCount = 40
-        let client = SyntheticDaemonClient(page: try SyntheticHistory.page(turns: turnCount))
+        let client = SyntheticDaemonClient(page: try SyntheticHistory.page(turns: turnCount, runningTail: runningTail))
         let session = HostSession(client: client)
         let store = session.conversation(for: SyntheticHistory.agentId)
         var waited = 0
@@ -96,6 +108,12 @@ final class TranscriptHarnessTests: XCTestCase {
             waited += 1
         }
         guard store.phase == .ready else { throw HarnessError(description: "store never became ready: \(store.phase)") }
+        if runningTail {
+            guard store.turns.last?.phase == .running else {
+                throw HarnessError(description: "the last turn is \(String(describing: store.turns.last?.phase)), not running")
+            }
+            notes.append("the last turn is running: the live status line shows")
+        }
         guard store.turns.count == turnCount else {
             throw HarnessError(description: "expected \(turnCount) turns, the store built \(store.turns.count)")
         }
