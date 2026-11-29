@@ -195,6 +195,8 @@ public final class WorkspaceGitExtras: Identifiable {
     public private(set) var lastSwitchBlockedByChanges = false
     public private(set) var prStatus: CheckoutPrStatus?
     public private(set) var prAuthState: ForgeAuthState?
+    /// The payload's forge id; present even when the CLI is missing and there is no PR.
+    public private(set) var prForge: String?
     public private(set) var prError: String?
     public private(set) var watchedFile: FileVersion?
     public private(set) var filePhase: FilePhase = .idle
@@ -455,10 +457,12 @@ public final class WorkspaceGitExtras: Identifiable {
             let payload = try await client.send(CheckoutPrStatusRequest(cwd: cwd))
             prStatus = payload.status
             prAuthState = payload.forgeAuthState
+            prForge = payload.forge
             prError = payload.error?.message
         } catch {
             prStatus = nil
             prAuthState = nil
+            prForge = nil
             prError = gitExtrasErrorText(error)
         }
     }

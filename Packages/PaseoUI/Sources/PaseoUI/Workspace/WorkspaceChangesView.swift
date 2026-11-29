@@ -527,19 +527,16 @@ struct WorkspaceChangesView: View {
     // MARK: Forge setup callout
 
     private var forgeIssue: ForgeSetupIssue? {
-        // The auth state rides the payload, not the PR: with the CLI missing there is no PR.
-        let pr = extras.prStatus ?? checkout.prStatus
-        let forge = pr?.forge?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard forge.map({ $0.isEmpty ? "github" : $0 }) ?? "github" == "github" else { return nil }
-        let auth = extras.prAuthState ?? checkout.prAuthState
-        switch auth {
-        case .cliMissing: return .cliMissing
-        case .unauthenticated: return .unauthenticated
-        default: return nil  // authenticated / no_remote / error / unknown
-        }
+        // The auth state rides the payload, not the PR: with the CLI missing there is no PR. The
+        // payload's forge is the same fact, so a non-GitHub host still names its own CLI.
+        ForgeSetupIssue.resolve(
+            forge: extras.prForge ?? checkout.prForge,
+            providersSupported: session.serverInfo?.hasFeature("forgeProviders") == true,
+            authState: extras.prAuthState ?? checkout.prAuthState)
     }
 
-    /// The remote's hostname for `gh auth login --hostname` on Enterprise hosts.
+    /// The remote's hostname for a forge whose sign-in command targets it (`glab auth login
+    /// --hostname` on self-hosted GitLab).
     private var forgeRemoteHost: String? {
         checkout.status?.remoteUrl.flatMap(ForgeSetupIssue.host(ofRemote:))
     }

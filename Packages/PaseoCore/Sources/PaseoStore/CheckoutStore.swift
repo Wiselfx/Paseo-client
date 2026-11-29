@@ -43,6 +43,9 @@ public final class CheckoutStore: Identifiable {
     public private(set) var prStatus: CheckoutPrStatus?
     /// The forge CLI auth state from the same payload (`cli_missing`, `unauthenticated`, …).
     public private(set) var prAuthState: ForgeAuthState?
+    /// The forge id from the same payload. Present without a PR (e.g. `cli_missing`), so the
+    /// setup callout can name the right CLI; nil on daemons that never send one.
+    public private(set) var prForge: String?
     public private(set) var prStatusError: String?
     /// Last failed commit/push/refresh/diff action.
     public private(set) var actionError: String?
@@ -132,6 +135,7 @@ public final class CheckoutStore: Identifiable {
             let payload = try await client.send(CheckoutPrStatusRequest(cwd: cwd))
             prStatus = payload.status
             prAuthState = payload.forgeAuthState
+            prForge = payload.forge
             prStatusError = payload.error?.message
         } catch {
             prStatusError = paseoStoreErrorText(error)
@@ -264,6 +268,7 @@ public final class CheckoutStore: Identifiable {
         if let payload = update.prStatus {
             if prStatus != payload.status { prStatus = payload.status }
             if prAuthState != payload.forgeAuthState { prAuthState = payload.forgeAuthState }
+            if prForge != payload.forge { prForge = payload.forge }
             let prMessage = payload.error?.message
             if prStatusError != prMessage { prStatusError = prMessage }
         }
