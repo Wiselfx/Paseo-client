@@ -587,13 +587,25 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         drawer.onFocusComposer?()
     }
 
+    /// A terminal holds the hardware keyboard. Upstream binds ⌘D, ⇧⌘D and the shortcuts sheet
+    /// with `terminal: false` (`keyboard-shortcuts.ts:1197-1241`, `:969-980`), so the shell must
+    /// not start a composer action while one is focused. Requiring the panel surface ignores a
+    /// terminal that kept first-responder status after the panel closed.
+    private var terminalOwnsKeyboard: Bool {
+        guard drawer.state == .panel, let terminal = PaseoTerminalSurface.hardwareKeyboardOwner
+        else { return false }
+        return terminal.window != nil && terminal.window === view.window
+    }
+
     /// ⌘D: start or stop dictation (upstream `message-input-dictation-toggle-cmd-d-mac`).
     @objc private func dictationCommand() {
+        guard !terminalOwnsKeyboard else { return }
         _ = drawer.composerActions?.toggleDictation()
     }
 
     /// ⇧⌘D: start or stop realtime voice (upstream `message-input-voice-toggle-cmd-shift-d-mac`).
     @objc private func voiceCommand() {
+        guard !terminalOwnsKeyboard else { return }
         _ = drawer.composerActions?.toggleVoice()
     }
 
@@ -602,6 +614,7 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
     /// character away from every field, and ⇧⌘/ is already the composer's effort cycle, so the
     /// swipe- and Settings-visible page gets its own chord.
     @objc private func shortcutsCommand() {
+        guard !terminalOwnsKeyboard else { return }
         drawer.onShowShortcuts?()
     }
 

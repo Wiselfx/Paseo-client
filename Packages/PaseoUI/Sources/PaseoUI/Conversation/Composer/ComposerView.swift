@@ -65,6 +65,13 @@ struct ComposerView: View {
     private var draftDictation: DictationController { draftDictationHolder.controller }
     @State private var showDraftControls = false
     @State private var showDraftFullScreen = false
+    /// A chord pressed while the full-screen editor covers the composer. The cover is
+    /// dismissed first, then the chord runs from `onDismiss`, so the picker is never asked to
+    /// present from under a cover that is still going away.
+    private enum FullScreenChord {
+        case model, effort, mode, dictation, voice
+    }
+    @State private var pendingFullScreenChord: FullScreenChord?
 
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var showCameraPicker = false
@@ -157,12 +164,14 @@ struct ComposerView: View {
         }
         .onAppear {
             installComposerKeyboard()
+            installDraftEscape()
             guard isDraft else { return }
             draftDictation.onDraft = { text = $0 }
         }
         .onDisappear {
             if let owner = keyboardOwner {
                 drawer?.removeComposerActions(owner: owner)
+                if isDraft { drawer?.removeEscapeHandler(owner: owner) }
             }
             guard isDraft else { return }
             draftDictation.stop(keepingDraft: true)
@@ -403,10 +412,17 @@ struct ComposerView: View {
                 DraftControlsSheet(session: session, draft: draft)
             }
         }
-        .fullScreenCover(isPresented: fullScreenComposerBinding) {
+        .fullScreenCover(
+            isPresented: fullScreenComposerBinding, onDismiss: { runPendingFullScreenChord() }
+        ) {
             FullScreenComposer(
                 draft: textBinding,
-                isRunning: store?.isRunning ?? false
+                isRunning: store?.isRunning ?? false,
+                onToggleModel: { exitFullScreen(.model) },
+                onCycleEffort: { exitFullScreen(.effort) },
+                onCycleMode: { exitFullScreen(.mode) },
+                onToggleDictation: { exitFullScreen(.dictation) },
+                onToggleVoice: { exitFullScreen(.voice) }
             ) { send() }
         }
         .modifier(ComposerSheets(
@@ -924,6 +940,47 @@ struct ComposerView: View {
                 toggleVoice: { self.toggleVoiceShortcut() }))
     }
 
+    /// Escape on the draft screen. `ChatScreen` owns the conversation's Escape (full-screen
+    /// exit, dictation, interrupt), but the draft mounts the same composer with no such screen:
+    /// without this, Escape would leave live dictation running behind its own overlay. The
+    /// full-screen editor leaves first, then dictation cancels; anything else falls through to
+    /// the shell's own Escape.
+    private func installDraftEscape() {
+        guard isDraft, let drawer, let draft = draftSession else { return }
+        drawer.installEscapeHandler(owner: draft) {
+            if self.showDraftFullScreen {
+                self.showDraftFullScreen = false
+                return true
+            }
+            guard self.draftDictation.isListening || self.draftDictation.isStarting else {
+                return false
+            }
+            self.draftDictation.stop(keepingDraft: true)
+            return true
+        }
+    }
+
+    /// A chord pressed in the full-screen editor: close the cover and run the chord on
+    /// `onDismiss`. Upstream exits fullscreen before the action too (`composer/input/input.tsx`
+    /// :988 voice, :1014 dictation), and the picker cannot present from under the cover.
+    private func exitFullScreen(_ chord: FullScreenChord) {
+        pendingFullScreenChord = chord
+        fullScreenComposerBinding.wrappedValue = false
+    }
+
+    /// The chord that closed the full-screen editor, now that the cover is gone.
+    private func runPendingFullScreenChord() {
+        guard let chord = pendingFullScreenChord else { return }
+        pendingFullScreenChord = nil
+        switch chord {
+        case .model: toggleModelPicker()
+        case .effort: cycleEffort()
+        case .mode: cycleMode()
+        case .dictation: _ = toggleDictationShortcut()
+        case .voice: _ = toggleVoiceShortcut()
+        }
+    }
+
     /// ⌘D (upstream `dictation-toggle`): start dictation, or confirm the transcript and send it.
     private func toggleDictationShortcut() -> Bool {
         guard let dictation = activeDictation, !voiceActiveForAgent, voice?.phase != .starting
@@ -940,7 +997,12 @@ struct ComposerView: View {
     /// ⇧⌘D (upstream `voice-toggle`): start voice mode, or stop it when it is already live. The
     /// primary button's tap is the mute toggle (`handleVoicePress`); this chord is start/stop.
     private func toggleVoiceShortcut() -> Bool {
-        guard let store, let voice, controller != nil else { return false }
+        // Upstream returns while a start/stop is in flight (`input.tsx:985`); the tap's button
+        // is disabled on the same flag (`primaryIsEnabled`), so the chord must not send a
+        // second `SetVoiceModeRequest` either.
+        guard let store, let voice, controller != nil, !voice.isVoiceSwitching else {
+            return false
+        }
         if voice.isVoiceMode(for: store.agentId) {
             Task { _ = await voice.stop() }
             return true

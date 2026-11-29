@@ -49,8 +49,8 @@ struct DictationOverlay: View {
                 "pencil", label: "Insert transcription",
                 identifier: "composer.dictation.insert", action: onAccept)
             // Enter confirms and sends while dictation is live (upstream
-            // `message-input-dictation-confirm-enter`). It is scoped to this button, so a normal
-            // Return in the field still types a newline.
+            // `message-input-dictation-confirm-enter`). Safe because the overlay replaces the
+            // field: while it is up there is no text view for Return to insert a newline into.
             actionButton(
                 "arrow.up", label: "Insert transcription and send",
                 identifier: "composer.dictation.insertAndSend",

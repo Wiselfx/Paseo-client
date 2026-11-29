@@ -207,6 +207,10 @@ final class ComposerUITextView: UITextView {
     /// ⇧⇥ the next agent mode. Registering them on the field keeps them inside upstream's
     /// `message-input` focus scope. `wantsPriorityOverSystemBehavior` claims ⇧⇥ before the system
     /// moves focus with it.
+    ///
+    /// Upstream also marks these three `repeat: false`. A `UIKeyCommand` has no per-command
+    /// autorepeat switch, so a held key still repeats here; each repeat is one more cycle.
+    /// The IME guard is in each action: a claimed shortcut must not fire mid-composition.
     override var keyCommands: [UIKeyCommand]? {
         var commands = super.keyCommands ?? []
         commands.append(priorityCommand(
@@ -231,14 +235,20 @@ final class ComposerUITextView: UITextView {
     }
 
     @objc private func toggleModelCommand() {
+        // Upstream ignores claimed shortcuts while an IME composition is active
+        // (`PaseoHardwareKeyboardModule.isComposingText`); acting here would pull the picker
+        // open under a marked range the input method is drawing.
+        guard markedTextRange == nil else { return }
         onToggleModel?()
     }
 
     @objc private func cycleEffortCommand() {
+        guard markedTextRange == nil else { return }
         onCycleEffort?()
     }
 
     @objc private func cycleModeCommand() {
+        guard markedTextRange == nil else { return }
         onCycleMode?()
     }
 

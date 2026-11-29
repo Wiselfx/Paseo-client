@@ -120,6 +120,9 @@ struct DraftControlsSheet: View {
         .presentationDetents([.height(430), .large])
         .presentationDragIndicator(.visible)
         .paseoFeedback(.selection, trigger: selectionCount)
+        // ⌘/ closes the draft's picker while it is open, the same toggle the conversation's
+        // sheet gets (upstream `use-keyboard-toggle.ts`).
+        .background { dismissShortcut }
         .task {
             // The draft's sheet can open before the conversation ever asked for a catalogue.
             if catalog.providers.isEmpty {
@@ -127,6 +130,15 @@ struct DraftControlsSheet: View {
                 await catalog.loadCatalog(cwd: cwd.isEmpty ? nil : cwd)
             }
         }
+    }
+
+    /// A zero-size button that only registers ⌘/, dismissing the picker as upstream's toggle does.
+    private var dismissShortcut: some View {
+        Button("Toggle model picker") { dismiss() }
+            .keyboardShortcut("/", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 
     /// The chosen provider is still probing, so an empty model or thinking list may yet fill in.
