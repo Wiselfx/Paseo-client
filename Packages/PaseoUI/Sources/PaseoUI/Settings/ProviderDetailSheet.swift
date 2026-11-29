@@ -42,6 +42,7 @@ struct ProviderDetailSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.lg) {
                 ProviderStatusSection(session: session, providerID: providerID)
+                ProviderInstallationSection(session: session, providerID: providerID)
                 ProviderDiagnosticSection(diagnostic: diagnostic, docsURL: docsURL)
                 DiscoveredModelsSection(models: discoveredModels, emptyText: emptyDiscoveredText)
                 CustomModelsSection(session: session, providerID: providerID)
@@ -59,6 +60,9 @@ struct ProviderDetailSheet: View {
         .refreshable {
             await session.agentControl.refreshCatalog()
             _ = await session.hostSettings.providerDiagnostic(providerID)
+            // Manual refresh bypasses the daemon's caches, including the update-check cache, and
+            // clears a failed update the provider's own state has moved past.
+            await session.hostSettings.refreshProviderInstallation(providerID, refresh: true)
         }
         .navigationTitle(entry?.label ?? providerID)
         .navigationBarTitleDisplayMode(.inline)
