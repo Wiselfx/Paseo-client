@@ -36,8 +36,18 @@ public enum DeepLink: Sendable, Equatable {
     case workspace(serverID: String, workspaceID: String, open: WorkspaceOpenIntent?)
     /// `/h/<serverID>` — the host's own root (upstream redirects to the last workspace).
     case host(serverID: String)
-    /// A route upstream has but this client does not (sessions, settings, schedules, new, welcome,
-    /// plugin surfaces). Carries the route slug for a plain message, never the whole link.
+    /// `/schedules` — the Schedules screen (`buildSchedulesRoute`). Host routes ignore the host.
+    case schedules(serverID: String?)
+    /// `/sessions` (and the legacy `/h/<serverID>/sessions` redirect) — the session history.
+    case sessions(serverID: String?)
+    /// `/settings` (and the legacy `/h/<serverID>/settings` redirect) — Settings.
+    case settings(serverID: String?)
+    /// `/new` with its `serverId`, `projectId` and `name` query context (`buildNewWorkspaceRoute`).
+    case newWorkspace(serverID: String?, projectID: String?, name: String?)
+    /// `/welcome` — first-run onboarding; handled before a host is connected.
+    case welcome
+    /// A route upstream has but this client does not (plugin surfaces, deferred).
+    /// Carries the route slug for a plain message, never the whole link.
     case unsupported(String)
 
     // MARK: Parsing
@@ -61,20 +71,24 @@ public enum DeepLink: Sendable, Equatable {
         switch self {
         case .agent(let serverID, _), .workspace(let serverID, _, _), .host(let serverID):
             return serverID
-        case .openProject(let serverID), .newAgent(let serverID, _):
+        case .openProject(let serverID), .newAgent(let serverID, _),
+            .schedules(let serverID), .sessions(let serverID), .settings(let serverID),
+            .newWorkspace(let serverID, _, _):
             return serverID
-        case .offer, .unsupported:
+        case .offer, .welcome, .unsupported:
             return nil
         }
     }
 
-    /// Navigation links (agent, workspace, host root, open project, new agent) route
-    /// inside a shell. Offers go to the pairing flow; unsupported routes only get a message.
+    /// Navigation links route inside a shell. Offers go to the pairing flow; unsupported routes
+    /// only get a message. Welcome is neither: `RootView` shows onboarding (or Add connection
+    /// while already connected) without resolving a host.
     public var isNavigation: Bool {
         switch self {
-        case .offer, .unsupported:
+        case .offer, .welcome, .unsupported:
             return false
-        case .agent, .workspace, .host, .openProject, .newAgent:
+        case .agent, .workspace, .host, .openProject, .newAgent, .schedules, .sessions,
+            .settings, .newWorkspace:
             return true
         }
     }
@@ -156,25 +170,49 @@ public enum DeepLink: Sendable, Equatable {
             return hostRoute(route)
         case "":
             guard let screen = route.segments.first else { return nil }
-            return screenRoute(screen, serverID: nil)
+            return screenRoute(screen, query: route.query, serverID: nil)
         default:
             // `paseo://open-project` / `paseo://settings` style links (the screen is the
             // authority when there is no `/h/` prefix).
-            return screenRoute(route.host, serverID: nil)
+            return screenRoute(route.host, query: route.query, serverID: nil)
         }
     }
 
-    private static func screenRoute(_ screen: String, serverID: String?) -> DeepLink? {
+    /// A screen with no `/h/` prefix. `serverID` is the route host when there is one (never for
+    /// these today); `/new` also carries an optional `serverId` query, as `buildNewWorkspaceRoute`
+    /// emits.
+    private static func screenRoute(_ screen: String, query: String?, serverID: String?)
+        -> DeepLink?
+    {
         switch screen {
         case "open-project":
             return .openProject(serverID: serverID)
         case "new-agent":
             return .newAgent(serverID: serverID, workspaceID: nil)
-        case "new", "sessions", "schedules", "settings", "welcome", "plugin":
+        case "schedules":
+            return .schedules(serverID: serverID)
+        case "sessions":
+            return .sessions(serverID: serverID)
+        case "settings":
+            return .settings(serverID: serverID)
+        case "welcome":
+            return .welcome
+        case "new":
+            return .newWorkspace(
+                serverID: serverID ?? nonEmpty(queryValue(query, "serverId")),
+                projectID: nonEmpty(queryValue(query, "projectId")),
+                name: nonEmpty(queryValue(query, "name")))
+        case "plugin":
             return .unsupported(screen)
         default:
             return nil
         }
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     private static func hostRoute(_ route: PaseoRoute) -> DeepLink? {
@@ -201,7 +239,16 @@ public enum DeepLink: Sendable, Equatable {
             guard rest.count == 1 else { return nil }
             let workspaceID = queryValue(route.query, "workspace").flatMap(decodeWorkspaceID)
             return .newAgent(serverID: serverID, workspaceID: workspaceID)
-        case "sessions", "settings", "plugin":
+        case "sessions":
+            // Upstream's `/h/<serverID>/sessions` compat route redirects to `/sessions`.
+            guard rest.count == 1 else { return nil }
+            return .sessions(serverID: serverID)
+        case "settings":
+            // Upstream's `/h/<serverID>/settings` compat route redirects to the host's settings.
+            guard rest.count == 1 else { return nil }
+            return .settings(serverID: serverID)
+        case "plugin":
+            // Plugin surfaces are deferred: the app never renders plugin-provided components.
             return .unsupported(section)
         default:
             return nil

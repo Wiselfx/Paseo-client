@@ -9,6 +9,10 @@ struct PanelRoot: View {
     let workspaceId: String?
     let currentAgentId: String?
     let initialTerminalId: String?
+    /// A one-shot Files request from a workspace `?open=file:` link.
+    let fileRequest: WorkspacePanelFileRequest?
+    /// Clears the request once the panel closes, so reopening keeps the chosen page.
+    let onFileRequestConsumed: () -> Void
     let onSelectAgent: (String) -> Void
     let onNewAgent: (WorkspaceDescriptor) -> Void
     let mentionInChat: ChatMentionAction
@@ -21,7 +25,9 @@ struct PanelRoot: View {
             onSelectAgent: onSelectAgent,
             onNewAgent: onNewAgent,
             mentionInChat: mentionInChat,
-            initialTerminalId: initialTerminalId)
+            initialTerminalId: initialTerminalId,
+            fileRequest: fileRequest,
+            onFileRequestConsumed: onFileRequestConsumed)
     }
 }
 #endif

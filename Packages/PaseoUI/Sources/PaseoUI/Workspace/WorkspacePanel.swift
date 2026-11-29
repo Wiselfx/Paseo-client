@@ -27,6 +27,10 @@ struct WorkspacePanel: View {
     var mentionInChat: ChatMentionAction?
     /// A terminal to select when the panel reaches the Terminal page (notification tap).
     var initialTerminalId: String? = nil
+    /// A one-shot `?open=file:` request: switch to Files and show that file.
+    var fileRequest: WorkspacePanelFileRequest? = nil
+    /// Clears `fileRequest` when the panel closes, so reopening keeps the chosen page.
+    var onFileRequestConsumed: (() -> Void)? = nil
     /// Closes the panel: the header's back chevron (§1.3).
     var onClose: () -> Void
 
@@ -57,6 +61,8 @@ struct WorkspacePanel: View {
         onNewAgent: @escaping (WorkspaceDescriptor) -> Void,
         mentionInChat: ChatMentionAction? = nil,
         initialTerminalId: String? = nil,
+        fileRequest: WorkspacePanelFileRequest? = nil,
+        onFileRequestConsumed: (() -> Void)? = nil,
         onClose: @escaping () -> Void = {}
     ) {
         self.session = session
@@ -66,6 +72,8 @@ struct WorkspacePanel: View {
         self.onNewAgent = onNewAgent
         self.mentionInChat = mentionInChat
         self.initialTerminalId = initialTerminalId
+        self.fileRequest = fileRequest
+        self.onFileRequestConsumed = onFileRequestConsumed
         self.onClose = onClose
         // The last page is remembered per workspace; a notification tap lands on Terminal.
         let initial: Page = initialTerminalId != nil ? .terminal : .agents
@@ -124,9 +132,21 @@ struct WorkspacePanel: View {
         .onChange(of: initialTerminalId) { _, terminalId in
             if terminalId != nil { page = .terminal }
         }
+        // A workspace `?open=file:` link lands on Files; the page opens the file from the saved
+        // location the shell wrote before requesting it.
+        .onChange(of: fileRequest) { _, request in
+            if request != nil { page = .files }
+        }
+        .onAppear {
+            // Roots can be rebuilt with the request already set (a cold launch).
+            if fileRequest != nil { page = .files }
+        }
         // A closed panel reopens with its chrome.
         .onChange(of: isPanelVisible) { _, visible in
-            if !visible { terminalFullScreen = false }
+            if !visible {
+                terminalFullScreen = false
+                onFileRequestConsumed?()
+            }
         }
         .task(id: isPanelVisible ? workspace?.id : nil) {
             guard !Task.isCancelled else { return }
@@ -481,7 +501,7 @@ struct WorkspacePanel: View {
 
     @ViewBuilder private var filesPage: some View {
         if let checkout {
-            WorkspaceFilesView(checkout: checkout)
+            WorkspaceFilesView(checkout: checkout, initialFile: fileRequest?.path)
         } else {
             loadingPage
         }
