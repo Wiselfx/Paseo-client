@@ -104,7 +104,7 @@ struct ArtifactPage: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .shareImage(let image): ActivityView(items: [image])
-            case .shareFile(let url): ActivityView(items: [url])
+            case .shareFile(let url): ActivityView(fileURL: url, fileName: document.shareFileName)
             case .safari(let url): SafariView(url: url).ignoresSafeArea()
             }
         }

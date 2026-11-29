@@ -84,7 +84,7 @@ struct WorkspaceFilesDirectoryList: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $shareTarget) { target in
-            ActivityView(items: [target.url])
+            ActivityView(fileURL: target.url, fileName: target.name)
         }
         .fileExporter(
             isPresented: $isExporting,

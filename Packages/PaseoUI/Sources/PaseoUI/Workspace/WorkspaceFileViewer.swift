@@ -239,7 +239,7 @@ struct WorkspaceFileViewer: View {
             await buildRender()
         }
         .sheet(item: $shareTarget) { target in
-            ActivityView(items: [target.url])
+            ActivityView(fileURL: target.url, fileName: target.name)
         }
         .sheet(item: $previewLink) { target in
             SafariView(url: target.url).ignoresSafeArea()
