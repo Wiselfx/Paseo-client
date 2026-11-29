@@ -184,6 +184,57 @@ struct WorkspaceDirectoryTests {
         #expect(client.requests(WorkspaceCreateRequest.self).isEmpty)
     }
 
+    @Test func listsWorktreesWhenTheHostAdvertisesThem() async throws {
+        let (directory, client) = try makeDirectory(features: false)
+        let project = try #require(try Load.projectList().projects.first)
+
+        let gated = await directory.worktrees(in: project)
+        #expect(gated.isEmpty)
+        #expect(client.requests(CheckoutWorktreesListRequest.self).isEmpty)
+
+        let info = try JSONDecoder().decode(
+            ServerInfo.self,
+            from: Data(
+                """
+                {"serverId":"srv_FIXTURE","version":"0.17.0","features":{
+                  "workspaceMultiplicity":true,"checkoutWorktreeList":true
+                }}
+                """.utf8))
+        directory.update(serverInfo: info)
+        #expect(directory.supportsCheckoutWorktreeList)
+
+        client.on(CheckoutWorktreesListRequest.self) { request in
+            CheckoutWorktreesListRequest.Response(
+                cwd: request.cwd,
+                worktrees: [
+                    CheckoutWorktree(
+                        path: "/tmp/fixture-git/scratch-repo", branchName: "main",
+                        head: "0123abcd", createdAt: "2026-11-01T10:00:00.000Z",
+                        containsCwd: true),
+                    CheckoutWorktree(
+                        path: "/tmp/fixture-git/scratch-repo-review", branchName: "review",
+                        head: "4567ef01", createdAt: "2026-11-02T10:00:00.000Z"),
+                ],
+                error: nil, requestId: request.requestId)
+        }
+
+        let worktrees = await directory.worktrees(in: project)
+        #expect(
+            worktrees.map(\.path) == [
+                "/tmp/fixture-git/scratch-repo",
+                "/tmp/fixture-git/scratch-repo-review",
+            ])
+        let worktreeRequest = try #require(client.requests(CheckoutWorktreesListRequest.self).last)
+        #expect(worktreeRequest.cwd == project.projectRootPath)
+        #expect(directory.actionError == nil)
+
+        // An older host (or a lost server_info) hides the list again and stops asking.
+        directory.update(serverInfo: nil)
+        let gatedAgain = await directory.worktrees(in: project)
+        #expect(gatedAgain.isEmpty)
+        #expect(client.requests(CheckoutWorktreesListRequest.self).count == 1)
+    }
+
     @Test func renameAndArchiveMutateTheRows() async throws {
         let (directory, client) = try makeDirectory()
         let workspace = try Load.sandboxWorkspace()

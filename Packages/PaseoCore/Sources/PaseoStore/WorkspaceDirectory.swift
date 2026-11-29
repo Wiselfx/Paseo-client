@@ -52,6 +52,9 @@ public final class WorkspaceDirectory {
     public private(set) var supportsWorkspaceBaseBranch = false
     /// `features.workspaceArchiveUndo`: archive undo RPC exists (added in v0.15.3).
     public private(set) var supportsWorkspaceArchiveUndo = false
+    /// `features.checkoutWorktreeList`: `checkout.worktrees.list.request` exists (added after
+    /// v0.16.2). The New-workspace Existing worktree choice is hidden without it.
+    public private(set) var supportsCheckoutWorktreeList = false
 
     /// Snapshot of the last optimistically-archived workspace, kept for `undoArchive`. One at a
     /// time: a newer archive overwrites it.
@@ -200,6 +203,28 @@ public final class WorkspaceDirectory {
         }
     }
 
+    /// Every git worktree of `project`'s repository, whoever created it. Empty when the daemon has
+    /// no `checkout.worktrees.list.request` (`features.checkoutWorktreeList`, older than v0.16.2).
+    ///
+    /// The New-workspace sheet lists these for its Existing worktree choice. The project
+    /// directory's own worktree is included with `containsCwd`; the sheet leaves it out.
+    public func worktrees(in project: WorkspaceProjectDescriptor) async -> [CheckoutWorktree] {
+        guard supportsCheckoutWorktreeList else { return [] }
+        do {
+            let response = try await client.send(
+                CheckoutWorktreesListRequest(cwd: project.projectRootPath))
+            if let error = response.error {
+                actionError = error.message
+                return []
+            }
+            // A read that succeeds keeps a mutation's banner: it did not fix that failure.
+            return response.worktrees
+        } catch {
+            actionError = paseoStoreErrorText(error)
+            return []
+        }
+    }
+
     /// Renames a workspace. `title` nil or empty clears the override.
     public func renameWorkspace(_ workspaceId: String, title: String?) async -> Bool {
         do {
@@ -337,6 +362,7 @@ public final class WorkspaceDirectory {
         supportsWorkspacePinning = serverInfo?.hasFeature("workspacePinning") ?? false
         supportsWorkspaceBaseBranch = serverInfo?.hasFeature("workspaceBaseBranch") ?? false
         supportsWorkspaceArchiveUndo = serverInfo?.hasFeature("workspaceArchiveUndo") ?? false
+        supportsCheckoutWorktreeList = serverInfo?.hasFeature("checkoutWorktreeList") ?? false
     }
 
     /// Mirrors an assignment RPC's answer into the workspace descriptors, so the sidebar shows

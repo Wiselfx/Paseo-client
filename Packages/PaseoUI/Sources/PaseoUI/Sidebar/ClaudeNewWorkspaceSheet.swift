@@ -1,13 +1,19 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 import SwiftUI
 import UIKit
 
 /// The full new-workspace sheet in ClaudeUI's sheet chrome: pick a project (defaulting to the
-/// selected workspace's project), an optional name, isolation (Local vs New worktree), the base
-/// branch to fork from (free text, current branch prefilled — the store exposes branch
-/// suggestions only per checkout, which this sheet does not have), and an optional first prompt,
-/// which creates an agent in the new workspace right away with the catalogue's provider defaults.
+/// selected workspace's project), an optional name, isolation (project directory, a new worktree
+/// or an existing worktree), the worktree action and branch to start from, and an optional first
+/// prompt, which creates an agent in the new workspace right away with the catalogue's provider
+/// defaults.
+///
+/// Upstream: `packages/app/src/screens/new-workspace/form/index.tsx` and
+/// `existing-worktrees.ts` (GT15, GT17). An existing worktree is a local workspace at that path,
+/// not a third wire isolation. Checking out a branch another worktree holds moves to that
+/// worktree, because git keeps a branch in one worktree at a time.
 struct ClaudeNewWorkspaceSheet: View {
     let session: HostSession
     let defaultProjectId: String?
@@ -19,19 +25,24 @@ struct ClaudeNewWorkspaceSheet: View {
     @State private var name = ""
     @State private var isolation: Isolation = .worktree
     @State private var baseBranchText = ""
+    @State private var worktrees: [CheckoutWorktree] = []
+    @State private var selectedWorktreePath: String?
+    @State private var isLoadingWorktrees = false
     @State private var prompt = ""
     @State private var busyStep: BusyStep?
 
-    enum Isolation: String, CaseIterable, Identifiable {
+    enum Isolation: String, Identifiable {
         case local
         case worktree
+        case existingWorktree
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .local: "Local"
+            case .local: "Project directory"
             case .worktree: "New worktree"
+            case .existingWorktree: "Existing worktree"
             }
         }
     }
@@ -73,6 +84,32 @@ struct ClaudeNewWorkspaceSheet: View {
         return workspaces.compactMap(\.branch).first ?? "main"
     }
 
+    /// The isolation choices that can apply: an existing worktree only when the host lists
+    /// worktrees and there is one to reuse. Upstream leaves the option out, not disabled.
+    private var isolationOptions: [Isolation] {
+        guard directory.supportsWorkspaceCreate else { return [.local] }
+        if directory.supportsCheckoutWorktreeList, !existingWorktrees.isEmpty {
+            return [.local, .worktree, .existingWorktree]
+        }
+        return [.local, .worktree]
+    }
+
+    /// Every git worktree except the project directory itself, newest first (upstream
+    /// `useExistingWorktrees`).
+    private var existingWorktrees: [CheckoutWorktree] {
+        worktrees
+            .filter { !$0.containsCwd }
+            .sorted { ($0.createdAtDate ?? .distantPast) > ($1.createdAtDate ?? .distantPast) }
+    }
+
+    private var selectedWorktree: CheckoutWorktree? {
+        existingWorktrees.first { $0.path == selectedWorktreePath }
+    }
+
+    private var worktreeListKey: String {
+        "\(selectedProjectId)|\(directory.supportsCheckoutWorktreeList)"
+    }
+
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -89,8 +126,14 @@ struct ClaudeNewWorkspaceSheet: View {
 
     private var canCreate: Bool {
         guard busyStep == nil, selectedProject != nil else { return false }
-        if isolation == .worktree { return directory.supportsWorkspaceCreate }
-        return true
+        switch isolation {
+        case .local:
+            return true
+        case .existingWorktree:
+            return selectedWorktree != nil
+        case .worktree:
+            return directory.supportsWorkspaceCreate
+        }
     }
 
     var body: some View {
@@ -148,6 +191,9 @@ struct ClaudeNewWorkspaceSheet: View {
                     if isolation == .worktree {
                         baseBranchSection
                     }
+                    if isolation == .existingWorktree {
+                        existingWorktreeSection
+                    }
                     promptSection
                     if let error = directory.actionError {
                         InlineBanner(.failure, title: error)
@@ -167,6 +213,15 @@ struct ClaudeNewWorkspaceSheet: View {
         }
         .onChange(of: selectedProjectId) { _, _ in
             baseBranchText = currentBranch
+            selectedWorktreePath = nil
+        }
+        .task(id: worktreeListKey) {
+            await loadWorktrees()
+        }
+        .onChange(of: isolation) { _, _ in
+            if isolation == .existingWorktree, selectedWorktreePath == nil {
+                selectedWorktreePath = existingWorktrees.first?.path
+            }
         }
     }
 
@@ -176,35 +231,20 @@ struct ClaudeNewWorkspaceSheet: View {
                 .font(.paseo(.footnote, weight: .medium))
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
-            HStack(spacing: 2) {
-                ForEach(Isolation.allCases) { option in
-                    Button {
-                        guard option == .local || directory.supportsWorkspaceCreate else { return }
-                        Haptics.selection()
-                        isolation = option
-                    } label: {
-                        Text(option.title)
-                            .font(.paseo(.callout, weight: isolation == option ? .medium : .regular))
-                            .foregroundStyle(
-                                isolation == option ? Palette.background : Palette.ink)
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 32)
-                            .background(
-                                isolation == option ? Palette.ink : Color.clear, in: .capsule)
-                            .opacity(
-                                option == .worktree && !directory.supportsWorkspaceCreate ? 0.4 : 1)
-                            // The capsule stays 32 pt; the tap target around it is 44.
-                            .frame(minHeight: 44)
-                            .contentShape(.rect)
+            RowGroup {
+                HStack(spacing: 12) {
+                    Spacer(minLength: 8)
+                    Picker("Isolation", selection: $isolation) {
+                        ForEach(isolationOptions) { option in
+                            Text(option.title).tag(option)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isolation == option ? .isSelected : [])
-                    .disabled(option == .worktree && !directory.supportsWorkspaceCreate)
-                    .accessibilityLabel(option.title)
+                    .pickerStyle(.menu)
+                    .font(.paseo(.callout))
                 }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
             }
-            .padding(3)
-            .background(Palette.chip, in: .capsule)
             if !directory.supportsWorkspaceCreate {
                 Text("This host can't create worktrees; new sessions open the project root.")
                     .font(.paseo(.caption))
@@ -238,7 +278,50 @@ struct ClaudeNewWorkspaceSheet: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
             }
-            Text("The new worktree forks from this branch. The host reports no branch list here; type one.")
+            Text("The new worktree forks from this branch.")
+                .font(.paseo(.caption))
+                .foregroundStyle(Palette.captionInk)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private var existingWorktreeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Existing worktree")
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(Palette.secondaryInk)
+                .padding(.leading, 4)
+            RowGroup {
+                HStack(spacing: 12) {
+                    Spacer(minLength: 8)
+                    if isLoadingWorktrees && existingWorktrees.isEmpty {
+                        InlineProgress()
+                    } else if existingWorktrees.isEmpty {
+                        Text("No worktrees")
+                            .font(.paseo(.callout))
+                            .foregroundStyle(Palette.secondaryInk)
+                    } else {
+                        Picker("Worktree", selection: $selectedWorktreePath) {
+                            ForEach(existingWorktrees) { worktree in
+                                Text(worktree.displayName).tag(Optional(worktree.path))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .font(.paseo(.callout))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+            }
+            if let selectedWorktree {
+                Text(selectedWorktree.path)
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.captionInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 4)
+            }
+            Text("Runs a local workspace in a git worktree Paseo did not create. Paseo never removes it.")
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.captionInk)
                 .padding(.horizontal, 4)
@@ -278,12 +361,18 @@ struct ClaudeNewWorkspaceSheet: View {
         switch isolation {
         case .local:
             source = .local
+        case .existingWorktree:
+            guard let worktree = selectedWorktree else { return }
+            // An existing worktree is a local workspace at its path, not a wire isolation.
+            source = .directory(path: worktree.path)
         case .worktree:
             let typed = baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
             let base = typed.isEmpty ? currentBranch : typed
             let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
-            let branchName = branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
-            source = .branchOff(baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
+            let branchName =
+                branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
+            source = .branchOff(
+                baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
         }
         busyStep = .workspace
         Task {
@@ -304,6 +393,30 @@ struct ClaudeNewWorkspaceSheet: View {
             await session.refreshAgents()
             onCreated(agentId, message)
             dismiss()
+        }
+    }
+
+    // MARK: Worktree and branch lists
+
+    /// Loads the project's git worktrees for the Existing worktree choice. Omitted on hosts
+    /// without `features.checkoutWorktreeList`.
+    private func loadWorktrees() async {
+        guard directory.supportsCheckoutWorktreeList, let project = selectedProject else {
+            isLoadingWorktrees = false
+            worktrees = []
+            selectedWorktreePath = nil
+            return
+        }
+        isLoadingWorktrees = true
+        let loaded = await directory.worktrees(in: project)
+        guard !Task.isCancelled else { return }
+        isLoadingWorktrees = false
+        worktrees = loaded
+        if !existingWorktrees.contains(where: { $0.path == selectedWorktreePath }) {
+            selectedWorktreePath = existingWorktrees.first?.path
+        }
+        if isolation == .existingWorktree, existingWorktrees.isEmpty {
+            isolation = .worktree
         }
     }
 
@@ -343,6 +456,15 @@ struct ClaudeNewWorkspaceSheet: View {
         slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
         if slug.isEmpty { return nil }
         return String(slug.prefix(40))
+    }
+}
+
+private extension CheckoutWorktree {
+    /// The branch it has checked out, or its directory name when HEAD is detached
+    /// (upstream `directoryNameOf`).
+    var displayName: String {
+        if let branchName, !branchName.isEmpty { return branchName }
+        return URL(fileURLWithPath: path).lastPathComponent
     }
 }
 #endif
