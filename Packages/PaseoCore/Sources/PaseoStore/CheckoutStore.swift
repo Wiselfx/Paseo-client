@@ -57,6 +57,10 @@ public final class CheckoutStore: Identifiable {
     public private(set) var supportsDiffAll = false
     public private(set) var supportsOwnedSubscriptions = false
     public private(set) var supportsRefresh = false
+    /// `features.forgeCheckDetails`: the forge-neutral check-details RPC.
+    public private(set) var supportsForgeCheckDetails = false
+    /// `features.githubCheckDetails` (legacy twin, COMPAT(githubCheckDetailsRpc)).
+    public private(set) var supportsGithubCheckDetails = false
 
     private let client: any DaemonClient
     private var subscriptionId: String?
@@ -140,6 +144,74 @@ public final class CheckoutStore: Identifiable {
         } catch {
             prStatusError = paseoStoreErrorText(error)
         }
+    }
+
+    /// Whether this check can be drilled into: the host advertises a check-details RPC that
+    /// covers the PR's forge, and the check carries a run id the daemon can resolve.
+    ///
+    /// Upstream requires `repoOwner` and `repoName` before fetching
+    /// (`pull-request-panel/pane.tsx`, `handleAddCheckLogsToChat`), so a PR without them falls
+    /// back to opening the check's web page.
+    public func canLoadCheckDetails(for check: CheckoutPrCheck, in status: CheckoutPrStatus) -> Bool {
+        guard supportsCheckDetails(for: status) else { return false }
+        guard check.checkRunId != nil || check.workflowRunId != nil else { return false }
+        guard let owner = status.repoOwner, !owner.isEmpty,
+            let name = status.repoName, !name.isEmpty
+        else { return false }
+        return true
+    }
+
+    /// Fetches one check's output, annotations, failed job log tails and (on GitLab) pipeline.
+    ///
+    /// Prefers the forge-neutral RPC. The legacy GitHub twin is only used for GitHub when the
+    /// host predates `features.forgeCheckDetails` (COMPAT(githubCheckDetailsRpc), remove after
+    /// 2027-01-17). A daemon that rejects the request answers `success: false`; that message is
+    /// surfaced rather than swallowed.
+    public func loadCheckDetails(
+        for check: CheckoutPrCheck, in status: CheckoutPrStatus
+    ) async throws -> CheckoutCheckDetails {
+        guard supportsCheckDetails(for: status) else { throw CheckDetailsError.unsupported }
+        guard check.checkRunId != nil || check.workflowRunId != nil,
+            let repoOwner = status.repoOwner, !repoOwner.isEmpty,
+            let repoName = status.repoName, !repoName.isEmpty
+        else { throw CheckDetailsError.notAddressable }
+        let checkRunId = check.checkRunId
+        let workflowRunId = check.workflowRunId
+        let changeRequestNumber = status.number
+
+        // The daemon may fetch up to five job logs for one check; upstream gives this RPC 60s.
+        let timeout = Duration.seconds(60)
+        let response: CheckoutCheckDetailsResponse
+        if supportsForgeCheckDetails {
+            response = try await client.send(
+                CheckoutForgeGetCheckDetailsRequest(
+                    cwd: cwd, repoOwner: repoOwner, repoName: repoName,
+                    checkRunId: checkRunId, workflowRunId: workflowRunId,
+                    changeRequestNumber: changeRequestNumber),
+                timeout: timeout)
+        } else {
+            response = try await client.send(
+                CheckoutGithubGetCheckDetailsRequest(
+                    cwd: cwd, repoOwner: repoOwner, repoName: repoName,
+                    checkRunId: checkRunId, workflowRunId: workflowRunId,
+                    changeRequestNumber: changeRequestNumber),
+                timeout: timeout)
+        }
+        guard response.success else {
+            throw CheckDetailsError.failed(
+                response.error?.message ?? "The host could not load this check.")
+        }
+        guard let details = response.details else {
+            throw CheckDetailsError.failed("The host returned no check details.")
+        }
+        return details
+    }
+
+    private func supportsCheckDetails(for status: CheckoutPrStatus) -> Bool {
+        if supportsForgeCheckDetails { return true }
+        let forge = (status.forge ?? "github")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return forge == "github" && supportsGithubCheckDetails
     }
 
     /// Subscribes to the legacy JSON diff stream for `compare` (default: the working tree).
@@ -246,6 +318,8 @@ public final class CheckoutStore: Identifiable {
         supportsDiffAll = serverInfo?.hasFeature("checkoutDiffAll") ?? false
         supportsOwnedSubscriptions = serverInfo?.hasFeature("ownedSubscriptions") ?? false
         supportsRefresh = serverInfo?.hasFeature("checkoutRefresh") ?? false
+        supportsForgeCheckDetails = serverInfo?.hasFeature("forgeCheckDetails") ?? false
+        supportsGithubCheckDetails = serverInfo?.hasFeature("githubCheckDetails") ?? false
         files.update(
             supportsEntryOps: serverInfo?.hasFeature("fsEntryOps") ?? false,
             supportsEntryDuplicate: serverInfo?.hasFeature("fsEntryDuplicate") ?? false,

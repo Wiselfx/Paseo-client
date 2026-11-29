@@ -27,7 +27,7 @@ struct WorkspacePRSection: View {
                 .padding(.top, Space.xs)
                 .padding(.bottom, Space.sm)
                 PRStateRow(status: status)
-                if !status.checks.isEmpty { PRChecksBlock(status: status) }
+                if !status.checks.isEmpty { PRChecksBlock(status: status, checkout: checkout) }
                 PROpenOnForgeRow(status: status)
                 // The timeline store is memoized per checkout by the extras store.
                 PRActivityBlock(status: status, timeline: session.gitExtras.timeline(for: checkout))
