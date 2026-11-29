@@ -41,6 +41,9 @@ public final class HostSettingsStore {
     public private(set) var supportsPairingOffer = false
     /// `features.relayConfig`: only capable daemons accept relay config patches.
     public private(set) var supportsRelayConfig = false
+    /// `features.providerRemoval`: only capable daemons may delete a provider entry from config.
+    /// Without it the detail page hides Remove rather than send a patch the host would ignore.
+    public private(set) var supportsProviderRemoval = false
     /// `features.idleRuntimeCleanupSetting`: the host reports `idleRuntimeCleanup` and accepts the
     /// patch (COMPAT, daemon v0.13.0). Older hosts hide the card.
     public private(set) var supportsIdleRuntimeCleanup = false
@@ -580,6 +583,7 @@ public final class HostSettingsStore {
         supportsDaemonDiagnostics = info?.hasFeature("daemonDiagnostics") ?? false
         supportsPairingOffer = info?.hasFeature("daemonStatusRpc") ?? false
         supportsRelayConfig = info?.hasFeature("relayConfig") ?? false
+        supportsProviderRemoval = info?.hasFeature("providerRemoval") ?? false
         supportsIdleRuntimeCleanup = info?.hasFeature("idleRuntimeCleanupSetting") ?? false
         supportsResumeOnStartup = info?.hasFeature("resumeOnStartupSetting") ?? false
         supportsConfigReload = info?.hasFeature("daemonConfigReload") ?? false
