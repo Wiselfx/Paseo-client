@@ -91,10 +91,13 @@ struct RootView: View {
     }
 
     /// First run, or a `paseo://welcome` link, shows onboarding before the connection form. The
-    /// link keeps it up even after the first-run flag has been set.
+    /// link keeps it up even after the first-run flag has been set — but never past a saved host:
+    /// the saved-host list is this app's welcome screen, so a link requested once must not
+    /// resurrect first-run onboarding after a later connection and disconnect.
     private func showsWelcome(status: ConnectView.Status) -> Bool {
+        guard model.savedHostsSnapshot.isEmpty else { return false }
         if welcomeRequested { return true }
-        guard !welcomeCompleted, model.savedHostsSnapshot.isEmpty else { return false }
+        guard !welcomeCompleted else { return false }
         if case .idle = status { return true }
         return false
     }
@@ -278,12 +281,14 @@ struct RootView: View {
     }
 
     /// `/welcome` is onboarding, not a host-scoped page. Before a host exists it forces the
-    /// welcome screen up; once connected, its "add a host" methods are the same sheet the
-    /// sidebar's Add connection row opens.
+    /// welcome screen up; once connected, it goes through the same add-host path as the sidebar's
+    /// Add connection row (`addHost()`), which closes the session first so "Direct connection"
+    /// lands on the connect form instead of returning to the live shell.
     private func openWelcome() {
         if case .connected = model.phase {
-            model.addHostRequested = true
-        } else {
+            model.addHost()
+        } else if model.savedHostsSnapshot.isEmpty {
+            // With saved hosts the connect form (their list) is this app's welcome screen.
             welcomeRequested = true
         }
     }

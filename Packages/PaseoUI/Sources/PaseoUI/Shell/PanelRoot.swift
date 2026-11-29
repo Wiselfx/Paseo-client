@@ -11,7 +11,7 @@ struct PanelRoot: View {
     let initialTerminalId: String?
     /// A one-shot Files request from a workspace `?open=file:` link.
     let fileRequest: WorkspacePanelFileRequest?
-    /// Clears the request once the panel closes, so reopening keeps the chosen page.
+    /// Clears the request as soon as the panel applies it.
     let onFileRequestConsumed: () -> Void
     let onSelectAgent: (String) -> Void
     let onNewAgent: (WorkspaceDescriptor) -> Void

@@ -28,7 +28,9 @@ struct WorkspaceFilesView: View {
         self.initialFile = initialFile
         let saved = WorkspaceFilesLocation.load(checkout.workspaceId)
         _path = State(initialValue: saved.stack.map(FilePathItem.init(path:)))
-        _openFile = State(initialValue: saved.openFile)
+        // A link's own path wins on the first mount; the shell has already written it to the
+        // saved location too, so this only covers a mount that outruns that write.
+        _openFile = State(initialValue: initialFile ?? saved.openFile)
     }
 
     var body: some View {

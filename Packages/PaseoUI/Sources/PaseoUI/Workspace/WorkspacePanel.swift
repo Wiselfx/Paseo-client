@@ -29,7 +29,9 @@ struct WorkspacePanel: View {
     var initialTerminalId: String? = nil
     /// A one-shot `?open=file:` request: switch to Files and show that file.
     var fileRequest: WorkspacePanelFileRequest? = nil
-    /// Clears `fileRequest` when the panel closes, so reopening keeps the chosen page.
+    /// Clears `fileRequest` as soon as it has been applied. The shell has already written the
+    /// saved Files location, so the page still opens the file; a stale request never re-selects
+    /// Files after the user left it.
     var onFileRequestConsumed: (() -> Void)? = nil
     /// Closes the panel: the header's back chevron (§1.3).
     var onClose: () -> Void
@@ -133,20 +135,19 @@ struct WorkspacePanel: View {
             if terminalId != nil { page = .terminal }
         }
         // A workspace `?open=file:` link lands on Files; the page opens the file from the saved
-        // location the shell wrote before requesting it.
+        // location the shell wrote before requesting it. The request is cleared as soon as it is
+        // applied (upstream consumes the `open` param after reading it), so a panel rebuilt while
+        // open cannot re-select Files later.
         .onChange(of: fileRequest) { _, request in
-            if request != nil { page = .files }
+            applyFileRequest(request)
         }
         .onAppear {
             // Roots can be rebuilt with the request already set (a cold launch).
-            if fileRequest != nil { page = .files }
+            applyFileRequest(fileRequest)
         }
         // A closed panel reopens with its chrome.
         .onChange(of: isPanelVisible) { _, visible in
-            if !visible {
-                terminalFullScreen = false
-                onFileRequestConsumed?()
-            }
+            if !visible { terminalFullScreen = false }
         }
         .task(id: isPanelVisible ? workspace?.id : nil) {
             guard !Task.isCancelled else { return }
@@ -352,6 +353,15 @@ struct WorkspacePanel: View {
         } else {
             onClose()
         }
+    }
+
+    /// Switches to Files for a `?open=file:` request and consumes it. The file itself comes from
+    /// the saved Files location the shell wrote before sending the request, so clearing it here
+    /// loses nothing and keeps it from re-applying on a later panel rebuild.
+    private func applyFileRequest(_ request: WorkspacePanelFileRequest?) {
+        guard request != nil else { return }
+        page = .files
+        onFileRequestConsumed?()
     }
 
     @ViewBuilder private var dismissableContent: some View {

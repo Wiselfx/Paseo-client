@@ -37,6 +37,10 @@ public struct ShellView: View {
     /// The screen a `paseo://` link asked for. Presented from the shell rather than the sidebar
     /// so a cold launch can open it before the drawer has ever been on screen.
     @State private var deepLinkSheet: DeepLinkSheet?
+    /// A workspace link that arrived before the directory loaded. Its intent acts on the
+    /// workspace descriptor, so it is replayed from `directoryLoaded()` instead of creating a
+    /// draft or panel with no workspace (a cold launch is the usual deep-link case).
+    @State private var pendingWorkspaceLink: (workspaceId: String, intent: WorkspaceOpenIntent?)?
     /// Set by a deep link's `open-project` route; the sidebar presents its Add project sheet.
     @State private var addProjectRequested = false
     @State private var composerFocusRequested = false
@@ -57,7 +61,9 @@ public struct ShellView: View {
     private enum DeepLinkSheet: Identifiable {
         case schedules
         case sessions
-        case settings
+        /// `hostSection`: a legacy `/h/<id>/settings` link lands on the host's settings page,
+        /// as upstream's compat redirect does, not on the roots.
+        case settings(hostSection: Bool)
         case newWorkspace(projectID: String?, name: String?)
         case setup(workspaceId: String)
 
@@ -65,7 +71,7 @@ public struct ShellView: View {
             switch self {
             case .schedules: "schedules"
             case .sessions: "sessions"
-            case .settings: "settings"
+            case .settings(let hostSection): "settings.\(hostSection)"
             case .newWorkspace(let projectID, let name): "new.\(projectID ?? "").\(name ?? "")"
             case .setup(let workspaceId): "setup.\(workspaceId)"
             }
@@ -402,9 +408,9 @@ public struct ShellView: View {
         case .sessions:
             drawer.close()
             deepLinkSheet = .sessions
-        case .settings:
+        case .settings(let serverID):
             drawer.close()
-            deepLinkSheet = .settings
+            deepLinkSheet = .settings(hostSection: serverID != nil)
         case .newWorkspace(_, let projectID, let name):
             drawer.close()
             deepLinkSheet = .newWorkspace(projectID: projectID, name: name)
@@ -420,12 +426,34 @@ public struct ShellView: View {
     /// the panel has a workspace to show; a plain workspace link keeps opening the sidebar.
     private func openWorkspace(_ workspaceId: String, intent: WorkspaceOpenIntent?) {
         drawer.close()
+        // Every intent below acts on the workspace descriptor, which the directory supplies. A
+        // link that arrives while it is still loading is replayed once it has loaded instead of
+        // creating a workspace-less draft (cold launch is the common deep-link case). If the
+        // load has already failed, apply the link anyway rather than deferring it indefinitely.
+        if intent != nil, !session.workspaceDirectory.hasLoaded,
+            session.workspaceDirectory.error == nil
+        {
+            pendingWorkspaceLink = (workspaceId: workspaceId, intent: intent)
+            return
+        }
+        applyWorkspaceIntent(workspaceId, intent: intent)
+    }
+
+    private func applyWorkspaceIntent(_ workspaceId: String, intent: WorkspaceOpenIntent?) {
+        // Also reached from the deferred replay, where the link arrived while the drawer was
+        // still free to be opened by the user.
+        drawer.close()
         switch intent {
         case .some(.agent(let agentId)):
             select(agentId)
             return
         case .some(.draft(let draftId)):
-            openNewSession(workspaceId: workspaceId, draftId: draftId)
+            // Upstream treats the literal id `new` as a sentinel and mints a fresh draft
+            // (`prepare-workspace-tab.ts`, `getPreparedTarget`); otherwise every later
+            // `draft:new` link would restore the first link's saved text.
+            let trimmed = draftId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let id = trimmed == "new" ? DraftSession.makeDraftId() : draftId
+            openNewSession(workspaceId: workspaceId, draftId: id)
             return
         default:
             break
@@ -472,8 +500,10 @@ public struct ShellView: View {
                     deepLinkSheet = nil
                     select(agentId)
                 })
-        case .settings:
-            SettingsRoot(session: session, onDisconnect: onDisconnect)
+        case .settings(let hostSection):
+            SettingsRoot(
+                session: session, onDisconnect: onDisconnect,
+                initialRoute: hostSection ? .overview : nil)
         case .newWorkspace(let projectID, let name):
             ClaudeNewWorkspaceSheet(
                 session: session, defaultProjectId: projectID, initialName: name
@@ -583,6 +613,13 @@ public struct ShellView: View {
     /// The directory has loaded: a restored draft learns its workspace's `cwd`, and a draft whose
     /// workspace turned out to be gone falls back to today's launch screen.
     private func directoryLoaded() {
+        // A workspace link that arrived before the directory did wins over the restored screen:
+        // it is the user's explicit destination and its intent needs the resolved workspace.
+        if let pending = pendingWorkspaceLink {
+            pendingWorkspaceLink = nil
+            applyWorkspaceIntent(pending.workspaceId, intent: pending.intent)
+            return
+        }
         if selectedAgentId == nil, draft == nil {
             restoreStartupScreen()
             return

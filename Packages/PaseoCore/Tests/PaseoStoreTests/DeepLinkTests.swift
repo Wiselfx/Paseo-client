@@ -243,7 +243,8 @@ import Testing
                 ))
                 == .newWorkspace(
                     serverID: "srv_B", projectID: "project-1", name: "My Project"))
-        // `dir` and `draftId` are editing context our sheet does not use; they must not break it.
+        // `dir` (source-directory placement) and `draftId` (a draft-editing session's prompt) have
+        // no equivalent in our New-workspace sheet, so they are deferred; they must not break it.
         #expect(
             try #require(
                 DeepLink(string: "paseo://new?dir=%2Frepo&draftId=draft-1&projectId=p1"))
