@@ -12,6 +12,7 @@ struct PluginListingPage: View {
     let listingID: String
 
     @Environment(\.toast) private var toast
+    @Environment(\.openURL) private var openURL
     @State private var confirmsInstall = false
     @State private var confirmsUninstall = false
 
@@ -41,6 +42,7 @@ struct PluginListingPage: View {
             if let listing {
                 header(listing)
                 installSection(listing)
+                PluginMediaStrip(urls: PluginDirectory.images(listing))
                 overview
                 details(listing)
             } else if let error = catalog.detailError(for: listingID) {
@@ -251,10 +253,12 @@ struct PluginListingPage: View {
             !PluginDirectory.overview(detail, language: language).isEmpty
         {
             Section {
-                ClaudeMarkdownView(PluginDirectory.overview(detail, language: language))
-                    .padding(.horizontal, Space.lg)
-                    .padding(.vertical, Space.md)
-                    .panelRow(Palette.background)
+                ClaudeMarkdownView(PluginDirectory.overview(detail, language: language)) { action in
+                    if case .openLink(let url) = action { openURL(url) }
+                }
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.md)
+                .panelRow(Palette.background)
             } header: {
                 PageSectionHeader("Overview")
             }
@@ -294,7 +298,8 @@ struct PluginListingPage: View {
                 title: "Updated", accessory: .value(String(listing.updatedAt.prefix(10)))
             ).panelRow()
             ListRow(
-                title: "Repository", accessory: .value(hostPath(listing.repository.url))
+                title: "Repository", accessory: .value(hostPath(listing.repository.url)),
+                action: openRepository(listing.repository.url)
             ).panelRow()
         } header: {
             PageSectionHeader("Details")
@@ -303,6 +308,13 @@ struct PluginListingPage: View {
 
     private func retry() {
         Task { await catalog.loadDetail(id: listingID, force: true) }
+    }
+
+    /// Opening the repository, when the registry's URL parses. Upstream renders it as an
+    /// `ExternalLink`; a malformed URL leaves the row inert rather than trapping.
+    private func openRepository(_ url: String) -> (() -> Void)? {
+        guard let url = URL(string: url) else { return nil }
+        return { openURL(url) }
     }
 
     private func hostPath(_ url: String) -> String {

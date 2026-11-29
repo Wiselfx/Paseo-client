@@ -49,10 +49,10 @@ struct PluginGalleryPage: View {
                 manageSection
             }
             if isConnected, isSupported, let index = catalog.index {
+                PluginFilterRow(index: index, category: $category, sort: $sort)
                 if isBrowsingAll, !PluginDirectory.featured(index).isEmpty {
                     PluginFeaturedSection(index: index, language: language)
                 }
-                PluginFilterRow(index: index, category: $category, sort: $sort)
                 PluginListingSection(
                     session: session,
                     index: index,
@@ -70,7 +70,10 @@ struct PluginGalleryPage: View {
             prompt: "Search plugins"
         )
         .inlinePageTitle("Plugins")
-        .task {
+        // Keyed on the store's support state: `server_info` can arrive after this page mounts, and
+        // the store flips `.unknown` to `.supported` when it does, so the load runs then rather than
+        // leaving the page on "Loading plugins…" forever.
+        .task(id: catalog.support) {
             catalog.update(serverInfo: session.serverInfo)
             install.update(serverInfo: session.serverInfo)
             await catalog.loadIfNeeded()
@@ -228,7 +231,7 @@ struct PluginGalleryPage: View {
                 )
                 .panelRow(Palette.background)
             }
-        } else if !isSupported {
+        } else if catalog.support == .unsupported {
             Section {
                 InlineBanner(
                     .warning, title: "Update this host to browse plugins",

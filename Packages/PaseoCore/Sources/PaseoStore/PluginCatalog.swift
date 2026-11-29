@@ -113,9 +113,14 @@ public enum PluginDirectory {
     }
 
     /// The overview in the reader's language. Each translation replaces the English readme whole.
+    /// Falls back through the base language tag like `text`, because the registry keys translations
+    /// by base tag (`fr`) while the device reports a full tag (`fr-CA`).
     public static func overview(_ detail: PluginListingDetail, language: String) -> String {
-        (detail.overviewTranslations?[language] ?? detail.readme)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let overview =
+            detail.overviewTranslations?[language]
+            ?? detail.overviewTranslations?[baseTag(language)]
+            ?? detail.readme
+        return overview.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Helpers
@@ -164,12 +169,22 @@ public final class PluginCatalog {
         case unsupported
     }
 
+    /// Whether the host advertises the registry. Three states so the page can tell "`server_info`
+    /// has not arrived yet" from "this host predates the registry" (`Handshake.swift`: features are
+    /// read in the store, never branched on in views, and a view must still react when they arrive).
+    public enum Support: Sendable, Equatable {
+        case unknown
+        case supported
+        case unsupported
+    }
+
     public private(set) var phase: Phase = .idle
     public private(set) var index: PluginRegistryIndex?
     /// The last load failure, kept so a stale directory can show why it did not refresh. Cleared
     /// by the next success.
     public private(set) var error: String?
-    public private(set) var isSupported = false
+    public private(set) var support: Support = .unknown
+    public var isSupported: Bool { support == .supported }
     public private(set) var details: [String: PluginListingDetail] = [:]
     public private(set) var detailErrors: [String: String] = [:]
 
@@ -189,8 +204,8 @@ public final class PluginCatalog {
     /// plugin management; only browsing the directory needs the registry flag.
     public func update(serverInfo info: ServerInfo?) {
         guard let info else { return }
-        isSupported = info.hasFeature("pluginRegistry")
-        if !isSupported {
+        support = info.hasFeature("pluginRegistry") ? .supported : .unsupported
+        if support == .unsupported {
             phase = .unsupported
         } else if case .unsupported = phase {
             phase = index == nil ? .idle : .ready
@@ -211,7 +226,7 @@ public final class PluginCatalog {
     @discardableResult
     public func load(force: Bool = false) async -> Bool {
         guard isSupported else {
-            phase = .unsupported
+            if support == .unsupported { phase = .unsupported }
             return false
         }
         if phase == .loading { return false }
