@@ -25,7 +25,7 @@ struct PluginListingPage: View {
         install.plugin(forListing: listingID)
     }
 
-    private var pluginsOff: Bool { !install.pluginsAreOn }
+    private var pluginsOff: Bool { install.pluginsAreKnown && !install.pluginsAreOn }
 
     /// The listing from the directory index, or from the detail response when the index no longer
     /// carries it (a link opened after the directory changed).
@@ -74,6 +74,11 @@ struct PluginListingPage: View {
         .task { await catalog.loadDetail(id: listingID) }
         .task {
             install.update(serverInfo: session.serverInfo)
+            // The install confirmation tells the user whether plugins are off, so it needs the
+            // config; SettingsRoot normally loads it, but a failed load gets one more try here.
+            if session.hostSettings.config == nil, session.hostSettings.phase != .loading {
+                await session.hostSettings.load()
+            }
             await install.loadIfNeeded()
             await install.loadUpdatesIfNeeded()
         }
@@ -139,7 +144,7 @@ struct PluginListingPage: View {
                         titleVisibility: .visible
                     ) {
                         Button("Remove", role: .destructive) {
-                            Task { await install.remove(installed.id) }
+                            Task { await removePlugin(installed) }
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
@@ -220,7 +225,7 @@ struct PluginListingPage: View {
         if let version = PluginDirectory.version(listing) { lines.append("Version \(version)") }
         lines.append(
             pluginsOff
-                ? "Installing turns plugins on for this host. Plugins run unsandboxed."
+                ? "Plugins are off on this host, so the plugin won't run until plugins are turned on. Plugins run unsandboxed."
                 : "Plugins run unsandboxed on the host."
         )
         return lines.joined(separator: "\n")
@@ -231,9 +236,16 @@ struct PluginListingPage: View {
     }
 
     private func runInstall(_ listing: PluginListing) async {
-        let plugin = await install.install(
-            source: listing.id, subject: listing.id, enablePlugins: pluginsOff)
+        let plugin = await install.install(source: listing.id, subject: listing.id)
         if let plugin { toast?.show("Installed \(plugin.displayName)") }
+    }
+
+    private func removePlugin(_ plugin: PluginListItem) async {
+        if await install.remove(plugin.id) {
+            toast?.show("Removed \(plugin.displayName)")
+        } else {
+            toast?.show(install.actionError ?? "Couldn't remove the plugin.")
+        }
     }
 
     private func applyUpdate(_ preview: PluginUpdatePreview) {

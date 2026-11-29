@@ -96,6 +96,9 @@ public final class PluginInstallStore {
 
     /// Whether the daemon would run this plugin. Plugins are off unless the user turned them on.
     public var pluginsAreOn: Bool { hostSettings.config?.pluginsEnabled == true }
+    /// Whether the host config has loaded, so `pluginsAreOn` means anything. Until it has, the
+    /// UI must not claim plugins are off.
+    public var pluginsAreKnown: Bool { hostSettings.config != nil }
 
     /// Reads the three capability gates once per `server_info`.
     public func update(serverInfo info: ServerInfo?) {
@@ -188,26 +191,25 @@ public final class PluginInstallStore {
     // MARK: - Install and uninstall
 
     /// `plugin.source.install`. `subject` is where the run shows (a listing ID, or the typed
-    /// source); `enablePlugins` is true only when the confirmation told the user installing
-    /// turns plugins on. Returns the installed row, or nil when the run failed.
+    /// source). Returns the installed row, or nil when the run failed.
+    ///
+    /// Installing never changes the host's global plugin switch (SN25 owns that): with plugins
+    /// off the plugin is stored but does not run until the user turns them on.
     @discardableResult
     public func install(
         source: String, id: String? = nil, ref: String? = nil, subject: String,
-        enablePlugins: Bool, onInstalled: ((PluginListItem) -> Void)? = nil
+        onInstalled: ((PluginListItem) -> Void)? = nil
     ) async -> PluginListItem? {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if operations[subject]?.isRunning == true { return nil }
+        guard supportsSourceInstall else {
+            operations[subject] = Operation(
+                kind: .install, status: .failed("Update the host to install plugin sources."))
+            return nil
+        }
         operations[subject] = Operation(kind: .install, status: .running)
         do {
-            if enablePlugins, !pluginsAreOn {
-                var patch = DaemonConfigPatch()
-                patch.pluginsEnabled = true
-                guard await hostSettings.save(patch) else {
-                    throw InstallFailure(
-                        hostSettings.error ?? "Couldn't turn plugins on for this host.")
-                }
-            }
             let request = PluginSourceInstallRequest(
                 source: trimmed, id: id, ref: ref)
             let response = try await client.send(request, timeout: .seconds(300))
@@ -229,21 +231,13 @@ public final class PluginInstallStore {
     /// already knows the path.
     @discardableResult
     public func installDirectory(
-        path: String, id: String? = nil, enablePlugins: Bool
+        path: String, id: String? = nil
     ) async -> PluginListItem? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if operations[trimmed]?.isRunning == true { return nil }
         operations[trimmed] = Operation(kind: .install, status: .running)
         do {
-            if enablePlugins, !pluginsAreOn {
-                var patch = DaemonConfigPatch()
-                patch.pluginsEnabled = true
-                guard await hostSettings.save(patch) else {
-                    throw InstallFailure(
-                        hostSettings.error ?? "Couldn't turn plugins on for this host.")
-                }
-            }
             let response = try await client.send(
                 PluginDirectoryInstallRequest(path: trimmed, id: id))
             upsert(response.plugin)
@@ -471,13 +465,6 @@ public final class PluginInstallStore {
             plugins.append(plugin)
         }
         plugins.sort { $0.id < $1.id }
-    }
-
-    /// A local failure that has to read like the daemon's own sentence.
-    private struct InstallFailure: LocalizedError {
-        let message: String
-        init(_ message: String) { self.message = message }
-        var errorDescription: String? { message }
     }
 
     static func errorText(_ error: Error) -> String {

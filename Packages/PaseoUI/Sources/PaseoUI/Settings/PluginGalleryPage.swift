@@ -76,6 +76,11 @@ struct PluginGalleryPage: View {
         .task(id: catalog.support) {
             catalog.update(serverInfo: session.serverInfo)
             install.update(serverInfo: session.serverInfo)
+            // The install confirmation tells the user whether plugins are off, so it needs the
+            // config; SettingsRoot normally loads it, but a failed load gets one more try here.
+            if session.hostSettings.config == nil, session.hostSettings.phase != .loading {
+                await session.hostSettings.load()
+            }
             await catalog.loadIfNeeded()
             await install.loadIfNeeded()
             await install.loadUpdatesIfNeeded()
@@ -115,7 +120,9 @@ struct PluginGalleryPage: View {
     /// list is the management side of the directory: a plugin installed by source is not a
     /// listing, so this is the only place it can be removed.
     @ViewBuilder private var manageSection: some View {
-        if !install.plugins.isEmpty || install.actionError != nil || install.updatesError != nil {
+        if install.supportsSourceInstall || !install.plugins.isEmpty
+            || install.actionError != nil || install.updatesError != nil
+        {
             Section {
                 if let error = install.actionError {
                     InlineBanner(
@@ -131,7 +138,9 @@ struct PluginGalleryPage: View {
                 if install.plugins.isEmpty {
                     EmptyState(
                         title: "No plugins installed",
-                        message: "Install one from the directory below, or from a source."
+                        message: install.supportsSourceInstall
+                            ? "Install one from the directory below, or from a source."
+                            : "Install one from the directory below."
                     )
                     .frame(minHeight: 120)
                     .panelRow(Palette.background)
@@ -153,37 +162,23 @@ struct PluginGalleryPage: View {
                         )
                     }
                 }
-                Button {
-                    showingSourceInstall = true
-                } label: {
-                    Label("Install from source…", systemImage: "plus")
-                        .frame(maxWidth: .infinity, minHeight: Metrics.hitSize, alignment: .leading)
-                        .contentShape(.rect)
+                if install.supportsSourceInstall {
+                    Button {
+                        showingSourceInstall = true
+                    } label: {
+                        Label("Install from source…", systemImage: "plus")
+                            .frame(
+                                maxWidth: .infinity, minHeight: Metrics.hitSize,
+                                alignment: .leading)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.sm)
+                    .panelRow(Palette.background)
                 }
-                .buttonStyle(.plain)
-                .font(.paseo(.body))
-                .foregroundStyle(Palette.ink)
-                .padding(.horizontal, Space.lg)
-                .padding(.vertical, Space.sm)
-                .panelRow(Palette.background)
-            } header: {
-                PageSectionHeader("Installed")
-            }
-        } else {
-            Section {
-                Button {
-                    showingSourceInstall = true
-                } label: {
-                    Label("Install from source…", systemImage: "plus")
-                        .frame(maxWidth: .infinity, minHeight: Metrics.hitSize, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .font(.paseo(.body))
-                .foregroundStyle(Palette.ink)
-                .padding(.horizontal, Space.lg)
-                .padding(.vertical, Space.sm)
-                .panelRow(Palette.background)
             } header: {
                 PageSectionHeader("Installed")
             }
@@ -205,6 +200,8 @@ struct PluginGalleryPage: View {
     private func removePlugin(_ plugin: PluginListItem) async {
         if await install.remove(plugin.id) {
             toast?.show("Removed \(plugin.displayName)")
+        } else {
+            toast?.show(install.actionError ?? "Couldn't remove the plugin.")
         }
     }
 
@@ -515,13 +512,15 @@ private struct PluginListingRow: View {
     let listing: PluginListing
     let language: String
 
+    @Environment(\.toast) private var toast
     @State private var confirmsInstall = false
     @State private var confirmsUninstall = false
 
     private var install: PluginInstallStore { session.pluginInstall }
     private var installed: PluginListItem? { install.plugin(forListing: listing.id) }
     private var operation: PluginInstallStore.Operation? { install.operation(for: listing.id) }
-    private var pluginsOff: Bool { !install.pluginsAreOn }
+    /// Only claim plugins are off once the host config says so; an unloaded config is unknown.
+    private var pluginsOff: Bool { install.pluginsAreKnown && !install.pluginsAreOn }
 
     private var text: (name: String, description: String) {
         PluginDirectory.text(listing, language: language)
@@ -537,6 +536,12 @@ private struct PluginListingRow: View {
         if operation?.isRunning == true { return "Installing…" }
         if let status = operation?.status, case .failed = status { return "Retry" }
         return "Install"
+    }
+
+    /// A failed install shows in the row the user tapped, as upstream's `PluginRow` does.
+    private var installFailure: String? {
+        if let status = operation?.status, case .failed(let message) = status { return message }
+        return nil
     }
 
     var body: some View {
@@ -557,6 +562,12 @@ private struct PluginListingRow: View {
                             .font(.paseo(.caption))
                             .foregroundStyle(Palette.tertiaryInk)
                             .lineLimit(1)
+                        if let installFailure {
+                            Text(installFailure)
+                                .font(.paseo(.caption))
+                                .foregroundStyle(Palette.failureInk)
+                                .lineLimit(2)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -589,7 +600,7 @@ private struct PluginListingRow: View {
                 titleVisibility: .visible
             ) {
                 Button("Remove", role: .destructive) {
-                    Task { await install.remove(installed.id) }
+                    Task { await remove(installed) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -614,19 +625,31 @@ private struct PluginListingRow: View {
                 titleVisibility: .visible
             ) {
                 Button("Install") {
-                    Task {
-                        _ = await install.install(
-                            source: listing.id, subject: listing.id, enablePlugins: pluginsOff)
-                    }
+                    Task { await installFromListing() }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(
                     pluginsOff
-                        ? "From \(PluginDirectory.author(listing)) · \(PluginDirectory.source(listing)). Installing turns plugins on for this host; plugins run unsandboxed."
+                        ? "From \(PluginDirectory.author(listing)) · \(PluginDirectory.source(listing)). Plugins are off on this host, so the plugin won't run until plugins are turned on. Plugins run unsandboxed."
                         : "From \(PluginDirectory.author(listing)) · \(PluginDirectory.source(listing)). Plugins run unsandboxed on the host."
                 )
             }
+        }
+    }
+
+    private func installFromListing() async {
+        let plugin = await install.install(source: listing.id, subject: listing.id)
+        if let plugin {
+            toast?.show("Installed \(plugin.displayName)")
+        }
+    }
+
+    private func remove(_ plugin: PluginListItem) async {
+        if await install.remove(plugin.id) {
+            toast?.show("Removed \(plugin.displayName)")
+        } else {
+            toast?.show(install.actionError ?? "Couldn't remove the plugin.")
         }
     }
 }
@@ -726,8 +749,8 @@ private struct PluginInstalledRow: View {
 
 /// The sheet that installs from a typed source: a registry ID, npm, GitHub, Git, or a local
 /// folder. Installs stay open until they finish so a failure stays editable; the confirmation
-/// says the plugin runs unsandboxed on the host and, when plugins are off, that installing turns
-/// them on.
+/// says the plugin runs unsandboxed on the host and, when plugins are off, that the plugin will
+/// not run until they are turned on.
 private struct PluginSourceInstallSheet: View {
     let session: HostSession
 
@@ -741,7 +764,8 @@ private struct PluginSourceInstallSheet: View {
     private var operation: PluginInstallStore.Operation? { install.operation(for: Self.subject) }
     private var running: Bool { operation?.isRunning == true }
     private var trimmed: String { source.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var pluginsOff: Bool { !install.pluginsAreOn }
+    /// Only claim plugins are off once the host config says so; an unloaded config is unknown.
+    private var pluginsOff: Bool { install.pluginsAreKnown && !install.pluginsAreOn }
     private var failure: String? {
         if let status = operation?.status, case .failed(let message) = status { return message }
         return nil
@@ -777,9 +801,9 @@ private struct PluginSourceInstallSheet: View {
                 if pluginsOff {
                     Section {
                         InlineBanner(
-                            .warning, title: "This turns plugins on",
+                            .warning, title: "Plugins are off",
                             message:
-                                "Installing turns plugins on for this host. Plugins run unsandboxed."
+                                "This host has plugins off, so the plugin won't run until plugins are turned on. Plugins run unsandboxed."
                         )
                     }
                 }
@@ -788,6 +812,11 @@ private struct PluginSourceInstallSheet: View {
             .background(Palette.background)
         }
         .interactiveDismissDisabled(running)
+        // A failed source install leaves its run on the sheet's subject so the text stays
+        // editable while it is open; closing the sheet forgets it, as upstream does.
+        .onDisappear {
+            if !running { install.dismissFailedOperation(Self.subject) }
+        }
     }
 
     private func confirm() {
@@ -797,8 +826,7 @@ private struct PluginSourceInstallSheet: View {
     }
 
     private func runInstall(_ value: String) async {
-        let plugin = await install.install(
-            source: value, subject: Self.subject, enablePlugins: pluginsOff)
+        let plugin = await install.install(source: value, subject: Self.subject)
         if let plugin {
             toast?.show("Installed \(plugin.displayName)")
             install.dismissFailedOperation(Self.subject)

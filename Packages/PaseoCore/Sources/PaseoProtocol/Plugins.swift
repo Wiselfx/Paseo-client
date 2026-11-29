@@ -843,7 +843,13 @@ public enum PluginSources {
 
     private static func origin(of url: URL) -> String? {
         guard let scheme = url.scheme, let host = url.host else { return nil }
-        if let port = url.port { return "\(scheme)://\(host):\(port)" }
+        // JS `URL.origin` omits the scheme's default port; match it so a host written as
+        // `registry.example:443/owner/plugin` reads back as `https://registry.example`.
+        if let port = url.port,
+            !((scheme == "https" && port == 443) || (scheme == "http" && port == 80))
+        {
+            return "\(scheme)://\(host):\(port)"
+        }
         return "\(scheme)://\(host)"
     }
 }
