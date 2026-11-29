@@ -16,6 +16,7 @@ final class SidebarPreferences {
         static let collapsedStatusGroups = "paseo.sidebar.collapsedStatusGroups"
         static let collapsedDateGroups = "paseo.sidebar.collapsedDateGroups"
         static let setupCalloutDismissed = "paseo.sidebar.setupCalloutDismissed"
+        static let workspaceOrderByProject = "paseo.sidebar.workspaceOrderByProject"
     }
 
     private(set) var hiddenWorkspaces: Set<String>
@@ -24,6 +25,10 @@ final class SidebarPreferences {
     private(set) var collapsedStatusGroups: Set<String>
     private(set) var collapsedDateGroups: Set<String>
     private(set) var setupCalloutDismissed: Set<String>
+    /// The manual drag order, per project id. Only read while `SidebarSort.manual` is chosen;
+    /// keeping it separate from the automatic sorts means switching sorts never discards a drag
+    /// order, as upstream's `sidebar-project-workspace-order` store does.
+    private(set) var workspaceOrderByProject: [String: [String]]
 
     private let defaults: UserDefaults
 
@@ -35,6 +40,8 @@ final class SidebarPreferences {
         collapsedStatusGroups = Self.read(Storage.collapsedStatusGroups, from: defaults)
         collapsedDateGroups = Self.read(Storage.collapsedDateGroups, from: defaults)
         setupCalloutDismissed = Self.read(Storage.setupCalloutDismissed, from: defaults)
+        workspaceOrderByProject = Self.readOrder(
+            Storage.workspaceOrderByProject, from: defaults)
     }
 
     // MARK: Hidden workspaces
@@ -105,6 +112,24 @@ final class SidebarPreferences {
         write(setupCalloutDismissed, to: Storage.setupCalloutDismissed)
     }
 
+    // MARK: Manual workspace order
+
+    func workspaceOrder(projectId: String) -> [String] {
+        workspaceOrderByProject[projectId] ?? []
+    }
+
+    func setWorkspaceOrder(projectId: String, order: [String]) {
+        var seen: Set<String> = []
+        let deduped = order.filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard deduped != workspaceOrder(projectId: projectId) else { return }
+        if deduped.isEmpty {
+            workspaceOrderByProject.removeValue(forKey: projectId)
+        } else {
+            workspaceOrderByProject[projectId] = deduped
+        }
+        writeOrder(workspaceOrderByProject, to: Storage.workspaceOrderByProject)
+    }
+
     // MARK: Storage
 
     private static func read(_ key: String, from defaults: UserDefaults) -> Set<String> {
@@ -126,6 +151,24 @@ final class SidebarPreferences {
     /// The comma-joined form the sidebar has always written, sorted so the stored value is stable.
     private func write(_ set: Set<String>, to key: String) {
         defaults.set(set.sorted().joined(separator: ","), forKey: key)
+    }
+
+    private static func readOrder(
+        _ key: String, from defaults: UserDefaults
+    ) -> [String: [String]] {
+        guard let raw = defaults.string(forKey: key), let data = raw.data(using: .utf8),
+            let decoded = try? JSONDecoder().decode([String: [String]].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    private func writeOrder(_ order: [String: [String]], to key: String) {
+        guard !order.isEmpty else {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(order) else { return }
+        defaults.set(String(decoding: data, as: UTF8.self), forKey: key)
     }
 }
 #endif

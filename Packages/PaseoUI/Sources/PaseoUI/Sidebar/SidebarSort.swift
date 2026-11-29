@@ -1,13 +1,16 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// Row sort: last activity (default), creation date or name. Persisted per device.
+/// Row sort: manual drag order, last prompt, last activity (default), creation date or name.
+/// Persisted per device.
 enum SidebarSort: String, CaseIterable, Identifiable {
-    case activity, created, name
+    case manual, lastPrompt, activity, created, name
 
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .manual: "Manual"
+        case .lastPrompt: "Last prompt"
         case .activity: "Last activity"
         case .created: "Created"
         case .name: "Name"
@@ -95,7 +98,8 @@ extension PaseoSidebar {
                     Text(grouping.title).tag(grouping)
                 }
             }
-            if sidebarGrouping != .status {
+            // Manual order is the user's arrangement; floating running rows would override it.
+            if sidebarGrouping != .status && sidebarSort != .manual {
                 Toggle("Active first", isOn: $activeFirst).tint(Palette.toggleTint)
             }
             if session.labels.supportsLabels

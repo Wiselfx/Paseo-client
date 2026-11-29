@@ -84,8 +84,24 @@ extension PaseoSidebar {
                         }
                     SidebarRoll(expanded: !isCollapsed(group.id)) {
                         VStack(alignment: .leading, spacing: 0) {
+                            let visibleIds = group.workspaces.map(\.id)
                             ForEach(group.workspaces) { workspace in
-                                workspaceRow(workspace, derivations: derivations)
+                                if sidebarSort == .manual && group.workspaces.count > 1 {
+                                    SidebarReorderableWorkspaceRow(
+                                        model: rowModel(workspace, derivations: derivations),
+                                        actions: derivations.actions,
+                                        visibleIds: visibleIds
+                                    ) { draggedId, targetId, insertAfter in
+                                        moveWorkspace(
+                                            projectId: group.project.projectId,
+                                            visibleIds: visibleIds,
+                                            draggedId: draggedId,
+                                            targetId: targetId,
+                                            insertAfter: insertAfter)
+                                    }
+                                } else {
+                                    workspaceRow(workspace, derivations: derivations)
+                                }
                             }
                             worktreeSetupCallout(group)
                         }
@@ -247,8 +263,14 @@ extension PaseoSidebar {
     /// The activity key comes from the shared `activityDates` table (built once per body
     /// evaluation) instead of being recomputed per comparison (P3/P5 finding #3).
     func sortedWorkspaces(
-        _ workspaces: [WorkspaceDescriptor], derivations: SidebarDerivations
+        _ workspaces: [WorkspaceDescriptor], derivations: SidebarDerivations,
+        projectId: String? = nil
     ) -> [WorkspaceDescriptor] {
+        // Manual is meaningful only inside a project, where the drag lives. The pinned section
+        // and the date buckets span projects, so they keep the automatic created order.
+        if sidebarSort == .manual, let projectId {
+            return manualOrder(workspaces, projectId: projectId)
+        }
         let sorted: [WorkspaceDescriptor]
         switch sidebarSort {
         case .activity:
@@ -256,13 +278,24 @@ extension PaseoSidebar {
                 .map { (workspace: $0, date: derivations.activityDates[$0.id]) }
                 .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
                 .map { $0.workspace }
-        case .created:
+        case .manual, .created:
             sorted = workspaces
                 .map { (workspace: $0, date: createdDate($0)) }
                 .sorted { left, right in
                     let l = left.date ?? .distantPast
                     let r = right.date ?? .distantPast
                     if l == r { return left.workspace.id > right.workspace.id }
+                    return l > r
+                }
+                .map { $0.workspace }
+        case .lastPrompt:
+            // Upstream `workspaceSortTime`: the last human prompt, falling back to creation.
+            sorted = workspaces
+                .map { (workspace: $0, date: lastPromptDate($0)) }
+                .sorted { left, right in
+                    let l = left.date ?? .distantPast
+                    let r = right.date ?? .distantPast
+                    if l == r { return left.workspace.id < right.workspace.id }
                     return l > r
                 }
                 .map { $0.workspace }
@@ -288,8 +321,80 @@ extension PaseoSidebar {
         return running + rest
     }
 
+    /// The stored drag order for one project, with workspaces the order has not seen yet
+    /// prepended, as upstream's `prependMissingOrderKeys` does. Nothing is written from a body
+    /// evaluation: the order is persisted on the first drag.
+    func manualOrder(
+        _ workspaces: [WorkspaceDescriptor], projectId: String
+    ) -> [WorkspaceDescriptor] {
+        // Manual's baseline is creation date, upstream's automatic order before the stored
+        // permutation is applied; unseen rows join it at the head.
+        let baseline = workspaces
+            .map { (workspace: $0, date: createdDate($0)) }
+            .sorted { left, right in
+                let l = left.date ?? .distantPast
+                let r = right.date ?? .distantPast
+                if l == r { return left.workspace.id > right.workspace.id }
+                return l > r
+            }
+            .map { $0.workspace }
+        let stored = preferences.workspaceOrder(projectId: manualOrderScope(projectId))
+        let visibleIds = Set(baseline.map(\.id))
+        let storedSet = Set(stored)
+        let storedVisible = stored.filter { visibleIds.contains($0) }
+        let missing = baseline.map(\.id).filter { !storedSet.contains($0) }
+        var seen: Set<String> = []
+        var order = (missing + storedVisible).filter { seen.insert($0).inserted }
+        for workspace in baseline where !seen.contains(workspace.id) {
+            order.append(workspace.id)
+        }
+        let byId = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
+        return order.compactMap { byId[$0] }
+    }
+
+    /// Applies a drag inside a project: the visible order becomes `draggedId` moved before or
+    /// after `targetId`, then the keys the visible list does not show keep their place after
+    /// the visible ones, like upstream's `mergeWithRemainder`.
+    func moveWorkspace(
+        projectId: String, visibleIds: [String], draggedId: String, targetId: String,
+        insertAfter: Bool
+    ) {
+        guard draggedId != targetId, let source = visibleIds.firstIndex(of: draggedId) else {
+            return
+        }
+        var reordered = visibleIds
+        reordered.remove(at: source)
+        guard let target = reordered.firstIndex(of: targetId) else { return }
+        reordered.insert(draggedId, at: insertAfter ? target + 1 : target)
+        let visibleSet = Set(visibleIds)
+        let scope = manualOrderScope(projectId)
+        let remainder = preferences.workspaceOrder(projectId: scope).filter {
+            !visibleSet.contains($0)
+        }
+        let next = reordered + remainder
+        guard next != preferences.workspaceOrder(projectId: scope) else { return }
+        Haptics.selection()
+        preferences.setWorkspaceOrder(projectId: scope, order: next)
+    }
+
+    /// Manual order is per host and project: the same repo path can exist on two hosts, and a
+    /// host switch must not overwrite the other host's arrangement.
+    func manualOrderScope(_ projectId: String) -> String {
+        guard let serverId = session.serverInfo?.serverId, !serverId.isEmpty else {
+            return projectId
+        }
+        return "\(serverId):\(projectId)"
+    }
+
     func createdDate(_ workspace: WorkspaceDescriptor) -> Date? {
         workspace.createdAt.flatMap(PaseoDate.parse)
+    }
+
+    /// The last human prompt on the workspace itself. Agents are deliberately not consulted:
+    /// upstream's `lastPrompt` key is `workspace.lastUserMessageAt ?? createdAt`.
+    func lastPromptDate(_ workspace: WorkspaceDescriptor) -> Date? {
+        if let date = workspace.lastUserMessageAt.flatMap(PaseoDate.parse) { return date }
+        return createdDate(workspace)
     }
 
     /// Date buckets per DSH `date-groups`: today, yesterday, weekday names for the last six
@@ -469,8 +574,9 @@ extension PaseoSidebar {
     }
 
     /// Workspaces within a project per the sidebar sort; projects ordered by their newest
-    /// workspace (max of the sidebar sort key), name-sorted in "Name" mode. Pinned workspaces
-    /// live in their own section and are excluded here, as are hidden rows.
+    /// workspace (max of the sidebar sort key), name-sorted in "Name" and "Manual" modes so a
+    /// header never jumps while the user arranges its rows. Pinned workspaces live in their own
+    /// section and are excluded here, as are hidden rows.
     ///
     /// The group's sort date is computed once per group, not once per comparison (P3 — see
     /// `sortedWorkspaces`).
@@ -484,7 +590,8 @@ extension PaseoSidebar {
                         !$0.isPinned && isVisible($0)
                             && matchesLabelFilter($0, keys: derivations.labelFilterKeys)
                     },
-                    derivations: derivations)
+                    derivations: derivations,
+                    projectId: group.project.projectId)
                 return (
                     group: WorkspaceGroup(project: group.project, workspaces: workspaces),
                     date: workspaces.compactMap {
@@ -493,7 +600,9 @@ extension PaseoSidebar {
                 )
             }
             .sorted { left, right in
-                if sidebarSort == .name {
+                // Manual order is stable alphabetically by project; a drag never reorders
+                // projects, so a new activity date must not make a header jump.
+                if sidebarSort == .name || sidebarSort == .manual {
                     return left.group.project.projectDisplayName.localizedCaseInsensitiveCompare(
                         right.group.project.projectDisplayName) == .orderedAscending
                 }
@@ -509,7 +618,11 @@ extension PaseoSidebar {
     func groupSortDate(
         _ workspace: WorkspaceDescriptor, derivations: SidebarDerivations
     ) -> Date? {
-        sidebarSort == .created ? createdDate(workspace) : derivations.activityDates[workspace.id]
+        switch sidebarSort {
+        case .created, .manual: createdDate(workspace)
+        case .lastPrompt: lastPromptDate(workspace)
+        case .activity, .name: derivations.activityDates[workspace.id]
+        }
     }
 
     /// Last activity for a workspace: the newest of its agents' `updatedAt`/`lastUserMessageAt`,
