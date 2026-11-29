@@ -93,6 +93,7 @@ struct WorkspaceTerminalsView: View {
                     dotStates: dots,
                     isCreating: isCreating,
                     onSelect: { select($0) },
+                    onCopyID: copyTerminalId,
                     onRename: beginRename,
                     onClose: requestClose,
                     onBulkClose: requestBulkClose,
@@ -427,6 +428,15 @@ struct WorkspaceTerminalsView: View {
             }
         }
         .map { $0.terminal }
+    }
+
+    /// The terminal's daemon ID, for pasting into the CLI or a hook. Upstream copies it from the
+    /// tab menu and confirms with a toast (`workspace-screen.tsx`, `terminalIdCopiedLabel`).
+    private func copyTerminalId(_ terminal: TerminalInfo) {
+        guard !terminal.id.isEmpty else { return }
+        Clipboard.copy(terminal.id)
+        Haptics.light()
+        showToast("Terminal ID copied")
     }
 
     private func beginRename(_ terminal: TerminalInfo) {

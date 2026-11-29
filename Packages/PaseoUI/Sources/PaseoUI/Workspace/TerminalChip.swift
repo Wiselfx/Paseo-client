@@ -2,10 +2,10 @@
 import PaseoStore
 import SwiftUI
 
-/// One terminal's tab in the chip bar: a status dot and the name, with rename, bulk close and
-/// close in the context menu. The dot only says "something happened" through colour and a pulse,
-/// so the chip also speaks the state as its accessibility value. The selected chip carries a
-/// glass capsule that morphs between chips (`glassEffectID`) inside the bar's glass container.
+/// One terminal's tab in the chip bar: a status dot and the name, with copy ID, rename, bulk close
+/// and close in the context menu. The dot only says "something happened" through colour and a
+/// pulse, so the chip also speaks the state as its accessibility value. The selected chip carries
+/// a glass capsule that morphs between chips (`glassEffectID`) inside the bar's glass container.
 ///
 /// `index` and `count` place the chip in the rail for the bulk close entries: closing before is
 /// disabled on the first chip, closing after on the last, and closing others when it is the only
@@ -18,6 +18,7 @@ struct TerminalChip: View {
     let dotState: StatusDot.State
     let namespace: Namespace.ID
     let onSelect: () -> Void
+    let onCopyID: () -> Void
     let onRename: () -> Void
     let onClose: () -> Void
     let onBulkClose: (TerminalBulkClose.Placement) -> Void
@@ -68,9 +69,11 @@ struct TerminalChip: View {
         .accessibilityLabel("Terminal \(terminal.displayName)")
         .accessibilityValue(statusText)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityAction(named: "Copy terminal ID", onCopyID)
         .accessibilityAction(named: "Rename", onRename)
         .accessibilityAction(named: "Close", onClose)
         .contextMenu {
+            Button("Copy terminal ID", systemImage: "doc.on.doc", action: onCopyID)
             Button("Rename…", systemImage: "pencil", action: onRename)
             Divider()
             Button("Close tabs to the left", systemImage: "arrow.left.to.line") {
