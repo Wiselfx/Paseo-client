@@ -24,6 +24,9 @@ final class DictationController: NSObject {
     /// is set cancels the start instead of building a second engine (two taps on one input node
     /// is an exception, not a second recording).
     private(set) var isStarting = false
+    /// A daemon stop is waiting for the host's final transcript (DV8). The overlay stays up with
+    /// a spinner until it lands; the on-device recognizer never sets this.
+    private(set) var isProcessing = false
     /// Permissions were denied. Inline note in the composer, with a Settings action.
     private(set) var isDenied = false
     /// A start that failed for a reason other than permission (engine, session, recognizer,
@@ -117,6 +120,9 @@ final class DictationController: NSObject {
     /// tap in the same frame must cancel the start (via the stop below), not queue a second one
     /// that the guard inside `start` then silently swallows.
     func toggle(currentDraft: String) {
+        // Nothing is recording while a stop waits for its final; upstream's `startDictation`
+        // returns early in the same state.
+        guard !isProcessing else { return }
         if isListening || isStarting {
             stop(keepingDraft: true)
         } else {
@@ -130,6 +136,7 @@ final class DictationController: NSObject {
     private func start(currentDraft: String) async {
         guard !isListening, isStarting else { return }
         failure = nil
+        isProcessing = false
         streamSession &+= 1
         let generation = self.generation
 
@@ -319,6 +326,8 @@ final class DictationController: NSObject {
             streamSession &+= 1
             finishTask?.cancel()
             finishTask = nil
+            isProcessing = false
+            duration = 0
             daemonSender?.cancel()
             daemonSender?.clearAll()
         }
@@ -351,7 +360,9 @@ final class DictationController: NSObject {
         recognition = nil
         stopDaemonCapture()
         isListening = false
-        duration = 0
+        // DV8: upstream keeps the timer on screen while the final transcript is in flight; it
+        // resets on success. The on-device path has nothing to wait for, so it clears now.
+        if !(usesDaemonStream && keepingDraft) { duration = 0 }
         meter.reset()
         // Off-main, like activation: `setActive(false)` waits on the audio server too.
         pendingDeactivation = Task { await Self.deactivateSession() }
@@ -360,12 +371,16 @@ final class DictationController: NSObject {
         usesDaemonStream = false
         if streaming, let sender = daemonSender {
             if keepingDraft {
+                // DV8: nothing left to capture, but the host still owes the final transcript.
+                // The overlay shows a spinner (and no insert controls) until it lands.
+                isProcessing = true
                 finishTask?.cancel()
                 finishTask = Task { @MainActor [weak self, sender, session] in
                     do {
                         let text = try await sender.finish()
                         guard let self, self.streamSession == session else { return }
                         self.handleDaemonFinal(text)
+                        self.duration = 0
                         sender.clearAll()
                     } catch {
                         guard let self, self.streamSession == session else { return }
@@ -373,16 +388,21 @@ final class DictationController: NSObject {
                             self.failure = Self.failure(for: error)
                         }
                     }
-                    if let self, self.streamSession == session { self.finishTask = nil }
+                    if let self, self.streamSession == session {
+                        self.finishTask = nil
+                        self.isProcessing = false
+                    }
                 }
             } else {
                 finishTask?.cancel()
                 finishTask = nil
+                isProcessing = false
                 sender.cancel()
                 sender.clearAll()
             }
             return
         }
+        isProcessing = false
         if keepingDraft, hadCapture { emitDraft() }
     }
 

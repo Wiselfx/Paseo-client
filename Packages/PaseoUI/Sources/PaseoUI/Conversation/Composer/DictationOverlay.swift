@@ -7,8 +7,10 @@ import UniformTypeIdentifiers
 
 /// Upstream's dictation overlay (`dictation-controls.tsx`, `DictationOverlay`), monochrome: while
 /// the mic is live the composer row becomes cancel · input meter · elapsed timer · insert ·
-/// insert-and-send. It replaces the field rather than sitting beside it, the way upstream swaps
-/// the whole input surface. Wording is en.ts `message.dictation` (:362-371).
+/// insert-and-send. After a stop on the daemon path the same row holds a spinner until the host's
+/// final transcript lands (DV8), with cancel disabled the way upstream disables its actions while
+/// processing. It replaces the field rather than sitting beside it, the way upstream swaps the
+/// whole input surface. Wording is en.ts `message.dictation` (:362-371).
 struct DictationOverlay: View {
     /// The live dictation. Passed whole, not as its `duration`: that ticks once a second, and
     /// only this overlay reads it, so only this overlay re-runs on the tick, not the composer.
@@ -31,6 +33,8 @@ struct DictationOverlay: View {
                     .contentShape(.rect)
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+            .disabled(dictation.isProcessing)
+            .opacity(dictation.isProcessing ? 0.5 : 1)
             .accessibilityLabel("Cancel dictation")
             .accessibilityIdentifier("composer.dictation.cancel")
 
@@ -45,12 +49,25 @@ struct DictationOverlay: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityIdentifier("composer.dictation.timer")
 
-            actionButton(
-                "pencil", label: "Insert transcription",
-                identifier: "composer.dictation.insert", action: onAccept)
-            actionButton(
-                "arrow.up", label: "Insert transcription and send",
-                identifier: "composer.dictation.insertAndSend", action: onAcceptAndSend)
+            // DV8: upstream's `actionsDisabled` branch — a spinner where insert and
+            // insert-and-send were, because there is no transcript to insert yet.
+            if dictation.isProcessing {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Palette.ink)
+                    .frame(
+                        width: ComposerMetrics.controlSize * 2 + ComposerMetrics.controlSpacing,
+                        height: ComposerMetrics.hitSize)
+                    .accessibilityLabel("Transcribing dictation")
+                    .accessibilityIdentifier("composer.dictation.processing")
+            } else {
+                actionButton(
+                    "pencil", label: "Insert transcription",
+                    identifier: "composer.dictation.insert", action: onAccept)
+                actionButton(
+                    "arrow.up", label: "Insert transcription and send",
+                    identifier: "composer.dictation.insertAndSend", action: onAcceptAndSend)
+            }
         }
         .frame(height: ComposerMetrics.hitSize)
         .padding(.horizontal, -ComposerMetrics.controlOverhang)

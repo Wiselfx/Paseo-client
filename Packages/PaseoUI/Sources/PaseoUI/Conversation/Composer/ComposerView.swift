@@ -214,6 +214,7 @@ struct ComposerView: View {
         guard isDraft else { return true }
         return focused || !draftIsBlank || !trayItems.isEmpty || errorText != nil
             || (activeDictation?.isListening ?? false)
+            || (activeDictation?.isProcessing ?? false)
     }
 
     /// The dictation controller that belongs to this composer: the conversation's or a draft's own.
@@ -351,7 +352,9 @@ struct ComposerView: View {
 
     private var composerCard: some View {
         VStack(alignment: .leading, spacing: composerExpanded ? ComposerMetrics.fieldRowGap : 0) {
-            if let dictation = activeDictation, dictation.isListening {
+            // DV8: the overlay also stays up while a daemon stop waits for its final
+            // transcript, holding the field (and send) until the text is in the draft.
+            if let dictation = activeDictation, dictation.isListening || dictation.isProcessing {
                 DictationOverlay(
                     dictation: dictation,
                     onCancel: { dictation.cancel() },
