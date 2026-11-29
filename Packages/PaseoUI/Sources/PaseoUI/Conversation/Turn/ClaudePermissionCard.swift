@@ -34,12 +34,8 @@ struct ClaudePermissionCard: View {
                     form: form, request: request, pendingTitle: pendingTitle,
                     responseError: responseError, onAnswer: answer)
             } else if isPlan {
+                // The plan card draws its own chrome (`PlanCard`); a second wrapper would double it.
                 PermissionPlanCard(request: request, pendingTitle: pendingTitle, onAnswer: answer)
-                    .padding(Space.md)
-                    .background(Palette.panel, in: .rect(cornerRadius: Radius.lg))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Palette.cardBorder, lineWidth: 1)
-                    }
             } else {
                 PermissionToolCard(request: request, pendingTitle: pendingTitle, onAnswer: answer)
                     .padding(Space.md)
