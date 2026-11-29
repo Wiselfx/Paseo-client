@@ -66,16 +66,19 @@ struct ClaudeHistoryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 // A failed host is reported even while the others render, and even when the
-                // query returns no rows: the list must not claim a complete answer it lacks.
-                if !failedHosts.isEmpty {
+                // query returns no rows. When every host the list answers for failed and none
+                // has a row, the full error state below is the whole answer, so the banner would
+                // only repeat it (upstream returns no `hostErrors` when no page survived).
+                if !failedHosts.isEmpty && !showsFullErrorState {
                     HistoryHostErrorsBanner(hosts: failedHosts)
                 }
                 content
             }
         }
-        // Hosts can arrive after the sheet opens (a background connection settling), so load
-        // every host that has not loaded yet whenever the set changes.
-        .task(id: hosts.map(\.id)) {
+        // Hosts can arrive after the sheet opens (a background connection settling), and a
+        // reconnect can replace a host's session while keeping its id, so key on both: load
+        // every host that has not loaded yet whenever the set of sessions changes.
+        .task(id: hosts.map { "\($0.id)#\(ObjectIdentifier($0.session))" }) {
             resetMissingHostFilter()
             rebuild()
             await loadIdleHosts()
@@ -143,11 +146,22 @@ struct ClaudeHistoryView: View {
         return hosts.filter { $0.id == selectedHostID }
     }
 
-    private var failedHosts: [HistoryHost] {
-        visibleHosts.filter { host in
-            if case .failed = host.session.agentLifecycle.phase { return true }
+    /// A host counts as failed when its first page failed, or when a later page failed while the
+    /// store stayed `.ready` (`AgentLifecycleStore.loadMore` records the error without changing
+    /// the phase). Without the second case a failed next page silently shrinks the list.
+    private func didFail(_ host: HistoryHost) -> Bool {
+        switch host.session.agentLifecycle.phase {
+        case .failed:
+            return true
+        case .ready:
+            return host.session.agentLifecycle.error?.isEmpty == false
+        case .idle, .loading:
             return false
         }
+    }
+
+    private var failedHosts: [HistoryHost] {
+        visibleHosts.filter { didFail($0) }
     }
 
     private var anyHostLoading: Bool {
@@ -160,11 +174,14 @@ struct ClaudeHistoryView: View {
     }
 
     private var allHostsFailed: Bool {
-        !visibleHosts.isEmpty
-            && visibleHosts.allSatisfy { host in
-                if case .failed = host.session.agentLifecycle.phase { return true }
-                return false
-            }
+        !visibleHosts.isEmpty && visibleHosts.allSatisfy { didFail($0) }
+    }
+
+    /// True when the full "Couldn't load agent history" state is on screen: every visible host
+    /// failed and none has a row. The per-host banner is redundant then, and showing both was
+    /// the one-host regression.
+    private var showsFullErrorState: Bool {
+        allHostsFailed && !model.hasRows(hostID: selectedHostID)
     }
 
     private var isSearching: Bool {
@@ -194,9 +211,12 @@ struct ClaudeHistoryView: View {
     // MARK: Content
 
     @ViewBuilder private var content: some View {
-        if model.isEmpty && anyHostLoading {
+        // Scope the loading and failure states to the host the list answers for: rows from a
+        // filtered-out host must not hide the selected host's failure behind an empty state.
+        let hasRows = model.hasRows(hostID: selectedHostID)
+        if !hasRows && anyHostLoading {
             LoadingState("Loading history…")
-        } else if model.isEmpty && allHostsFailed {
+        } else if !hasRows && allHostsFailed {
             EmptyState(
                 systemImage: "exclamationmark.circle",
                 title: "Couldn't load agent history",
@@ -306,9 +326,15 @@ struct ClaudeHistoryView: View {
     }
 
     private func loadMore() {
+        // Pages overlap the same way first pages do, so one slow host does not hold the others'
+        // next page back.
+        let lifecycles = visibleHosts.map { $0.session.agentLifecycle }.filter { $0.hasMore }
         Task {
-            for host in visibleHosts where host.session.agentLifecycle.hasMore {
-                await host.session.agentLifecycle.loadMore()
+            let tasks = lifecycles.map { lifecycle in
+                Task { @MainActor in await lifecycle.loadMore() }
+            }
+            for task in tasks {
+                await task.value
             }
             rebuild()
         }

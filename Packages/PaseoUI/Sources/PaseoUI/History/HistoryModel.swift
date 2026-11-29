@@ -14,15 +14,19 @@ import SwiftUI
         /// a daemon, so a bare agent id is never assumed unique across hosts.
         let id: String
         let hostID: String
-        let hostLabel: String
         let agent: AgentSnapshot
         let title: String
         let subtitle: String
+        /// The age shown on the row and the day bucket it lands in (upstream displays
+        /// `lastActivityAt` from the snapshot; the app keeps its existing `lastUserMessageAt`
+        /// fallback so the one-host screen reads unchanged).
         let date: Date?
+        /// The order key: `updatedAt`, matching the server's `updated_at desc` order and
+        /// upstream's `sortByLatestActivity` (which sorts on `lastActivityAt = updatedAt`).
+        /// Kept separate from `date` so sorting never reorders the single-host list relative to
+        /// the server.
+        let sortDate: Date?
         let archived: Bool
-
-        /// The agent's own id, for history mutations and opening. Never use `id` for those.
-        var agentID: String { agent.id }
     }
 
     struct Group: Identifiable, Equatable {
@@ -55,8 +59,9 @@ import SwiftUI
     func rebuild(hosts: [HostInput]) {
         var built: [Row] = []
         built.reserveCapacity(hosts.reduce(0) { $0 + $1.entries.count })
-        // With one host the row is unchanged: no host label in the subtitle. Upstream shows a
-        // host column only once the visible set spans more than one host.
+        // With one host the row is unchanged: no host label in the subtitle. Upstream renders a
+        // host column unconditionally (`sessions-screen.tsx` passes `showHostColumn`), but hiding
+        // it below two hosts keeps the app's one-host screen reading exactly as before.
         let showsHost = hosts.count > 1
         for host in hosts {
             for agent in host.entries {
@@ -72,16 +77,18 @@ import SwiftUI
                 if let model = agent.model {
                     parts.append(host.modelLabel(agent.provider, model))
                 }
-                let stamp = agent.lastUserMessageAt ?? agent.updatedAt
+                let sortDate = PaseoDate.parse(agent.updatedAt)
+                let displayDate =
+                    agent.lastUserMessageAt.flatMap { PaseoDate.parse($0) } ?? sortDate
                 built.append(
                     Row(
                         id: "\(host.id):\(agent.id)",
                         hostID: host.id,
-                        hostLabel: host.label,
                         agent: agent,
                         title: title,
                         subtitle: parts.joined(separator: " · "),
-                        date: PaseoDate.parse(stamp),
+                        date: displayDate,
+                        sortDate: sortDate,
                         archived: agent.archivedAt != nil
                     ))
             }
@@ -89,7 +96,7 @@ import SwiftUI
         // Newest first across hosts, like upstream's `sortByLatestActivity`. Ties break on the
         // host-qualified id so the order is stable when two hosts share an agent id.
         built.sort { left, right in
-            switch (left.date, right.date) {
+            switch (left.sortDate, right.sortDate) {
             case let (leftDate?, rightDate?) where leftDate != rightDate:
                 return leftDate > rightDate
             case (_?, nil):
@@ -143,6 +150,14 @@ import SwiftUI
     }
 
     var isEmpty: Bool { rows.isEmpty }
+
+    /// Whether the model holds a row for `hostID`, or for any host when `nil`. The loading and
+    /// failure states are scoped to the host the list answers for, so another host's rows never
+    /// mask the selected host's failure behind an "empty" message.
+    func hasRows(hostID: String?) -> Bool {
+        guard let hostID else { return !rows.isEmpty }
+        return rows.contains { $0.hostID == hostID }
+    }
 
     static func title(for agent: AgentSnapshot) -> String {
         let title = agent.title?.trimmingCharacters(in: .whitespacesAndNewlines)

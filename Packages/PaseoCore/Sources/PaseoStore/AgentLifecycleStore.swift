@@ -64,6 +64,10 @@ public final class AgentLifecycleStore {
             entries += incoming
             nextCursor = response.pageInfo.nextCursor
             hasMore = response.pageInfo.hasMore
+            // A later page that succeeds heals an earlier page's failure, so the host's banner
+            // can clear. `phase` stays `.ready`; the view treats a non-empty `error` there as a
+            // partial failure.
+            error = nil
         } catch let caught {
             error = paseoStoreErrorText(caught)
         }
