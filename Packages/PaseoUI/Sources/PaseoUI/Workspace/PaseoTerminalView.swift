@@ -131,6 +131,9 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
     var onAttach: (() -> Void)? = nil
     /// Called when the key bar's upload-row cancel button is tapped.
     var onCancelUpload: (() -> Void)? = nil
+    /// Settings → General → Fonts → Code font. Held here so a family change re-runs
+    /// `updateUIView`, where the coordinator reapplies the font.
+    @AppStorage(ClaudeCodeFont.storageKey) private var codeFontFamily = ""
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -178,7 +181,8 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
 
     func updateUIView(_ uiView: TerminalView, context: Context) {
         context.coordinator.configure(
-            store: store, onOutput: onOutput, onOpenLink: onOpenLink, onExit: onExit,
+            store: store, codeFontFamily: codeFontFamily, onOutput: onOutput,
+            onOpenLink: onOpenLink, onExit: onExit,
             onAttach: onAttach, onCancelUpload: onCancelUpload)
         context.coordinator.setVisible(isVisible)
         context.coordinator.select(terminalId: terminalId)

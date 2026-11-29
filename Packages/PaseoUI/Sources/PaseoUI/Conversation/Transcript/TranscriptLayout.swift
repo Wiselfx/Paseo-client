@@ -24,6 +24,15 @@ final class TranscriptLayout: UICollectionViewLayout {
     weak var engine: TranscriptEngine?
     /// Horizontal safe area (landscape), added to the side margins.
     var horizontalInsets: (left: CGFloat, right: CGFloat) = (0, 0)
+    /// Settings → General → Layout's reading-column cap. nil (Full) keeps the fixed side margins;
+    /// a cap narrower than the pane centres the column instead.
+    var contentMaxWidth: CGFloat?
+
+    /// The margin that turns `available` into a centred reading column no wider than the cap.
+    static func sideInset(for available: CGFloat, maxContentWidth: CGFloat?) -> CGFloat {
+        guard let maxContentWidth, available > maxContentWidth else { return Self.sideMargin }
+        return max(Self.sideMargin, (available - maxContentWidth) / 2)
+    }
 
     private(set) var frames: [CGRect] = []
     private var heights: [CGFloat] = []
@@ -46,9 +55,10 @@ final class TranscriptLayout: UICollectionViewLayout {
             contentHeight = 0
             return
         }
-        let column = max(
-            collectionView.bounds.width - 2 * Self.sideMargin - horizontalInsets.left
-                - horizontalInsets.right, 1)
+        let available =
+            collectionView.bounds.width - horizontalInsets.left - horizontalInsets.right
+        let side = Self.sideInset(for: available, maxContentWidth: contentMaxWidth)
+        let column = max(available - 2 * side, 1)
         if abs(column - columnWidth) > 0.5 {
             columnWidth = column
             measured.removeAll()
@@ -62,7 +72,7 @@ final class TranscriptLayout: UICollectionViewLayout {
                 measured[items[index]] ?? engine.estimatedHeight(at: index, column: column)
             }
         }
-        let x = Self.sideMargin + horizontalInsets.left
+        let x = side + horizontalInsets.left
         var y = Self.topPadding
         var placed = false
         frames.removeAll(keepingCapacity: true)

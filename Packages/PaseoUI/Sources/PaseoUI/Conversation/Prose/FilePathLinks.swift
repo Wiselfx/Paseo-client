@@ -210,9 +210,12 @@ enum FilePathLinks {
     /// every body pass, the regex runs once per message. The runs carry no colour or body font,
     /// so the bubble's own ink, size and tint apply; a link is the mono face, underlined.
     static func bubbleText(_ text: String) -> AttributedString? {
-        if let cached = bubbleCache.value(for: text) { return cached.value }
+        // The mono link runs bake in the Code font family, so it is part of the memo key: a
+        // family change must not serve the old face. Reading it also subscribes the bubble.
+        let key = "\(AppearanceSettingsStore.currentCodeFontFamily())\u{1F}\(text)"
+        if let cached = bubbleCache.value(for: key) { return cached.value }
         let result = bubbleLinks(text)
-        bubbleCache.setValue(BubbleLinks(value: result), for: text)
+        bubbleCache.setValue(BubbleLinks(value: result), for: key)
         return result
     }
 

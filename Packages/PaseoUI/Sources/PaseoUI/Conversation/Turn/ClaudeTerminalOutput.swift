@@ -23,7 +23,10 @@ struct ClaudeTerminalOutput: View {
     @State private var sheetCap = ClaudeTerminalOutput.sheetFirstLines
 
     var body: some View {
-        let display = parsed ?? TerminalParseCache.entry(for: output)
+        let display =
+            parsed
+            ?? TerminalParseCache.entry(
+                for: output, family: AppearanceSettingsStore.currentCodeFontFamily())
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal) {
                 if let display {

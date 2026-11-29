@@ -11,5 +11,7 @@ struct DiffKey: Hashable {
     let signature: String
     let hideWhitespace: Bool
     let layout: DiffLayout
+    /// The Code font family: the build measures its advance width, so a family change must rebuild.
+    let codeFontFamily: String
 }
 #endif

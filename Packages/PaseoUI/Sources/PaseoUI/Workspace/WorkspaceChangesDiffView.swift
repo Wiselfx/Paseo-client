@@ -35,6 +35,8 @@ struct WorkspaceChangesDiffView: View {
     @AppStorage(PaseoSettingsKeys.diffWrapLongLines) private var wrapLongLines = false
     @AppStorage(PaseoSettingsKeys.diffCollapseAllHunks) private var collapseAllHunks = false
     @AppStorage(PaseoSettingsKeys.diffSplitLayout) private var splitLayout = false
+    /// Settings → General → Fonts → Code font: the build measures this face's advance width.
+    @AppStorage(ClaudeCodeFont.storageKey) private var storedCodeFont = ""
     @State private var expandedHunks: Set<Int> = []
     @State private var collapsedHunks: Set<Int> = []
     /// Hunks over 400 lines start collapsed to 40; these are the ones the reader expanded.
@@ -285,7 +287,8 @@ struct WorkspaceChangesDiffView: View {
             path: file.path,
             signature: "\(file.additions)/\(file.deletions)/\(signature)",
             hideWhitespace: hideWhitespace,
-            layout: splitLayout ? .split : .unified)
+            layout: splitLayout ? .split : .unified,
+            codeFontFamily: ClaudeCodeFont.sanitized(storedCodeFont) ?? "")
     }
 
     private func build(_ key: DiffKey) async {
@@ -308,8 +311,14 @@ struct WorkspaceChangesDiffView: View {
     /// The mono advance width, measured once on the main actor (UIKit fonts never cross into the
     /// off-main build).
     private static func characterWidth() -> CGFloat {
+        // The measured advance must match the face the code roles draw with. Code text is
+        // absolute: Interface size scales only the interface ramp, Code size shifts it through
+        // `.codeTypeScale()`, and Code font can replace the system mono family.
         let size = TextRole.code.size
-        let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let family = ClaudeCodeFont.current()
+        let custom: UIFont? = family.isEmpty ? nil : UIFont(name: family, size: size)
+        let font =
+            custom ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
         return ("M" as NSString).size(withAttributes: [.font: font]).width
     }
 

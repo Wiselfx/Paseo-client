@@ -22,20 +22,27 @@ enum TerminalParseCache {
     /// can miss a change in the middle: two outputs of the same length that agree at both ends
     /// share a key, and the cache then shows the other output's tail until the length changes
     /// again (a stale display, never a crash).
-    static func key(for output: String) -> String {
+    /// The key also carries the Code font family: the tail's `AttributedString` bakes the face in,
+    /// so a family change must not read the old family's parse.
+    static func key(for output: String, family: String = "") -> String {
         let utf8 = output.utf8
         var hasher = Hasher()
         for byte in utf8.prefix(sampleBytes) { hasher.combine(byte) }
         for byte in utf8.suffix(sampleBytes) { hasher.combine(byte) }
-        return "\(utf8.count)-\(hasher.finalize())"
+        return "\(family)|\(utf8.count)-\(hasher.finalize())"
     }
 
-    static func entry(for output: String) -> ClaudeCodeBlock.ParsedTerminal? {
-        table.object(forKey: key(for: output) as NSString)?.value
+    static func entry(
+        for output: String, family: String = ""
+    ) -> ClaudeCodeBlock.ParsedTerminal? {
+        table.object(forKey: key(for: output, family: family) as NSString)?.value
     }
 
-    static func store(_ parsed: ClaudeCodeBlock.ParsedTerminal, for output: String) {
-        table.setObject(ParsedTerminalBox(value: parsed), forKey: key(for: output) as NSString)
+    static func store(
+        _ parsed: ClaudeCodeBlock.ParsedTerminal, for output: String, family: String = ""
+    ) {
+        table.setObject(
+            ParsedTerminalBox(value: parsed), forKey: key(for: output, family: family) as NSString)
     }
 }
 /// The label for a rewind scope in the menu and the confirm dialog (upstream copy, en.ts).

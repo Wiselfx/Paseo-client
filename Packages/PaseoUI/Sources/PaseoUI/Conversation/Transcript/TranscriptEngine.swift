@@ -434,6 +434,15 @@ final class TranscriptEngine: NSObject {
         estimateCache.removeAll()
     }
 
+    /// Settings → General → Layout's reading-column cap. A change re-runs the layout, which resets
+    /// the measured heights for the new column width (like a rotation) and applies the offset
+    /// adjustment.
+    func setContentMaxWidth(_ width: CGFloat?) {
+        guard layout.contentMaxWidth != width else { return }
+        layout.contentMaxWidth = width
+        layout.invalidateLayout()
+    }
+
     /// A first guess for an item not yet measured at this width: the remembered height of a settled
     /// turn (W8), else a guess from its text. Only the scroll bar and long jumps ever see a guess: rows
     /// above the reader are compensated when they measure, rows near the reader measure before display.

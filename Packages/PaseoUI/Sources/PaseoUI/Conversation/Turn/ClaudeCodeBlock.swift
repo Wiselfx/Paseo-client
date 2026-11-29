@@ -114,12 +114,26 @@ struct ClaudeCodeBlock: View {
                 }
             }
         }
-        .task(id: terminal ? output : nil) { await parseTerminal() }
+        .task(id: parseKey) { await parseTerminal() }
         .background(Palette.codeSurface, in: .rect(cornerRadius: Radius.md))
         .overlay {
             RoundedRectangle(cornerRadius: Radius.md).strokeBorder(Palette.cardBorder, lineWidth: 1)
         }
         .codeTypeScale()
+    }
+
+    /// What the terminal parse depends on: the output (as before) and the code family, because
+    /// the tail's `AttributedString` bakes the face in. Reading the family here subscribes the
+    /// body, so a Code font change re-parses.
+    private struct ParseKey: Hashable, Sendable {
+        let output: String
+        let family: String
+    }
+
+    private var parseKey: ParseKey? {
+        guard terminal, let output, !output.isEmpty else { return nil }
+        return ParseKey(
+            output: output, family: AppearanceSettingsStore.currentCodeFontFamily())
     }
 
     /// Parses the output off main when it changes (never per body pass): ANSI runs,
@@ -134,7 +148,7 @@ struct ClaudeCodeBlock: View {
             parsed = nil
             return
         }
-        if let cached = TerminalParseCache.entry(for: output) {
+        if let cached = TerminalParseCache.entry(for: output, family: codeFontFamily) {
             parsed = cached
             return
         }
@@ -145,8 +159,14 @@ struct ClaudeCodeBlock: View {
             tail: parts.tail, full: parts.full, sheet: parts.sheet,
             tailAttributed: Self.attributedText(parts.tail), summary: parts.summary,
             lineCount: parts.lines)
-        TerminalParseCache.store(result, for: output)
+        TerminalParseCache.store(result, for: output, family: codeFontFamily)
         parsed = result
+    }
+
+    /// The sanitized Code font family, read from the observable store (via its nonisolated
+    /// accessor) so the body subscribes.
+    private var codeFontFamily: String {
+        AppearanceSettingsStore.currentCodeFontFamily()
     }
 
     /// The off-main half of the parse. `@concurrent` runs it on the global pool as a child of the

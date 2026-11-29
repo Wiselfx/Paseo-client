@@ -16,7 +16,15 @@ enum PaseoTerminalFont {
     }
 
     static func current() -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: size(), weight: .regular)
+        let size = size()
+        // Settings → General → Fonts → Code font applies to terminal output too. `UIFont(name:)`
+        // takes a PostScript or family name; a name the system cannot resolve falls back to the
+        // system mono face.
+        let family = ClaudeCodeFont.current()
+        if !family.isEmpty, let font = UIFont(name: family, size: size) {
+            return font
+        }
+        return UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 }
 #endif
