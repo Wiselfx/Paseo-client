@@ -1,40 +1,65 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// Chip-style Uncommitted / vs base switch; only offered when the status carries a base ref.
+/// The diff scope menu: All changes, Uncommitted or Committed. Upstream's `DiffModeMenu`
+/// (`app/src/git/diff-pane.tsx:283-353`) is a dropdown of the same three scopes; a menu keeps the
+/// labels readable at every Dynamic Type size where a three-segment chip would clip.
+/// Only offered when the status carries a base ref; `showsAll` is false on daemons that cannot
+/// diff the whole branch.
 struct ChangesCompareSwitch: View {
     @Binding var compare: ChangesCompare
-    let baseRef: String?
+    /// Whether this daemon can express the all-changes comparison (`checkoutDiffAll`, or the
+    /// modern diff pipeline).
+    let showsAll: Bool
 
     var body: some View {
-        HStack(spacing: 2) {
-            segment(.uncommitted, label: "Uncommitted")
-            segment(.base, label: baseRef.map { "vs \($0)" } ?? "vs base")
+        Menu {
+            if showsAll {
+                scope(.all)
+                Divider()
+            }
+            scope(.uncommitted)
+            Divider()
+            scope(.base)
+        } label: {
+            trigger
         }
-        .padding(.horizontal, Space.xs)
-        .background(Palette.chip, in: .capsule)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel("Diff mode")
+        .accessibilityValue(compare.title)
     }
 
-    private func segment(_ value: ChangesCompare, label: String) -> some View {
-        let selected = compare == value
-        return Button {
-            guard compare != value else { return }
-            compare = value
-        } label: {
-            // A 36 pt pill in a 44 pt track: the whole track height takes the tap.
-            Text(label)
+    private var trigger: some View {
+        HStack(spacing: 6) {
+            Text(compare.title)
                 .font(.paseo(.footnote, weight: .medium))
                 .lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 36)
-                .foregroundStyle(selected ? Palette.background : Palette.secondaryInk)
-                .background(selected ? Palette.ink : Color.clear, in: .capsule)
-                .padding(.vertical, Space.xs)
-                .contentShape(.rect)
+            Image(systemName: "chevron.down")
+                .font(.glyph(.small, weight: .semibold))
+                .foregroundStyle(Palette.tertiaryInk)
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(selected ? "Selected" : "")
+        .foregroundStyle(Palette.secondaryInk)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 36)
+        .background(Palette.chip, in: .capsule)
+        .padding(.vertical, Space.xs)
+        .contentShape(.rect)
+    }
+
+    private func scope(_ value: ChangesCompare) -> some View {
+        Button {
+            select(value)
+        } label: {
+            if compare == value {
+                Label(value.title, systemImage: "checkmark")
+            } else {
+                Text(value.title)
+            }
+        }
+    }
+
+    private func select(_ value: ChangesCompare) {
+        guard compare != value else { return }
+        compare = value
     }
 }
 #endif
