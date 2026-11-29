@@ -6,7 +6,8 @@ import Foundation
 /// Upstream accepts `tcp://host:port?ssl=true` here (its storage form) and a pairing link.
 /// This client dials WebSockets, so `tcp://` is normalized to `ws(s)://host[:port]/ws`;
 /// `ws://` and `wss://` stay accepted because saved hosts store that form. A pairing link
-/// (`relay://…` or `…#connect=…`) is handed to the pairing sheet, not dialed directly.
+/// (`relay://…`, or a URL carrying `#connect=` / `#offer=`, the same rule `PairingLink` uses)
+/// is handed to the pairing sheet, not dialed directly.
 public enum ConnectionURI {
     public struct Parsed: Equatable, Sendable {
         /// Complete URL, ready for `DaemonEndpoint(url:)`. Path is always `/ws`.
@@ -79,8 +80,9 @@ public enum ConnectionURI {
             let rawPassword = items.first { $0.name == "password" }?.value
             password = (rawPassword?.isEmpty == false) ? rawPassword : nil
         } else {
+            // Fragments were rejected above, so only a query can reach here.
             if components.query != nil {
-                return .invalid("The URI can't have a query or fragment.")
+                return .invalid("The URI can't have a query.")
             }
             let path = components.path
             if !path.isEmpty, path != "/ws", path != "/ws/" {
@@ -113,6 +115,24 @@ public enum ConnectionURI {
     public static func normalized(_ raw: String) -> String? {
         if case .valid(let parsed) = parse(raw) { return parsed.url.absoluteString }
         return nil
+    }
+
+    /// What may be persisted for the Advanced field — never a credential.
+    ///
+    /// A pairing link is a credential on its own, and a `tcp://` URI may carry `?password=`.
+    /// Everything else is stored as typed so the field comes back on launch; a password query
+    /// item is dropped, and a pairing link is not stored at all.
+    public static func storable(_ raw: String) -> String {
+        if case .relay = parse(raw) { return "" }
+        guard
+            var components = URLComponents(
+                string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+            let items = components.queryItems,
+            items.contains(where: { $0.name == "password" })
+        else { return raw }
+        let remaining = items.filter { $0.name != "password" }
+        components.queryItems = remaining.isEmpty ? nil : remaining
+        return components.string ?? ""
     }
 }
 #endif

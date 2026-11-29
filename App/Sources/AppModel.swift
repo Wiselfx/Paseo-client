@@ -18,7 +18,11 @@ final class AppModel {
     /// Persisted through the per-host Keychain entry on a successful connect only.
     var password: String
     var useTLS: Bool { didSet { defaults.set(useTLS, forKey: Keys.useTLS) } }
-    var connectionURI: String { didSet { defaults.set(connectionURI, forKey: Keys.connectionURI) } }
+    /// Persisted credential-free (`ConnectionURI.storable`): a `tcp://…?password=…` query item
+    /// and a pairing link are never written to defaults. The password itself is Keychain-only.
+    var connectionURI: String {
+        didSet { defaults.set(ConnectionURI.storable(connectionURI), forKey: Keys.connectionURI) }
+    }
     private(set) var phase: Phase = .setup(.idle)
 
     /// Saved daemons (labels, URLs; passwords live per-host in the Keychain).
@@ -72,7 +76,12 @@ final class AppModel {
         host = defaults.string(forKey: Keys.host) ?? ""
         port = defaults.string(forKey: Keys.port) ?? "6767"
         useTLS = defaults.bool(forKey: Keys.useTLS)
-        connectionURI = defaults.string(forKey: Keys.connectionURI) ?? ""
+        // Scrub any credential a pre-fix build may already have persisted here.
+        let storedURI = defaults.string(forKey: Keys.connectionURI) ?? ""
+        connectionURI = ConnectionURI.storable(storedURI)
+        if connectionURI != storedURI {
+            defaults.set(connectionURI, forKey: Keys.connectionURI)
+        }
         // The Keychain read, the legacy-host migration, the host refresh and the first connect
         // are all deferred to `start()` (R11 §1): the first frame must not wait on them.
         password = ""
@@ -158,9 +167,11 @@ final class AppModel {
             endpoint = DaemonEndpoint(url: parsed.url, credential: credential)
             defaultLabel = parsed.displayHost
         }
-        await performConnect(
+        let failure = await performConnect(
             endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
             passwordToSave: passwordToSave)
+        // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
+        if failure == nil, passwordToSave != nil { connectionURI = "" }
     }
 
     /// A tap on a saved host: connect to it, preselecting its details in the form.

@@ -20,8 +20,8 @@ public struct ConnectView: View {
     /// Every saved daemon, most recent first. Provided by the app.
     var hosts: [HostSwitchEntry]
     var onConnect: () -> Void
-    /// The Advanced field holds a pairing link (`relay://…` or `…#connect=…`): hand it to the
-    /// pairing flow, which owns confirmation and the password prompt.
+    /// The Advanced field holds a pairing link (`relay://…`, or a URL carrying `#connect=` /
+    /// `#offer=`): hand it to the pairing flow, which owns confirmation and the password prompt.
     var onRelayLink: (String) -> Void
     var onConnectSaved: (UUID) -> Void
     var onForgetSaved: (UUID) -> Void
