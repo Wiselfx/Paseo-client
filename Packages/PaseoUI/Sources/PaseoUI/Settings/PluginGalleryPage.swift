@@ -13,14 +13,19 @@ import SwiftUI
 struct PluginGalleryPage: View {
     let session: HostSession
 
+    @Environment(\.toast) private var toast
     @State private var query = ""
     @State private var category = PluginDirectory.allCategories
     @State private var sort: PluginDirectorySort = .popular
     @State private var visibleLimit = PluginGalleryPage.pageSize
+    @State private var showingSourceInstall = false
+    @State private var removalTarget: PluginListItem?
+    @State private var showsRemoval = false
 
     static let pageSize = 50
 
     private var catalog: PluginCatalog { session.pluginCatalog }
+    private var install: PluginInstallStore { session.pluginInstall }
     private var language: String { Locale.preferredLanguages.first ?? "en" }
     private var isConnected: Bool {
         if case .connected = session.connection { return true }
@@ -31,16 +36,24 @@ struct PluginGalleryPage: View {
     private var isSupported: Bool {
         session.serverInfo?.hasFeature("pluginRegistry") ?? false
     }
+    /// Managing plugins needs its own gate; browsing the directory is separate.
+    private var canManage: Bool {
+        session.serverInfo?.hasFeature("pluginManagement") ?? false
+    }
 
     var body: some View {
         PageList {
             statusSection
+            if isConnected, canManage {
+                manageSection
+            }
             if isConnected, isSupported, let index = catalog.index {
                 if isBrowsingAll, !PluginDirectory.featured(index).isEmpty {
                     PluginFeaturedSection(index: index, language: language)
                 }
                 PluginFilterRow(index: index, category: $category, sort: $sort)
                 PluginListingSection(
+                    session: session,
                     index: index,
                     query: query,
                     category: category,
@@ -58,12 +71,134 @@ struct PluginGalleryPage: View {
         .inlinePageTitle("Plugins")
         .task {
             catalog.update(serverInfo: session.serverInfo)
+            install.update(serverInfo: session.serverInfo)
             await catalog.loadIfNeeded()
+            await install.loadIfNeeded()
+            await install.loadUpdatesIfNeeded()
         }
-        .refreshable { await catalog.load(force: true) }
+        .refreshable {
+            await catalog.load(force: true)
+            await install.load(force: true)
+            await install.loadUpdates()
+        }
+        .sheet(isPresented: $showingSourceInstall) {
+            PluginSourceInstallSheet(session: session)
+        }
+        .confirmationDialog(
+            removalTarget.map { "Remove \($0.displayName)?" } ?? "Remove plugin?",
+            isPresented: $showsRemoval,
+            titleVisibility: .visible
+        ) {
+            if let target = removalTarget {
+                Button("Remove", role: .destructive) {
+                    Task { await removePlugin(target) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                removalTarget?.installation == nil
+                    ? "This plugin is a local folder; removing it keeps the folder on the host."
+                    : "This deletes the plugin's downloaded copy from the host."
+            )
+        }
         .onChange(of: query) { _, _ in visibleLimit = Self.pageSize }
         .onChange(of: category) { _, _ in visibleLimit = Self.pageSize }
         .onChange(of: sort) { _, _ in visibleLimit = Self.pageSize }
+    }
+
+    /// Install from a typed source and the installed plugin list with update / uninstall. The
+    /// list is the management side of the directory: a plugin installed by source is not a
+    /// listing, so this is the only place it can be removed.
+    @ViewBuilder private var manageSection: some View {
+        if !install.plugins.isEmpty || install.actionError != nil || install.updatesError != nil {
+            Section {
+                if let error = install.actionError {
+                    InlineBanner(
+                        .failure, title: "Couldn't change this plugin", message: error,
+                        action: ("Dismiss", { install.clearActionError() })
+                    )
+                    .panelRow(Palette.background)
+                }
+                if let error = install.updatesError {
+                    InlineBanner(.warning, title: "Couldn't check for updates", message: error)
+                        .panelRow(Palette.background)
+                }
+                if install.plugins.isEmpty {
+                    EmptyState(
+                        title: "No plugins installed",
+                        message: "Install one from the directory below, or from a source."
+                    )
+                    .frame(minHeight: 120)
+                    .panelRow(Palette.background)
+                } else {
+                    ForEach(install.plugins) { plugin in
+                        PluginInstalledRow(
+                            plugin: plugin,
+                            operation: install.operation(for: plugin.id),
+                            isRemoving: install.isRemoving(plugin.id),
+                            updatePreview: install.updatePreview(for: plugin.id),
+                            onUpdate: applyUpdate,
+                            onRemove: {
+                                removalTarget = plugin
+                                showsRemoval = true
+                            }
+                        )
+                    }
+                }
+                Button {
+                    showingSourceInstall = true
+                } label: {
+                    Label("Install from source…", systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: Metrics.hitSize, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .font(.paseo(.body))
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
+                .panelRow(Palette.background)
+            } header: {
+                PageSectionHeader("Installed")
+            }
+        } else {
+            Section {
+                Button {
+                    showingSourceInstall = true
+                } label: {
+                    Label("Install from source…", systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: Metrics.hitSize, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .font(.paseo(.body))
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
+                .panelRow(Palette.background)
+            } header: {
+                PageSectionHeader("Installed")
+            }
+        }
+    }
+
+    private func applyUpdate(_ preview: PluginUpdatePreview) {
+        Task { await runUpdate(preview) }
+    }
+
+    private func runUpdate(_ preview: PluginUpdatePreview) async {
+        guard let proposal = preview.proposal else { return }
+        await install.applyUpdates([proposal])
+        if install.operation(for: preview.id) == nil, let plugin = install.plugin(id: preview.id) {
+            toast?.show("Updated \(plugin.displayName)")
+        }
+    }
+
+    private func removePlugin(_ plugin: PluginListItem) async {
+        if await install.remove(plugin.id) {
+            toast?.show("Removed \(plugin.displayName)")
+        }
     }
 
     /// Featured cards only when nothing narrows the list, as upstream does.
@@ -308,6 +443,7 @@ private struct PluginFilterLabel: View {
 /// The filtered directory in pages: the registry has hundreds of listings, and rendering them all
 /// makes typing in search lag. A new query, category or sort starts again at the first page.
 private struct PluginListingSection: View {
+    let session: HostSession
     let index: PluginRegistryIndex
     let query: String
     let category: String
@@ -338,7 +474,7 @@ private struct PluginListingSection: View {
                     .panelRow(Palette.background)
             } else {
                 ForEach(shown) { listing in
-                    PluginListingRow(listing: listing, language: language)
+                    PluginListingRow(session: session, listing: listing, language: language)
                 }
                 if listings.count > visibleLimit {
                     Button {
@@ -356,11 +492,22 @@ private struct PluginListingSection: View {
     }
 }
 
-/// One directory listing: icon, name, description and the author / install count line. The whole
-/// row pushes the listing's page.
+/// One directory listing: icon, name, description and the author / install count line. The row
+/// pushes the listing's page; the trailing control installs it or uninstalls it without leaving
+/// the list. The control is a sibling of the `NavigationLink`, not inside it, so a tap on it does
+/// not also push (the `ProvidersPage` row pattern).
 private struct PluginListingRow: View {
+    let session: HostSession
     let listing: PluginListing
     let language: String
+
+    @State private var confirmsInstall = false
+    @State private var confirmsUninstall = false
+
+    private var install: PluginInstallStore { session.pluginInstall }
+    private var installed: PluginListItem? { install.plugin(forListing: listing.id) }
+    private var operation: PluginInstallStore.Operation? { install.operation(for: listing.id) }
+    private var pluginsOff: Bool { !install.pluginsAreOn }
 
     private var text: (name: String, description: String) {
         PluginDirectory.text(listing, language: language)
@@ -372,33 +519,266 @@ private struct PluginListingRow: View {
         return parts.joined(separator: " · ")
     }
 
+    private var installLabel: String {
+        if operation?.isRunning == true { return "Installing…" }
+        if let status = operation?.status, case .failed = status { return "Retry" }
+        return "Install"
+    }
+
     var body: some View {
-        NavigationLink(value: SettingsRoute.pluginListing(listing.id)) {
-            HStack(spacing: Space.md) {
-                PluginIconTile(listing: listing, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(text.name)
-                        .font(.paseo(.body))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                    Text(text.description)
-                        .font(.paseo(.footnote))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .lineLimit(1)
-                    Text(meta)
-                        .font(.paseo(.caption))
-                        .foregroundStyle(Palette.tertiaryInk)
-                        .lineLimit(1)
+        HStack(spacing: 0) {
+            NavigationLink(value: SettingsRoute.pluginListing(listing.id)) {
+                HStack(spacing: Space.md) {
+                    PluginIconTile(listing: listing, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(text.name)
+                            .font(.paseo(.body))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        Text(text.description)
+                            .font(.paseo(.footnote))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
+                        Text(meta)
+                            .font(.paseo(.caption))
+                            .foregroundStyle(Palette.tertiaryInk)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.md)
+                .frame(minHeight: Metrics.hitSize)
+                .contentShape(.rect)
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-            .frame(minHeight: Metrics.hitSize)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.plugins.open.\(listing.id)")
+            trailingControl
+                .padding(.trailing, Space.lg)
         }
-        .buttonStyle(.plain)
         .panelRow()
+    }
+
+    @ViewBuilder private var trailingControl: some View {
+        if let installed {
+            Button(role: .destructive) {
+                confirmsUninstall = true
+            } label: {
+                Text("Uninstall")
+            }
+            .buttonStyle(.paseoSecondary)
+            .disabled(install.isRemoving(installed.id))
+            .accessibilityLabel("Uninstall \(installed.displayName)")
+            .confirmationDialog(
+                "Remove \(installed.displayName)?",
+                isPresented: $confirmsUninstall,
+                titleVisibility: .visible
+            ) {
+                Button("Remove", role: .destructive) {
+                    Task { await install.remove(installed.id) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    installed.installation == nil
+                        ? "This plugin is a local folder; removing it keeps the folder on the host."
+                        : "This deletes the plugin's downloaded copy from the host."
+                )
+            }
+        } else {
+            Button {
+                confirmsInstall = true
+            } label: {
+                Text(installLabel)
+            }
+            .buttonStyle(.paseoSecondary)
+            .disabled(operation?.isRunning == true)
+            .accessibilityLabel("Install \(text.name)")
+            .confirmationDialog(
+                "Install \(text.name)?",
+                isPresented: $confirmsInstall,
+                titleVisibility: .visible
+            ) {
+                Button("Install") {
+                    Task {
+                        _ = await install.install(
+                            source: listing.id, subject: listing.id, enablePlugins: pluginsOff)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    pluginsOff
+                        ? "From \(PluginDirectory.author(listing)) · \(PluginDirectory.source(listing)). Installing turns plugins on for this host; plugins run unsandboxed."
+                        : "From \(PluginDirectory.author(listing)) · \(PluginDirectory.source(listing)). Plugins run unsandboxed on the host."
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Installed
+
+/// One installed plugin: its name, where it came from and its state, with update and uninstall.
+/// A plugin installed from a source has no listing page, so this row is its management surface.
+private struct PluginInstalledRow: View {
+    let plugin: PluginListItem
+    let operation: PluginInstallStore.Operation?
+    let isRemoving: Bool
+    let updatePreview: PluginUpdatePreview?
+    let onUpdate: (PluginUpdatePreview) -> Void
+    let onRemove: () -> Void
+
+    private var meta: String {
+        if let installation = plugin.installation {
+            return PluginSources.formatInstallation(installation)
+        }
+        return plugin.path
+    }
+
+    private var updateRunning: Bool {
+        operation?.kind == .update && operation?.isRunning == true
+    }
+
+    private var updateFailed: Bool {
+        guard operation?.kind == .update, let status = operation?.status,
+            case .failed = status
+        else { return false }
+        return true
+    }
+
+    private var updateFailure: String? {
+        if let status = operation?.status, case .failed(let message) = status { return message }
+        return nil
+    }
+
+    var body: some View {
+        HStack(spacing: Space.md) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(plugin.displayName)
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Text(meta)
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.tertiaryInk)
+                    .lineLimit(1)
+                if let error = plugin.error ?? updateFailure {
+                    Text(error)
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.failureInk)
+                        .lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let updatePreview {
+                Button(updateRunning ? "Updating…" : (updateFailed ? "Retry update" : "Update")) {
+                    onUpdate(updatePreview)
+                }
+                .buttonStyle(.paseoSecondary)
+                .disabled(updateRunning)
+                .accessibilityLabel("Update \(plugin.displayName)")
+            }
+            Menu {
+                Button("Uninstall", role: .destructive, action: onRemove)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.glyph(.regular))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: Metrics.hitSize, height: Metrics.hitSize)
+                    .contentShape(.rect)
+            }
+            .disabled(isRemoving)
+            .accessibilityLabel("More actions for \(plugin.displayName)")
+        }
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
+        .panelRow()
+    }
+}
+
+// MARK: - Install from source
+
+/// The sheet that installs from a typed source: a registry ID, npm, GitHub, Git, or a local
+/// folder. Installs stay open until they finish so a failure stays editable; the confirmation
+/// says the plugin runs unsandboxed on the host and, when plugins are off, that installing turns
+/// them on.
+private struct PluginSourceInstallSheet: View {
+    let session: HostSession
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.toast) private var toast
+    @State private var source = ""
+
+    private static let subject = "source"
+
+    private var install: PluginInstallStore { session.pluginInstall }
+    private var operation: PluginInstallStore.Operation? { install.operation(for: Self.subject) }
+    private var running: Bool { operation?.isRunning == true }
+    private var trimmed: String { source.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var pluginsOff: Bool { !install.pluginsAreOn }
+    private var failure: String? {
+        if let status = operation?.status, case .failed(let message) = status { return message }
+        return nil
+    }
+
+    var body: some View {
+        SheetScaffold(
+            "Install plugin",
+            confirm: SheetConfirm(
+                "Install", isEnabled: !trimmed.isEmpty, isWorking: running,
+                identifier: "plugin.install.confirm"
+            ) { confirm() }
+        ) {
+            List {
+                Section {
+                    TextField(
+                        "owner/plugin, npm:…, github:…, git:…, or a folder", text: $source
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(running)
+                    .accessibilityLabel("Plugin source")
+                } footer: {
+                    Text(
+                        "A registry ID like owner/plugin, an npm package, a GitHub or Git source, or a local folder path."
+                    )
+                }
+                if let failure {
+                    Section {
+                        InlineBanner(.failure, title: "Couldn't install", message: failure)
+                    }
+                }
+                if pluginsOff {
+                    Section {
+                        InlineBanner(
+                            .warning, title: "This turns plugins on",
+                            message:
+                                "Installing turns plugins on for this host. Plugins run unsandboxed."
+                        )
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Palette.background)
+        }
+        .interactiveDismissDisabled(running)
+    }
+
+    private func confirm() {
+        let value = trimmed
+        guard !value.isEmpty else { return }
+        Task { await runInstall(value) }
+    }
+
+    private func runInstall(_ value: String) async {
+        let plugin = await install.install(
+            source: value, subject: Self.subject, enablePlugins: pluginsOff)
+        if let plugin {
+            toast?.show("Installed \(plugin.displayName)")
+            install.dismissFailedOperation(Self.subject)
+            dismiss()
+        }
     }
 }
 

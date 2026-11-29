@@ -11,8 +11,20 @@ struct PluginListingPage: View {
     let session: HostSession
     let listingID: String
 
+    @Environment(\.toast) private var toast
+    @State private var confirmsInstall = false
+    @State private var confirmsUninstall = false
+
     private var catalog: PluginCatalog { session.pluginCatalog }
+    private var install: PluginInstallStore { session.pluginInstall }
     private var language: String { Locale.preferredLanguages.first ?? "en" }
+
+    /// The installed plugin this listing installed, when it came from the registry.
+    private var installedPlugin: PluginListItem? {
+        install.plugin(forListing: listingID)
+    }
+
+    private var pluginsOff: Bool { !install.pluginsAreOn }
 
     /// The listing from the directory index, or from the detail response when the index no longer
     /// carries it (a link opened after the directory changed).
@@ -28,6 +40,7 @@ struct PluginListingPage: View {
         PageList {
             if let listing {
                 header(listing)
+                installSection(listing)
                 overview
                 details(listing)
             } else if let error = catalog.detailError(for: listingID) {
@@ -57,7 +70,16 @@ struct PluginListingPage: View {
         }
         .inlinePageTitle(title)
         .task { await catalog.loadDetail(id: listingID) }
-        .refreshable { await catalog.loadDetail(id: listingID, force: true) }
+        .task {
+            install.update(serverInfo: session.serverInfo)
+            await install.loadIfNeeded()
+            await install.loadUpdatesIfNeeded()
+        }
+        .refreshable {
+            await catalog.loadDetail(id: listingID, force: true)
+            await install.load(force: true)
+            await install.loadUpdates()
+        }
     }
 
     private func header(_ listing: PluginListing) -> some View {
@@ -85,6 +107,142 @@ struct PluginListingPage: View {
             }
             .padding(Space.lg)
             .panelRow(Palette.background)
+        }
+    }
+
+    /// Install, update or uninstall where the user is looking. Every install and uninstall asks
+    /// first: the plugin's code comes from the listing, and plugins run unsandboxed on the host.
+    @ViewBuilder private func installSection(_ listing: PluginListing) -> some View {
+        let installed = installedPlugin
+        let installOperation = install.operation(for: listing.id)
+        let updateOperation = installed.flatMap { install.operation(for: $0.id) }
+        Section {
+            VStack(alignment: .leading, spacing: Space.md) {
+                if let installed {
+                    if let preview = install.updatePreview(for: installed.id) {
+                        updateButton(preview, plugin: installed)
+                    }
+                    Button(role: .destructive) {
+                        confirmsUninstall = true
+                    } label: {
+                        Text("Uninstall")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.paseoSecondary)
+                    .disabled(install.isRemoving(installed.id))
+                    .accessibilityLabel("Uninstall \(installed.displayName)")
+                    .confirmationDialog(
+                        "Remove \(installed.displayName)?",
+                        isPresented: $confirmsUninstall,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Remove", role: .destructive) {
+                            Task { await install.remove(installed.id) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(
+                            installed.installation == nil
+                                ? "This plugin is a local folder; removing it keeps the folder on the host."
+                                : "This deletes the plugin's downloaded copy from the host."
+                        )
+                    }
+                    if let status = updateOperation?.status, case .failed(let message) = status {
+                        InlineBanner(.failure, title: "Couldn't update", message: message)
+                    }
+                } else {
+                    Button {
+                        confirmsInstall = true
+                    } label: {
+                        Text(installLabel(installOperation))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.paseoPrimary(isWorking: installOperation?.isRunning == true))
+                    .disabled(installOperation?.isRunning == true)
+                    .accessibilityLabel(
+                        "Install \(PluginDirectory.text(listing, language: language).name)")
+                    .confirmationDialog(
+                        "Install \(PluginDirectory.text(listing, language: language).name)?",
+                        isPresented: $confirmsInstall,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Install") { installListing(listing) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(installMessage(listing))
+                    }
+                    if let status = installOperation?.status, case .failed(let message) = status {
+                        InlineBanner(
+                            .failure, title: "Couldn't install", message: message,
+                            action: ("Try again", { confirmsInstall = true })
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
+            .panelRow(Palette.background)
+        } header: {
+            PageSectionHeader("Manage")
+        }
+    }
+
+    private func updateButton(_ preview: PluginUpdatePreview, plugin: PluginListItem) -> some View {
+        let operation = install.operation(for: plugin.id)
+        let running = operation?.isRunning == true
+        let failed: Bool = {
+            if let status = operation?.status, case .failed = status { return true }
+            return false
+        }()
+        return Button {
+            applyUpdate(preview)
+        } label: {
+            Text(running ? "Updating…" : (failed ? "Retry update" : "Update"))
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.paseoPrimary(isWorking: running))
+        .disabled(running || preview.proposal == nil)
+        .accessibilityLabel("Update \(plugin.displayName)")
+    }
+
+    private func installLabel(_ operation: PluginInstallStore.Operation?) -> String {
+        if operation?.isRunning == true { return "Installing…" }
+        if let status = operation?.status, case .failed = status { return "Retry install" }
+        return "Install"
+    }
+
+    private func installMessage(_ listing: PluginListing) -> String {
+        var lines = [
+            "From \(PluginDirectory.author(listing)) · \(PluginDirectory.source(listing))"
+        ]
+        if let version = PluginDirectory.version(listing) { lines.append("Version \(version)") }
+        lines.append(
+            pluginsOff
+                ? "Installing turns plugins on for this host. Plugins run unsandboxed."
+                : "Plugins run unsandboxed on the host."
+        )
+        return lines.joined(separator: "\n")
+    }
+
+    private func installListing(_ listing: PluginListing) {
+        Task { await runInstall(listing) }
+    }
+
+    private func runInstall(_ listing: PluginListing) async {
+        let plugin = await install.install(
+            source: listing.id, subject: listing.id, enablePlugins: pluginsOff)
+        if let plugin { toast?.show("Installed \(plugin.displayName)") }
+    }
+
+    private func applyUpdate(_ preview: PluginUpdatePreview) {
+        Task { await runUpdate(preview) }
+    }
+
+    private func runUpdate(_ preview: PluginUpdatePreview) async {
+        guard let proposal = preview.proposal else { return }
+        await install.applyUpdates([proposal])
+        if install.operation(for: preview.id) == nil, let plugin = install.plugin(id: preview.id) {
+            toast?.show("Updated \(plugin.displayName)")
         }
     }
 
@@ -119,6 +277,12 @@ struct PluginListingPage: View {
 
     private func details(_ listing: PluginListing) -> some View {
         Section {
+            if let installed = installedPlugin, let installation = installed.installation {
+                ListRow(
+                    title: "Installed",
+                    accessory: .value(PluginSources.formatInstallation(installation))
+                ).panelRow()
+            }
             if let version = PluginDirectory.version(listing) {
                 ListRow(title: "Version", accessory: .value(version)).panelRow()
             }

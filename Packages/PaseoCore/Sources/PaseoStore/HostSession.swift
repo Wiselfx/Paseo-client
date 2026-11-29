@@ -32,6 +32,8 @@ public final class HostSession {
     public let hostUsage: HostUsageStore
     /// The host's plugin directory, proxied from its configured registry (SN23).
     public let pluginCatalog: PluginCatalog
+    /// Installed plugins, and install / update / uninstall against the host (SN24).
+    public let pluginInstall: PluginInstallStore
     /// Live terminals and workspace scripts for every opened workspace.
     public let terminals: TerminalsStore
     /// Provider catalogue, agent creation, and live permission routing.
@@ -128,6 +130,7 @@ public final class HostSession {
         self.schedules = SchedulesStore(client: client)
         let hostSettings = HostSettingsStore(client: client)
         self.hostSettings = hostSettings
+        self.pluginInstall = PluginInstallStore(client: client, hostSettings: hostSettings)
         self.workspaceDirectory = WorkspaceDirectory(client: client)
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
@@ -358,6 +361,7 @@ public final class HostSession {
             forgeSearch.serverInfoChanged(info)
             hostUsage.update(serverInfo: info)
             pluginCatalog.update(serverInfo: info)
+            pluginInstall.update(serverInfo: info)
             workspaceDirectory.update(serverInfo: info)
             setupObservation.update(serverInfo: info)
             projectIcons.update(serverInfo: info)
