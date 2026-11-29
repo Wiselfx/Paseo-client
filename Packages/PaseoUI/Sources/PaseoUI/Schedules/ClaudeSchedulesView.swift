@@ -3,19 +3,22 @@ import PaseoStore
 import SwiftUI
 
 /// The Schedules sheet: `SheetScaffold` provides the header and the `NavigationStack`, so the
-/// detail and editor pages push and swipe-back returns to the list. Backed by `SchedulesStore`
-/// (`session.schedules`). Schedules have no push events, so the list polls while it is on
-/// screen and the app is active.
+/// detail and editor pages push and swipe-back returns to the list. Backed by each host's
+/// `SchedulesStore` (`session.schedules`); with more than one host the list merges every daemon's
+/// rows and adds the upstream host filter and per-host failure banner. Schedules have no push
+/// events, so the list polls while it is on screen and the app is active.
 struct ClaudeSchedulesView: View {
-    let session: HostSession
+    /// The daemons whose schedules the sheet lists. Today the app has one live session; a fleet
+    /// passes one entry per connected saved host (SA47).
+    let hosts: [SchedulesHost]
 
     /// What the editor opens with: nothing (a new schedule), or a stored schedule to edit. A
-    /// heartbeat (`agent` target) edits only name, prompt, cadence and max runs.
+    /// heartbeat (`agent` target) edits only name, prompt, cadence and max runs. `hostID` routes
+    /// the save and the editor's catalog to the daemon that owns the schedule.
     struct EditorSeed: Hashable {
+        var hostID: String
         var stored: StoredSchedule?
         var isHeartbeat: Bool
-
-        static let empty = EditorSeed(stored: nil, isHeartbeat: false)
 
         var title: String {
             guard stored != nil else { return "New schedule" }
@@ -28,38 +31,92 @@ struct ClaudeSchedulesView: View {
     /// A pushed page. The editor is pushed through `editorRequest` instead, because its triggers
     /// are buttons (menu items, the toolbar), not rows.
     enum Route: Hashable {
-        case detail(String)
+        case detail(hostID: String, scheduleId: String)
         case editor(EditorSeed)
     }
 
     @State private var editorRequest: EditorSeed?
+    /// `nil` is "All hosts"; the filter is hidden while only one host is listed.
+    @State private var selectedHostID: String?
+
+    init(hosts: [SchedulesHost]) {
+        self.hosts = hosts
+    }
+
+    /// The single-host sheet the app presents today, unchanged on screen.
+    init(session: HostSession) {
+        self.init(hosts: [SchedulesHost(session: session)])
+    }
+
+    /// A new schedule belongs to the host the filter names, or the first host under "All hosts".
+    /// The form itself does not pick a host yet (SN7); with a fleet the filter is the choice.
+    private var newScheduleHost: SchedulesHost? {
+        guard let selectedHostID, let selected = hosts.first(where: { $0.id == selectedHostID })
+        else {
+            return hosts.first
+        }
+        return selected
+    }
 
     var body: some View {
         SheetScaffold("Schedules", detents: .large) {
-            SchedulesListPage(
-                session: session,
-                onNew: { editorRequest = .empty },
-                onEdit: { editorRequest = $0 })
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .detail(let id):
-                        ScheduleDetailPage(session: session, scheduleId: id)
-                    case .editor(let seed):
-                        ScheduleEditorPage(session: session, seed: seed)
-                    }
-                }
-                .navigationDestination(item: $editorRequest) { seed in
-                    ScheduleEditorPage(session: session, seed: seed)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("New schedule", systemImage: "plus") {
-                            editorRequest = .empty
+            if let newScheduleHost {
+                SchedulesListPage(
+                    hosts: hosts,
+                    selectedHostID: $selectedHostID,
+                    onNew: { hostID in
+                        editorRequest = EditorSeed(hostID: hostID, stored: nil, isHeartbeat: false)
+                    },
+                    onEdit: { editorRequest = $0 })
+                    .navigationDestination(for: Route.self) { route in
+                        switch route {
+                        case .detail(let hostID, let scheduleId):
+                            if let host = hosts.first(where: { $0.id == hostID }) {
+                                ScheduleDetailPage(
+                                    session: host.session, scheduleId: scheduleId, hostID: hostID)
+                            } else {
+                                missingHostState
+                            }
+                        case .editor(let seed):
+                            editorPage(seed)
                         }
-                        .accessibilityIdentifier("schedules.new")
                     }
-                }
+                    .navigationDestination(item: $editorRequest) { seed in
+                        editorPage(seed)
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("New schedule", systemImage: "plus") {
+                                editorRequest = EditorSeed(
+                                    hostID: newScheduleHost.id, stored: nil, isHeartbeat: false)
+                            }
+                            .accessibilityIdentifier("schedules.new")
+                        }
+                    }
+            } else {
+                EmptyState(
+                    systemImage: "server.rack",
+                    title: "No hosts connected",
+                    message: "Connect a host to manage its schedules.")
+            }
         }
+    }
+
+    @ViewBuilder private func editorPage(_ seed: EditorSeed) -> some View {
+        if let host = hosts.first(where: { $0.id == seed.hostID }) {
+            ScheduleEditorPage(session: host.session, seed: seed)
+        } else {
+            missingHostState
+        }
+    }
+
+    /// A route outlived the host that produced it (a fleet disconnected): say so instead of
+    /// pushing a page backed by the wrong daemon.
+    private var missingHostState: some View {
+        EmptyState(
+            systemImage: "server.rack",
+            title: "Host unavailable",
+            message: "Reconnect to this host to open its schedule.")
     }
 }
 #endif

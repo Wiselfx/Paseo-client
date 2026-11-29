@@ -9,6 +9,8 @@ import SwiftUI
 struct ScheduleDetailPage: View {
     let session: HostSession
     let scheduleId: String
+    /// Routes the detail page's Edit link back to the daemon that owns the schedule.
+    let hostID: String
 
     @State private var hasInspected = false
 
@@ -67,7 +69,8 @@ struct ScheduleDetailPage: View {
             }
             Section {
                 ScheduleActionRows(
-                    session: session, scheduleId: scheduleId, summary: summary, stored: stored)
+                    hostID: hostID, session: session, scheduleId: scheduleId, summary: summary,
+                    stored: stored)
             } header: {
                 Text("Actions")
             }

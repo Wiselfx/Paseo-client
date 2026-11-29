@@ -4,8 +4,11 @@ import SwiftUI
 
 /// One row of the Schedules list: title and cadence, the state pill and the next run. It pushes
 /// the detail page; the verbs live in its context menu and Delete also swipes. The page owns the
-/// actions and passes them in, so the row only draws.
+/// actions and passes them in, so the row only draws. `hostLabel` is non-nil only while the list
+/// spans several daemons, where the row names its own (upstream `schedule-row.tsx`).
 struct ScheduleListRow: View {
+    let hostID: String
+    let hostLabel: String?
     let summary: ScheduleSummary
     let knownAgentIds: Set<String>?
     let now: Date
@@ -20,10 +23,14 @@ struct ScheduleListRow: View {
         // The cadence words run the next-occurrence calendar math, so they are read once per body.
         let state = summary.state(now: now, knownAgentIds: knownAgentIds)
         let cadenceWords = summary.cadence.words(now: now, timeZone: timeZone)
+        // Identity reads first: the daemon, then how often it runs.
+        let subtitle = hostLabel.map { "\($0) · \(cadenceWords)" } ?? cadenceWords
         let caption = nextCaption(state)
-        NavigationLink(value: ClaudeSchedulesView.Route.detail(summary.id)) {
+        NavigationLink(
+            value: ClaudeSchedulesView.Route.detail(hostID: hostID, scheduleId: summary.id)
+        ) {
             HStack(spacing: 0) {
-                ListRow(title: title, subtitle: cadenceWords)
+                ListRow(title: title, subtitle: subtitle)
                 VStack(alignment: .trailing, spacing: Space.xs) {
                     ScheduleStatePill(state: state)
                     Text(caption)
@@ -35,7 +42,10 @@ struct ScheduleListRow: View {
         }
         .panelRow()
         .accessibilityLabel("Schedule \(title)")
-        .accessibilityValue("\(cadenceWords), \(caption)")
+        .accessibilityValue(
+            Text(
+                hostLabel.map { "\($0), \(cadenceWords), \(caption)" }
+                    ?? "\(cadenceWords), \(caption)"))
         .contextMenu {
             ScheduleRowMenu(
                 summary: summary, onSetPaused: onSetPaused, onRunNow: onRunNow, onEdit: onEdit,
