@@ -504,7 +504,8 @@ final class AppModel {
         for saved in savedHosts.allHosts
         where saved.id != currentHostID && fleet.session(for: saved.id) == nil {
             startBackgroundConnect(saved)
-        }    }
+        }
+    }
 
     private func startBackgroundConnect(_ saved: SavedHost) {
         guard !connectingHostIDs.contains(saved.id) else { return }
