@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Foundation
 import XCTest
 
 @testable import PaseoUI
@@ -86,6 +87,35 @@ final class FilePathLinksTests: XCTestCase {
     func testOtherSchemeIsNotAFileLink() throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/x.ts:12"))
         XCTAssertNil(FilePathLinks.target(from: url))
+    }
+
+    func testSplitCarriesLineFromAuthoredDestination() {
+        let (path, line) = FilePathLinks.split("src/app.ts:12")
+        XCTAssertEqual(path, "src/app.ts")
+        XCTAssertEqual(line, FileLineTarget(start: 12))
+    }
+
+    func testSplitHashFragment() {
+        let (path, line) = FilePathLinks.split("src/app.ts#L12-L20")
+        XCTAssertEqual(path, "src/app.ts")
+        XCTAssertEqual(line, FileLineTarget(start: 12, end: 20))
+    }
+
+    func testSplitPlainPathHasNoLine() {
+        let (path, line) = FilePathLinks.split("src/app.ts")
+        XCTAssertEqual(path, "src/app.ts")
+        XCTAssertNil(line)
+    }
+
+    /// RC22: an authored markdown destination with a line suffix opens the right path, carrying
+    /// the line, instead of treating `:12` as part of the filename.
+    func testAuthoredDestinationKeepsLineSuffix() throws {
+        let context = MarkdownInlineContext(home: "/home/agent")
+        let urlString = context.destination("src/app.ts:12")
+        let url = try XCTUnwrap(URL(string: urlString))
+        let target = try XCTUnwrap(FilePathLinks.target(from: url))
+        XCTAssertEqual(target.path, "src/app.ts")
+        XCTAssertEqual(target.line, FileLineTarget(start: 12))
     }
 }
 #endif

@@ -53,7 +53,11 @@ struct FileSourceCode: View {
             keepsRows: usesRows
         )
         .equatable()
-        .overlay(alignment: .top) {
+        // The bar reserves layout space above the scroll content (rather than floating over
+        // it), so the content's first line — and every revealed match — stays clear of it even
+        // when the document is too short to scroll. Upstream's web widget flips corners because
+        // it floats; an inset bar needs no flip and measures its own height under Dynamic Type.
+        .safeAreaInset(edge: .top, spacing: 0) {
             if isFinding {
                 FileFindBar(model: find, onClose: closeFind, focused: $findFocused)
             }

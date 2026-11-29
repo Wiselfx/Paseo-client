@@ -45,10 +45,12 @@ struct WorkspaceCodeView: View, Equatable {
     private var gutterDigits: Int { max(2, String(max(lines.count, 1)).count) }
 
     var body: some View {
-        if lineTarget != nil || findHighlight != nil || keepsRows {
+        // A long file stays on the row layout whether or not a target is active: switching
+        // branches would rebuild the ScrollView and lose the reader's scroll position when
+        // Find opens. Short files keep the lighter single-`Text` view until a target needs a
+        // row to reveal.
+        if isLong || lineTarget != nil || findHighlight != nil || keepsRows {
             targetedContent
-        } else if isLong {
-            longContent
         } else {
             shortContent
         }
@@ -75,32 +77,10 @@ struct WorkspaceCodeView: View, Equatable {
     }
 
     /// One two-axis scroll view: a horizontal scroll ancestor would make the stack lay out every
-    /// row, so the lines scroll both ways from the same view.
-    private var longContent: some View {
-        ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines.enumerated(), id: \.offset) { index, line in
-                        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                            CodeLineNumber(
-                                number: index + 1, digits: gutterDigits, font: .paseo(.codeCaption))
-                            Text(line.isEmpty ? " " : line)
-                                .font(.paseo(.codeSmall))
-                                .foregroundStyle(Palette.ink)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .padding(.horizontal, Space.md)
-                        .padding(.vertical, 1.5)
-                    }
-                }
-                .padding(.vertical, Space.sm)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .codeTypeScale()
-    }
-
-    /// Rows the reader can be taken to: a file link's line range (RC22) or the find current
-    /// match (RC27). The same row shape as `longContent`, with a plate behind the named lines
-    /// and a scroll reader that reveals them on appear and whenever the target changes.
+    /// row, so the lines scroll both ways from the same view. Rows the reader can be taken to:
+    /// a file link's line range (RC22) or the find current match (RC27), with a plate behind the
+    /// named lines and a scroll reader that reveals them on appear and whenever the target
+    /// changes. Long files use this too, so opening Find does not swap the view identity.
     private var targetedContent: some View {
         ScrollViewReader { proxy in
             ScrollView([.vertical, .horizontal]) {

@@ -96,8 +96,9 @@ enum FilePathLinks {
         pattern: #"^(.+?)[ \t]+lines?[ \t]+([1-9][0-9]*)(?:-([1-9][0-9]*))?$"#,
         options: .caseInsensitive)
 
-    /// The path and optional line target in a matched token, with any leading `@` stripped.
-    private static func split(_ token: String) -> (path: String, line: FileLineTarget?) {
+    /// The path and optional line target in a token (a linkified match or an authored markdown
+    /// destination), with any leading `@` stripped.
+    static func split(_ token: String) -> (path: String, line: FileLineTarget?) {
         let body = token.hasPrefix("@") ? String(token.dropFirst()) : token
         for regex in [hashSuffix, colonSuffix, parenSuffix, wordSuffix] {
             if let result = suffixTarget(regex, in: body) { return result }
