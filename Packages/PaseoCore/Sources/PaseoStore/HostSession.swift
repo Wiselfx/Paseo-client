@@ -12,6 +12,11 @@ import PaseoProtocol
 @MainActor @Observable
 public final class HostSession {
     public private(set) var connection: ConnectionState = .idle
+    /// True from the moment a reconnect is answered until every open conversation has caught up
+    /// with the daemon. A reconnected chat is not current until that catch-up lands, so the shell's
+    /// standing status keeps reporting progress across the hand-off from `Reconnecting` to
+    /// `Updating messages`. Upstream: `packages/app/src/timeline/sync-status.tsx`.
+    public private(set) var isResyncing = false
     public private(set) var serverInfo: ServerInfo?
     /// Newest activity first (`updatedAt` descending). Archived agents are excluded.
     public private(set) var agents: [AgentSnapshot] = []
@@ -442,6 +447,15 @@ public final class HostSession {
     // MARK: State loop
 
     private func handle(state: ConnectionState) async {
+        // A reconnect is answered before its catch-up finishes. Announce that catch-up before the
+        // connection changes, so the standing toast only changes its words at the hand-off instead
+        // of blinking out for a frame; the resync clears it once the catch-up is done. With no open
+        // conversation there is nothing to update, so the status stays absent.
+        if case .connected = state {
+            isResyncing = sawReconnect && !conversations.isEmpty
+        } else {
+            isResyncing = false
+        }
         connection = state
         if case .connected = state {
             dictationStreams.connectionChanged(isConnected: true)
@@ -518,6 +532,9 @@ public final class HostSession {
             await store.reloadSubagents()
             await store.reloadBackgroundWork()
         }
+        // "Updating messages" describes the transcript catch-up. The directory, labels and git
+        // reloads below are not messages, so the status ends with the catch-up it names.
+        isResyncing = false
         workspaceDirectory.prepareForReconnect()
         await workspaceDirectory.reload()
         labels.prepareForReconnect()

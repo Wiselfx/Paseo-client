@@ -2,10 +2,11 @@
 import PaseoStore
 import SwiftUI
 
-/// The connection, as a standing toast: it never takes layout and never asks for a tap. The
-/// socket retries on its own; this view also nudges it on foreground, when the network comes
-/// back, and on a slow timer after a refusal. It observes the connection in its own body, so
-/// the shell body never does.
+/// The connection and the catch-up that follows it, as a standing toast: it never takes layout and
+/// never asks for a tap. The socket retries on its own; this view also nudges it on foreground, when
+/// the network comes back, and on a slow timer after a refusal. A reconnected chat keeps reporting
+/// progress ("Updating messages") until its timeline catches up, so cached messages never look
+/// current at the moment the socket returns. Upstream: `packages/app/src/timeline/sync-status.tsx`.
 struct ConnectionStatusToast: View {
     let session: HostSession
     let toast: ToastCenter
@@ -15,12 +16,14 @@ struct ConnectionStatusToast: View {
     private enum Phase: Equatable {
         case connected
         case reconnecting
+        case updating
         case refused
     }
 
     private var phase: Phase {
         switch session.connection {
-        case .idle, .connected: .connected
+        case .idle: .connected
+        case .connected: session.isResyncing ? .updating : .connected
         case .connecting, .reconnecting: .reconnecting
         case .failed: .refused
         }
@@ -41,6 +44,15 @@ struct ConnectionStatusToast: View {
         switch phase {
         case .connected:
             toast.setStatus(nil)
+        case .updating:
+            // Keep the standing status quiet. A catch-up that completes within a second never
+            // shows, and after a visible reconnect "Reconnecting…" stays up through this window,
+            // so an unchanged chat never flashes a second toast; only a catch-up still running
+            // after the quiet window switches its words to "Updating messages" in place.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            toast.setStatus(
+                .init(message: "Updating messages", systemImage: nil, showsProgress: true))
         case .reconnecting:
             // A blip that heals within a second never shows; an already showing status just
             // changes its words.
