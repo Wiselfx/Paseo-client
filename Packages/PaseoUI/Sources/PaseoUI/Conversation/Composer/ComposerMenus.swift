@@ -12,13 +12,17 @@ import UniformTypeIdentifiers
 struct ComposerMenus: View {
     let store: ConversationStore
     let controller: ChatController
+    let recall: ComposerRecall
     @Binding var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let text = store.draft
-        let slash = controller.slashQuery(in: text)
-        let mentionOpen = ChatMentions.query(in: text) != nil
+        // A recalled message is sent as it was; its leading `/command` must not open the picker
+        // (upstream `ComposerAutocompleteBinding`: `show && !recall.isShowing(userInput)`).
+        let showsAutocomplete = !recall.isShowing(text)
+        let slash = showsAutocomplete ? controller.slashQuery(in: text) : nil
+        let mentionOpen = showsAutocomplete && ChatMentions.query(in: text) != nil
         let showsMentions =
             mentionOpen && (!controller.mentionMatches.isEmpty || controller.mentionIndex.isBuilding)
         VStack(alignment: .leading, spacing: 0) {

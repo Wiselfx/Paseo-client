@@ -104,6 +104,11 @@ struct ComposerView: View {
     /// A draft's "why dictation cannot start" line (DV3). A conversation says the same in a
     /// toast; the draft has no toast, so it says it under the field like its other errors.
     @State private var dictationNotice: String?
+    /// Up/Down recall of the messages already sent to this agent (CP21). A reference held in
+    /// `@State` so the field's key handler and the menus' suppression share one recall position
+    /// without the composer body depending on it: a key press already re-renders through the
+    /// draft, which is what `isShowing` is read against.
+    @State private var recall = ComposerRecall()
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
@@ -161,7 +166,8 @@ struct ComposerView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !isDraft, let store, let controller {
                 // The only part of the composer that reads the text on every keystroke.
-                ComposerMenus(store: store, controller: controller, focused: $focused)
+                ComposerMenus(
+                    store: store, controller: controller, recall: recall, focused: $focused)
                 if controller.isQueueNonEmpty {
                     ComposerQueueStack(controller: controller, focused: $focused)
                         .transition(
@@ -641,7 +647,13 @@ struct ComposerView: View {
             reservesCornerControl: expandControlShown,
             onToggleModel: { toggleModelPicker() },
             onCycleEffort: { cycleEffort() },
-            onCycleMode: { cycleMode() }
+            onCycleMode: { cycleMode() },
+            onRecallKeyPress: { press in
+                guard let store else { return nil }
+                return recall.handleKeyPress(press) {
+                    ComposerRecall.sentMessages(in: store.timeline.rows)
+                }
+            }
         ) { images in
             attachPastedImages(images)
         }
