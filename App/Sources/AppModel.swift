@@ -89,9 +89,10 @@ final class AppModel {
         useTLS = defaults.bool(forKey: Keys.useTLS)
         // Scrub any credential a pre-fix build may already have persisted here.
         let storedURI = defaults.string(forKey: Keys.connectionURI) ?? ""
-        connectionURI = ConnectionURI.storable(storedURI)
-        if connectionURI != storedURI {
-            defaults.set(connectionURI, forKey: Keys.connectionURI)
+        let cleanedURI = ConnectionURI.storable(storedURI)
+        connectionURI = cleanedURI
+        if cleanedURI != storedURI {
+            defaults.set(cleanedURI, forKey: Keys.connectionURI)
         }
         // The Keychain read, the legacy-host migration, the host refresh and the first connect
         // are all deferred to `start()` (R11 §1): the first frame must not wait on them.
