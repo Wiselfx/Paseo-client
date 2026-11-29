@@ -105,6 +105,16 @@ public struct DaemonGetStatusRequest: PaseoRequest {
 /// compare trimmed versions with one leading `v` removed. A missing version never mismatches, so
 /// an old daemon that reports no version cannot make the update card appear.
 public enum DaemonUpdateVersion {
+    /// The daemon release this client's parity work tracks (`paseo/main` package version).
+    ///
+    /// Upstream compares `resolveAppVersion()` against the daemon version because the app and the
+    /// daemon ship from one monorepo release, so they are always in lockstep. This iOS client is
+    /// versioned independently (its bundle is `0.1.0`), so that comparison would report a mismatch
+    /// against every daemon and leave the update card permanently on. Comparing the daemon against
+    /// the release it was ported to keeps upstream's intent: a host on an older daemon gets the
+    /// card, a host already on this release does not. Bump this alongside the parity target.
+    public static let clientDaemonRelease = "0.18.1"
+
     public static func normalized(_ version: String?) -> String? {
         guard
             let trimmed = version?.trimmingCharacters(in: .whitespacesAndNewlines),

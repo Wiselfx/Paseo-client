@@ -134,6 +134,78 @@ struct HostDaemonUpdateTests {
         #expect(store.daemonUpdate == .idle)
         #expect(client.requests(DaemonUpdateRequest.self).isEmpty)
     }
+
+    /// The daemon drops the socket while it restarts, so a lost status read is expected and must
+    /// keep polling. Upstream: "a lost restart acknowledgment can still confirm the replacement"
+    /// (`daemon-lifecycle.test.ts`).
+    @Test func lostStatusReadsDuringRestartAreRetried() async throws {
+        let client = FakeDaemonClient()
+        let store = HostSettingsStore(client: client)
+        store.serverInfoChanged(try serverInfo())
+        let script = StatusScript([
+            .success(status(pid: 10)),
+            .failure(.disconnected),
+            .failure(.timeout),
+            .success(status(pid: 11, version: "1.1.0")),
+        ])
+        client.on(DaemonGetStatusRequest.self) { _ in try await script.next() }
+        client.on(DaemonUpdateRequest.self) { request in
+            DaemonUpdateRequest.Response(
+                requestId: request.requestId, success: true, error: nil,
+                previousVersion: "1.0.0", newVersion: "1.1.0")
+        }
+
+        await store.updateDaemon()
+
+        #expect(store.daemonUpdate == .complete(workerVersion: "1.1.0"))
+        #expect(client.requests(DaemonGetStatusRequest.self).count == 4)
+    }
+
+    /// A different daemon answering is not the restarted worker; it must abort at once rather
+    /// than keep polling. Upstream: "a different responder fails confirmation immediately"
+    /// (`daemon-lifecycle.test.ts`).
+    @Test func aDifferentDaemonIdentityFailsConfirmationImmediately() async throws {
+        let client = FakeDaemonClient()
+        let store = HostSettingsStore(client: client)
+        store.serverInfoChanged(try serverInfo())
+        let script = StatusScript([
+            .success(status(pid: 10)),
+            .success(
+                .init(requestId: "status", serverId: "srv_2", version: "1.1.0", pid: 11)),
+        ])
+        client.on(DaemonGetStatusRequest.self) { _ in try await script.next() }
+        client.on(DaemonUpdateRequest.self) { request in
+            DaemonUpdateRequest.Response(
+                requestId: request.requestId, success: true, error: nil,
+                previousVersion: "1.0.0", newVersion: "1.1.0")
+        }
+
+        await store.updateDaemon()
+
+        #expect(
+            store.daemonUpdate
+                == .failed(
+                    title: "Update failed",
+                    message:
+                        "Package installed; replacement worker version was not confirmed. Daemon identity changed."
+                ))
+        // The previous read plus exactly one poll: the identity change stopped the loop.
+        #expect(client.requests(DaemonGetStatusRequest.self).count == 2)
+    }
+}
+
+/// Answers successive status reads from a script; the last step repeats if polled again.
+private actor StatusScript {
+    private var steps: [Result<DaemonGetStatusRequest.Response, ConnectionError>]
+
+    init(_ steps: [Result<DaemonGetStatusRequest.Response, ConnectionError>]) {
+        self.steps = steps
+    }
+
+    func next() throws -> DaemonGetStatusRequest.Response {
+        if steps.count > 1 { return try steps.removeFirst().get() }
+        return try steps[0].get()
+    }
 }
 
 /// Answers successive status reads in order, repeating the last one if polled again.

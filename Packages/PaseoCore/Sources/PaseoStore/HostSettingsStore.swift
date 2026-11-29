@@ -503,7 +503,9 @@ public final class HostSettingsStore {
             activeUpdateRequestId = requestId
             var request = DaemonUpdateRequest()
             request.requestId = requestId
-            let installed = try await client.send(request, timeout: .seconds(60))
+            // The daemon answers only after npm finishes, which can take minutes on a remote
+            // host; upstream gives this call five minutes (daemon-client-core.ts:4728-4749).
+            let installed = try await client.send(request, timeout: .seconds(300))
             guard installed.success else {
                 throw UpdateFailure(
                     title: "Update failed",

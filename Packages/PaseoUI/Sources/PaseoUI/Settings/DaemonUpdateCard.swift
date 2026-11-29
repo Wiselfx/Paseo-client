@@ -6,7 +6,7 @@ import SwiftUI
 /// published version, shows the daemon's progress phases, and reports the replacement worker's
 /// version once it answers.
 ///
-/// Shown only when this app's version differs from the daemon's and the daemon advertises
+/// Shown when the daemon differs from the release this client tracks and the daemon advertises
 /// `features.daemonSelfUpdate` or is managed by Paseo Desktop, plus after a successful update so
 /// the result stays visible. Upstream:
 /// `packages/app/src/screens/settings/host-page.tsx:579-765`.
@@ -45,7 +45,7 @@ struct DaemonUpdateCard: View {
                 switch hostSettings.daemonUpdate {
                 case .complete(let workerVersion):
                     InlineBanner(
-                        .info,
+                        .success,
                         title: "Worker updated to \(workerVersion)",
                         message: "The running supervisor retains its original code. Its launcher must stop and start it to refresh the supervisor.",
                         systemImage: "checkmark.circle"
@@ -84,13 +84,12 @@ struct DaemonUpdateCard: View {
     }
 
     /// The daemon's version is the one it reported in `server_info`; a missing version on either
-    /// side never shows the card (upstream `isVersionMismatch`).
+    /// side never shows the card (upstream `isVersionMismatch`). The client compares against the
+    /// release it tracks, not the bundle version: the app and daemon are versioned apart.
     private var versionMismatch: Bool {
-        DaemonUpdateVersion.isMismatch(app: appVersion, daemon: session.serverInfo?.version)
-    }
-
-    private var appVersion: String? {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        DaemonUpdateVersion.isMismatch(
+            app: DaemonUpdateVersion.clientDaemonRelease,
+            daemon: session.serverInfo?.version)
     }
 
     private var hintText: String {
