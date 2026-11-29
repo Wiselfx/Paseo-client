@@ -2,14 +2,20 @@
 import PaseoStore
 import SwiftUI
 
-/// One commit ahead of base: subject, short sha and age.
+/// One commit ahead of base: the commit lane, subject, short sha and age.
 struct ChangesCommitRow: View {
     let commit: CheckoutCommit
+    let isFirst: Bool
+    let isLast: Bool
     let onOpen: () -> Void
 
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
+                // Reserves the lane column; the node itself is drawn in the overlay so it can
+                // span the row's padding and join the neighbouring rows' rails.
+                Color.clear
+                    .frame(width: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(commit.subject)
                         .font(.paseo(.footnote))
@@ -32,6 +38,16 @@ struct ChangesCommitRow: View {
             .padding(.horizontal, Space.lg)
             .padding(.vertical, 9)
             .contentShape(.rect)
+            .overlay(alignment: .leading) {
+                ChangesCommitGraphNode(
+                    isOnBase: commit.isOnBase ?? false,
+                    isOnRemote: commit.isOnRemote,
+                    isFirst: isFirst,
+                    isLast: isLast
+                )
+                .padding(.leading, Space.lg)
+                .allowsHitTesting(false)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Commit \(commit.shortSha), \(commit.subject)")
