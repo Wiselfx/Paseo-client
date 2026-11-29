@@ -39,6 +39,13 @@ struct TranscriptView: View {
     @Environment(\.codeSizeStep) private var codeSizeStep
     @Environment(\.surfaceFlags) private var surfaceFlags
     @Environment(\.artifactZoomNamespace) private var artifactZoom
+    /// Settings → General → Layout: the reading-column cap. nil means Full.
+    @AppStorage(ClaudeContentWidth.storageKey) private var contentWidthRaw =
+        ClaudeContentWidth.defaultRaw
+
+    private var contentMaxWidth: CGFloat? {
+        ClaudeContentWidth.maxWidth(contentWidthRaw)
+    }
 
     var body: some View {
         let _ = PaseoPerf.body("Transcript")
@@ -79,6 +86,11 @@ struct TranscriptView: View {
         .onChange(of: controller.endScrollRequest) { _, _ in engine.endScrollRequested() }
         .onChange(of: controller.sendEndRequest) { _, _ in engine.followEndAfterSend() }
         .onChange(of: controller.jumpToEndRequest) { _, _ in engine.returnToEnd() }
+        // The layout computes cell frames, so the cap reaches it through the engine, not the
+        // environment. `initial` applies the stored setting before the first scroll settles.
+        .onChange(of: contentWidthRaw, initial: true) { _, _ in
+            engine.setContentMaxWidth(contentMaxWidth)
+        }
         // The newest turns' prose is split, parsed and highlighted off the main actor before their
         // first render (`ProseWarmup`).
         .task(id: store.turns.isEmpty) {
@@ -147,7 +159,7 @@ struct TranscriptView: View {
             ui: engine.ui,
             rowFrames: engine.rowFrames,
             openURL: engine.openURL(for: controller),
-            column: max(width - 2 * TranscriptLayout.sideMargin, 0),
+            column: max(width - 2 * sideInset(for: width), 0),
             viewport: stableViewportHeight > 0 ? stableViewportHeight : height,
             toast: toast,
             shellDrawer: shellDrawer,
@@ -155,6 +167,12 @@ struct TranscriptView: View {
             codeSizeStep: codeSizeStep,
             artifactZoom: artifactZoom,
             dynamicType: String(describing: dynamicTypeSize))
+    }
+
+    /// The side margin the layout gives a cell at this width, so the environment's `column` and
+    /// the layout's frames agree.
+    private func sideInset(for width: CGFloat) -> CGFloat {
+        TranscriptLayout.sideInset(for: width, maxContentWidth: contentMaxWidth)
     }
 
     /// Keyboard-independent viewport height: the keyboard and a growing composer only shrink the

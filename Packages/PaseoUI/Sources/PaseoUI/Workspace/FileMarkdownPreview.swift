@@ -9,6 +9,13 @@ struct FileMarkdownPreview: View {
     let fileSize: Int
 
     @Environment(\.openURL) private var openURL
+    /// Settings → General → Layout: Markdown previews sit on the same reading column as chat.
+    @AppStorage(ClaudeContentWidth.storageKey) private var contentWidthRaw =
+        ClaudeContentWidth.defaultRaw
+
+    private var contentMaxWidth: CGFloat? {
+        ClaudeContentWidth.maxWidth(contentWidthRaw)
+    }
 
     var body: some View {
         if render == nil {
@@ -28,8 +35,9 @@ struct FileMarkdownPreview: View {
                     ) { action in
                         if case .openLink(let url) = action { openURL(url) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: contentMaxWidth ?? .infinity, alignment: .leading)
                     .padding(Space.lg)
+                    .frame(maxWidth: .infinity)
                 }
             }
         } else {

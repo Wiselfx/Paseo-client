@@ -83,6 +83,14 @@ struct ComposerView: View {
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
     @AppStorage(PaseoSettingsKeys.queueHintSeen) private var queueHintSeen = false
+    /// Settings → General → Layout: the composer sits on the same reading column as the
+    /// transcript. nil (Full) leaves the whole pane.
+    @AppStorage(ClaudeContentWidth.storageKey) private var contentWidthRaw =
+        ClaudeContentWidth.defaultRaw
+
+    private var contentMaxWidth: CGFloat? {
+        ClaudeContentWidth.maxWidth(contentWidthRaw)
+    }
 
     /// How many lines the field grows to before it scrolls (`ComposerFieldLimit`). The screen
     /// measures the space it offers and passes the answer in: the composer's own height follows its
@@ -133,6 +141,10 @@ struct ComposerView: View {
             composerCard
         }
         .padding(.horizontal, isDraft && !composerExpanded ? Space.lg : ComposerMetrics.sideInset)
+        // Cap the column to the Layout setting and centre it; on a phone the default cap is wider
+        // than the pane, so this is a no-op until a narrower custom width is chosen.
+        .frame(maxWidth: contentMaxWidth ?? .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
         // While the field is focused the keyboard is up, and the card keeps 8 pt above it, as
         // Claude's does (N3 C). Focus is the flag the field keeps in sync with the keyboard; no
         // keyboard arithmetic, and nothing changes while the keyboard is down.
