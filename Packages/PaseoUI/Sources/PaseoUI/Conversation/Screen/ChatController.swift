@@ -78,7 +78,7 @@ extension EnvironmentValues {
 
     // Slash commands.
     var slashCommands: [AgentSlashCommand] = []
-    var slashState: SlashCommandState = .idle
+    var slashState: SlashCommandPhase = .idle
     var slashError: String?
 
     // Mentions.
@@ -153,10 +153,6 @@ extension EnvironmentValues {
     /// The §12 network signal (G2). Owned here so its life matches the conversation's; cards
     /// read only the derived condition on `RichActions` (R-1).
     private var pathMonitor: NetworkPathMonitor?
-
-    enum SlashCommandState {
-        case idle, loading, ready
-    }
 
     init(
         session: HostSession, store: ConversationStore, onOpenSidebar: (() -> Void)? = nil,
@@ -1023,16 +1019,7 @@ extension EnvironmentValues {
 
     /// The query while the draft is exactly one slash-command token, else nil.
     func slashQuery(in text: String) -> String? {
-        guard text.hasPrefix("/") else { return nil }
-        let body = text.dropFirst()
-        if body.contains(where: { $0.isWhitespace }) { return nil }
-        return String(body)
-    }
-
-    func filteredSlashCommands(for query: String?) -> [AgentSlashCommand] {
-        guard let query, !query.isEmpty else { return slashCommands }
-        let lowered = query.lowercased()
-        return slashCommands.filter { $0.name.lowercased().hasPrefix(lowered) }
+        ComposerSlash.query(in: text)
     }
 
     /// The composer's placeholder: the generic upstream string, in both modes.

@@ -1,20 +1,28 @@
 #if canImport(UIKit)
+import PaseoProtocol
 import PaseoStore
-import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
-/// The slash-command menu body.
+/// The slash-command menu body. Both composers draw it: the conversation passes its controller's
+/// state and keeps the quiet empty menu, a draft passes its `DraftMenus` and a sentence naming the
+/// pick it is missing.
 struct SlashMenu: View {
-    let controller: ChatController
-    let query: String
+    let phase: SlashCommandPhase
+    /// Every command the daemon listed, unfiltered.
+    let commands: [AgentSlashCommand]
+    /// The typed command token after the slash, if the menu is open.
+    let query: String?
+    let error: String?
+    /// Shown when no row matches. Nil keeps the conversation's behavior: nothing is drawn unless
+    /// there were commands to say did not match.
+    let emptyMessage: String?
     let onPick: (AgentSlashCommand) -> Void
 
     var body: some View {
         ComposerMenuContainer(accessibilityIdentifier: "composer.slashMenu") {
             Group {
-                switch controller.slashState {
+                switch phase {
                 case .loading:
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -35,8 +43,8 @@ struct SlashMenu: View {
     }
 
     @ViewBuilder private var readyRows: some View {
-        let commands = controller.filteredSlashCommands(for: query)
-        if let error = controller.slashError, controller.slashCommands.isEmpty {
+        let matches = ComposerSlash.filtered(commands, query: query)
+        if let error, commands.isEmpty {
             Text(error)
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.secondaryInk)
@@ -44,8 +52,15 @@ struct SlashMenu: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 46)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        } else if commands.isEmpty {
-            if !controller.slashCommands.isEmpty {
+        } else if matches.isEmpty {
+            if let emptyMessage {
+                Text(emptyMessage)
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if !commands.isEmpty {
                 Text("No matching commands")
                     .font(.paseo(.footnote))
                     .foregroundStyle(Palette.secondaryInk)
@@ -57,7 +72,7 @@ struct SlashMenu: View {
             ScrollView(.vertical) {
                 // Lazy: a bare "/" lists every command and skill, and only about six fit.
                 LazyVStack(spacing: 0) {
-                    ForEach(commands) { command in
+                    ForEach(matches) { command in
                         SlashCommandRow(command: command) { onPick(command) }
                     }
                 }

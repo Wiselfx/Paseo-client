@@ -23,10 +23,16 @@ struct ComposerMenus: View {
             mentionOpen && (!controller.mentionMatches.isEmpty || controller.mentionIndex.isBuilding)
         VStack(alignment: .leading, spacing: 0) {
             if let slash {
-                SlashMenu(controller: controller, query: slash, onPick: { command in
-                    store.draft = "/" + command.name + " "
-                    focused = true
-                })
+                SlashMenu(
+                    phase: controller.slashState,
+                    commands: controller.slashCommands,
+                    query: slash,
+                    error: controller.slashError,
+                    emptyMessage: nil,
+                    onPick: { command in
+                        store.draft = "/" + command.name + " "
+                        focused = true
+                    })
                 .padding(.bottom, 6)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }

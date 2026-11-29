@@ -233,6 +233,11 @@ public final class HostSettingsStore {
 
     /// Loads the slash-command menu for one agent. With `draft` it asks for the commands a draft
     /// would have instead of the live agent's.
+    ///
+    /// Duplicate names are dropped first-wins before the menu sees them: an older daemon can emit
+    /// a provider's built-in command and the same-named skill twice, and both composers key their
+    /// rows by name. `COMPAT(dedupeListCommands)`: upstream added the same app-side guard in
+    /// `agent-commands/use-query.ts` for daemons that predate the server-side dedupe.
     @discardableResult
     public func loadCommands(for agentId: String, draft: AgentDraftConfig? = nil) async -> [AgentSlashCommand] {
         do {
@@ -243,8 +248,10 @@ public final class HostSettingsStore {
                 return commandsByAgent[agentId] ?? []
             }
             commandErrorsByAgent[agentId] = nil
-            commandsByAgent[agentId] = response.commands
-            return response.commands
+            var seen = Set<String>()
+            let commands = response.commands.filter { seen.insert($0.name).inserted }
+            commandsByAgent[agentId] = commands
+            return commands
         } catch {
             commandErrorsByAgent[agentId] = hostSettingsErrorText(error)
             return commandsByAgent[agentId] ?? []
