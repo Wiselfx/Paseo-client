@@ -101,6 +101,10 @@ import Testing
         #expect(
             PluginSources.parseRegistryReference("internal.example:8443/acme/plugin")
                 == PluginRegistryIdentity(url: "https://internal.example:8443", id: "acme/plugin"))
+        // A default port is dropped, as JS `URL.origin` does.
+        #expect(
+            PluginSources.parseRegistryReference("internal.example:443/acme/plugin")
+                == PluginRegistryIdentity(url: "https://internal.example", id: "acme/plugin"))
         #expect(PluginSources.parseRegistryReference("github:acme/plugin") == nil)
         #expect(PluginSources.parseRegistryReference("npm:@acme/plugin") == nil)
     }
