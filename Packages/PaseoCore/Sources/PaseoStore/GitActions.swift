@@ -44,6 +44,7 @@ public final class WorkspaceGitActions: Identifiable {
     public private(set) var capabilities = Capabilities()
     public private(set) var isPulling = false
     public private(set) var isPullingAndPushing = false
+    public private(set) var isMergingBranch = false
     public private(set) var isMergingFromBase = false
     public private(set) var isCreatingPullRequest = false
     public private(set) var isMergingPullRequest = false
@@ -70,6 +71,24 @@ public final class WorkspaceGitActions: Identifiable {
     public var supportsCommitBaseClassification: Bool { capabilities.commitBaseClassification }
     /// Either auto-merge twin is present (dotted preferred at call time).
     public var supportsAutoMerge: Bool { capabilities.forgeAutoMerge || capabilities.legacyAutoMerge }
+
+    /// Whether "Merge locally" can target `baseRef` from `currentBranch`: a base branch exists,
+    /// the branch is not already the base, and the base is not a remote other than `origin`.
+    /// Mirrors upstream's `canMergeIntoLocalBase` (policy.ts).
+    public nonisolated static func canMergeIntoLocalBase(
+        currentBranch: String?, baseRef: String?
+    ) -> Bool {
+        guard let currentBranch, let baseRef else { return false }
+        if baseRef.hasPrefix("refs/remotes/") && !baseRef.hasPrefix("refs/remotes/origin/") {
+            return false
+        }
+        var localTarget = baseRef
+        let prefixes = ["refs/heads/", "refs/remotes/origin/", "origin/"]
+        if let prefix = prefixes.first(where: { localTarget.hasPrefix($0) }) {
+            localTarget.removeFirst(prefix.count)
+        }
+        return currentBranch != localTarget
+    }
 
     private let checkout: CheckoutStore
     private let client: any DaemonClient
@@ -123,6 +142,30 @@ public final class WorkspaceGitActions: Identifiable {
             let pushResponse = try await client.send(CheckoutPushRequest(cwd: cwd))
             guard pushResponse.success else {
                 recordFailure(pushResponse.error, fallback: "The push failed.")
+                return false
+            }
+            clearFailure()
+            await refreshAfterMutation()
+            return true
+        } catch {
+            recordFailure(nil, fallback: errorText(error))
+            return false
+        }
+    }
+
+    /// Merges the current branch into the local base branch ("Merge locally",
+    /// `checkout_merge_request`). Upstream sends `strategy: "merge"` with the clean-target guard
+    /// (`actions-store.ts` `mergeBranch`), so a dirty working tree is refused by the daemon.
+    public func mergeBranch(baseRef: String?) async -> Bool {
+        guard !isMergingBranch else { return false }
+        isMergingBranch = true
+        defer { isMergingBranch = false }
+        do {
+            let response = try await client.send(
+                CheckoutMergeRequest(
+                    cwd: cwd, baseRef: baseRef, strategy: .merge, requireCleanTarget: true))
+            guard response.success else {
+                recordFailure(response.error, fallback: "The merge failed.")
                 return false
             }
             clearFailure()

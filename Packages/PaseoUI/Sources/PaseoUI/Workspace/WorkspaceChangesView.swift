@@ -24,6 +24,7 @@ struct WorkspaceChangesView: View {
     @State private var createPRBody = ""
     @State private var createPRFailure: String?
     @State private var mergeCandidate: PullRequestMergeMethod?
+    @State private var confirmMergeLocally = false
     @State private var showBaseBranchPicker = false
     @State private var showBranchSwitcher = false
     @AppStorage(PaseoSettingsKeys.diffHideWhitespace) private var hideWhitespace = false
@@ -226,6 +227,20 @@ struct WorkspaceChangesView: View {
             let base = extras.prStatus?.baseRefName ?? checkout.prStatus?.baseRefName ?? baseRef ?? "base"
             Text(
                 "This merges \(wording.confirmationObject) \(number) into \(base) using \(method.rawValue). This cannot be undone."
+            )
+        }
+        .confirmationDialog(
+            "Merge locally?",
+            isPresented: $confirmMergeLocally,
+            titleVisibility: .visible
+        ) {
+            Button("Merge locally", role: .destructive) {
+                Task { await performMergeLocally() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "This merges \(branchLabel) into \(baseRef ?? "the base branch") on your local checkout."
             )
         }
         .confirmationDialog(
@@ -451,6 +466,9 @@ struct WorkspaceChangesView: View {
             gitMenuItem(updateBaseTitle, reason: baseRef == nil ? "no base branch" : nil) {
                 Task { await performMergeFromBase() }
             }
+            gitMenuItem("Merge locally", reason: mergeLocallyReason) {
+                confirmMergeLocally = true
+            }
             mergePRMenu
             if gitActions.supportsAutoMerge {
                 autoMergeSection
@@ -497,6 +515,20 @@ struct WorkspaceChangesView: View {
 
     private var updateBaseTitle: String {
         baseRef.map { "Update from \($0)" } ?? "Update from base"
+    }
+
+    /// "Merge locally" merges this branch into the local base. Upstream's guard copy
+    /// (policy.ts `getMergeBranchUnavailableMessage`): no base branch, uncommitted changes, or
+    /// nothing ahead to merge. Also refused when the branch is the base, or the base is a remote
+    /// other than origin (`canMergeIntoLocalBase`).
+    private var mergeLocallyReason: String? {
+        guard let baseRef else { return "no base branch" }
+        guard let current = currentBranch else { return "no branch checked out" }
+        guard WorkspaceGitActions.canMergeIntoLocalBase(currentBranch: current, baseRef: baseRef)
+        else { return "this is the base branch" }
+        if checkout.isDirty { return "commit or stash local changes first" }
+        if (checkout.aheadBehind?.ahead ?? 0) == 0 { return "nothing new to merge yet" }
+        return nil
     }
 
     private var canMergePR: Bool {
@@ -641,6 +673,17 @@ struct WorkspaceChangesView: View {
         if ok {
             Haptics.success()
             showToast("Updated from \(baseRef ?? "base")")
+        } else {
+            Haptics.failure()
+        }
+        await reload()
+    }
+
+    private func performMergeLocally() async {
+        let ok = await gitActions.mergeBranch(baseRef: baseRef)
+        if ok {
+            Haptics.success()
+            showToast("Merged")
         } else {
             Haptics.failure()
         }

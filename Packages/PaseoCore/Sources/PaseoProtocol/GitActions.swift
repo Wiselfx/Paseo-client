@@ -156,6 +156,13 @@ public struct CheckoutPullRequest: PaseoRequest {
     public typealias Response = CheckoutMutationResponse
 }
 
+/// Strategy the daemon accepts on `checkout_merge_request`.
+/// Source: messages.ts `CheckoutMergeRequestSchema.strategy` (`merge` | `squash`).
+/// Rebase is deliberately absent from this RPC; use `CheckoutPrMergeRequest` for rebase.
+public enum CheckoutMergeStrategy: String, Sendable, Hashable, Encodable, CaseIterable {
+    case merge, squash
+}
+
 /// Source: messages.ts `CheckoutMergeRequestSchema`. No capability gate.
 public struct CheckoutMergeRequest: PaseoRequest {
     public static let type = "checkout_merge_request"
@@ -163,11 +170,13 @@ public struct CheckoutMergeRequest: PaseoRequest {
     public var requestId = ""
     public var cwd: String
     public var baseRef: String?
-    /// `merge` or `squash` only; rebase is deliberately absent from this RPC.
-    public var strategy: String?
+    public var strategy: CheckoutMergeStrategy?
     public var requireCleanTarget: Bool?
 
-    public init(cwd: String, baseRef: String? = nil, strategy: String? = nil, requireCleanTarget: Bool? = nil) {
+    public init(
+        cwd: String, baseRef: String? = nil, strategy: CheckoutMergeStrategy? = nil,
+        requireCleanTarget: Bool? = nil
+    ) {
         self.cwd = cwd
         self.baseRef = baseRef
         self.strategy = strategy
