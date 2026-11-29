@@ -67,8 +67,12 @@ struct WorkspaceChangesView: View {
     }
 
     /// Forge-aware PR/MR wording. GitHub talks about pull requests, GitLab about merge requests.
+    /// The payload's forge rides along even when no PR/MR is open, which is exactly when the
+    /// Create action appears; the inner status only carries one while a change request exists.
     private var wording: ChangeRequestWording {
-        ChangeRequestWording(forge: (extras.prStatus ?? checkout.prStatus)?.forge)
+        ChangeRequestWording(
+            forge: extras.prForge ?? checkout.prForge
+                ?? (extras.prStatus ?? checkout.prStatus)?.forge)
     }
 
     /// The branch the workspace is on, or nil for a detached HEAD. Upstream's switcher has no
@@ -431,7 +435,8 @@ struct WorkspaceChangesView: View {
     }
 
     /// The "…" menu: Pull, Update from <base>, Merge PR (squash/merge/rebase with confirmation),
-    /// and the auto-merge toggle when the host supports it. Disabled items carry a one-line reason.
+    /// and the forge's auto-merge actions when the host supports them. Disabled items carry a
+    /// one-line reason.
     private var moreMenu: some View {
         Menu {
             Section("Diff options") {
@@ -484,9 +489,10 @@ struct WorkspaceChangesView: View {
             return "branch is not connected to a remote yet"
         }
         guard !checkout.isDirty else { return "commit or stash local changes first" }
-        // Prefer the origin counts; `aheadBehind` is the fallback for statuses that only carry it.
-        let ahead = checkout.status?.aheadOfOrigin ?? checkout.aheadBehind?.ahead ?? 0
-        guard let behind = checkout.status?.behindOfOrigin ?? checkout.aheadBehind?.behind else {
+        // Upstream reads only the origin counts (`policy.ts:getPullAndPushUnavailableMessage`);
+        // a nil `behindOfOrigin` is "no incoming changes", never the summary ahead/behind.
+        let ahead = checkout.status?.aheadOfOrigin ?? 0
+        guard let behind = checkout.status?.behindOfOrigin else {
             return "no incoming changes to pull"
         }
         if ahead == 0 && behind == 0 { return "branch is already in sync" }
@@ -520,37 +526,43 @@ struct WorkspaceChangesView: View {
     }
 
     @ViewBuilder private var autoMergeSection: some View {
-        if autoMergeState == true {
-            // Upstream's disarm action is labelled with the state it leaves behind.
-            Button("Auto-merge enabled") { setAutoMerge(enabled: false) }
-        } else {
-            // Upstream surfaces one enable action per merge method; the toggle used to offer
-            // only squash, which left merge and rebase unavailable.
-            gitMenuItem("Auto merge (squash)", reason: autoMergeUnavailableReason) {
-                setAutoMerge(enabled: true, method: .squash)
+        let availability = autoMergeAvailability
+        if availability.isEnabled {
+            // Upstream's disarm action is labelled with the state it leaves behind, and is
+            // disabled when the account may not disable it (`policy.ts:563-575`).
+            gitMenuItem(
+                "Auto-merge enabled",
+                reason: availability.canDisable ? nil : "this account can't disable auto-merge"
+            ) {
+                setAutoMerge(enabled: false)
             }
-            gitMenuItem("Auto merge (merge)", reason: autoMergeUnavailableReason) {
-                setAutoMerge(enabled: true, method: .merge)
-            }
-            gitMenuItem("Auto merge (rebase)", reason: autoMergeUnavailableReason) {
-                setAutoMerge(enabled: true, method: .rebase)
+        } else if !availability.allowedMethods.isEmpty {
+            // Upstream surfaces one enable action per merge method the forge permits.
+            ForEach(availability.allowedMethods, id: \.self) { method in
+                gitMenuItem(
+                    "Auto merge (\(method.rawValue))",
+                    reason: autoMergeUnavailableReason(availability)
+                ) {
+                    setAutoMerge(enabled: true, method: method)
+                }
             }
         }
     }
 
-    private var autoMergeUnavailableReason: String? {
-        canMergePR ? nil : "no open \(wording.abbreviation)"
+    private var autoMergeAvailability: AutoMergeAvailability {
+        AutoMergeAvailability(status: extras.prStatus ?? checkout.prStatus)
     }
 
-    /// Read from the forge facts when the daemon sent them: present object means auto-merge is
-    /// armed, explicit null means off, missing key means the daemon didn't say.
-    private var autoMergeState: Bool? {
-        guard let github = (extras.prStatus?.github ?? checkout.prStatus?.github) else { return nil }
-        switch github["autoMergeRequest"] {
-        case nil: return nil
-        case .some(.null): return false
-        case .some: return true
-        }
+    /// Why arming auto-merge is unavailable, following upstream's guards. Nil when it can run.
+    private func autoMergeUnavailableReason(_ availability: AutoMergeAvailability) -> String? {
+        if availability.canEnable { return nil }
+        guard let badge = extras.prBadge else { return "no open \(wording.abbreviation)" }
+        if !badge.isOpen || badge.isMerged { return "no open \(wording.abbreviation)" }
+        if badge.isDraft { return "the \(wording.abbreviation) is a draft" }
+        if badge.mergeable == .conflicting { return "the \(wording.abbreviation) has conflicts" }
+        if !availability.hasFacts { return "auto-merge is unavailable for this forge" }
+        if availability.isBlockedByQueue { return "the merge queue is blocking auto-merge" }
+        return "auto-merge is not available for this \(wording.abbreviation)"
     }
 
     private func setAutoMerge(enabled: Bool, method: PullRequestMergeMethod? = nil) {

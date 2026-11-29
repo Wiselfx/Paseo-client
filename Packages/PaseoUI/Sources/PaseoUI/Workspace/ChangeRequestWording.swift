@@ -38,7 +38,9 @@ struct ChangeRequestWording: Sendable, Hashable {
 
     var createSheetTitle: String { "Create \(noun)" }
 
-    var descriptionAccessibilityLabel: String { "\(noun.capitalized) description" }
+    var descriptionAccessibilityLabel: String {
+        isMergeRequest ? "MR description" : "Pull request description"
+    }
 
     var mergeLabel: String { "Merge \(abbreviation)" }
 
