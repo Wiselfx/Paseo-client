@@ -5,6 +5,8 @@ import SwiftUI
 /// The detail page's Actions rows: pause or resume, run now, edit, and Delete. Delete asks first,
 /// with the dialog attached to its own button, and pops back to the list when it succeeds.
 struct ScheduleActionRows: View {
+    /// The daemon that owns the schedule; the editor route carries it so Save stays host-scoped.
+    let hostID: String
     let session: HostSession
     let scheduleId: String
     let summary: ScheduleSummary
@@ -35,7 +37,8 @@ struct ScheduleActionRows: View {
             PageLink(
                 ClaudeSchedulesView.Route.editor(
                     ClaudeSchedulesView.EditorSeed(
-                        stored: stored, isHeartbeat: stored.summary.target.agentId != nil)),
+                        hostID: hostID, stored: stored,
+                        isHeartbeat: stored.summary.target.agentId != nil)),
                 title: "Edit schedule"
             )
             .accessibilityLabel("Edit schedule")
