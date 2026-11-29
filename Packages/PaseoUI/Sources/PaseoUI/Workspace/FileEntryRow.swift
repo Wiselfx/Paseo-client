@@ -22,6 +22,10 @@ struct FileEntryRow: View {
     let onNewFile: () -> Void
     let onNewFolder: () -> Void
     let onDelete: () -> Void
+    /// A Files-filter match can show itself in the tree; nil (an ordinary tree row) hides it.
+    var onReveal: (() -> Void)? = nil
+    /// A filter match hides New file/New folder: the draft would land somewhere off screen.
+    var allowsCreating = true
 
     @Environment(\.toast) private var toast
     /// "Mention in chat" from a row's long-press; nil disables the action.
@@ -43,6 +47,9 @@ struct FileEntryRow: View {
         .background(isRevealed ? Palette.chip.opacity(0.9) : Color.clear)
         .draggable(relativePath)
         .contextMenu {
+            if let onReveal {
+                Button("Reveal in Files", systemImage: "folder", action: onReveal)
+            }
             if !entry.isDirectory {
                 Button("Add to chat", systemImage: "at") {
                     mentionInChat?(relativePath)
@@ -52,7 +59,7 @@ struct FileEntryRow: View {
             Button("Save to Files…", systemImage: "square.and.arrow.down", action: onSaveToFiles)
             Button("Rename…", systemImage: "pencil", action: onRename)
             Button("Duplicate", systemImage: "plus.square.on.square", action: onDuplicate)
-            if entry.isDirectory {
+            if entry.isDirectory && allowsCreating {
                 Button("New file", systemImage: "doc", action: onNewFile)
                 Button("New folder", systemImage: "folder", action: onNewFolder)
             }

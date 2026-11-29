@@ -16,6 +16,9 @@ struct WorkspaceFilesView: View {
     /// Workspace-relative path of a file the Files page should flash and scroll to
     /// ("Reveal in Files page" from the viewer); consumed by the containing directory page.
     @State private var revealTarget: String?
+    /// The workspace-wide name filter, shared by every folder page. Typing replaces the tree
+    /// with matches from anywhere in the workspace; clearing returns to the tree as it was.
+    @State private var filter = WorkspaceFileFilter()
     @Environment(\.shellDrawer) private var shellDrawer
 
     private var files: WorkspaceFiles { checkout.files }
@@ -50,6 +53,11 @@ struct WorkspaceFilesView: View {
         // this the window's black shows through in dark and pure black.
         .background(Palette.panel)
         .onAppear { syncDrawerBack() }
+        .task(id: filter.query) {
+            // One search for the whole page: the per-folder pages only display the answer.
+            // 100 ms debounce, matching upstream's file filter.
+            await filter.search(using: files)
+        }
         .onChange(of: path) { _, _ in
             syncDrawerBack()
             rememberLocation()
@@ -57,6 +65,9 @@ struct WorkspaceFilesView: View {
         .onChange(of: openFile) { _, _ in
             syncDrawerBack()
             rememberLocation()
+        }
+        .onChange(of: filter.query) { _, _ in
+            syncDrawerBack()
         }
         .onDisappear {
             shellDrawer?.panelHandlesBack = false
@@ -70,12 +81,16 @@ struct WorkspaceFilesView: View {
     /// swipe). The header's chevron pops one page, file or folder, and closes the panel only
     /// when nothing is pushed.
     private func syncDrawerBack() {
-        shellDrawer?.panelHandlesBack = !path.isEmpty
-        shellDrawer?.panelPopOne = path.isEmpty && openFile == nil ? nil : { popOnePage() }
+        shellDrawer?.panelHandlesBack = filter.isActive || !path.isEmpty
+        shellDrawer?.panelPopOne =
+            filter.isActive || !path.isEmpty || openFile != nil ? { popOnePage() } : nil
     }
 
     private func popOnePage() {
-        if openFile != nil {
+        // Back out of a search first: the tree returns where it was.
+        if filter.isActive {
+            filter.clear()
+        } else if openFile != nil {
             openFile = nil
         } else if !path.isEmpty {
             path.removeLast()
@@ -87,25 +102,46 @@ struct WorkspaceFilesView: View {
             path.map(\.path), openFile: openFile, in: checkout.workspaceId)
     }
 
-    /// Pop the file off the stack; the containing directory page stays and consumes
-    /// `revealTarget` to flash the row.
+    /// Pop the file off the stack and open the folder that holds it, whose page consumes
+    /// `revealTarget` to flash the row. The stack is rebuilt from the full relative path so Back
+    /// steps up its ancestors.
     private func reveal(relPath: String) {
         openFile = nil
+        path = folderStack(for: WorkspaceFileFormat.containingDirectory(relPath))
         revealTarget = relPath
+    }
+
+    /// "Reveal in Files" on a filter match: leave the search, then show the file in the tree.
+    private func revealMatch(relPath: String) {
+        filter.clear()
+        reveal(relPath: relPath)
     }
 
     private func directoryList(path: String) -> some View {
         WorkspaceFilesDirectoryList(
-            checkout: checkout, relPath: path,
+            checkout: checkout, relPath: path, filter: filter,
             onBack: self.path.isEmpty ? nil : { self.path.removeLast() },
             onOpenDirectory: { folder in
-                self.path.append(FilePathItem(path: folder))
+                self.path = folderStack(for: folder)
             },
             onOpenFile: { file in
                 openFile = file
             },
             revealTarget: revealTarget,
-            onRevealConsumed: { revealTarget = nil })
+            onRevealConsumed: { revealTarget = nil },
+            onRevealInFiles: revealMatch)
+    }
+
+    /// The navigation stack for a workspace-relative folder: every ancestor, so Back walks up.
+    /// The tree already opens folders by their cwd-relative path, so both roads agree.
+    private func folderStack(for path: String) -> [FilePathItem] {
+        var parts: [String] = []
+        var stack: [FilePathItem] = []
+        for part in path.split(separator: "/") where part != "." && part != ".." {
+            parts.append(String(part))
+            stack.append(FilePathItem(path: parts.joined(separator: "/")))
+        }
+        return stack
     }
 
     /// The folder a file lives in, as the back label; "Files" at the root.

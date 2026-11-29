@@ -9,6 +9,9 @@ import UIKit
 struct WorkspaceFilesDirectoryList: View {
     let checkout: CheckoutStore
     let relPath: String
+    /// The workspace-wide name filter owned by the page above the stack. Every folder page
+    /// shows it; while it holds text, matches replace this folder's rows.
+    @Bindable var filter: WorkspaceFileFilter
     let onBack: (() -> Void)?
     let onOpenDirectory: (String) -> Void
     let onOpenFile: (String) -> Void
@@ -16,6 +19,8 @@ struct WorkspaceFilesDirectoryList: View {
     var revealTarget: String?
     /// Called once the containing page has consumed `revealTarget` (or timed out).
     var onRevealConsumed: () -> Void = {}
+    /// "Reveal in Files" on a filter match: leave the search and show the file in the tree.
+    var onRevealInFiles: ((String) -> Void)? = nil
 
     /// The listing of this page's directory, captured when this page's refresh completed. The
     /// store keeps a single listing, so pages snapshot it rather than watch it change.
@@ -55,7 +60,12 @@ struct WorkspaceFilesDirectoryList: View {
         VStack(spacing: 0) {
             header
             ClaudeDivider()
-            content
+            WorkspaceFileFilterField(text: $filter.query)
+            if filter.isActive {
+                filterResults
+            } else {
+                content
+            }
         }
         // Every pushed folder draws its own header row; the system bar would duplicate it.
         .toolbarVisibility(.hidden, for: .navigationBar)
@@ -219,6 +229,85 @@ struct WorkspaceFilesDirectoryList: View {
                 list(visible)
             }
         }
+    }
+
+    // MARK: Filter results
+
+    /// The workspace-wide matches while the field holds text: rows from the same `FileEntryRow`
+    /// (so the actions match the tree), or the quiet loading / empty / error states.
+    @ViewBuilder private var filterResults: some View {
+        switch filter.presentation(showHidden: showHidden) {
+        case .loading:
+            LoadingState()
+        case .empty:
+            EmptyState(systemImage: "magnifyingglass", title: "No matching files")
+                .padding(.horizontal, Space.xl)
+        case .failed(let message):
+            InlineBanner(
+                .failure, title: message,
+                action: (
+                    "Try again",
+                    { Task { await filter.search(using: files, debounce: false) } }
+                )
+            )
+            .padding(.horizontal, Space.lg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        case .results(let matches):
+            filterList(matches)
+        }
+    }
+
+    private func filterList(_ matches: [WorkspaceFileFilter.Match]) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(matches) { match in
+                    VStack(spacing: 0) {
+                        ClaudeDivider()
+                            .padding(.leading, 46)
+                            .opacity(match.id == matches.first?.id ? 0 : 1)
+                        FileEntryRow(
+                            entry: match.entry,
+                            relativePath: match.path,
+                            absolutePath: absolutePath(for: match.path),
+                            // The folder, as the secondary line: the row is not under it here.
+                            subtitle: match.directory.isEmpty ? nil : match.directory,
+                            isRevealed: false,
+                            isBusy: sharingPath == match.path || savingToFilesPath == match.path,
+                            onOpen: { open(match) },
+                            onShare: { share(match.entry) },
+                            onSaveToFiles: { saveToFiles(match.entry) },
+                            onRename: { promptRename(match.entry) },
+                            onDuplicate: { Task { await duplicate(match.entry) } },
+                            onNewFile: {},
+                            onNewFolder: {},
+                            onDelete: { pendingDelete = match.entry },
+                            onReveal: onRevealInFiles.map { reveal in
+                                { reveal(match.path) }
+                            },
+                            allowsCreating: false)
+                    }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Same gesture as the tree: ask the daemon again, including files an agent just wrote.
+        .refreshable { await filter.search(using: files, debounce: false) }
+    }
+
+    /// A match opens like a tree row: a file in the viewer, a folder in the tree (leaving the
+    /// search), exactly upstream's `handleMatchPress`.
+    private func open(_ match: WorkspaceFileFilter.Match) {
+        filter.clear()
+        if match.isDirectory {
+            onOpenDirectory(match.path)
+        } else {
+            onOpenFile(match.path)
+        }
+    }
+
+    private func absolutePath(for relativePath: String) -> String {
+        let root = checkout.cwd.hasSuffix("/") ? String(checkout.cwd.dropLast()) : checkout.cwd
+        return root + "/" + relativePath
     }
 
     private var hiddenCount: Int {
@@ -405,7 +494,15 @@ struct WorkspaceFilesDirectoryList: View {
                 let renamed = await files.rename(path: path, to: name)
                 showToast(renamed != nil ? "Renamed" : (files.error ?? "Couldn't rename."))
             }
-            await refresh()
+            await refreshAfterMutation()
+        }
+    }
+
+    /// The page's listing and, while a search is up, its matches both answer to the same files.
+    private func refreshAfterMutation() async {
+        await refresh()
+        if filter.isActive {
+            await filter.search(using: files, debounce: false)
         }
     }
 
@@ -479,7 +576,7 @@ struct WorkspaceFilesDirectoryList: View {
         } else {
             showToast(files.error ?? "Couldn't duplicate.")
         }
-        await refresh()
+        await refreshAfterMutation()
     }
 
     private func deleteEntry(_ entry: FileExplorerEntry) async {
@@ -490,7 +587,7 @@ struct WorkspaceFilesDirectoryList: View {
         } else {
             showToast(files.error ?? "Couldn't delete.")
         }
-        await refresh()
+        await refreshAfterMutation()
     }
 
     private func showToast(_ text: String) {

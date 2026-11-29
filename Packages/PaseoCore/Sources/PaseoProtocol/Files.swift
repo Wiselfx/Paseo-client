@@ -28,6 +28,16 @@ public struct FileExplorerEntry: Sendable, Hashable, Decodable, Identifiable {
     public var size: Int
     public var modifiedAt: String
 
+    public init(
+        name: String, path: String, kind: FileExplorerEntryKind, size: Int, modifiedAt: String
+    ) {
+        self.name = name
+        self.path = path
+        self.kind = kind
+        self.size = size
+        self.modifiedAt = modifiedAt
+    }
+
     public var id: String { path }
     public var isDirectory: Bool { kind == .directory }
 }
@@ -150,6 +160,84 @@ public struct FileExplorerRequest: PaseoRequest {
             self.directory = directory
             self.file = file
             self.error = error
+        }
+    }
+}
+
+/// How a directory suggestion query matches: `fuzzy` (the default) or `suffix`.
+/// Source: messages.ts `DirectorySuggestionsRequestSchema.matchMode`.
+public enum DirectorySuggestionMatchMode: String, Sendable, Encodable, Hashable {
+    case fuzzy
+    case suffix
+}
+
+/// Source: messages.ts `DirectorySuggestionsRequestSchema`,
+/// `DirectorySuggestionsResponseSchema`. The road the Files filter and the command center's file
+/// search use (`packages/app/src/file-explorer/filter/internal/results.tsx`,
+/// `packages/app/src/command-center/workspace-file-search.ts`).
+public struct DirectorySuggestionsRequest: PaseoRequest {
+    public static let type = "directory_suggestions_request"
+    public static let responseType = "directory_suggestions_response"
+    public var requestId = ""
+    public var query: String
+    public var cwd: String?
+    public var includeFiles: Bool?
+    public var includeDirectories: Bool?
+    public var matchMode: DirectorySuggestionMatchMode?
+    public var limit: Int?
+
+    public init(
+        cwd: String? = nil,
+        query: String,
+        includeFiles: Bool? = nil,
+        includeDirectories: Bool? = nil,
+        matchMode: DirectorySuggestionMatchMode? = nil,
+        limit: Int? = nil
+    ) {
+        self.cwd = cwd
+        self.query = query
+        self.includeFiles = includeFiles
+        self.includeDirectories = includeDirectories
+        self.matchMode = matchMode
+        self.limit = limit
+    }
+
+    public struct Response: Decodable, Sendable {
+        public var requestId: String
+        public var directories: [String]
+        public var entries: [Entry]
+        public var error: String?
+
+        public struct Entry: Decodable, Sendable, Hashable {
+            public var path: String
+            public var kind: FileExplorerEntryKind
+
+            public init(path: String, kind: FileExplorerEntryKind) {
+                self.path = path
+                self.kind = kind
+            }
+        }
+
+        public init(
+            requestId: String, directories: [String], entries: [Entry], error: String?
+        ) {
+            self.requestId = requestId
+            self.directories = directories
+            self.entries = entries
+            self.error = error
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case requestId, directories, entries, error
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            requestId = try container.decode(String.self, forKey: .requestId)
+            directories = try container.decode([String].self, forKey: .directories)
+            // The schema defaults `entries` to []: an older daemon may omit it entirely.
+            entries = try container.decodeIfPresent([Entry].self, forKey: .entries) ?? []
+            error = try container.decodeIfPresent(String.self, forKey: .error)
         }
     }
 }
