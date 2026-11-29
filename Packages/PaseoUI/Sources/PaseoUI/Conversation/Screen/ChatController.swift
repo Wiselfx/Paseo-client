@@ -992,15 +992,17 @@ extension EnvironmentValues {
 
     // MARK: Saved drafts
 
-    /// Restores the persisted draft when the conversation opens and the store's draft is empty
-    /// (R1.A): the same store the draft screen writes to.
+    /// Restores the persisted draft when the conversation opens (R1.A): the text and the
+    /// attachments that were in the tray, from the same store the draft screen writes to.
+    /// `Upstream: packages/app/src/composer/draft/input-draft.ts:240-255`.
     func seedSavedDraft() {
-        guard store.draft.isEmpty else { return }
-        if let saved = DraftStore.shared.input(for: DraftKey.agent(store.agentId)),
-            !saved.text.isEmpty
-        {
+        guard
+            let saved = DraftStore.shared.input(for: DraftKey.agent(store.agentId))
+        else { return }
+        if store.draft.isEmpty, !saved.text.isEmpty {
             store.draft = saved.text
         }
+        attachmentStore.restore(saved.attachments, for: store.agentId)
     }
 
     /// Every keystroke goes to the draft store; the store coalesces the writes (200 ms) and

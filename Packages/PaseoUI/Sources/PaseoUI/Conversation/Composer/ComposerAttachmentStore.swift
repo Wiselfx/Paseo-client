@@ -22,11 +22,52 @@ final class ComposerAttachmentStore {
         items[id] ?? []
     }
 
+    /// Puts the persisted draft's attachments back in the tray when a conversation opens. Runs
+    /// once: a tray that already holds something is left alone, and a removed pill is gone from
+    /// the persisted draft because every tray change is written below.
+    func restore(_ attachments: [DraftAttachment], for id: String) {
+        guard items[id]?.isEmpty ?? true, !attachments.isEmpty else { return }
+        items[id] = attachments.map(Self.item(for:))
+    }
+
+    /// A tray pill for a persisted attachment. Uploaded files keep their daemon reference, so the
+    /// pill sends as it did before the relaunch; the bytes are the daemon's, not this device's.
+    private static func item(for record: DraftAttachment) -> ComposerAttachmentItem {
+        if let file = record.uploadedFile {
+            return ComposerAttachmentItem(
+                fileName: file.fileName, mimeType: file.mimeType, byteCount: file.size,
+                data: Data(), thumbnail: nil, phase: .done(file))
+        }
+        return ComposerAttachmentItem(
+            fileName: displayName(for: record.attachment),
+            mimeType: mimeType(of: record.attachment), byteCount: 0, data: Data(),
+            thumbnail: nil, phase: .attached(record.attachment))
+    }
+
+    /// The attachments a send would carry right now: uploaded files and forge picks.
+    private func readyAttachments(for id: String) -> [AgentAttachment] {
+        (items[id] ?? []).compactMap { item in
+            switch item.phase {
+            case .done(let file): .uploadedFile(file)
+            case .attached(let attachment): attachment
+            case .decoding, .pending, .uploading, .failed: nil
+            }
+        }
+    }
+
+    /// Writes the tray's sendable attachments beside the draft's text, so a relaunch brings the
+    /// pills back (`Upstream: packages/app/src/composer/draft/input-draft.ts:192-196`).
+    private func persist(_ id: String) {
+        let records = readyAttachments(for: id).map(DraftAttachment.init)
+        DraftStore.shared.editAttachments(records, for: DraftKey.agent(id))
+    }
+
     /// Adds an item and kicks off the serial upload pump (one upload at a time — the daemon
     /// pipeline is single-stream per conversation).
     func add(_ item: ComposerAttachmentItem, to id: String, store: ConversationStore) {
         items[id, default: []].append(item)
         pump(id, store: store)
+        persist(id)
     }
 
     /// Adds a forge issue/change request pick from the search sheet. No bytes, no upload:
@@ -71,6 +112,7 @@ final class ComposerAttachmentStore {
         items[id]?.removeAll { $0.id == itemId }
         // Cancel is whole-conversation: only cancel when the removed pill is the one in flight.
         if wasUploading { store.cancelUpload() }
+        persist(id)
     }
 
     /// Drops the successful attachments (the ones that rode this send). Failed ones stay.
@@ -81,6 +123,7 @@ final class ComposerAttachmentStore {
             case .decoding, .pending, .uploading, .failed: return false
             }
         }
+        persist(id)
     }
 
     func resumePump(_ id: String, store: ConversationStore) {
@@ -114,6 +157,32 @@ final class ComposerAttachmentStore {
         guard let index = list.firstIndex(where: { $0.id == itemId }) else { return }
         list[index].phase = phase
         items[id] = list
+        persist(id)
+    }
+
+    // MARK: Names
+
+    /// The pill's title for a restored structured attachment.
+    private static func displayName(for attachment: AgentAttachment) -> String {
+        switch attachment {
+        case .forgeChangeRequest(let forge): return "#\(forge.number)"
+        case .forgeIssue(let forge): return "#\(forge.number)"
+        case .githubPullRequest(let forge): return "#\(forge.number)"
+        case .githubIssue(let forge): return "#\(forge.number)"
+        case .uploadedFile(let file): return file.fileName
+        case .text, .review, .unknown: return "Attachment"
+        }
+    }
+
+    private static func mimeType(of attachment: AgentAttachment) -> String {
+        switch attachment {
+        case .forgeChangeRequest(let forge): return forge.mimeType
+        case .forgeIssue(let forge): return forge.mimeType
+        case .githubPullRequest(let forge): return forge.mimeType
+        case .githubIssue(let forge): return forge.mimeType
+        case .uploadedFile(let file): return file.mimeType
+        case .text, .review, .unknown: return "application/octet-stream"
+        }
     }
 }
 extension ComposerAttachmentStore {

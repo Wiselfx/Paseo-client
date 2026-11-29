@@ -2,23 +2,22 @@ import Foundation
 import Observation
 import PaseoProtocol
 
-/// One attachment kept beside a draft's text. The record shape mirrors upstream's
-/// `DraftInput.attachments` (`Upstream: packages/app/src/stores/draft-store/state.ts:15-18`);
-/// our composer's attachments are uploaded files, so that is the reference it keeps
-/// (`AgentAttachment.UploadedFileAttachment`).
+/// One attachment kept beside a draft's text. The record mirrors upstream's
+/// `DraftInput.attachments` (`Upstream: packages/app/src/stores/draft-store/state.ts:15-18`):
+/// both uploaded-file references and structured forge picks ride with the draft, so a relaunch
+/// brings the pills back. Our composer's images and files upload as they are attached, so their
+/// reference is an `AgentAttachment.uploadedFile`.
 public struct DraftAttachment: Codable, Hashable, Sendable {
-    public var id: String
-    public var fileName: String
-    public var mimeType: String
-    public var size: Int
-    public var path: String
+    /// The wire attachment the daemon will receive with the send.
+    public var attachment: AgentAttachment
 
-    public init(id: String, fileName: String, mimeType: String, size: Int, path: String) {
-        self.id = id
-        self.fileName = fileName
-        self.mimeType = mimeType
-        self.size = size
-        self.path = path
+    public init(_ attachment: AgentAttachment) {
+        self.attachment = attachment
+    }
+
+    /// The uploaded file, when this is one.
+    public var uploadedFile: AgentAttachment.UploadedFileAttachment? {
+        attachment.uploadedFile
     }
 }
 
@@ -230,6 +229,24 @@ public final class DraftStore {
         let previous = records[key]
         if previous?.lifecycle == .active, previous?.input.text == text { return }
         let attachments = previous?.lifecycle == .active ? previous?.input.attachments ?? [] : []
+        let input = DraftInput(text: text, attachments: attachments)
+        records[key] = DraftRecord(
+            input: input, lifecycle: input.hasContent ? .active : .abandoned,
+            updatedAt: Self.nowMs(), version: (previous?.version ?? 0) + 1)
+        schedulePersist()
+    }
+
+    /// The draft's attachments, on every add, upload and remove. The text stays; a draft that
+    /// has attachments but no text is still active (`hasContent`), as upstream's `setAttachments`
+    /// keeps it (`input-draft.ts:192-196`). Called with an empty list on a draft that is not
+    /// active is a no-op: a finished record is not reopened by a tray cleanup after the send.
+    /// `Upstream: packages/app/src/stores/draft-store/state.ts:40-54`.
+    public func editAttachments(_ attachments: [DraftAttachment], for key: String) {
+        migrateLegacyDraft(for: key)
+        let previous = records[key]
+        guard !attachments.isEmpty || previous?.lifecycle == .active else { return }
+        if previous?.lifecycle == .active, previous?.input.attachments == attachments { return }
+        let text = previous?.lifecycle == .active ? previous?.input.text ?? "" : ""
         let input = DraftInput(text: text, attachments: attachments)
         records[key] = DraftRecord(
             input: input, lifecycle: input.hasContent ? .active : .abandoned,

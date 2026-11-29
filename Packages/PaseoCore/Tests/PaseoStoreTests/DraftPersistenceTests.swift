@@ -112,6 +112,78 @@ struct DraftPersistenceTests {
         #expect(store.input(for: DraftKey.draft("d1"))?.text == "keep me")
     }
 
+    // MARK: Attachments (CP12)
+
+    private var file: AgentAttachment.UploadedFileAttachment {
+        .init(
+            id: "f1", fileName: "notes.pdf", mimeType: "application/pdf", size: 42,
+            path: "/daemon/uploads/f1")
+    }
+
+    @Test func attachmentsKeepTheDraftActiveWithoutText() {
+        let store = DraftStore(fileURL: nil)
+
+        store.editAttachments([DraftAttachment(.uploadedFile(file))], for: DraftKey.agent("a1"))
+
+        let record = store.record(for: DraftKey.agent("a1"))
+        #expect(record?.lifecycle == .active)
+        #expect(record?.input.attachments == [DraftAttachment(.uploadedFile(file))])
+    }
+
+    @Test func textAndAttachmentsWriteAndReloadTogether() {
+        let url = scratchURL()
+        let store = DraftStore(fileURL: url)
+        let key = DraftKey.agent("a1")
+
+        store.editText("hello", for: key)
+        store.editAttachments([DraftAttachment(.uploadedFile(file))], for: key)
+        store.editAttachments([DraftAttachment(.uploadedFile(file))], for: key) // no double version
+        #expect(store.record(for: key)?.version == 2)
+        store.flush()
+
+        let reloaded = DraftStore(fileURL: url)
+        #expect(reloaded.input(for: key)?.text == "hello")
+        #expect(reloaded.input(for: key)?.attachments.first?.uploadedFile == file)
+
+        // A later keystroke keeps the attachments, as upstream's editDraftRecordText does.
+        reloaded.editText("hello again", for: key)
+        #expect(reloaded.input(for: key)?.attachments.first?.uploadedFile == file)
+    }
+
+    @Test func sendingClearsTheAttachmentsToo() {
+        let store = DraftStore(fileURL: nil)
+        let key = DraftKey.agent("a1")
+        store.editAttachments([DraftAttachment(.uploadedFile(file))], for: key)
+
+        store.markSent(key)
+
+        #expect(store.record(for: key)?.lifecycle == .sent)
+        #expect(store.record(for: key)?.input.attachments == [])
+    }
+
+    @Test func anEmptyTrayDoesNotReopenASentDraft() {
+        let store = DraftStore(fileURL: nil)
+        let key = DraftKey.agent("a1")
+        store.editText("sent text", for: key)
+        store.markSent(key)
+
+        // The tray cleanup that follows the send writes an empty attachment list.
+        store.editAttachments([], for: key)
+
+        #expect(store.record(for: key)?.lifecycle == .sent)
+    }
+
+    @Test func removingTheLastAttachmentAbandonsAnEmptyDraft() {
+        let store = DraftStore(fileURL: nil)
+        let key = DraftKey.agent("a1")
+        store.editAttachments([DraftAttachment(.uploadedFile(file))], for: key)
+
+        store.editAttachments([], for: key)
+
+        #expect(store.record(for: key)?.lifecycle == .abandoned)
+        #expect(store.input(for: key) == nil)
+    }
+
     @Test func legacyUserDefaultsDraftMovesIntoTheStoreAndItsKeyGoesAway() {
         let agentId = "legacy-\(UUID().uuidString)"
         let legacyKey = DraftStore.legacyAgentPrefix + agentId
