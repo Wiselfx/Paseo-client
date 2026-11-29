@@ -18,6 +18,7 @@ struct SchedulesListPage: View {
 
     @State private var now = Date.now
     @State private var deleteRequest: ScheduleSummary?
+    @State private var filter: ScheduleFilter = .active
 
     private var schedules: SchedulesStore { session.schedules }
     /// Built once per pass, and only when a schedule targets an agent: `state` consults it for those
@@ -30,7 +31,19 @@ struct SchedulesListPage: View {
         return Set(session.agents.map(\.id))
     }
 
+    /// Rows for the selected filter. The state is derived (it also consults the agent directory
+    /// for agent targets), so an expiry crossing while the list polls moves a row between buckets.
+    private func visibleSchedules(knownAgentIds: Set<String>?) -> [ScheduleSummary] {
+        let selected = filter
+        let current = now
+        return schedules.schedules.filter {
+            selected.includes($0.state(now: current, knownAgentIds: knownAgentIds))
+        }
+    }
+
     var body: some View {
+        let known = knownAgentIds()
+        let visible = visibleSchedules(knownAgentIds: known)
         Group {
             if !schedules.isSupported {
                 unsupportedState
@@ -43,7 +56,14 @@ struct SchedulesListPage: View {
             } else if schedules.schedules.isEmpty {
                 emptyState
             } else {
-                list
+                VStack(spacing: 0) {
+                    filterBar
+                    if visible.isEmpty {
+                        filterEmptyState
+                    } else {
+                        list(visible, knownAgentIds: known)
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -70,7 +90,30 @@ struct SchedulesListPage: View {
         }
     }
 
-    private var list: some View {
+    private var filterBar: some View {
+        Picker("Filter", selection: $filter) {
+            ForEach(ScheduleFilter.allCases) { option in
+                Text(option.title).tag(option)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
+        .background(Palette.background)
+        .accessibilityIdentifier("schedules.filter")
+    }
+
+    private var filterEmptyState: some View {
+        Group {
+            switch filter {
+            case .active: emptyState
+            case .ended: EmptyState(systemImage: "clock", title: "No ended schedules")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func list(_ visible: [ScheduleSummary], knownAgentIds: Set<String>?) -> some View {
         List {
             if let actionError = schedules.actionError {
                 Section {
@@ -79,11 +122,10 @@ struct SchedulesListPage: View {
                 }
             }
             Section {
-                let known = knownAgentIds()
-                ForEach(schedules.schedules) { summary in
+                ForEach(visible) { summary in
                     ScheduleListRow(
                         summary: summary,
-                        knownAgentIds: known,
+                        knownAgentIds: knownAgentIds,
                         now: now,
                         onSetPaused: { paused in Task { await setPaused(summary, paused: paused) } },
                         onRunNow: { Task { await runNow(summary) } },
@@ -160,7 +202,7 @@ struct SchedulesListPage: View {
     private var emptyState: some View {
         EmptyState(
             systemImage: "clock",
-            title: "No schedules yet",
+            title: "No active schedules",
             message: "Schedules run agents on a cadence.",
             action: (title: "New schedule", run: {
                 onNew()
