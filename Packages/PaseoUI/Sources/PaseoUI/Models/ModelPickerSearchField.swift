@@ -1,9 +1,10 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// The model picker's search field. It mirrors upstream's `SearchField`: a leading glyph, a
-/// lowercase-only query, and its own clear button. It never takes focus by itself, so opening the
-/// model page leaves the keyboard down until the person taps the field.
+/// The model picker's search field. It mirrors upstream's `SearchField` inside `SheetSearchDock`
+/// (`packages/app/src/components/mobile-model-page.tsx`): a leading glyph, a lowercase-only query,
+/// and its own clear button. It never takes focus by itself, so opening the model page leaves the
+/// keyboard down until the person taps the field.
 struct ModelPickerSearchField: View {
     @Binding var text: String
 
@@ -16,7 +17,7 @@ struct ModelPickerSearchField: View {
             TextField(
                 "Search models",
                 text: $text,
-                prompt: Text("Search models…").foregroundStyle(Palette.secondaryInk)
+                prompt: Text("Search models...").foregroundStyle(Palette.secondaryInk)
             )
             .font(.paseo(.callout))
             .autocorrectionDisabled()

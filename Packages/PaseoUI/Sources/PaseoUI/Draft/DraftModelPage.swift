@@ -9,6 +9,8 @@ struct DraftModelPage: View {
     let selectedId: String?
     /// The provider is still probing, so an empty list may yet fill in.
     let isLoading: Bool
+    /// The provider's display name, so typing it filters the list as it does upstream.
+    let providerLabel: String?
     let onSelect: (String) -> Void
 
     var body: some View {
@@ -16,6 +18,7 @@ struct DraftModelPage: View {
             models: models,
             selectedId: selectedId,
             isLoading: isLoading,
+            providerLabel: providerLabel,
             onPick: onSelect
         )
     }

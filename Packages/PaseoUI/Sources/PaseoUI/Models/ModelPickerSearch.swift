@@ -6,17 +6,25 @@ import PaseoStore
 ///
 /// A reduced port of upstream's `scoreTextFields` (`packages/app/src/provider-selection/provider-selection.ts`,
 /// `filterAndRankModelRows`): the query is trimmed and lowercased, split on whitespace, and every
-/// token must match one of the row's fields — label, id or description. Rows are ranked by match
-/// quality (exact, whole word, prefix, word start, substring, subsequence), then by label, so an
-/// exact name leads and a scattered subsequence ("gpt54" for "GPT-5.4") stays reachable.
+/// token must match one of the row's fields — label, id, provider label or description, as
+/// upstream's `getModelRowSearchFields`. Rows are ranked by match quality (exact, whole word,
+/// prefix, word start, substring, subsequence), then by label, so an exact name leads and a
+/// scattered subsequence ("gpt54" for "GPT-5.4") stays reachable.
 enum ModelPickerSearch {
     /// The rows that match `query`, best first. An empty or whitespace-only query keeps the
-    /// provider's own order untouched.
-    static func ranked(_ models: [AgentModelDefinition], query: String) -> [AgentModelDefinition] {
-        let tokens = tokens(in: query)
-        guard !tokens.isEmpty else { return models }
+    /// provider's own order untouched. `providerLabel` is the page's provider; like upstream, its
+    /// name is searchable even though every row on the page shares it.
+    static func ranked(
+        _ models: [AgentModelDefinition],
+        providerLabel: String?,
+        query: String
+    ) -> [AgentModelDefinition] {
+        let queryTokens = tokens(in: query)
+        guard !queryTokens.isEmpty else { return models }
         return models
-            .compactMap { model in score(model, tokens: tokens).map { (model, $0) } }
+            .compactMap { model in
+                score(model, providerLabel: providerLabel, tokens: queryTokens).map { (model, $0) }
+            }
             .sorted { lhs, rhs in
                 if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
                 let byLabel = lhs.0.label.localizedStandardCompare(rhs.0.label)
@@ -63,9 +71,10 @@ enum ModelPickerSearch {
     /// Each token's best score across the row's fields, or nil when one token matches nothing.
     private static func score(
         _ model: AgentModelDefinition,
+        providerLabel: String?,
         tokens: [String]
     ) -> Score? {
-        let fields = [model.label, model.id, model.description ?? ""]
+        let fields = [model.label, model.id, providerLabel ?? "", model.description ?? ""]
             .map { $0.lowercased() }
             .filter { !$0.isEmpty }
 
@@ -73,8 +82,8 @@ enum ModelPickerSearch {
         for token in tokens {
             var best: Score?
             for field in fields {
-                guard let score = score(token, in: field) else { continue }
-                if best.map({ score < $0 }) ?? true { best = score }
+                guard let fieldScore = score(token, in: field) else { continue }
+                if best.map({ fieldScore < $0 }) ?? true { best = fieldScore }
             }
             guard let best else { return nil }
             total.tier += best.tier

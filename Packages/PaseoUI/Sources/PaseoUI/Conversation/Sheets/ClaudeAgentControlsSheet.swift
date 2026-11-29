@@ -121,7 +121,9 @@ struct ClaudeAgentControlsSheet: View {
             case .models:
                 AgentModelPage(
                     models: models, currentModelId: store.agent?.model,
-                    isProviderLoading: providerIsLoading, onPick: { pickModel($0) })
+                    isProviderLoading: providerIsLoading,
+                    providerLabel: providerEntry?.label ?? providerId,
+                    onPick: { pickModel($0) })
             case .thinking:
                 AgentThinkingPage(
                     options: thinkingOptions, effectiveId: effectiveThinkingId,
