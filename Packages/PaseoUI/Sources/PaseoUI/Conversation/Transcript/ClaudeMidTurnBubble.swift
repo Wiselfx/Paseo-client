@@ -22,7 +22,8 @@ struct ClaudeMidTurnBubble: View {
                     text: message.text, isPending: row.isPending,
                     rewindChoices: [], onRewind: nil,
                     clientMessageId: message.clientMessageId,
-                    sentAt: PaseoDate.parse(row.timestamp)
+                    sentAt: PaseoDate.parse(row.timestamp),
+                    itemID: row.seqEnd
                 )
                 .rowAnchor(row.seqEnd)
                 .background { FindWash(highlighted: highlightedSeq == row.seqEnd) }

@@ -38,6 +38,7 @@ struct TranscriptCellRoot: View {
         .environment(\.richViewportHeight, env.viewport)
         .environment(\.claudeProcessCap, min(400, env.viewport * 0.5))
         .environment(\.transcriptRowFrames, env.rowFrames)
+        .environment(\.promptExpansion, env.promptExpansion)
         .environment(\.isSurfaceObscured, env.ui.surfaceObscured)
         .environment(\.scenePhase, env.ui.scenePhase)
         .foregroundStyle(Palette.ink)
