@@ -19,10 +19,10 @@ struct DraftAddProjectAction: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("draft.addProject")
         }
-        .padding(.bottom, 40)
-        // Top the footer up to the normal resting chrome (28 + 4 + 48 + 8 = 88): the hero must
-        // not move when the host has no workspace, and `HomeHeroLayout` shares this strip with
-        // the speaking draft (E2b §2).
+        .padding(.bottom, 96)
+        // Top the footer up to the normal resting chrome (28 + 4 + 44 + 4 + 8 + 48 + 8 = 144):
+        // the hero must not move when the host has no workspace, and `HomeHeroLayout` shares this
+        // strip with the speaking draft, import pill included (E2b §2).
         .padding(.bottom, Space.xs)
     }
 }
