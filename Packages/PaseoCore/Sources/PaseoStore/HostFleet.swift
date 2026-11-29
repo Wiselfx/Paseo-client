@@ -81,6 +81,14 @@ public final class HostFleet {
 
     public func session(for hostID: UUID) -> HostSession? { sessions[hostID] }
 
+    /// Whether any host already answers to this daemon id. One daemon is one session
+    /// (upstream keys `serverId:agentId`); a second connection to it must not attach.
+    public func hasHost(serverID: String) -> Bool {
+        hosts.contains { host in
+            (host.serverID ?? sessions[host.id]?.serverInfo?.serverId) == serverID
+        }
+    }
+
     public func host(for hostID: UUID) -> FleetHost? {
         hosts.first { $0.id == hostID }
     }

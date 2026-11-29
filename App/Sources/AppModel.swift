@@ -70,6 +70,12 @@ final class AppModel {
     private var connections: [UUID: DaemonConnection] = [:]
     /// Saved hosts whose background connect is in flight.
     private var connectingHostIDs: Set<UUID> = []
+    /// The in-flight background connect per saved host, with a token so a cancelled attempt that
+    /// resumes late cannot clear the bookkeeping of a newer one for the same host.
+    private var backgroundTasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Bumped by `disconnect()`. A background connect started before it must discard its socket
+    /// when it resumes, even if its task could not be cancelled while awaiting the handshake.
+    private var connectionGeneration = 0
     private let clientId: String
     /// The saved-host entry this session is connected to (nil in legacy flows until a connect
     /// succeeds).
@@ -366,6 +372,10 @@ final class AppModel {
     // MARK: Session lifecycle
 
     func disconnect() {
+        connectionGeneration += 1
+        for entry in backgroundTasks.values { entry.task.cancel() }
+        backgroundTasks.removeAll()
+        connectingHostIDs.removeAll()
         directoryWatch?.cancel()
         if let connection { connection.disconnect() }
         for (_, connection) in connections { connection.disconnect() }
@@ -447,6 +457,9 @@ final class AppModel {
     /// Disconnects and removes one host. The fleet picks the next primary; the caller decides
     /// whether the shell follows it.
     private func detachFleetHost(_ id: UUID) {
+        // A background connect for a host being removed must not attach it later.
+        backgroundTasks.removeValue(forKey: id)?.task.cancel()
+        connectingHostIDs.remove(id)
         connections.removeValue(forKey: id)?.disconnect()
         fleet.detach(id)
     }
@@ -510,19 +523,33 @@ final class AppModel {
     private func startBackgroundConnect(_ saved: SavedHost) {
         guard !connectingHostIDs.contains(saved.id) else { return }
         connectingHostIDs.insert(saved.id)
-        Task { [weak self] in
-            await self?.connectBackgroundHost(saved)
-            self?.connectingHostIDs.remove(saved.id)
+        let token = UUID()
+        let generation = connectionGeneration
+        let task = Task { [weak self] in
+            await self?.connectBackgroundHost(saved, generation: generation)
+            self?.finishBackgroundConnect(saved.id, token: token)
         }
+        backgroundTasks[saved.id] = (token, task)
+    }
+
+    /// Clears the in-flight mark only for the attempt that still owns it: a cancelled attempt
+    /// that resumes after a newer one started must not erase the newer attempt's bookkeeping.
+    private func finishBackgroundConnect(_ id: UUID, token: UUID) {
+        guard backgroundTasks[id]?.token == token else { return }
+        backgroundTasks[id] = nil
+        connectingHostIDs.remove(id)
     }
 
     /// One socket, one session, no UI. A failure is recorded on the fleet for a status row and
     /// retried on the next foreground; it never replaces the shell and never asks for a password.
-    private func connectBackgroundHost(_ saved: SavedHost) async {
-        guard fleet.session(for: saved.id) == nil,
+    private func connectBackgroundHost(_ saved: SavedHost, generation: Int) async {
+        guard !Task.isCancelled, generation == connectionGeneration,
+            fleet.session(for: saved.id) == nil,
             let prepared = Self.endpoint(for: saved, secrets: relaySecrets, pins: pins)
         else {
-            if fleet.session(for: saved.id) == nil {
+            if fleet.session(for: saved.id) == nil, !Task.isCancelled,
+                generation == connectionGeneration
+            {
                 fleet.reportConnectionError("That host's saved address is not valid.", for: saved.id)
             }
             return
@@ -531,7 +558,13 @@ final class AppModel {
             endpoint: prepared.endpoint, clientId: clientId, appVersion: Self.appVersion)
         do {
             let serverInfo = try await connection.connect()
-            guard fleet.session(for: saved.id) == nil else {
+            // The await is the race window: the user may have disconnected, removed the host,
+            // or connected another row for the same daemon while this attempt was in flight.
+            guard !Task.isCancelled, generation == connectionGeneration,
+                savedHosts.host(saved.id) != nil,
+                fleet.session(for: saved.id) == nil,
+                !fleet.hasHost(serverID: serverInfo.serverId)
+            else {
                 connection.disconnect()
                 return
             }
@@ -546,9 +579,11 @@ final class AppModel {
             await session.start()
         } catch let error as ConnectionError {
             connection.disconnect()
+            guard !Task.isCancelled, generation == connectionGeneration else { return }
             fleet.reportConnectionError(Self.describe(error), for: saved.id)
         } catch {
             connection.disconnect()
+            guard !Task.isCancelled, generation == connectionGeneration else { return }
             fleet.reportConnectionError(error.localizedDescription, for: saved.id)
         }
     }
