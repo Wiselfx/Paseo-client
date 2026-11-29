@@ -81,6 +81,11 @@ final class DictationController: NSObject {
     /// never installed raises).
     @ObservationIgnored private var tapInstalled = false
     @ObservationIgnored private var audioObservers: [NSObjectProtocol] = []
+    /// An interruption (call, Siri) took the microphone and the system may let us resume (DV11).
+    /// Capture is stopped but the recording, its draft and its timer stay live until it ends.
+    @ObservationIgnored private var captureSuspended = false
+    /// The restart after an interruption; cancelled by a stop and never run twice.
+    @ObservationIgnored private var resumeTask: Task<Void, Never>?
 
     // DV2: the daemon stream path.
     /// This composer's sender, made on first use and reused across recordings.
@@ -187,6 +192,9 @@ final class DictationController: NSObject {
         currentPartial = ""
         duration = 0
         meter.reset()
+        captureSuspended = false
+        resumeTask?.cancel()
+        resumeTask = nil
         finishTask?.cancel()
         finishTask = nil
         usesDaemonStream = daemon != nil
@@ -304,6 +312,9 @@ final class DictationController: NSObject {
                 // app leaves stopping to the user on that path, as upstream does. The silence
                 // auto-stop belongs to the on-device recognizer only.
                 guard !self.usesDaemonStream else { continue }
+                // A call holds the microphone (DV11): quiet is not silence, and the recorder
+                // must not stop itself while the system may still hand capture back.
+                guard !self.captureSuspended else { continue }
                 // Before any words: wait up to 8 s for the user to start. After: 2.5 s of quiet.
                 let limit: TimeInterval = self.hasHeardSpeech ? 2.5 : 8
                 if Date.now.timeIntervalSince(self.lastHeard) > limit {
@@ -351,31 +362,14 @@ final class DictationController: NSObject {
         // A stop during the permission/tap start has no transcript to commit; emitting the
         // previous session's snapshot there would overwrite the draft with stale text.
         let hadCapture = isListening || engine != nil
-        generation += 1
         streamSession &+= 1
         let session = streamSession
-        isStarting = false
-        silenceTask?.cancel()
-        silenceTask = nil
-        if let engine {
-            tearDown(engine: engine, request: request, recognition: recognition)
-        } else {
-            removeAudioObservers()
-        }
-        engine = nil
-        request = nil
-        recognition = nil
-        stopDaemonCapture()
-        isListening = false
+        let previousDuration = duration
+        let streaming = endCapture()
         // DV8: upstream keeps the timer on screen while the final transcript is in flight; it
         // resets on success. The on-device path has nothing to wait for, so it clears now.
-        if !(usesDaemonStream && keepingDraft) { duration = 0 }
-        meter.reset()
-        // Off-main, like activation: `setActive(false)` waits on the audio server too.
-        pendingDeactivation = Task { await Self.deactivateSession() }
+        duration = streaming && keepingDraft ? previousDuration : 0
 
-        let streaming = usesDaemonStream
-        usesDaemonStream = false
         if streaming, let sender = daemonSender {
             if keepingDraft {
                 // DV8: nothing left to capture, but the host still owes the final transcript.
@@ -413,6 +407,34 @@ final class DictationController: NSObject {
         }
         isProcessing = false
         if keepingDraft, hadCapture { emitDraft() }
+    }
+
+    /// Ends capture and releases the engine. Returns whether the recording was streaming to the
+    /// daemon. The caller decides what happens to the timer and to the buffered stream.
+    private func endCapture() -> Bool {
+        generation += 1
+        isStarting = false
+        silenceTask?.cancel()
+        silenceTask = nil
+        resumeTask?.cancel()
+        resumeTask = nil
+        captureSuspended = false
+        if let engine {
+            tearDown(engine: engine, request: request, recognition: recognition)
+        } else {
+            removeAudioObservers()
+        }
+        engine = nil
+        request = nil
+        recognition = nil
+        stopDaemonCapture()
+        isListening = false
+        meter.reset()
+        // Off-main, like activation: `setActive(false)` waits on the audio server too.
+        pendingDeactivation = Task { await Self.deactivateSession() }
+        let streaming = usesDaemonStream
+        usesDaemonStream = false
+        return streaming
     }
 
     /// Clears the inline failure note (the composer's dismiss/retry action).
@@ -603,9 +625,9 @@ final class DictationController: NSObject {
 
     // MARK: Interruptions and routes
 
-    /// A call or Siri stops the recording and keeps what was heard; a microphone route change
-    /// (AirPods in or out) kills the tap's format, so it ends there too rather than recording
-    /// silence.
+    /// DV11: a call or Siri pauses capture; a route change (AirPods in or out) invalidates the
+    /// tap's format, so the tap is reinstalled and the engine restarted. Upstream does both — the
+    /// recording, draft and timer survive, and capture resumes when iOS allows it.
     private func observeAudioEvents() {
         guard audioObservers.isEmpty else { return }
         let center = NotificationCenter.default
@@ -613,11 +635,24 @@ final class DictationController: NSObject {
             forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
         ) { [weak self] notification in
             let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw =
+                notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             Task { @MainActor in
                 guard let self else { return }
-                guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
-                VoiceLog.log.info("dictation: interrupted, keeping the transcript")
-                self.stop(keepingDraft: true)
+                switch raw {
+                case AVAudioSession.InterruptionType.began.rawValue:
+                    self.suspendCapture()
+                case AVAudioSession.InterruptionType.ended.rawValue:
+                    let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+                    if options.contains(.shouldResume) {
+                        self.resumeCaptureAfterInterruption()
+                    } else {
+                        VoiceLog.log.info("dictation: interruption ended without shouldResume")
+                        self.failInterruptedRecording()
+                    }
+                default:
+                    break
+                }
             }
         })
         audioObservers.append(center.addObserver(
@@ -628,14 +663,119 @@ final class DictationController: NSObject {
                 guard let self else { return }
                 switch raw {
                 case AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
-                    AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue:
-                    VoiceLog.log.info("dictation: audio route changed, keeping the transcript")
-                    self.stop(keepingDraft: true)
+                    AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue,
+                    AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue:
+                    self.reinstallTapForRouteChange()
                 default:
                     break
                 }
             }
         })
+    }
+
+    /// `.began`: the system owns the microphone, so stop the engine but keep the recording. No
+    /// transcript is committed and the draft stays as it is.
+    private func suspendCapture() {
+        guard isListening, let engine, !captureSuspended else { return }
+        captureSuspended = true
+        VoiceLog.log.info("dictation: interruption began, pausing capture")
+        engine.stop()
+    }
+
+    /// `.ended` with `.shouldResume`: reactivate the session off-main, then rebuild the tap (its
+    /// format may have changed while the microphone was away) and restart the engine. Without
+    /// the resume option the recording fails, exactly like upstream's `blocked` callback.
+    private func resumeCaptureAfterInterruption() {
+        guard isListening, engine != nil, captureSuspended else { return }
+        VoiceLog.log.info("dictation: interruption ended with shouldResume, resuming capture")
+        let session = streamSession
+        resumeTask?.cancel()
+        resumeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await Self.activateSession()
+            } catch {
+                self.failInterruptedRecording()
+                return
+            }
+            guard self.streamSession == session, self.isListening, self.captureSuspended,
+                let engine = self.engine
+            else {
+                // The user stopped while the session was being reactivated: give it back.
+                if self.engine == nil, !self.isListening {
+                    self.pendingDeactivation = Task { await Self.deactivateSession() }
+                }
+                return
+            }
+            do {
+                try self.restartCapture(on: engine)
+            } catch {
+                let nsError = error as NSError
+                VoiceLog.log.error(
+                    "dictation: resume failed \(nsError.domain, privacy: .public) \(nsError.code)"
+                )
+                self.failInterruptedRecording()
+                return
+            }
+            self.captureSuspended = false
+            self.lastHeard = Date.now
+        }
+    }
+
+    /// A route change moved or changed the input device: the installed tap's format no longer
+    /// matches. Reinstall it and restart the engine, keeping the recording alive.
+    private func reinstallTapForRouteChange() {
+        guard isListening, !captureSuspended, let engine else { return }
+        VoiceLog.log.info("dictation: audio route changed, reinstalling the tap")
+        do {
+            try restartCapture(on: engine)
+        } catch {
+            let nsError = error as NSError
+            VoiceLog.log.error(
+                "dictation: tap reinstall failed \(nsError.code)"
+            )
+            failInterruptedRecording()
+        }
+    }
+
+    private func restartCapture(on engine: AVAudioEngine) throws {
+        engine.stop()
+        reinstallTap(on: engine)
+        engine.prepare()
+        try engine.start()
+    }
+
+    /// Re-reads the input format and installs the tap that matches this recording's path.
+    private func reinstallTap(on engine: AVAudioEngine) {
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if let request {
+            installTap(on: engine, request: request)
+        } else if daemonSender != nil {
+            stopDaemonCapture()
+            installDaemonTap(on: engine)
+        }
+    }
+
+    /// Upstream's `handleDictationFailure` after a `blocked` interruption: capture is gone and
+    /// the recording failed, but the buffered audio stays so Retry can replay it (DV9).
+    private func failInterruptedRecording() {
+        guard isListening || isStarting || engine != nil else { return }
+        streamSession &+= 1
+        let streaming = endCapture()
+        isProcessing = false
+        let hasSegments = (daemonSender?.segmentCount ?? 0) > 0
+        failureFromStream = streaming && hasSegments
+        failureLeftDraftText =
+            streaming || !committed.isEmpty || !currentPartial.isEmpty
+        // Tell the daemon the stream is over but keep the audio for Retry (upstream cancels the
+        // sender and pushes the failure; `hasSegments` decides whether it is permanent).
+        if streaming { daemonSender?.abandonForReplay() }
+        failure = Failure(
+            title: "Dictation failed",
+            message: "Dictation was interrupted by another audio source.")
     }
 
     private func removeAudioObservers() {
