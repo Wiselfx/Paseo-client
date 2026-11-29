@@ -56,8 +56,8 @@ final class MultiHostHarnessTests: XCTestCase {
         let switchContext = HostSwitchContext()
         let view = AnyView(
             SidebarAllHostsAgents()
-                .frame(width: Self.width, alignment: .leading)
                 .padding(.horizontal, 20)
+                .frame(width: Self.width, alignment: .leading)
                 .background(Palette.background)
                 .environment(\.hostFleet, fleet)
                 .environment(\.hostSwitch, switchContext))
