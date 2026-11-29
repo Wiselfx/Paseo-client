@@ -358,7 +358,7 @@ extension PaseoSidebar {
                 if l == r { return left.workspace.id > right.workspace.id }
                 return l > r
             }
-            .map(\.id)
+            .map(\.workspace.id)
         let stored = preferences.workspaceOrder(projectId: manualOrderScope(projectId))
         let byId = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
         return Self.manualOrderIds(baseline: baseline, stored: stored).compactMap { byId[$0] }
