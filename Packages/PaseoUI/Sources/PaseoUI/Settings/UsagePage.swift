@@ -24,7 +24,9 @@ struct UsagePage: View {
         PageList {
             usageTrackingSection
             displaySection
-            if hostUsage.reports.isEmpty {
+            // While the host's policy is off it collects nothing, so neither accounts nor reports
+            // are drawn even if a previous load left them behind (`HostUsageStore` clears them).
+            if hostUsage.reports.isEmpty || !hostUsage.usageEnabled {
                 stateSection
             } else {
                 accountsSection
@@ -112,6 +114,9 @@ struct UsagePage: View {
                     title: UsageFormat.accountName(report),
                     isFirst: report.id == arranged.first?.id,
                     isLast: report.id == arranged.last?.id,
+                    // Upstream `options.tsx` `UsageSourceMenuItem`: the inactive sublabel shows
+                    // only while the card is off and the host's hint, not the user, turned it off.
+                    isInactive: !preferences.isCardOn(report) && report.defaultEnabled == false,
                     isOn: cardBinding(report),
                     onMove: { offset in move(report, by: offset, in: arranged) },
                     identifier: report.id)
@@ -172,10 +177,20 @@ struct UsagePage: View {
                     .padding(.vertical, Space.xl)
                     .panelRow(Palette.background)
             case .failed(let message):
-                InlineBanner(
-                    .failure, title: "Unable to load usage", message: message,
-                    action: ("Try again", retry))
-                    .panelRow(Palette.background)
+                if hostUsage.usageEnabled {
+                    InlineBanner(
+                        .failure, title: "Unable to load usage", message: message,
+                        action: ("Try again", retry))
+                        .panelRow(Palette.background)
+                } else {
+                    // `HostUsageStore` reports the daemon's off policy through the failure phase.
+                    // It is not a load failure, and the switch above is the way back
+                    // (Upstream: `usage-section.tsx:41-51`, the off view).
+                    InlineBanner(
+                        .info, title: "Usage tracking is off",
+                        message: "Turn it on above to collect usage from this host.")
+                        .panelRow(Palette.background)
+                }
             case .ready:
                 InlineBanner(
                     .info, title: "No usage data",
@@ -239,7 +254,10 @@ struct UsagePage: View {
 
     private func usageTrackingBinding() -> Binding<Bool> {
         Binding(
-            get: { hostSettings.config?.usage?.enabled ?? false },
+            // The daemon fails open: an absent `usage` block means on, only an explicit `false`
+            // is off (Upstream: `setting.ts:20` `enabled: !supported || (config !== null &&
+            // config.usage?.enabled !== false)`). The switch is disabled until the config loads.
+            get: { hostSettings.config.map { $0.usage?.enabled != false } ?? false },
             set: { on in
                 Haptics.selection()
                 var patch = DaemonConfigPatch()

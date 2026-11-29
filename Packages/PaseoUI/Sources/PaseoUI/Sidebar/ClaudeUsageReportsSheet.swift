@@ -36,6 +36,13 @@ struct ClaudeUsageReportsSheet: View {
                                 .listRowInsets(
                                     EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         }
+                        if !session.hostUsage.usageEnabled {
+                            InlineBanner(
+                                .info, title: "Usage tracking is off",
+                                message: "Turn it on in Settings → Host → Usage."
+                            )
+                            .panelRow(Palette.background)
+                        }
                         if shown.isEmpty, !reports.isEmpty {
                             InlineBanner(
                                 .info, title: "All usage accounts are turned off",
@@ -89,23 +96,31 @@ struct ClaudeUsageReportsSheet: View {
     // MARK: Empty / loading states
 
     @ViewBuilder private var emptyState: some View {
-        switch session.hostUsage.phase {
-        case .loading, .idle:
-            // Upstream `providerUsage.loading` (en.ts:2248).
-            LoadingState("Loading usage...")
-        case .failed(let message):
+        if !session.hostUsage.usageEnabled {
+            // The daemon's own policy is off, so there is nothing to load and no error
+            // (Upstream: `usage-section.tsx:41-51`, the off view).
             EmptyState(
-                // Upstream `providerUsage.errorTitle` and `retry` (en.ts:2250-2253).
-                title: "Unable to load usage",
-                message: message,
-                // The list — and its pull to refresh — is not drawn in this state, so this is the
-                // only way back.
-                action: (title: "Try again", run: { Task { await refresh() } })
-            )
-            .padding(24)
-        case .ready:
-            // Upstream `providerUsage.empty` (en.ts:2251).
-            EmptyState(title: "No usage data")
+                title: "Usage tracking is off",
+                message: "Turn it on in Settings → Host → Usage.")
+        } else {
+            switch session.hostUsage.phase {
+            case .loading, .idle:
+                // Upstream `providerUsage.loading` (en.ts:2248).
+                LoadingState("Loading usage...")
+            case .failed(let message):
+                EmptyState(
+                    // Upstream `providerUsage.errorTitle` and `retry` (en.ts:2250-2253).
+                    title: "Unable to load usage",
+                    message: message,
+                    // The list — and its pull to refresh — is not drawn in this state, so this is
+                    // the only way back.
+                    action: (title: "Try again", run: { Task { await refresh() } })
+                )
+                .padding(24)
+            case .ready:
+                // Upstream `providerUsage.empty` (en.ts:2251).
+                EmptyState(title: "No usage data")
+            }
         }
     }
 
@@ -217,8 +232,16 @@ struct ClaudeUsageReportsSheet: View {
             if !arranged.isEmpty {
                 Section("Accounts") {
                     ForEach(arranged) { report in
-                        Toggle(
-                            UsageFormat.accountName(report), isOn: cardBinding(report))
+                        // The host's hint, not the user's choice: upstream's "Provider inactive"
+                        // sublabel on the Sources list (`options.tsx` `UsageSourceMenuItem`).
+                        let inactive =
+                            !preferences.isCardOn(report) && report.defaultEnabled == false
+                        Toggle(isOn: cardBinding(report)) {
+                            Text(
+                                inactive
+                                    ? "\(UsageFormat.accountName(report)) · Provider inactive"
+                                    : UsageFormat.accountName(report))
+                        }
                     }
                 }
             }

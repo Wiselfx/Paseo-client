@@ -37,8 +37,10 @@ struct UsageReportCard: View {
             ForEach(content.windows) { window in
                 UsageWindowRow(
                     window: window,
+                    // A pin matches every account of the source, so it names the source, not one
+                    // account (Upstream: `card.tsx:269` uses `entry.sourceLabel`).
                     pinLabel:
-                        "Pin \(UsageFormat.accountName(report)) \(UsageFormat.providerUsageLabel(id: window.id, label: window.label))",
+                        "Pin \(report.sourceLabel) \(UsageFormat.providerUsageLabel(id: window.id, label: window.label))",
                     displayAs: displayAs,
                     retained: content.retained,
                     pinned: pinnedWindowIds.contains(window.id),

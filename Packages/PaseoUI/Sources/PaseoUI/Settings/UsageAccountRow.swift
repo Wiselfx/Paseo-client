@@ -8,6 +8,10 @@ struct UsageAccountRow: View {
     let title: String
     let isFirst: Bool
     let isLast: Bool
+    /// The card is off and the host's own hint says why (a source whose providers are inactive):
+    /// upstream's "Provider inactive" sublabel (Upstream: `options.tsx` `UsageSourceMenuItem`,
+    /// `en.ts:2400`).
+    let isInactive: Bool
     @Binding var isOn: Bool
     let onMove: (Int) -> Void
     /// Stable row identity for the move and switch controls.
@@ -20,10 +24,18 @@ struct UsageAccountRow: View {
                 .foregroundStyle(Palette.tertiaryInk)
                 .frame(width: 24)
                 .accessibilityHidden(true)
-            Text(title)
-                .font(.paseo(.body))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                if isInactive {
+                    Text("Provider inactive")
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.captionInk)
+                        .lineLimit(1)
+                }
+            }
             Spacer(minLength: Space.sm)
             HStack(spacing: Space.xs) {
                 moveButton(

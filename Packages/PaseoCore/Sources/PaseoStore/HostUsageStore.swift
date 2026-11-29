@@ -91,6 +91,11 @@ public final class HostUsageStore {
         if let config = try? await client.send(GetDaemonConfigRequest()).config {
             usageEnabled = config.usage?.enabled ?? true
             guard usageEnabled else {
+                // The daemon collects nothing while the policy is off, so the reports the last
+                // load left on screen are no longer a description of this host. Clearing them
+                // keeps every surface (page, sheet and sidebar summary) from drawing stale
+                // meters; turning the policy back on loads a fresh list.
+                setReports([])
                 phase = .failed("Usage is off on this host. Ask the daemon to turn it on.")
                 // The host answered the question. The throttle applies, so opening the drawer does
                 // not re-ask a policy that changes on the host's own schedule.

@@ -41,7 +41,7 @@ struct SidebarUsageFooter: View {
                 for: reports, preferences: preferences.preferences, now: now)
             VStack(spacing: 4) {
                 if lines.isEmpty {
-                    statusLine
+                    statusLine(allReports: hostUsage.reports, enabledReports: reports)
                 } else {
                     ForEach(lines) { line in
                         meterLine(line, among: lines)
@@ -73,21 +73,36 @@ struct SidebarUsageFooter: View {
 
     /// A report's pinned windows that have a figure to draw. A window the host reports with only
     /// `remainingPct` still has one: `UsageModel.usedPercent` derives it (model.ts:7-11) and
-    /// `displayPercent` reads that one function. With no explicit selection the pins are the
-    /// defaults `UsagePreferences.effectivePins` resolves, so the block looks the same as before
-    /// the user's first edit. Accounts turned off never reach this function.
+    /// `displayPercent` reads that one function. A report whose latest attempt failed keeps the
+    /// windows of its last successful fetch, exactly as its card does
+    /// (Upstream: `resolveUsageSnapshot`, model.ts; `pinned.ts:76-97`), so a pin and a card never
+    /// disagree after a failed refresh. With no explicit selection the pins are the defaults
+    /// `UsagePreferences.effectivePins` resolves, so the block looks the same as before the user's
+    /// first edit. Accounts turned off never reach this function.
     static func lines(
         for reports: [UsageReportEntry], preferences: UsagePreferences, now: Date
     ) -> [Line] {
         let pins = preferences.effectivePins(reports)
         return reports.flatMap { report -> [Line] in
-            guard case .available(let available) = report.report else { return [] }
+            // The current outcome owns the values; a failed attempt falls back to the last one
+            // that succeeded, and is drawn as retained (reset wording says so).
+            let available: AvailableUsageReport
+            let retained: Bool
+            if case .available(let current) = report.report {
+                available = current
+                retained = false
+            } else if let last = report.lastSuccessful?.report {
+                available = last
+                retained = true
+            } else {
+                return []
+            }
             let pinned = Set(
                 pins.filter { $0.sourceId == report.sourceId }.map(\.windowId))
             return available.windows.compactMap { window in
                 guard pinned.contains(window.id) else { return nil }
                 let display = UsageModel.display(
-                    window, as: preferences.displayAs, now: now)
+                    window, as: preferences.displayAs, retained: retained, now: now)
                 guard display.percent != nil else { return nil }
                 return Line(
                     id: "\(report.id).\(window.id)",
@@ -172,7 +187,14 @@ struct SidebarUsageFooter: View {
         case message(String, retries: Bool)
     }
 
-    private var status: Status {
+    /// Why there is no meter to draw. The causes are not the same sentence: the host may have
+    /// answered with no quota windows at all, the user may have turned every account off, or every
+    /// window may have been unpinned. Only the first is "No usage data" (Upstream: `pinned.ts`
+    /// returns no summary when no enabled source has a pinned window; `usage-section.tsx:41-51`
+    /// keeps the off view separate).
+    private func status(
+        allReports: [UsageReportEntry], enabledReports: [UsageReportEntry]
+    ) -> Status {
         guard hostUsage.isSupported else {
             return .message(HostUsageStore.unsupportedMessage, retries: false)
         }
@@ -181,6 +203,14 @@ struct SidebarUsageFooter: View {
             // Upstream `providerUsage.loading` (en.ts:2248).
             return .loading
         case .ready:
+            // `status` is only read when no line is drawable, so an enabled account here means
+            // the pinned selection drew nothing.
+            if !allReports.isEmpty && enabledReports.isEmpty {
+                return .message("All usage accounts are turned off", retries: false)
+            }
+            if !allReports.isEmpty {
+                return .message("No pinned windows", retries: false)
+            }
             // Upstream `providerUsage.empty` (en.ts:2251): the host answered, and no account had a
             // quota window to draw.
             return .message("No usage data", retries: false)
@@ -189,8 +219,10 @@ struct SidebarUsageFooter: View {
         }
     }
 
-    @ViewBuilder private var statusLine: some View {
-        switch status {
+    @ViewBuilder private func statusLine(
+        allReports: [UsageReportEntry], enabledReports: [UsageReportEntry]
+    ) -> some View {
+        switch status(allReports: allReports, enabledReports: enabledReports) {
         case .loading:
             caption("Loading usage...")
         case .message(let text, let retries):

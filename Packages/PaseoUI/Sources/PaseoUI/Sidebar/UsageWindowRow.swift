@@ -40,6 +40,9 @@ struct UsageWindowRow: View {
                     value: display.value,
                     trailing: reset.isEmpty ? nil : reset))
             .accessibilityAddTraits(pinned ? .isSelected : [])
+            // The row is a checkbox (Upstream: `window-bar.tsx:82-84` `accessibilityRole="checkbox"`
+            // plus `checked`); the value states the checked state in words VoiceOver reads.
+            .accessibilityValue(pinned ? "Pinned" : "Not pinned")
         } else {
             content
         }
