@@ -225,6 +225,39 @@ public final class TerminalsStore {
         }
     }
 
+    /// Closes several terminals in one batch (`close_items_request`), the request behind the tab
+    /// menu's close-left / close-right / close-others actions. Terminals the daemon reports closed
+    /// leave the list and their streams detach; the rest stay visible so a failed close can be
+    /// retried, and `error` explains why. Returns the ids that closed.
+    ///
+    /// The daemon archives agents and kills terminals in the same request and never lets one
+    /// item's failure stop the batch (`handleCloseItemsRequest`), so a partial result is normal.
+    ///
+    /// Source: messages.ts `CloseItemsRequestMessageSchema`, `CloseItemsResponseSchema`;
+    /// `packages/server/src/server/session.ts handleCloseItemsRequest`.
+    @discardableResult
+    public func closeTerminals(_ terminalIds: [String]) async -> [String] {
+        guard !terminalIds.isEmpty else { return [] }
+        let scriptWorkspaces = Set(terminalIds.flatMap { workspaceIds(forScriptTerminal: $0) })
+        do {
+            let response = try await client.send(CloseItemsRequest(terminalIds: terminalIds))
+            let closed = response.terminals.filter(\.success).map(\.terminalId)
+            for terminalId in closed {
+                removeTerminal(terminalId)
+                detach(terminalId)
+            }
+            for workspaceId in scriptWorkspaces {
+                await refreshScripts(in: workspaceId)
+            }
+            let failed = response.terminals.contains { !$0.success }
+            error = failed ? "The daemon could not close every terminal." : nil
+            return closed
+        } catch {
+            self.error = terminalErrorText(error)
+            return []
+        }
+    }
+
     // MARK: Attach and detach
 
     /// Attaches to a terminal at the view's measured grid size.

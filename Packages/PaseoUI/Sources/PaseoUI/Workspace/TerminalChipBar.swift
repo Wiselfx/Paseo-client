@@ -14,6 +14,7 @@ struct TerminalChipBar: View {
     let onSelect: (String) -> Void
     let onRename: (TerminalInfo) -> Void
     let onClose: (TerminalInfo) -> Void
+    let onBulkClose: (TerminalInfo, TerminalBulkClose.Placement) -> Void
     let onCreate: () -> Void
     let onEnterFullScreen: () -> Void
 
@@ -26,15 +27,23 @@ struct TerminalChipBar: View {
                 ScrollView(.horizontal) {
                     GlassEffectContainer(spacing: TerminalChrome.gap) {
                         HStack(spacing: TerminalChrome.gap) {
-                            ForEach(terminals) { terminal in
+                            // Enumerated by the element's own id: the index only feeds the bulk
+                            // close disabled states, so row identity stays the terminal id.
+                            ForEach(Array(terminals.enumerated()), id: \.element.id) {
+                                index, terminal in
                                 TerminalChip(
                                     terminal: terminal,
+                                    index: index,
+                                    count: terminals.count,
                                     isSelected: terminal.id == selectedId,
                                     dotState: dotStates[terminal.id] ?? .idle,
                                     namespace: selectionNamespace,
                                     onSelect: { onSelect(terminal.id) },
                                     onRename: { onRename(terminal) },
-                                    onClose: { onClose(terminal) })
+                                    onClose: { onClose(terminal) },
+                                    onBulkClose: { placement in
+                                        onBulkClose(terminal, placement)
+                                    })
                             }
                         }
                     }
