@@ -487,7 +487,6 @@ final class DictationController: NSObject {
         usesDaemonStream = false
         return streaming
     }
-    }
 
     /// Clears the failure. `retryAfterFailure` uses it before restarting a recording whose
     /// audio was not buffered; the overlay's Retry otherwise goes through the paths below.

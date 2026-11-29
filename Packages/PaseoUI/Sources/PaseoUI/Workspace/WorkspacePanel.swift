@@ -199,7 +199,6 @@ struct WorkspacePanel: View {
             // Roots can be rebuilt with the request already set (a cold launch).
             applyFileRequest(fileRequest)
         }
-        }
         // A closed panel reopens with its chrome.
         .onChange(of: isPanelVisible) { _, visible in
             if !visible { terminalFullScreen = false }
