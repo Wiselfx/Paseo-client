@@ -69,8 +69,20 @@ struct WorkspacePanel: View {
         self.onClose = onClose
         // The last page is remembered per workspace; a notification tap lands on Terminal.
         let initial: Page = initialTerminalId != nil ? .terminal : .agents
-        let id = workspace?.id ?? "none"
-        _page = AppStorage(wrappedValue: initial, "paseo.panel.page.\(id)")
+        _page = AppStorage(
+            wrappedValue: initial, Self.pageStorageKey(workspaceId: workspace?.id))
+    }
+
+    /// The per-workspace remembered page's defaults key. One place, because the shell writes the
+    /// key to send an open panel (or the next one) to a page.
+    static func pageStorageKey(workspaceId: String?) -> String {
+        "paseo.panel.page.\(workspaceId ?? "none")"
+    }
+
+    /// Sends the panel, open or next opened, to `page` for this workspace. The panel's
+    /// `@AppStorage` follows the defaults write, so a visible panel switches tabs in place.
+    static func requestPage(_ page: Page, workspaceId: String?) {
+        UserDefaults.standard.set(page.rawValue, forKey: pageStorageKey(workspaceId: workspaceId))
     }
 
     enum Page: String, CaseIterable {

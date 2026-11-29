@@ -197,6 +197,12 @@ public struct ShellView: View {
                         store: conversation,
                         onOpenSidebar: { drawer.toggle(.sidebar) },
                         onOpenPanel: { drawer.open(.panel) },
+                        onOpenChanges: {
+                            // The panel's tab is remembered per workspace; write the one the diff
+                            // track asks for, then slide the panel in on it.
+                            WorkspacePanel.requestPage(.changes, workspaceId: currentWorkspaceId)
+                            drawer.open(.panel)
+                        },
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
                         onOpenAgent: { agentId in select(agentId) }

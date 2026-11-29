@@ -25,6 +25,8 @@ extension EnvironmentValues {
     /// The shell's callbacks, forwarded unchanged.
     var onOpenSidebar: (() -> Void)?
     var onOpenPanel: (() -> Void)?
+    /// Opens the workspace panel on its Changes page (the diff-stat track).
+    var onOpenChanges: (() -> Void)?
     var onBack: (() -> Void)?
     var onNewAgent: ((String) -> Void)?
     var onForkAgent: ((String) -> Void)?
@@ -160,7 +162,8 @@ extension EnvironmentValues {
 
     init(
         session: HostSession, store: ConversationStore, onOpenSidebar: (() -> Void)? = nil,
-        onOpenPanel: (() -> Void)? = nil, onBack: (() -> Void)? = nil,
+        onOpenPanel: (() -> Void)? = nil, onOpenChanges: (() -> Void)? = nil,
+        onBack: (() -> Void)? = nil,
         onNewAgent: ((String) -> Void)? = nil, onForkAgent: ((String) -> Void)? = nil,
         onOpenAgent: ((String) -> Void)? = nil
     ) {
@@ -168,6 +171,7 @@ extension EnvironmentValues {
         self.store = store
         self.onOpenSidebar = onOpenSidebar
         self.onOpenPanel = onOpenPanel
+        self.onOpenChanges = onOpenChanges
         self.onBack = onBack
         self.onNewAgent = onNewAgent
         self.onForkAgent = onForkAgent

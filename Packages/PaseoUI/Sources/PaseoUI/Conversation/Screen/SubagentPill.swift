@@ -11,6 +11,14 @@ struct SubagentPill: View {
     @Bindable var store: ConversationStore
     let controller: ChatController
 
+    /// Whether the pill has anything to show. The tracks bar reads this before laying out, so an
+    /// empty strip never reserves space above the composer.
+    static func hasItems(store: ConversationStore, controller: ChatController) -> Bool {
+        let managed = controller.session.subagents(of: store.agentId)
+        let visible = store.subagents.items.filter { !controller.hiddenSubagentIds.contains($0.id) }
+        return !visible.isEmpty || !managed.isEmpty
+    }
+
     var body: some View {
         let managed = controller.session.subagents(of: store.agentId)
         let visible = store.subagents.items.filter { !controller.hiddenSubagentIds.contains($0.id) }
@@ -18,9 +26,6 @@ struct SubagentPill: View {
             SubagentTrackPill(items: visible, managed: managed) {
                 controller.sheet = .subagents
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

@@ -131,10 +131,6 @@ struct TranscriptView: View {
             model.items.append(.resolvedPermissions)
             model.entries.append(.resolvedPermissions)
         }
-        if store.backgroundWork.hasRunningItems {
-            model.items.append(.backgroundWork)
-            model.entries.append(.backgroundWork)
-        }
         return model
     }
 
