@@ -35,6 +35,11 @@ struct ClaudeNewWorkspaceSheet: View {
     /// A held branch at Create: said under the form instead of letting the daemon cut
     /// "<branch>-1" (upstream `BranchInWorktreeError`).
     @State private var checkoutConflict: String?
+    /// Whether the new worktree starts from a branch or from a forge change request.
+    @State private var startRef: StartRef = .branch
+    /// The picked PR/MR, when `startRef` is `.changeRequest`.
+    @State private var selectedChangeRequest: ForgeSearchItem?
+    @State private var showChangeRequestPicker = false
 
     enum Isolation: String, Identifiable {
         case local
@@ -64,6 +69,22 @@ struct ClaudeNewWorkspaceSheet: View {
             switch self {
             case .branchOff: "Branch off"
             case .checkout: "Check out"
+            }
+        }
+    }
+
+    /// What a new worktree starts from. Upstream's ref picker has a Branches / Pull requests
+    /// list toggle; a picked change request is checked out (its default action).
+    enum StartRef: String, CaseIterable, Identifiable {
+        case branch
+        case changeRequest
+
+        var id: String { rawValue }
+
+        func title(isMergeRequest: Bool) -> String {
+            switch self {
+            case .branch: "Branch"
+            case .changeRequest: isMergeRequest ? "Merge request" : "Pull request"
             }
         }
     }
@@ -127,6 +148,25 @@ struct ClaudeNewWorkspaceSheet: View {
         existingWorktrees.first { $0.path == selectedWorktreePath }
     }
 
+    /// The project's forge, from a workspace row that carries it. Unknown reads as GitHub,
+    /// matching the composer's `forgeId`.
+    private var projectForge: String? {
+        directory.workspaces.first {
+            $0.projectId == selectedProjectId && !($0.forge ?? "").isEmpty
+        }?.forge
+    }
+
+    /// A GitLab project calls change requests merge requests; a picked row's own forge wins.
+    private var isMergeRequest: Bool {
+        (selectedChangeRequest?.forge ?? projectForge)?.lowercased() == "gitlab"
+    }
+
+    /// The picked change request's row label: "#42 Title", as the forge search draws it.
+    private var changeRequestLabel: String? {
+        guard let item = selectedChangeRequest, let number = item.number else { return nil }
+        return "#\(number) \(item.title)"
+    }
+
     /// The branch as git names it: the sheet's field may carry a full ref.
     private var checkedOutBranchName: String {
         Self.branchName(fromRef: baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -134,7 +174,8 @@ struct ClaudeNewWorkspaceSheet: View {
 
     /// The worktree that already holds `baseBranchText`, when checking it out would collide.
     private var branchHolder: CheckoutWorktree? {
-        guard worktreeAction == .checkout, !checkedOutBranchName.isEmpty else { return nil }
+        guard startRef == .branch, worktreeAction == .checkout, !checkedOutBranchName.isEmpty
+        else { return nil }
         return worktrees.first { $0.branchName == checkedOutBranchName }
     }
 
@@ -158,7 +199,8 @@ struct ClaudeNewWorkspaceSheet: View {
     private var isDirty: Bool {
         !trimmedName.isEmpty || !trimmedPrompt.isEmpty || isolation != .worktree
             || worktreeAction != .branchOff || projectId != nil
-            || baseBranchText != currentBranch
+            || baseBranchText != currentBranch || startRef != .branch
+            || selectedChangeRequest != nil
     }
 
     private var canCreate: Bool {
@@ -170,6 +212,9 @@ struct ClaudeNewWorkspaceSheet: View {
             return selectedWorktree != nil
         case .worktree:
             guard directory.supportsWorkspaceCreate else { return false }
+            if startRef == .changeRequest {
+                return selectedChangeRequest?.number != nil
+            }
             // Checking out needs a branch name; branching off falls back to the current branch.
             return worktreeAction == .branchOff || !checkedOutBranchName.isEmpty
         }
@@ -256,6 +301,7 @@ struct ClaudeNewWorkspaceSheet: View {
         .onChange(of: selectedProjectId) { _, _ in
             baseBranchText = currentBranch
             selectedWorktreePath = nil
+            selectedChangeRequest = nil
         }
         .task(id: worktreeListKey) {
             await loadWorktrees()
@@ -269,11 +315,32 @@ struct ClaudeNewWorkspaceSheet: View {
                 selectedWorktreePath = existingWorktrees.first?.path
             }
         }
+        .onChange(of: startRef) { _, _ in
+            checkoutConflict = nil
+        }
         .onChange(of: baseBranchText) { _, _ in
             checkoutConflict = nil
         }
         .onChange(of: worktreeAction) { _, _ in
             checkoutConflict = nil
+        }
+        .onChange(of: worktrees) { _, _ in
+            applyBranchHolderIfNeeded()
+        }
+        // The New-workspace starting-ref picker: only change requests, recent ones first
+        // (upstream's ref picker "Pull requests" list, `useForgeSearchQuery` with
+        // `kinds: ["change_request"]`).
+        .sheet(isPresented: $showChangeRequestPicker) {
+            ForgeSearchPicker(
+                session: session,
+                cwd: selectedProject?.projectRootPath ?? "",
+                isMergeRequest: isMergeRequest,
+                onPick: { item in
+                    selectedChangeRequest = item
+                    showChangeRequestPicker = false
+                },
+                selectedIds: selectedChangeRequest.map { [$0.id] } ?? [],
+                scope: .changeRequests)
         }
     }
 
@@ -313,55 +380,113 @@ struct ClaudeNewWorkspaceSheet: View {
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
             RowGroup {
-                if directory.supportsWorktreeRefActions {
-                    HStack(spacing: 12) {
-                        Text("Action")
-                            .font(.paseo(.body))
-                            .accessibilityHidden(true)
-                        Spacer(minLength: 8)
-                        Picker("Action", selection: $worktreeAction) {
-                            ForEach(WorktreeAction.allCases) { action in
-                                Text(action.title).tag(action)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .font(.paseo(.callout))
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 52)
-                    RowDivider()
-                }
-                HStack(spacing: 8) {
-                    Text("Branch")
+                // Upstream's ref picker has Branches / Pull requests lists; this is that choice.
+                HStack(spacing: 12) {
+                    Text("Start from")
                         .font(.paseo(.body))
                         .accessibilityHidden(true)
                     Spacer(minLength: 8)
-                    TextField(
-                        "Branch", text: $baseBranchText,
-                        prompt: Text("main").foregroundStyle(Palette.secondaryInk)
-                    )
-                    .font(.paseo(.code))
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    if !branchOptions.isEmpty {
-                        Menu("Choose a branch", systemImage: "chevron.up.chevron.down") {
-                            ForEach(branchOptions) { branch in
-                                Button(branch.name) { chooseBranch(branch.name) }
-                            }
+                    Picker("Start from", selection: $startRef) {
+                        ForEach(StartRef.allCases) { option in
+                            Text(option.title(isMergeRequest: isMergeRequest)).tag(option)
                         }
-                        .labelStyle(.iconOnly)
-                        .accessibilityIdentifier("newWorkspace.branchSuggestions")
                     }
+                    .pickerStyle(.menu)
+                    .font(.paseo(.callout))
+                    .accessibilityIdentifier("newWorkspace.startRef")
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
+                RowDivider()
+                if startRef == .branch {
+                    branchRefRows
+                } else {
+                    changeRequestRow
+                }
             }
-            Text(branchCaption)
+            Text(startRef == .branch ? branchCaption : changeRequestCaption)
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.captionInk)
                 .padding(.horizontal, 4)
         }
+    }
+
+    /// The branch half of the starting-ref picker: the worktree action and the branch field.
+    @ViewBuilder private var branchRefRows: some View {
+        if directory.supportsWorktreeRefActions {
+            HStack(spacing: 12) {
+                Text("Action")
+                    .font(.paseo(.body))
+                    .accessibilityHidden(true)
+                Spacer(minLength: 8)
+                Picker("Action", selection: $worktreeAction) {
+                    ForEach(WorktreeAction.allCases) { action in
+                        Text(action.title).tag(action)
+                    }
+                }
+                .pickerStyle(.menu)
+                .font(.paseo(.callout))
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            RowDivider()
+        }
+        HStack(spacing: 8) {
+            Text("Branch")
+                .font(.paseo(.body))
+                .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            TextField(
+                "Branch", text: $baseBranchText,
+                prompt: Text("main").foregroundStyle(Palette.secondaryInk)
+            )
+            .font(.paseo(.code))
+            .multilineTextAlignment(.trailing)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            if directory.supportsWorktreeRefActions, !branchOptions.isEmpty {
+                Menu("Choose a branch", systemImage: "chevron.up.chevron.down") {
+                    ForEach(branchOptions, id: \.name) { branch in
+                        Button(branch.name) { chooseBranch(branch.name) }
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("newWorkspace.branchSuggestions")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+    }
+
+    /// The change-request half: what the forge search picked, or a prompt to choose one.
+    private var changeRequestRow: some View {
+        Button {
+            // The search runs in the project's checkout; without one there is nothing to search.
+            guard selectedProject != nil else { return }
+            showChangeRequestPicker = true
+        } label: {
+            HStack(spacing: 8) {
+                Text(changeRequestLabel ?? changeRequestPlaceholder)
+                    .font(.paseo(.callout))
+                    .foregroundStyle(changeRequestLabel == nil ? Palette.secondaryInk : Palette.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.glyph(.small))
+                    .foregroundStyle(Palette.secondaryInk)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(changeRequestPlaceholder)
+        .accessibilityValue(changeRequestLabel ?? "")
+        .accessibilityIdentifier("newWorkspace.changeRequest")
+    }
+
+    private var changeRequestPlaceholder: String {
+        isMergeRequest ? "Choose a merge request…" : "Choose a pull request…"
     }
 
     private var branchCaption: String {
@@ -370,6 +495,12 @@ struct ClaudeNewWorkspaceSheet: View {
                 + "time, so a branch another worktree holds opens that worktree."
         }
         return "The new worktree forks from this branch."
+    }
+
+    private var changeRequestCaption: String {
+        let noun = isMergeRequest ? "merge request" : "pull request"
+        return "The new worktree checks out this \(noun)'s head. "
+            + "The \(noun) must be open on the host."
     }
 
     private var existingWorktreeSection: some View {
@@ -457,6 +588,16 @@ struct ClaudeNewWorkspaceSheet: View {
             // An existing worktree is a local workspace at its path, not a wire isolation.
             source = .directory(path: worktree.path)
         case .worktree:
+            if startRef == .changeRequest {
+                // A picked PR/MR is checked out (upstream's default action for a change request).
+                // Git only refuses a branch another worktree holds, and that check is for
+                // branches, so a change request never collides here.
+                guard let item = selectedChangeRequest, let number = item.number else { return }
+                source = .changeRequest(
+                    forge: item.forge, number: number, projectPath: item.projectPath,
+                    headRefName: item.headRefName)
+                break
+            }
             if let holder = branchHolder {
                 // Git keeps a branch in one worktree at a time; the daemon would silently cut
                 // "<branch>-1". Say where it is, as upstream's BranchInWorktreeError does.

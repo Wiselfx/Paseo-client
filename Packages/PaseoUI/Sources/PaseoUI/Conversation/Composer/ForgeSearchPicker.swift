@@ -8,7 +8,18 @@ import UIKit
 /// `en.ts` `composer.github.*`). Debounced search through `ForgeSearchStore` (modern
 /// `forge.search.request` or the legacy GitHub fallback), a kind filter, and the M3j forge
 /// setup callout when the host can't answer. Picking toggles the attachment into the tray.
+///
+/// The New-workspace sheet reuses it in `Scope.changeRequests` for its starting ref, the way
+/// upstream's ref picker has a "Pull requests" list (`new-workspace/form/index.tsx`).
 struct ForgeSearchPicker: View {
+    /// What this picker searches. `.issuesAndChangeRequests` is the composer's attach picker;
+    /// `.changeRequests` is the New-workspace starting-ref picker, which lists recent change
+    /// requests before the user types and hides the kind filter.
+    enum Scope: Sendable {
+        case issuesAndChangeRequests
+        case changeRequests
+    }
+
     let session: HostSession
     let cwd: String
     /// GitLab wording ("Attach issue or MR", "Search issues and MRs…") when the workspace's
@@ -18,6 +29,8 @@ struct ForgeSearchPicker: View {
     var onPick: (ForgeSearchItem) -> Void
     /// Items already in the tray, for the checkmark (upstream's selected state).
     var selectedIds: [String] = []
+    /// What to search; see `Scope`.
+    var scope: Scope = .issuesAndChangeRequests
     @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
@@ -44,9 +57,17 @@ struct ForgeSearchPicker: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var title: String { isMergeRequest ? "Attach issue or MR" : "Attach issue or PR" }
+    /// Change requests only: the New-workspace sheet's "Start from" picker.
+    private var isChangeRequestPicker: Bool { scope == .changeRequests }
+    private var changeRequestName: String { isMergeRequest ? "merge request" : "pull request" }
+
+    private var title: String {
+        if isChangeRequestPicker { return "Choose a \(changeRequestName)" }
+        return isMergeRequest ? "Attach issue or MR" : "Attach issue or PR"
+    }
     private var placeholder: String {
-        isMergeRequest ? "Search issues and MRs…" : "Search issues and PRs…"
+        if isChangeRequestPicker { return "Search \(changeRequestName)s…" }
+        return isMergeRequest ? "Search issues and MRs…" : "Search issues and PRs…"
     }
 
     var body: some View {
@@ -54,7 +75,7 @@ struct ForgeSearchPicker: View {
             SheetHeader(title: title) { dismiss() }
             VStack(alignment: .leading, spacing: 12) {
                 searchField
-                kindFilterRow
+                if !isChangeRequestPicker { kindFilterRow }
                 content
             }
             .padding(.horizontal, 16)
@@ -146,12 +167,19 @@ struct ForgeSearchPicker: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         if let result {
-            if result.items.isEmpty {
+            let items = visibleItems
+            if items.isEmpty {
                 if !isSearching {
                     if trimmedQuery.isEmpty {
-                        ContentUnavailableView(
-                            isMergeRequest ? "Search issues and MRs" : "Search issues and PRs",
-                            systemImage: "magnifyingglass")
+                        if isChangeRequestPicker {
+                            ContentUnavailableView(
+                                isMergeRequest ? "No merge requests" : "No pull requests",
+                                systemImage: "arrow.triangle.branch")
+                        } else {
+                            ContentUnavailableView(
+                                isMergeRequest ? "Search issues and MRs" : "Search issues and PRs",
+                                systemImage: "magnifyingglass")
+                        }
                     } else {
                         ContentUnavailableView.search(text: trimmedQuery)
                     }
@@ -159,14 +187,25 @@ struct ForgeSearchPicker: View {
             } else {
                 ScrollView {
                     RowGroup {
-                        ForEach(result.items.enumerated(), id: \.element.id) { index, item in
+                        ForEach(items.enumerated(), id: \.element.id) { index, item in
                             resultRow(item)
-                            if index < result.items.count - 1 { RowDivider() }
+                            if index < items.count - 1 { RowDivider() }
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
             }
+        }
+    }
+
+    /// The rows to draw. The New-workspace picker lists only change requests with a head ref:
+    /// a workspace checks that ref out, so a row without one has nothing to start from
+    /// (upstream's `buildPickerOptionData` skips `!pr.headRefName`).
+    private var visibleItems: [ForgeSearchItem] {
+        guard let result else { return [] }
+        guard isChangeRequestPicker else { return result.items }
+        return result.items.filter {
+            !($0.headRefName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         }
     }
 
@@ -267,20 +306,24 @@ struct ForgeSearchPicker: View {
     }
 
     /// The search for the current `query` and filter, run by `task(id:)`. A cancelled run leaves
-    /// `isSearching` to its successor, and the empty-query branch always clears it, so backspacing
-    /// to an empty field mid-search cannot leave the spinner up.
+    /// `isSearching` to its successor. The attach picker searches only once there is a query;
+    /// the New-workspace picker searches an empty query too, listing recent change requests
+    /// (upstream's ref picker sends `query: ""` when nothing is typed). The empty-query return
+    /// always clears `isSearching`, so backspacing mid-search cannot leave the spinner up.
     private func search() async {
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
         let trimmed = trimmedQuery
-        guard !trimmed.isEmpty else {
+        if trimmed.isEmpty, !isChangeRequestPicker {
             isSearching = false
             result = nil
             searchError = nil
             return
         }
         isSearching = true
-        let found = await store.search(cwd: cwd, query: trimmed, kinds: kindFilter.kinds)
+        let kinds: [ForgeSearchItem.Kind]? =
+            isChangeRequestPicker ? [.changeRequest] : kindFilter.kinds
+        let found = await store.search(cwd: cwd, query: trimmed, kinds: kinds)
         guard !Task.isCancelled else { return }
         isSearching = false
         result = found
