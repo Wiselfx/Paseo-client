@@ -139,9 +139,16 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
 
     public struct MetadataGeneration: Codable, Sendable, Hashable {
         public var providers: [StructuredGenerationProvider]
+        /// Host-wide instructions added to titles, branch names, commit messages and pull
+        /// request drafts. COMPAT(metadataGenerationInstructions): added in v0.18.0, older
+        /// daemons omit it. The daemon trims it and drops the key when it is blank.
+        public var instructions: String?
 
-        public init(providers: [StructuredGenerationProvider] = []) {
+        public init(
+            providers: [StructuredGenerationProvider] = [], instructions: String? = nil
+        ) {
             self.providers = providers
+            self.instructions = instructions
         }
     }
 
@@ -286,9 +293,16 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
 
     public struct MetadataGeneration: Encodable, Sendable, Equatable {
         public var providers: [DaemonConfig.StructuredGenerationProvider]?
+        /// The daemon's patch schema keeps this separate from `providers`: nil leaves the saved
+        /// providers untouched, so setting instructions never wipes the configured model.
+        /// An empty string is sent and clears the saved instructions.
+        public var instructions: String?
 
-        public init(providers: [DaemonConfig.StructuredGenerationProvider]? = nil) {
+        public init(
+            providers: [DaemonConfig.StructuredGenerationProvider]? = nil, instructions: String? = nil
+        ) {
             self.providers = providers
+            self.instructions = instructions
         }
     }
 
