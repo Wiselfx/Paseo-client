@@ -8,17 +8,23 @@ struct AppearancePicker: View {
     private let identifierPrefix: String
 
     @AppStorage(ClaudeAppearance.storageKey) private var appearance = ClaudeAppearance.system.rawValue
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Four tiles across a phone, more on a wider window; the tiles reflow instead of shrinking
-    /// under large Dynamic Type.
-    private static let columns = [GridItem(.adaptive(minimum: 72), spacing: 10)]
+    /// Four tiles across a phone, more on a wider window. At accessibility sizes the wider
+    /// minimum reflows them to two columns, so a caption wraps instead of shrinking or truncating.
+    private var columns: [GridItem] {
+        [
+            GridItem(
+                .adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 144 : 72), spacing: 10)
+        ]
+    }
 
     init(identifierPrefix: String = "settings.appearance") {
         self.identifierPrefix = identifierPrefix
     }
 
     var body: some View {
-        LazyVGrid(columns: Self.columns, spacing: 12) {
+        LazyVGrid(columns: columns, spacing: 12) {
             ForEach(ClaudeAppearance.pickerOrder, id: \.self) { choice in
                 Button {
                     select(choice)
@@ -34,8 +40,8 @@ struct AppearancePicker: View {
                             }
                         Text(choice.rawValue)
                             .font(.paseo(.caption))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
                             .foregroundStyle(
                                 appearance == choice.rawValue ? Palette.selection : Palette.secondaryInk)
                     }

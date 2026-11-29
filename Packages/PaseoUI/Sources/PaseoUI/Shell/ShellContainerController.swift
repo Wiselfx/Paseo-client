@@ -117,7 +117,12 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         applyColors()
         applyChrome()
 
-        _ = registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
+        // The cards snapshot `Palette.background`/`Palette.ink` as layer colours, so they must be
+        // re-applied on every trait that changes those tokens: the scheme, Pure black, and the
+        // dark variants (`themeChoice`), which all share `.dark`.
+        _ = registerForTraitChanges([
+            UITraitUserInterfaceStyle.self, PureBlackTrait.self, ThemeChoiceTrait.self,
+        ]) {
             (controller: ShellContainerController, _: UITraitCollection) in
             controller.applyColors()
         }

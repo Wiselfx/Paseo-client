@@ -37,8 +37,11 @@ struct SyntaxThemePreview: View {
             }
             .codeTypeScale()
             .task(id: "\(engine.rawValue)/\(colorScheme == .dark)") {
-                highlighted = await CodeHighlighter.shared.highlight(
+                let result = await CodeHighlighter.shared.highlight(
                     Self.sample, language: "swift", theme: engine)
+                // A fast theme change cancels the older task; the actor may still finish it, so
+                // never let a stale highlight replace the current one.
+                if !Task.isCancelled, highlighted != result { highlighted = result }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Syntax highlight preview")

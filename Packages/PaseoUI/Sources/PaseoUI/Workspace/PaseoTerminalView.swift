@@ -66,7 +66,12 @@ struct PaseoTerminalView: UIViewRepresentable {
         // as a terminal and the page has no band (E2b §3). Re-resolved on every trait change.
         view.nativeForegroundColor = UIColor(Palette.ink)
         PaseoTerminalBackground.apply(to: view, coordinator: context.coordinator)
-        let backgroundTraits: [UITrait] = [UITraitUserInterfaceStyle.self, PureBlackTrait.self]
+        // `themeChoice` is a trait of its own: Dark, Zinc, Midnight, Claude and Ghostty all
+        // report `.dark`, so without it a switch among variants never reaches this callback and
+        // the emulator keeps the previous panel fill.
+        let backgroundTraits: [UITrait] = [
+            UITraitUserInterfaceStyle.self, PureBlackTrait.self, ThemeChoiceTrait.self,
+        ]
         view.registerForTraitChanges(backgroundTraits) {
             [weak coordinator = context.coordinator] (view: TerminalView, _: UITraitCollection) in
             guard let coordinator else { return }
