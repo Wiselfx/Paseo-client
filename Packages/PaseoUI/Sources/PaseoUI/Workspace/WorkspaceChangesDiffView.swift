@@ -398,8 +398,10 @@ struct WorkspaceChangesDiffView: View {
 
     private func visibleSplitRows(_ section: DiffSplitSection) -> [DiffSplitRow] {
         if isCollapsed(section.hunk) { return [] }
-        if isLongCollapsed(hunk: section.hunk, rowCount: section.rows.count) {
-            return Array(section.rows.prefix(40))
+        // Split rows are pairs; the long-hunk threshold and the "Show N more lines" label count
+        // source lines, so a replacement pair contributes two, exactly like the unified layout.
+        if isLongCollapsed(hunk: section.hunk, rowCount: section.sourceLineCount) {
+            return section.prefix(sourceLines: 40)
         }
         return section.rows
     }
@@ -543,8 +545,12 @@ struct WorkspaceChangesDiffView: View {
                             }
                         }
                     }
-                    if isLongCollapsed(hunk: section.hunk, rowCount: section.rows.count) {
-                        DiffShowMoreRow(remaining: max(0, section.rows.count - 40)) {
+                    if isLongCollapsed(hunk: section.hunk, rowCount: section.sourceLineCount) {
+                        let shownLines = section.prefix(sourceLines: 40)
+                            .reduce(0) { $0 + $1.sourceLineCount }
+                        DiffShowMoreRow(
+                            remaining: max(0, section.sourceLineCount - shownLines)
+                        ) {
                             expandedLongHunks.insert(section.hunk)
                         }
                     }

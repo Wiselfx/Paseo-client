@@ -208,7 +208,9 @@ enum DiffModel {
             }
             flush()
             built.append(
-                DiffSplitSection(hunk: section.hunk, header: section.header, rows: rows))
+                DiffSplitSection(
+                    hunk: section.hunk, header: section.header, rows: rows,
+                    sourceLineCount: section.rows.count))
         }
         return (built, leftLongest, rightLongest)
     }

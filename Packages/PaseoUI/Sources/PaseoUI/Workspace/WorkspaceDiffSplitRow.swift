@@ -41,7 +41,7 @@ struct WorkspaceDiffSplitRow: View, Equatable {
                     .background(DiffRowStyle.rowFill(.hunkHeader))
             } else {
                 HStack(alignment: .top, spacing: 0) {
-                    SplitCellView(
+                    WorkspaceDiffSplitCellView(
                         cell: row.left, gutterWidth: gutterWidth, width: leftWidth, wrap: wrap,
                         isSelected: leftSelected, reviewEnabled: reviewEnabled,
                         selectionActive: selectionActive, onAction: onAction)
@@ -49,113 +49,19 @@ struct WorkspaceDiffSplitRow: View, Equatable {
                         .fill(Palette.cardBorder)
                         .frame(width: 1)
                         .frame(maxHeight: .infinity)
-                    SplitCellView(
+                    WorkspaceDiffSplitCellView(
                         cell: row.right, gutterWidth: gutterWidth, width: rightWidth, wrap: wrap,
                         isSelected: rightSelected, reviewEnabled: reviewEnabled,
                         selectionActive: selectionActive, onAction: onAction)
                 }
+                // A ScrollView proposes each row an unbounded height, so under that proposal the
+                // cells' `maxHeight: .infinity` and the divider's collapse to their ideal size and
+                // never see the taller sibling's height. Fixed sizing in the vertical axis makes
+                // the pair lock to its tallest side first, then propose that height to both cells
+                // and the rule, so the fills and the divider span the whole pair — including when
+                // one side wraps more than the other.
+                .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-}
-
-/// One side of a split pair. Empty sides draw space characters so the row keeps its line height
-/// even when the side has no content.
-private struct SplitCellView: View {
-    let cell: DiffSplitCell?
-    let gutterWidth: CGFloat
-    /// A fixed width when long lines scroll; nil when the column shares the width and wraps.
-    let width: CGFloat?
-    let wrap: Bool
-    let isSelected: Bool
-    let reviewEnabled: Bool
-    let selectionActive: Bool
-    let onAction: (DiffLineAction, LineAnchor?) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(number)
-                .font(.paseo(.codeCaption))
-                .foregroundStyle(Palette.tertiaryInk)
-                .frame(width: gutterWidth, alignment: .trailing)
-                .padding(.trailing, 4)
-            Text(sign)
-                .font(.paseo(.code))
-                .foregroundStyle(DiffRowStyle.signTint(kind))
-                .frame(width: 13, alignment: .leading)
-            content
-                .font(.paseo(.code))
-                .lineLimit(wrap ? nil : 1)
-                .truncationMode(.tail)
-                .frame(maxWidth: wrap ? CGFloat.infinity : nil, alignment: .leading)
-                .foregroundStyle(DiffRowStyle.contentTint(kind))
-        }
-        .padding(.horizontal, Space.sm)
-        .padding(.vertical, 2)
-        .frame(width: width, alignment: .leading)
-        .frame(
-            maxWidth: width == nil ? CGFloat.infinity : nil, maxHeight: .infinity,
-            alignment: .topLeading)
-        .background(
-            isSelected && cell != nil
-                ? Palette.warning.opacity(0.16) : DiffRowStyle.rowFill(kind))
-        .contentShape(.rect)
-        .onTapGesture {
-            guard let anchor = cell?.anchor else { return }
-            onAction(.tap, anchor)
-        }
-        .contextMenu {
-            if let cell {
-                Button("Copy line", systemImage: "doc.on.doc") {
-                    Clipboard.copy(cell.text)
-                }
-                if reviewEnabled, cell.anchor != nil {
-                    Divider()
-                    Button("Add review comment…", systemImage: "text.bubble") {
-                        onAction(.comment, cell.anchor)
-                    }
-                    if selectionActive {
-                        Button("Extend selection to this line", systemImage: "selection.pin.in.out") {
-                            onAction(.extendSelection, cell.anchor)
-                        }
-                        Button("Clear selection", systemImage: "xmark", role: .cancel) {
-                            onAction(.clearSelection, cell.anchor)
-                        }
-                    } else {
-                        Button("Select line range…", systemImage: "selection.pin.in.out") {
-                            onAction(.startSelection, cell.anchor)
-                        }
-                    }
-                }
-            }
-        }
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityAddTraits(reviewEnabled && cell?.anchor != nil ? .isButton : [])
-        .accessibilityHidden(cell == nil)
-    }
-
-    private var kind: DiffModel.RowKind { cell?.kind ?? .context }
-
-    private var sign: String { cell?.sign ?? " " }
-
-    /// A non-breaking space, not an empty string: the row must keep its line height.
-    private var number: String {
-        guard let cell, !cell.number.isEmpty else { return "\u{00A0}" }
-        return cell.number
-    }
-
-    private var content: Text {
-        DiffLineContent.text(cell?.text ?? "", tokens: cell?.tokens, scheme: colorScheme)
-    }
-
-    private var accessibilityLabel: String {
-        guard let cell else { return "Empty diff cell" }
-        switch cell.kind {
-        case .add: return "Added line \(cell.number): \(cell.text)"
-        case .remove: return "Removed line \(cell.number): \(cell.text)"
-        case .context, .hunkHeader: return "Line \(cell.number): \(cell.text)"
         }
     }
 }
