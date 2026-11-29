@@ -351,7 +351,9 @@ public final class WorkspaceDirectory {
         }
     }
 
-    /// Clones `repo` into `targetDirectory` on the host and registers it as a project.
+    /// Clones `repo` (a GitHub `owner/repo` or a complete Git URL) into a new folder under
+    /// `targetDirectory` on the host — the daemon appends the repository's name — and registers
+    /// it as a project.
     public func cloneGithubProject(
         repo: String,
         into targetDirectory: String,
