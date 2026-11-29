@@ -80,6 +80,9 @@ struct ComposerView: View {
     /// A send is waiting for the daemon dictation's final transcript (DV2). A second tap must
     /// not queue a second send behind the same finish.
     @State private var sendAfterDictationPending = false
+    /// A draft's "why dictation cannot start" line (DV3). A conversation says the same in a
+    /// toast; the draft has no toast, so it says it under the field like its other errors.
+    @State private var dictationNotice: String?
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -248,7 +251,7 @@ struct ComposerView: View {
     /// What the card shows under the field when something went wrong.
     private var errorText: String? {
         if let store { return store.actionError }
-        return draftTray.error ?? draftSession?.error
+        return draftTray.error ?? draftSession?.error ?? dictationNotice
     }
 
     /// Asked once: the answer cannot change while the app runs, and the call costs 1 to 2 ms, which
@@ -616,10 +619,20 @@ struct ComposerView: View {
         // accepts, and dictation must never own the mic inside that window — it would switch the
         // session category out from under the capture that is about to start.
         if !voiceActiveForAgent, voice?.phase != .starting, let dictation = activeDictation {
-            ComposerMicButton(isListening: dictation.isListening) {
+            // DV3: the host gates the mic. Offline or dictation off disables it; a reported
+            // reason keeps it live so a tap says why instead of recording.
+            let host = controller?.session ?? draftHost
+            ComposerMicButton(
+                isListening: dictation.isListening,
+                // A live recording can always be stopped, even if the host drops meanwhile.
+                isEnabled: dictation.isListening || (host?.isDictationControlEnabled ?? true)
+            ) {
                 if dictation.isListening {
                     dictation.stop(keepingDraft: true)
+                } else if let reason = host?.dictationUnavailableReason {
+                    reportDictationUnavailable(reason)
                 } else {
+                    dictationNotice = nil
                     dictation.toggle(currentDraft: text)
                 }
             }
@@ -808,6 +821,16 @@ struct ComposerView: View {
             controller.showToast(message)
         } else {
             draftTray.error = message
+        }
+    }
+
+    /// The daemon's reason for dictation being unavailable (DV3), said where this mode says its
+    /// errors: a toast in a conversation, the line under the field in a draft.
+    private func reportDictationUnavailable(_ reason: String) {
+        if let controller {
+            controller.showToast(reason)
+        } else {
+            dictationNotice = reason
         }
     }
 

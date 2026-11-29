@@ -75,6 +75,25 @@ public final class VoiceSettingsStore {
         hostSettings.config?.envOverrides ?? [:]
     }
 
+    /// The Dictation switch from the live config (`features.dictation.enabled`), read straight
+    /// off the raw block so the composer's capability gate does not decode the whole speech
+    /// model on every keystroke. Nil when the switch is absent (not configured, or no config
+    /// yet): the daemon's own default and reported capability then decide.
+    public var isDictationEnabled: Bool? {
+        guard let features = hostSettings.config?.features, features != .null,
+            let dictation = features["dictation"],
+            case .bool(let enabled)? = dictation["enabled"]
+        else { return nil }
+        return enabled
+    }
+
+    /// The daemon's env override for the Dictation switch (`features.dictation.enabled` in
+    /// `envOverrides`). An override outranks the editable switch, and only the capability the
+    /// daemon reports reflects it.
+    public var dictationEnvOverride: String? {
+        hostSettings.config?.envOverrides?["features.dictation.enabled"]
+    }
+
     public func site(_ siteID: SpeechSiteID) -> SpeechSite? {
         speechSettings?.site(siteID)
     }

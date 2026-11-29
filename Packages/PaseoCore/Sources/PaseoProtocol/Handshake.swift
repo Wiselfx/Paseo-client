@@ -191,4 +191,8 @@ public struct ServerInfo: Decodable, Sendable, Hashable {
 
     /// Whether this daemon says realtime voice mode is usable right now.
     public var isVoiceAvailable: Bool { voiceReadiness?.isUsable == true }
+
+    /// Dictation readiness, when the daemon reports it (`use-is-dictation-ready.ts`). Absent
+    /// on old daemons, where dictation falls back to the connected/legacy rule.
+    public var dictationReadiness: ServerCapabilityState? { capabilities?.dictationReadiness }
 }
