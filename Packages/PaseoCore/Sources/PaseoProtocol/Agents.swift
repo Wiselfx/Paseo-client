@@ -25,6 +25,21 @@ public struct AgentMode: Sendable, Hashable, Decodable {
     public var icon: String?
 }
 
+/// The provider session the agent runs in (`AgentRuntimeInfoSchema`, messages.ts). Only the
+/// fields the client reads are decoded; the rest of the open set is ignored.
+public struct AgentRuntimeInfo: Sendable, Hashable, Decodable {
+    public var provider: String?
+    /// The provider-native session id, e.g. Claude's transcript id. Nil until the provider starts one.
+    public var sessionId: String?
+}
+
+/// The persisted provider session (`AgentPersistenceHandleSchema`, messages.ts): what reopening
+/// the agent resumes. `runtimeInfo.sessionId` wins upstream when both are present.
+public struct AgentPersistenceHandle: Sendable, Hashable, Decodable {
+    public var provider: String?
+    public var sessionId: String?
+}
+
 public struct AgentSnapshot: Sendable, Hashable, Decodable, Identifiable {
     public var id: String
     /// Provider id, e.g. `claude`, `opencode`, `pi`. Open set: new providers appear without a client update.
@@ -65,6 +80,11 @@ public struct AgentSnapshot: Sendable, Hashable, Decodable, Identifiable {
     /// Context-window and cost figures the provider reports; refreshed with the snapshot and
     /// merged context-window fields from stream usage events.
     public var lastUsage: AgentUsage?
+    /// The live provider session, when the daemon has one. Carries the id `Copy resume command`
+    /// needs; nil on older daemons.
+    public var runtimeInfo: AgentRuntimeInfo?
+    /// The persisted provider session, the fallback resume id upstream reads.
+    public var persistence: AgentPersistenceHandle?
 
     public struct ActiveTurn: Sendable, Hashable, Decodable {
         public var turnId: String

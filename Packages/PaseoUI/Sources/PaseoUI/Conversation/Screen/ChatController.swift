@@ -613,6 +613,26 @@ extension EnvironmentValues {
         showToast("Agent ID copied")
     }
 
+    /// `Copy resume command` (upstream `workspace-screen.tsx` `handleCopyResumeCommand`): the
+    /// provider's own CLI command for this session. Says which piece is missing, like upstream.
+    func copyResumeCommand() {
+        guard let agent = store.agent else {
+            showToast("Resume ID not available")
+            return
+        }
+        agent.copyResumeCommand(in: toastCenter)
+    }
+
+    /// `Stop agent` (upstream composer `cancelComposerAgent` → `cancelAgent`): stops the running
+    /// turn from the title menu, not only from the Send button.
+    func stopAgent() {
+        Haptics.light()
+        Task {
+            await store.cancel()
+            if let error = store.actionError { showToast(error) }
+        }
+    }
+
     /// Archive at once when idle; while running, ask first (the existing confirmation text).
     func archiveAgent() {
         if store.isRunning {

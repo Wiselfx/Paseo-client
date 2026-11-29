@@ -616,6 +616,10 @@ struct WorkspacePanel: View {
                 renameText = agent.title ?? ""
                 renamingAgent = agent
             }
+            // Upstream `workspace-tab-menu.ts` puts resume before agent id for agent tabs.
+            Button("Copy resume command", systemImage: "doc.on.doc") {
+                agent.copyResumeCommand(in: toast)
+            }
             Button("Copy agent ID", systemImage: "doc.on.doc") {
                 Clipboard.copy(agent.id, toast: toast)
                 Haptics.light()

@@ -40,6 +40,15 @@ struct SidebarWorkspaceRow: View, Equatable {
         .accessibilityAddTraits(model.selected ? .isSelected : [])
         .contextMenu {
             // PLAN §RH order: open-variants, edit verbs, copy, hide, then the destructive verb.
+            // While a turn runs, its Stop action comes first so it is one tap away.
+            if !model.runningAgentIds.isEmpty {
+                Button(
+                    model.runningAgentIds.count == 1 ? "Stop agent" : "Stop agents",
+                    systemImage: "stop.circle"
+                ) {
+                    actions.stopAgents(model.runningAgentIds)
+                }
+            }
             Button("New session", systemImage: "plus") { actions.newSession(workspace) }
             Button("Rename…", systemImage: "pencil") { actions.rename(workspace) }
             if model.supportsPinning {
@@ -160,6 +169,8 @@ extension PaseoSidebar {
             manuallyUnread: manuallyUnread,
             hidden: isHiddenFromSidebar(workspace),
             firstAgentId: rowAgents.first?.id,
+            runningAgentIds: rowAgents.filter { $0.activeTurn != nil || $0.status == .running }
+                .map(\.id),
             branchText: workspace.branch ?? workspaceKindLabel(workspace),
             projectName: sidebarGrouping == .status ? workspaceProjectName(workspace) : nil,
             ageText: derivations.activityDates[workspace.id].map {

@@ -15,6 +15,8 @@ struct SidebarRowModel: Equatable {
     let hidden: Bool
     /// The most recently active agent of the workspace; a tap opens it.
     let firstAgentId: String?
+    /// Agents whose turn is running: the row's `Stop agent` action cancels them.
+    let runningAgentIds: [String]
     let branchText: String
     /// The project's name while the sidebar groups by status: the rows are hoisted out of their
     /// project sections, so each row carries the project it belongs to. Nil in the other groupings.
