@@ -475,6 +475,42 @@ public struct ProjectAddRequest: PaseoRequest {
     }
 }
 
+/// Source: messages.ts `ProjectCreateDirectoryRequestSchema`,
+/// `ProjectCreateDirectoryResponseSchema`. Gate: `features.projectCreateDirectory`.
+public struct ProjectCreateDirectoryRequest: PaseoRequest {
+    public static let type = "project.create_directory.request"
+    public static let responseType = "project.create_directory.response"
+    public var requestId = ""
+    public var parentPath: String
+    public var name: String
+    public init(parentPath: String, name: String) {
+        self.parentPath = parentPath
+        self.name = name
+    }
+
+    public struct Response: Decodable, Sendable {
+        public var requestId: String
+        /// The folder the daemon created; nil when it refused.
+        public var directoryPath: String?
+        public var project: WorkspaceProjectDescriptor?
+        public var error: String?
+        /// `invalid_name`, `parent_directory_not_found`, `directory_exists` and so on; open on
+        /// the wire so newer codes still decode.
+        public var errorCode: String?
+
+        public init(
+            requestId: String, directoryPath: String?, project: WorkspaceProjectDescriptor?,
+            error: String?, errorCode: String?
+        ) {
+            self.requestId = requestId
+            self.directoryPath = directoryPath
+            self.project = project
+            self.error = error
+            self.errorCode = errorCode
+        }
+    }
+}
+
 /// Source: messages.ts `ProjectRemoveRequestSchema`, `ProjectRemoveResponseSchema`.
 public struct ProjectRemoveRequest: PaseoRequest {
     public static let type = "project.remove.request"

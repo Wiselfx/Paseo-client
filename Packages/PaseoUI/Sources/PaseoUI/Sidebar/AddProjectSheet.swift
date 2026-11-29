@@ -26,12 +26,22 @@ struct AddProjectSheet: View {
     @State private var cloneProtocol: GithubCloneProtocol = .https
     @State private var searchTask: Task<Void, Never>?
     @State private var isBrowsingFolders = false
+    @State private var folderName = ""
+    @State private var location = ""
+    @State private var isBrowsingLocation = false
 
     enum Mode: String, CaseIterable, Identifiable {
         case folder
         case github
+        case newFolder
         var id: String { rawValue }
-        var title: String { self == .folder ? "Add folder" : "Clone from GitHub" }
+        var title: String {
+            switch self {
+            case .folder: return "Existing"
+            case .github: return "Clone"
+            case .newFolder: return "New folder"
+            }
+        }
     }
 
     enum SearchState: Equatable {
@@ -53,6 +63,7 @@ struct AddProjectSheet: View {
                     switch mode {
                     case .folder: folderMode
                     case .github: githubMode
+                    case .newFolder: newFolderMode
                     }
                 }
                 .padding(.horizontal, Space.lg)
@@ -71,6 +82,14 @@ struct AddProjectSheet: View {
                 identifier: "addProject.confirm"
             ) {
                 Task { await addFromPath() }
+            }
+        case .newFolder:
+            return SheetConfirm(
+                "Create", isEnabled: canCreateFolder,
+                isWorking: directory.isCreatingProjectDirectory,
+                identifier: "addProject.create"
+            ) {
+                Task { await createFolder() }
             }
         case .github:
             guard let selected else { return nil }
@@ -114,7 +133,7 @@ struct AddProjectSheet: View {
     }
 
     private var availableModes: [Mode] {
-        canClone ? Mode.allCases : [.folder]
+        canClone ? Mode.allCases : [.folder, .newFolder]
     }
 
     // MARK: Folder mode
@@ -180,6 +199,123 @@ struct AddProjectSheet: View {
         return "~"
     }
 
+
+    // MARK: New folder mode
+
+    private var newFolderMode: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            RowGroup {
+                HStack(spacing: 12) {
+                    Text("Name")
+                        .font(.paseo(.body))
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 8)
+                    TextField(
+                        "Name", text: $folderName,
+                        prompt: Text("my-project").foregroundStyle(Palette.secondaryInk)
+                    )
+                    .font(.paseo(.body))
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                RowDivider()
+                Button {
+                    isBrowsingLocation = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("Location")
+                            .font(.paseo(.body))
+                        Spacer(minLength: 8)
+                        Text(effectiveLocation)
+                            .font(.paseo(.code))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.right")
+                            .font(.glyph(.small, weight: .semibold))
+                            .foregroundStyle(Palette.tertiaryInk)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Location, \(effectiveLocation)")
+                .disabled(!directory.supportsCreateDirectory || directory.isCreatingProjectDirectory)
+            }
+            if directory.supportsCreateDirectory {
+                Text("Creates “\(newFolderDestination)” on the host and registers it as a project.")
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.captionInk)
+                    .padding(.leading, 4)
+            } else {
+                InlineBanner(.info, title: "Update the host to create folders.")
+            }
+            if let newFolderNameError {
+                Text(newFolderNameError)
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.failureInk)
+                    .padding(.leading, 4)
+            }
+            if let actionError = directory.actionError {
+                InlineBanner(.failure, title: actionError)
+            }
+        }
+        .navigationDestination(isPresented: $isBrowsingLocation) {
+            AddProjectFolderBrowser(
+                directory: directory, startPath: locationStartPath, title: "Choose location"
+            ) { chosen in
+                location = chosen
+            }
+        }
+    }
+
+    private var effectiveLocation: String {
+        let trimmed = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? defaultLocation : trimmed
+    }
+
+    private var locationStartPath: String {
+        let trimmed = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isOpenableProjectPath(trimmed) ? trimmed : defaultLocation
+    }
+
+    /// Why the typed name cannot be a folder; nil while empty or valid.
+    private var newFolderNameError: String? {
+        guard !folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return validateNewFolderName(folderName)
+    }
+
+    private var newFolderDestination: String {
+        guard newFolderNameError == nil else { return effectiveLocation }
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return effectiveLocation }
+        return joinDirectoryPath(effectiveLocation, name)
+    }
+
+    private var canCreateFolder: Bool {
+        directory.supportsCreateDirectory
+            && !directory.isCreatingProjectDirectory
+            && !folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && newFolderNameError == nil
+    }
+
+    private func createFolder() async {
+        guard canCreateFolder else { return }
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            let project = await directory.createProjectDirectory(
+                parentPath: effectiveLocation, name: name)
+        else { return }
+        onDone("Created \(project.projectCustomName ?? project.projectDisplayName)")
+        dismiss()
+    }
 
     private var canAdd: Bool {
         !directory.isAddingProject
@@ -628,5 +764,19 @@ private func joinDirectoryPath(_ parent: String, _ name: String) -> String {
     var base = parent
     while base.hasSuffix("/") || base.hasSuffix("\\") { base.removeLast() }
     return base + separator + name
+}
+
+/// Why a typed folder name cannot be created; nil when it is empty or valid. Mirrors upstream
+/// `validateNewFolderName`, which the daemon enforces again.
+private func validateNewFolderName(_ name: String) -> String? {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || trimmed == "." || trimmed == ".." { return "Enter a folder name" }
+    if trimmed.contains("/") || trimmed.contains("\\") {
+        return "Use a name without slashes"
+    }
+    if trimmed.range(of: #"^[A-Za-z]:"#, options: .regularExpression) != nil {
+        return "Use a name without a drive letter"
+    }
+    return nil
 }
 #endif

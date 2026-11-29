@@ -29,6 +29,7 @@ public final class WorkspaceDirectory {
     public private(set) var isLoading = false
     public private(set) var hasLoaded = false
     public private(set) var isAddingProject = false
+    public private(set) var isCreatingProjectDirectory = false
     public private(set) var isCreatingWorkspace = false
     public private(set) var isCloning = false
     /// Last repository-search outcome, so the clone sheet can explain `gh` problems.
@@ -37,6 +38,7 @@ public final class WorkspaceDirectory {
     // Capability flags, computed once per `server_info` and exposed as plain Bools.
     public private(set) var supportsProjectList = false
     public private(set) var supportsProjectAdd = false
+    public private(set) var supportsCreateDirectory = false
     public private(set) var supportsProjectRemove = false
     public private(set) var supportsWorkspaceCreate = false
     public private(set) var supportsGithubClone = false
@@ -156,6 +158,39 @@ public final class WorkspaceDirectory {
             let response = try await client.send(ProjectAddRequest(cwd: cwd))
             guard let project = response.project else {
                 actionError = response.error ?? "The daemon did not add the project."
+                return nil
+            }
+            upsert(project)
+            actionError = nil
+            return project
+        } catch {
+            actionError = paseoStoreErrorText(error)
+            return nil
+        }
+    }
+
+    /// Creates a new folder under `parentPath` on the host and registers it as a project.
+    /// Requires `features.projectCreateDirectory`. Returns nil with `actionError` set on refusal.
+    public func createProjectDirectory(
+        parentPath: String, name: String
+    ) async -> WorkspaceProjectDescriptor? {
+        guard supportsCreateDirectory else {
+            actionError = "This daemon cannot create folders."
+            return nil
+        }
+        let parent = parentPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folderName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !parent.isEmpty, !folderName.isEmpty else {
+            actionError = "A folder name and location are required."
+            return nil
+        }
+        isCreatingProjectDirectory = true
+        defer { isCreatingProjectDirectory = false }
+        do {
+            let response = try await client.send(
+                ProjectCreateDirectoryRequest(parentPath: parent, name: folderName))
+            guard let project = response.project else {
+                actionError = response.error ?? "The daemon did not create the folder."
                 return nil
             }
             upsert(project)
@@ -353,6 +388,7 @@ public final class WorkspaceDirectory {
     internal func update(serverInfo: ServerInfo?) {
         supportsProjectList = serverInfo?.hasFeature("projectList") ?? false
         supportsProjectAdd = serverInfo?.hasFeature("projectAdd") ?? false
+        supportsCreateDirectory = serverInfo?.hasFeature("projectCreateDirectory") ?? false
         supportsProjectRemove = serverInfo?.hasFeature("projectRemove") ?? false
         supportsWorkspaceCreate = serverInfo?.hasFeature("workspaceMultiplicity") ?? false
         supportsGithubClone = serverInfo?.hasFeature("projectGithubClone") ?? false
