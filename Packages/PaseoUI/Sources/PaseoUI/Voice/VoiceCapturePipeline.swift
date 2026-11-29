@@ -34,6 +34,10 @@ final class VoiceCapturePipeline: @unchecked Sendable {
     /// at most once per capture session (`resetWarmupWindow` clears both on each start).
     private var discardUntil: TimeInterval = 0
     private var discardArmed = false
+    /// Buffers dropped inside the current window (report only).
+    private var discardedFrames = 0
+    /// The next delivered chunk is the first after a warm-up window ended.
+    private var deliveryAfterWarmup = false
 
     /// `onChunk` receives the eased level and the PCM from the capture queue, in capture order.
     init(meter: AudioLevelMeter, onChunk: @escaping @Sendable (Double, Data) -> Void) {
@@ -48,22 +52,29 @@ final class VoiceCapturePipeline: @unchecked Sendable {
             guard let self else { return }
             self.discardArmed = false
             self.discardUntil = 0
+            self.discardedFrames = 0
+            self.deliveryAfterWarmup = false
             self.coalescer.reset()
             self.frameCount = 0
             self.lastLevelLog = 0
+            VoiceProbe.emit(.warmupReset(at: Date.now.timeIntervalSince1970))
         }
     }
 
     /// Arms the AEC warm-up window: mic input is dropped until `deadline` (E1b). Called from
     /// the main actor, applied on the capture queue before the next delivery. Only the first
     /// call per session counts.
-    func discardInput(until deadline: TimeInterval) {
+    func discardInput(until deadline: TimeInterval, source: String = "input") {
         queue.async { [weak self] in
             guard let self, !self.discardArmed else { return }
+            let now = Date.now.timeIntervalSince1970
             self.discardArmed = true
             self.discardUntil = deadline
+            self.discardedFrames = 0
             // Anything already accumulated is inside the window too.
             self.coalescer.reset()
+            VoiceProbe.emit(.warmupArmed(
+                source: source, seconds: max(0, deadline - now), at: now))
         }
     }
 
@@ -98,9 +109,16 @@ final class VoiceCapturePipeline: @unchecked Sendable {
         // The AEC warm-up window (E1b): upstream skips the whole tap body, so neither the level
         // nor the PCM leaves the device. One timestamp compare per buffer, no timer.
         if discardUntil > 0 {
-            guard now >= discardUntil else { return }
+            guard now >= discardUntil else {
+                discardedFrames += 1
+                return
+            }
             discardUntil = 0
+            deliveryAfterWarmup = true
             VoiceLog.log.info("capture: AEC warm-up window ended")
+            VoiceProbe.emit(.warmupEnded(
+                droppedFrames: discardedFrames, at: now))
+            discardedFrames = 0
         }
         // The bars read this ring from their own display link: the level never hops to the main
         // actor per buffer, and no SwiftUI view is invalidated by one (H1 §3).
@@ -108,6 +126,10 @@ final class VoiceCapturePipeline: @unchecked Sendable {
         lastEasedLevel = eased
         logLevel(rms: result.level, eased: eased, at: now)
         guard let pcm = coalescer.append(result.pcm, at: now) else { return }
+        if deliveryAfterWarmup {
+            deliveryAfterWarmup = false
+            VoiceProbe.emit(.captureChunkDelivered(at: now, afterWarmup: true))
+        }
         frameCount += 1
         if frameCount == 1 {
             VoiceLog.log.info("capture: first frame sent (\(pcm.count) bytes)")

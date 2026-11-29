@@ -11,9 +11,10 @@ import SwiftUI
 /// streamed to it as 16 kHz int16 mono chunks and its partial text rewrites the dictation
 /// portion of the draft live; stopping waits for its final transcript. Otherwise the on-device
 /// recognizer runs as before (preferring `requiresOnDeviceRecognition` when supported).
-/// Permissions are requested only on first use; dictation stops on send, when the app leaves
-/// the foreground, and — on the on-device path only — after ~2 s of silence. The daemon decides
-/// its own segment commits, and upstream leaves stopping to the user on that path.
+/// Permissions are requested only on first use. There is no silence timer: a pause while thinking
+/// is not the end of the dictation. Dictation stops only when the user taps the mic, sends,
+/// leaves the app, or the recognizer finishes or fails; the daemon decides its own segment
+/// commits.
 ///
 /// DV13: capture runs `.voiceChat` with the input node's voice processing (echo cancellation)
 /// enabled, so the mic cancels the app's own playback instead of transcribing it — upstream's
@@ -70,11 +71,9 @@ final class DictationController: NSObject {
     @ObservationIgnored private var sessionBase = ""
     @ObservationIgnored private var committed = ""
     @ObservationIgnored private var currentPartial = ""
-    @ObservationIgnored private var lastHeard = Date.now
     @ObservationIgnored private var startedAt = Date.now
-    /// Set once the recognizer returns any text; before that, silence is "not started yet".
-    @ObservationIgnored private var hasHeardSpeech = false
-    @ObservationIgnored private var silenceTask: Task<Void, Never>?
+    /// The one-second clock behind the overlay's `mm:ss` label. It never stops the recording.
+    @ObservationIgnored private var clockTask: Task<Void, Never>?
     /// The previous session teardown, kept so a new recording never activates the session while
     /// an older `setActive(false)` is still in flight.
     @ObservationIgnored private var pendingDeactivation: Task<Void, Never>?
@@ -148,6 +147,8 @@ final class DictationController: NSObject {
         // returns early in the same state. A failure owns the composer (DV9): only its Retry or
         // Discard may clear it, so a stray toggle cannot silently drop the buffered recording.
         guard !isProcessing, failure == nil else { return }
+        let starting = !(isListening || isStarting)
+        VoiceProbe.emit(.dictationToggle(starting: starting, at: Date.now.timeIntervalSince1970))
         if isListening || isStarting {
             stop(keepingDraft: true)
         } else {
@@ -304,9 +305,7 @@ final class DictationController: NSObject {
         // that window goes unseen: the engine would be stopped by the system while `isListening`
         // still becomes true, and no `.ended` could resume it.
         observeAudioEvents()
-        lastHeard = Date.now
         startedAt = Date.now
-        hasHeardSpeech = false
 
         if let recognizer, let bufferRequest {
             recognition = Self.startRecognition(recognizer, request: bufferRequest) {
@@ -314,7 +313,7 @@ final class DictationController: NSObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if let text { self.handle(text: text, isFinal: isFinal) }
-                    if failed || isFinal { self.stop(keepingDraft: true) }
+                    if failed || isFinal { self.stop(keepingDraft: true, reason: "recognizer") }
                 }
             }
         } else if let daemon {
@@ -340,27 +339,26 @@ final class DictationController: NSObject {
 
         isListening = true
         isStarting = false
-        silenceTask = Task { [weak self] in
+        VoiceProbe.emit(.dictationLive(at: Date.now.timeIntervalSince1970))
+        startClock()
+    }
+
+    /// The one-second clock behind the overlay's `mm:ss` label. It used to double as the
+    /// silence auto-stop (2.5 s after the last word); that wait is gone, so it only ticks.
+    /// Split out so the harness can run the same clock without starting audio.
+    private func startClock() {
+        clockTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
-                // Whole seconds only: the overlay's label reads `duration`, and writing a new
-                // value twice a second would re-evaluate the composer for a digit that has not
-                // changed.
-                let whole = Date.now.timeIntervalSince(self.startedAt).rounded(.down)
-                if whole != self.duration { self.duration = whole }
-                // The daemon commits its own segments (and its own auto-commit timer); the
-                // app leaves stopping to the user on that path, as upstream does. The silence
-                // auto-stop belongs to the on-device recognizer only.
-                guard !self.usesDaemonStream else { continue }
-                // A call holds the microphone (DV11): quiet is not silence, and the recorder
-                // must not stop itself while the system may still hand capture back.
-                guard !self.captureSuspended else { continue }
-                // Before any words: wait up to 8 s for the user to start. After: 2.5 s of quiet.
-                let limit: TimeInterval = self.hasHeardSpeech ? 2.5 : 8
-                if Date.now.timeIntervalSince(self.lastHeard) > limit {
-                    self.stop(keepingDraft: true)
-                    return
+                let now = Date.now
+                // Whole seconds only: the overlay's label reads `duration`, and writing a value
+                // the label does not show would re-evaluate the composer for nothing.
+                let whole = now.timeIntervalSince(self.startedAt).rounded(.down)
+                if whole != self.duration {
+                    self.duration = whole
+                    VoiceProbe.emit(.dictationTick(
+                        seconds: whole, at: now.timeIntervalSince1970))
                 }
             }
         }
@@ -372,6 +370,30 @@ final class DictationController: NSObject {
         if let task = finishTask { await task.value }
     }
 
+    // MARK: Harness
+
+    /// Harness-only entry: runs the controller's real listening clock without touching
+    /// audio, the session or Speech, none of which a simulator test host can authorize.
+    /// `VoiceStartupHarnessTests` measures the time from the last heard word to the
+    /// automatic stop (there is none now). Production never calls this.
+    func startHarnessListening(now: Date = .now) {
+        sessionBase = ""
+        committed = ""
+        currentPartial = ""
+        duration = 0
+        meter.reset()
+        startedAt = now
+        isListening = true
+        isStarting = false
+        VoiceProbe.emit(.dictationLive(at: now.timeIntervalSince1970))
+        startClock()
+    }
+
+    /// Harness-only: deliver one recognized partial through the real `handle`.
+    func harnessHear(_ text: String) {
+        handle(text: text, isFinal: false)
+    }
+
     /// Cancels dictation and puts the draft back the way it was when recording started.
     func cancel() {
         let wasRecording = isListening || isStarting || engine != nil
@@ -379,7 +401,7 @@ final class DictationController: NSObject {
         guard wasRecording || hasPendingFinish else { return }
         let base = sessionBase
         if wasRecording {
-            stop(keepingDraft: false)
+            stop(keepingDraft: false, reason: "cancel")
         } else {
             // The recording already stopped and the daemon is still transcribing: discard it.
             streamSession &+= 1
@@ -398,10 +420,17 @@ final class DictationController: NSObject {
     /// Stops recording. On-device text lands in the draft immediately; the daemon's final
     /// transcript replaces its partial when it arrives.
     func stop(keepingDraft: Bool) {
+        stop(keepingDraft: keepingDraft, reason: "user")
+    }
+
+    /// `reason` is only for the harness probe; it never changes behavior.
+    private func stop(keepingDraft: Bool, reason: String) {
         // Not dictating: nothing to stop, and emitting here would overwrite the typed draft
         // with the (empty) dictation snapshot — send() calls this before reading the draft.
         let wasRecording = isListening || isStarting || engine != nil
         guard wasRecording else { return }
+        VoiceProbe.emit(.dictationStop(
+            reason: reason, at: Date.now.timeIntervalSince1970))
         // A stop during the permission/tap start has no transcript to commit; emitting the
         // previous session's snapshot there would overwrite the draft with stale text.
         let hadCapture = isListening || engine != nil
@@ -463,8 +492,8 @@ final class DictationController: NSObject {
     private func endCapture() -> Bool {
         generation += 1
         isStarting = false
-        silenceTask?.cancel()
-        silenceTask = nil
+        clockTask?.cancel()
+        clockTask = nil
         resumeTask?.cancel()
         resumeTask = nil
         captureSuspended = false
@@ -651,8 +680,7 @@ final class DictationController: NSObject {
 
     private func handle(text: String, isFinal: Bool) {
         if !text.isEmpty {
-            hasHeardSpeech = true
-            lastHeard = Date.now
+            VoiceProbe.emit(.dictationHeard(at: Date.now.timeIntervalSince1970))
         }
         if isFinal {
             committed += (committed.isEmpty ? "" : " ") + text
@@ -667,10 +695,6 @@ final class DictationController: NSObject {
     /// whole transcript across committed segments, not an increment, so it replaces the partial.
     private func handleDaemonPartial(_ text: String) {
         guard usesDaemonStream else { return }
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            hasHeardSpeech = true
-        }
-        lastHeard = Date.now
         currentPartial = text
         emitDraft()
     }
@@ -798,7 +822,6 @@ final class DictationController: NSObject {
                 return
             }
             self.captureSuspended = false
-            self.lastHeard = Date.now
         }
     }
 
