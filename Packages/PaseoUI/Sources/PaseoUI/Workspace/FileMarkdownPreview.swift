@@ -8,8 +8,6 @@ struct FileMarkdownPreview: View {
     /// The file's size on the host, for the "too large to preview" message.
     let fileSize: Int
 
-    @Environment(\.openURL) private var openURL
-
     var body: some View {
         if render == nil {
             LoadingState()
@@ -22,15 +20,7 @@ struct FileMarkdownPreview: View {
                     message: "\(WorkspaceFileFormat.bytes(fileSize)) · Switch to Source.")
                     .padding(.horizontal, Space.xxxl)
             } else {
-                ScrollView {
-                    ClaudeMarkdownView(
-                        text, theme: ClaudeProse.theme(bodySize: 14)
-                    ) { action in
-                        if case .openLink(let url) = action { openURL(url) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Space.lg)
-                }
+                FileMarkdownRenderedPreview(text: text)
             }
         } else {
             EmptyState(
