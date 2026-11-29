@@ -30,6 +30,15 @@ final class ComposerAttachmentStore {
         items[id] = attachments.map(Self.item(for:))
     }
 
+    /// Puts a queued message's attachments back in the tray when the reader edits it back into
+    /// the draft (`Upstream: editQueuedComposerMessage` returns `attachments` and the composer
+    /// sets them as the selection, `composer/index.tsx:2101-2113`).
+    func addReturned(_ attachments: [DraftAttachment], for id: String) {
+        guard !attachments.isEmpty else { return }
+        items[id, default: []].append(contentsOf: attachments.map(Self.item(for:)))
+        persist(id)
+    }
+
     /// A tray pill for a persisted attachment. Uploaded files keep their daemon reference, so the
     /// pill sends as it did before the relaunch; the bytes are the daemon's, not this device's.
     private static func item(for record: DraftAttachment) -> ComposerAttachmentItem {
