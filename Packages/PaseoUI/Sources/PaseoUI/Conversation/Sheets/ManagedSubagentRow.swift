@@ -3,12 +3,12 @@ import PaseoStore
 import SwiftUI
 import UIKit
 
-/// A managed subagent: ordinary agent row plus the detach action. Upstream shows the action
-/// cluster always on compact form factors (a phone) and on hover on desktop
-/// (`subagents-track.tsx`, `actionsAlwaysVisible`), so the button is visible here; the context
-/// menu carries the same action for a long press.
+/// A managed subagent: ordinary agent row plus the detach and archive actions. Upstream shows the
+/// action cluster always on compact form factors (a phone) and on hover on desktop
+/// (`subagents-track.tsx`, `actionsAlwaysVisible`), so the buttons are visible here; the context
+/// menu carries the same actions for a long press.
 ///
-/// The row is two real buttons around the detach control (the nested button is why it was once
+/// The row is two real buttons around the action cluster (the nested button is why it was once
 /// a tap gesture): the leading content and the trailing chevron both open the agent, and the
 /// padding sits inside them so the whole row stays tappable.
 struct ManagedSubagentRow: View {
@@ -16,8 +16,11 @@ struct ManagedSubagentRow: View {
     let providerLabel: String
     let canDetach: Bool
     let isDetaching: Bool
+    /// A bulk archive is running: its sequential lifecycle calls would collide with these.
+    let actionsDisabled: Bool
     let onOpen: (String) -> Void
     let onDetach: () -> Void
+    let onArchive: () -> Void
 
     var body: some View {
         HStack(spacing: Space.md) {
@@ -60,10 +63,23 @@ struct ManagedSubagentRow: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .disabled(actionsDisabled)
                     .accessibilityLabel("Detach \(title)")
                     .accessibilityIdentifier("subagents.detach")
                 }
             }
+            Button(action: onArchive) {
+                Image(systemName: "archivebox")
+                    .font(.glyph(.regular, weight: .medium))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(actionsDisabled)
+            .accessibilityLabel("Archive \(title)")
+            .accessibilityIdentifier("subagents.archive")
             Button {
                 onOpen(agent.id)
             } label: {
@@ -84,7 +100,10 @@ struct ManagedSubagentRow: View {
             }
             if canDetach {
                 Button("Detach", systemImage: "person.badge.minus", action: onDetach)
+                    .disabled(actionsDisabled)
             }
+            Button("Archive", systemImage: "archivebox", action: onArchive)
+                .disabled(actionsDisabled)
         }
     }
 
