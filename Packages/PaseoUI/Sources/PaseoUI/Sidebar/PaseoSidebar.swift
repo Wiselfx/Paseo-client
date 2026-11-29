@@ -65,6 +65,8 @@ struct PaseoSidebar: View {
     @AppStorage("paseo.sidebar.activeFirst") var activeFirst = true
     /// The sidebar label filter: the raw label name, or "" for All (one at a time, by design).
     @AppStorage("paseo.sidebar.labelFilter") var labelFilter = ""
+    /// The sidebar project filter: a JSON array of project ids, or "" for All projects.
+    @AppStorage("paseo.sidebar.projectFilter") var projectFilter = ""
     /// Shared with the Settings → Sidebar toggle, which owns this row. Hidden by default.
     @AppStorage("paseo.usage.showInSidebar") var showUsageInSidebar = false
     /// Shared with Settings → Sidebar; default shown.

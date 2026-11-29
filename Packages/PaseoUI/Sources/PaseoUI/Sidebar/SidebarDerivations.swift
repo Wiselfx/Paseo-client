@@ -14,6 +14,8 @@ struct SidebarDerivations {
     let labelCatalog: [WorkspaceLabelDefinition]
     /// The active label-filter keys, parsed once for the whole pass instead of once per row.
     let labelFilterKeys: Set<String>
+    /// The active project-filter ids, resolved against the projects the sidebar can see.
+    let projectFilterKeys: Set<String>
     let supportsPinning: Bool
     let supportsLabels: Bool
     let actions: SidebarRowActions
@@ -38,6 +40,9 @@ extension PaseoSidebar {
             agentsByWorkspace: agentsByWorkspace, activityDates: activityDates,
             now: Date(), labelCatalog: session.labels.labels,
             labelFilterKeys: Self.decodeLabelFilterKeys(labelFilter),
+            projectFilterKeys: Self.resolveProjectFilterIds(
+                projectFilter,
+                available: Set(session.workspaceDirectory.projects.map(\.projectId))),
             supportsPinning: session.workspaceDirectory.supportsWorkspacePinning,
             supportsLabels: session.labels.supportsLabels,
             actions: SidebarRowActions(sidebar: self))
@@ -67,9 +72,12 @@ extension PaseoSidebar {
     @ViewBuilder func groupedDirectory(
         groups: [WorkspaceGroup], pinned: [WorkspaceDescriptor], derivations: SidebarDerivations
     ) -> some View {
+        // A project filter is a membership test on the project, so a project filtered to
+        // survives with no workspaces: its header is where the first workspace is created.
+        let hasFilteredProjects = !derivations.projectFilterKeys.isEmpty && !groups.isEmpty
         let isEmpty =
             groups.allSatisfy { $0.workspaces.isEmpty } && pinned.isEmpty
-            && preferences.hiddenWorkspaces.isEmpty
+            && preferences.hiddenWorkspaces.isEmpty && !hasFilteredProjects
         if isEmpty {
             emptyDirectoryState
         } else {
@@ -218,8 +226,17 @@ extension PaseoSidebar {
     }
 
     var emptyDirectoryState: some View {
-        SidebarEmptyDirectoryState(
-            directory: session.workspaceDirectory, isFiltered: isLabelFilterActive,
+        let projectFilterActive = !Self.resolveProjectFilterIds(
+            projectFilter,
+            available: Set(session.workspaceDirectory.projects.map(\.projectId))
+        ).isEmpty
+        return SidebarEmptyDirectoryState(
+            directory: session.workspaceDirectory,
+            isFiltered: isLabelFilterActive || projectFilterActive,
+            onClearFilters: {
+                clearLabelFilter()
+                clearProjectFilter()
+            },
             onRetry: retryDirectory)
     }
 
@@ -245,6 +262,7 @@ extension PaseoSidebar {
             session.workspaceDirectory.workspaces.filter {
                 $0.isPinned && isVisible($0)
                     && matchesLabelFilter($0, keys: derivations.labelFilterKeys)
+                    && matchesProjectFilter($0, keys: derivations.projectFilterKeys)
             },
             derivations: derivations)
     }
@@ -409,6 +427,7 @@ extension PaseoSidebar {
         let visible = session.workspaceDirectory.workspaces.filter {
             !$0.isPinned && isVisible($0)
                 && matchesLabelFilter($0, keys: derivations.labelFilterKeys)
+                && matchesProjectFilter($0, keys: derivations.projectFilterKeys)
         }
         for workspace in visible {
             let date = derivations.activityDates[workspace.id]
@@ -459,7 +478,8 @@ extension PaseoSidebar {
         var byBucket: [SidebarStatusBucket: [WorkspaceDescriptor]] = [:]
         for workspace in session.workspaceDirectory.workspaces
         where !workspace.isPinned && isVisible(workspace)
-            && matchesLabelFilter(workspace, keys: derivations.labelFilterKeys) {
+            && matchesLabelFilter(workspace, keys: derivations.labelFilterKeys)
+            && matchesProjectFilter(workspace, keys: derivations.projectFilterKeys) {
             let kind = workspaceStatusKind(
                 workspace, agents: agents(in: workspace, derivations: derivations))
             byBucket[SidebarStatusBucket(dotState: kind), default: []].append(workspace)
@@ -576,14 +596,20 @@ extension PaseoSidebar {
     /// Workspaces within a project per the sidebar sort; projects ordered by their newest
     /// workspace (max of the sidebar sort key), name-sorted in "Name" and "Manual" modes so a
     /// header never jumps while the user arranges its rows. Pinned workspaces live in their own
-    /// section and are excluded here, as are hidden rows.
+    /// section and are excluded here, as are hidden rows and filtered-out projects.
     ///
     /// The group's sort date is computed once per group, not once per comparison (P3 — see
     /// `sortedWorkspaces`).
     func sortedGroups(
         _ groups: [WorkspaceGroup], derivations: SidebarDerivations
     ) -> [WorkspaceGroup] {
-        groups
+        // The project filter is a membership test on the project itself, so a filtered-to
+        // project stays even when it has no workspaces left.
+        let filteredGroups =
+            derivations.projectFilterKeys.isEmpty
+            ? groups
+            : groups.filter { derivations.projectFilterKeys.contains($0.project.projectId) }
+        return filteredGroups
             .map { group in
                 let workspaces = sortedWorkspaces(
                     group.workspaces.filter {
