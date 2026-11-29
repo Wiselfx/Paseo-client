@@ -2,8 +2,8 @@
 import PaseoStore
 import SwiftUI
 
-/// One terminal's tab in the chip bar: a status dot and the name, with rename and close in the
-/// context menu. The dot only says "something happened" through colour and a pulse, so the
+/// One terminal's tab in the chip bar: a status dot and the name, with copy ID, rename and close
+/// in the context menu. The dot only says "something happened" through colour and a pulse, so the
 /// chip also speaks the state as its accessibility value. The selected chip carries a glass
 /// capsule that morphs between chips (`glassEffectID`) inside the bar's glass container.
 struct TerminalChip: View {
@@ -12,6 +12,7 @@ struct TerminalChip: View {
     let dotState: StatusDot.State
     let namespace: Namespace.ID
     let onSelect: () -> Void
+    let onCopyID: () -> Void
     let onRename: () -> Void
     let onClose: () -> Void
 
@@ -57,9 +58,11 @@ struct TerminalChip: View {
         .accessibilityLabel("Terminal \(terminal.displayName)")
         .accessibilityValue(statusText)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityAction(named: "Copy terminal ID", onCopyID)
         .accessibilityAction(named: "Rename", onRename)
         .accessibilityAction(named: "Close", onClose)
         .contextMenu {
+            Button("Copy terminal ID", systemImage: "doc.on.doc", action: onCopyID)
             Button("Rename…", systemImage: "pencil", action: onRename)
             Button("Close", systemImage: "xmark", role: .destructive, action: onClose)
         }

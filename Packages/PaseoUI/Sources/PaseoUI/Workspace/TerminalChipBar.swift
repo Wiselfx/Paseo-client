@@ -12,6 +12,7 @@ struct TerminalChipBar: View {
     let dotStates: [String: StatusDot.State]
     let isCreating: Bool
     let onSelect: (String) -> Void
+    let onCopyID: (TerminalInfo) -> Void
     let onRename: (TerminalInfo) -> Void
     let onClose: (TerminalInfo) -> Void
     let onCreate: () -> Void
@@ -33,6 +34,7 @@ struct TerminalChipBar: View {
                                     dotState: dotStates[terminal.id] ?? .idle,
                                     namespace: selectionNamespace,
                                     onSelect: { onSelect(terminal.id) },
+                                    onCopyID: { onCopyID(terminal) },
                                     onRename: { onRename(terminal) },
                                     onClose: { onClose(terminal) })
                             }
