@@ -25,6 +25,7 @@ struct HistoryRow: View {
         .accessibilityLabel(row.archived ? "Archived agent, \(row.title)" : row.title)
         // The subtitle and age are on screen for every row, so VoiceOver hears them too.
         .accessibilityValue([row.subtitle, row.date.map(PaseoFormat.relative)].compactMap { $0 }.formatted())
+        .accessibilityIdentifier("history.row.\(row.id)")
         .contextMenu { menu }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if row.archived {
