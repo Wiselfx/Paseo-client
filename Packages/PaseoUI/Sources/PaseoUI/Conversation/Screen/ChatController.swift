@@ -81,6 +81,9 @@ extension EnvironmentValues {
     var renamingAgent = false
     var renameText = ""
     var archiveConfirm = false
+    /// A cancellation started by Escape is in flight. Upstream's `isCancellingAgent`
+    /// (`composer/index.tsx:597`): a second Escape must not send another cancel.
+    @ObservationIgnored private var interruptInFlight = false
 
     // Provider rows.
     var hiddenSubagentIds: Set<String> = []
@@ -637,6 +640,43 @@ extension EnvironmentValues {
                 await self.session.refreshAgents()
             }
         })
+    }
+
+    // MARK: Keyboard
+
+    /// Escape (upstream `agent-interrupt`, `packages/app/src/composer/index.tsx:595-600`).
+    ///
+    /// The full-screen editor leaves first (upstream `composer/input/fullscreen-exit.ts`: an
+    /// overlay claims Escape before app shortcuts). Then dictation cancels if it is recording,
+    /// without touching the turn (upstream tries `dictation-cancel` first and only returns false
+    /// when nothing is recording). Only then does Escape interrupt a running turn, and only when
+    /// the host is connected and no cancellation is already in flight.
+    ///
+    /// Returns true when it consumed the key; false lets the shell close an open surface with it.
+    /// A filled draft is untouched: the old empty-draft gate was removed in `fc86ce2a5`, and the
+    /// interrupt works whether or not the composer is focused.
+    func handleEscape() -> Bool {
+        if showFullScreenComposer {
+            showFullScreenComposer = false
+            return true
+        }
+        if dictation.isListening || dictation.isStarting {
+            // Upstream's `dictation-cancel` (`state.ts:204-208` -> `cancelDictation`,
+            // `use-dictation.ts:317-348`) discards the streamed partial and keeps the text that
+            // was typed before recording. `stop(keepingDraft: true)` is the *accept* verb and
+            // would commit the partial into the draft; `cancel()` restores `sessionBase`.
+            dictation.cancel()
+            return true
+        }
+        guard store.isRunning, !interruptInFlight else { return false }
+        guard case .connected = session.connection else { return false }
+        interruptInFlight = true
+        let store = self.store
+        Task { [weak self] in
+            await store.cancel()
+            self?.interruptInFlight = false
+        }
+        return true
     }
 
     func newAgent(draft: String) {

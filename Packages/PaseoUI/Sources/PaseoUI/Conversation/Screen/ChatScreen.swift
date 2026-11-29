@@ -34,6 +34,9 @@ public struct ChatScreen: View {
     /// Stored as the line count, so the body runs again only when that number changes (the keyboard
     /// showing or hiding, a rotation, a window resize), never per point of height.
     @State private var composerLineLimit = ComposerFieldLimit.unmeasured
+    /// The shell's drawer bridge, which routes Escape: the conversation is the only screen that
+    /// interrupts a running turn with it (CP4).
+    @Environment(\.shellDrawer) private var drawer
 
     public init(
         session: HostSession, store: ConversationStore, onOpenSidebar: (() -> Void)? = nil,
@@ -92,6 +95,19 @@ public struct ChatScreen: View {
                     store: store, controller: controller, focused: $composerFocused))
             .modifier(MascotDriver(store: store, session: session, controller: controller))
             .modifier(ChatSheets(store: store, session: session, controller: controller))
+            // CP4: Escape interrupts the running agent. The shell owns the key command
+            // (`ShellContainerController`), so the open conversation hands it a handler while it
+            // is on screen. The owner check keeps a disappearing screen from clearing the next
+            // agent's handler when the shell swaps under `.id(agentId)`.
+            .onAppear {
+                let current = self.controller
+                drawer?.installEscapeHandler(owner: current) { [weak current] in
+                    current?.handleEscape() ?? false
+                }
+            }
+            .onDisappear {
+                drawer?.removeEscapeHandler(owner: self.controller)
+            }
             .onGeometryChange(for: Int.self) { geometry in
                 ComposerFieldLimit.lines(availableHeight: geometry.size.height)
             } action: { lines in
