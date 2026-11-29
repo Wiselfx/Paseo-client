@@ -118,6 +118,7 @@ struct SettingsRoot: View {
                             .overview, value: activeSession.serverInfo?.hostname ?? "Paseo host",
                             identifier: "settings.route.overview")
                         routeRow(.hosts, value: hostsSummary, identifier: "settings.route.hosts")
+                        routeRow(.devices, identifier: "settings.route.devices")
                         if activeSession.hostSettings.supportsPairingOffer {
                             routeRow(.pairDevice, identifier: "settings.route.pairDevice")
                         }
@@ -332,6 +333,7 @@ struct SettingsRoot: View {
     ) -> some View {
         switch route {
         case .overview: OverviewPage(session: session)
+        case .devices: DevicesPage(session: session)
         case .pairDevice: PairDevicePage(session: session)
         case .agents: AgentsPage(session: session)
         case .metadata: MetadataPage(session: session)

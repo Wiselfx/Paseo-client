@@ -42,6 +42,8 @@ public final class HostSession {
     public let schedules: SchedulesStore
     /// Host config, presence, slash commands and push registration for this daemon.
     public private(set) var hostSettings: HostSettingsStore
+    /// Tailscale status and the switch that adds or removes this host's tailnet listener.
+    public let tailscale: TailscaleStore
     /// Host Voice settings + local speech models (M13). Reads/writes through hostSettings.
     public let voiceSettings: VoiceSettingsStore
     /// Orchestration skills: install/update/uninstall and the selection the daemon installs.
@@ -210,6 +212,7 @@ public final class HostSession {
         let hostSettings = HostSettingsStore(client: client)
         self.hostSettings = hostSettings
         self.pluginInstall = PluginInstallStore(client: client, hostSettings: hostSettings)
+        self.tailscale = TailscaleStore(client: client)
         self.workspaceDirectory = WorkspaceDirectory(client: client)
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
@@ -445,6 +448,7 @@ public final class HostSession {
         } else {
             dictationStreams.connectionChanged(isConnected: false)
         }
+        tailscale.handle(connection: state)
         await terminals.handle(connection: state)
         switch state {
         case .connected(let info):
@@ -452,6 +456,7 @@ public final class HostSession {
             agentControl.serverInfoChanged(info)
             schedules.serverInfoChanged(info)
             hostSettings.serverInfoChanged(info)
+            tailscale.serverInfoChanged(info)
             voiceSettings.serverInfoChanged(info)
             agentSkills.serverInfoChanged(info)
             voiceSession.serverInfoChanged(info)
