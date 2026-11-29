@@ -71,6 +71,9 @@ struct ComposerView: View {
     @State private var showFileImporter = false
     @State private var showForgePicker = false
     @State private var viewedImage: ViewedAttachmentImage?
+    /// Auto-attaches forge URLs typed into the field (CP14). Owned here so a manual removal and
+    /// the host's lookup pass share one "removed" memory; the host view reads the text.
+    @State private var forgeAutoAttach = ForgeAutoAttach()
     /// Whether the tall draft's expand control is in the card's corner, and with it whether the
     /// field reserves the corner's trailing column. **Written by the field** from its own laid-out
     /// line count, only when the answer flips: sticky between `ComposerMetrics.expandShowLines`
@@ -375,6 +378,17 @@ struct ComposerView: View {
             }
         }
         .composerCardChrome(expanded: composerExpanded)
+        // Zero-size: it only observes the text, remote and tray and drives the auto-attach pass.
+        .background(alignment: .topLeading) {
+            ForgeAutoAttachHost(
+                autoAttach: forgeAutoAttach,
+                mode: mode,
+                store: store,
+                controller: controller,
+                draftHost: draftHost,
+                draftTray: draftTray,
+                onAdd: addForgeAttachment)
+        }
         .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: composerExpanded)
         .onChange(of: composerFocusRequested.wrappedValue) { _, requested in
             guard requested else { return }
@@ -797,11 +811,25 @@ struct ComposerView: View {
     }
 
     private func removeAttachment(_ id: UUID) {
+        // Remember the ref: the URL is still in the text, and auto-attach must not put the pill
+        // back after the user removed it (upstream `markForgeAttachmentRemoved`).
+        if let item = trayItems.first(where: { $0.id == id }) {
+            forgeAutoAttach.markRemoved(item)
+        }
         if let controller {
             controller.removeAttachment(id)
             return
         }
         draftTray.remove(id)
+    }
+
+    /// Adds a forge pill the auto-attach pass resolved, through the same tray the picker uses.
+    private func addForgeAttachment(_ attachment: AgentAttachment) {
+        if let controller, let store {
+            controller.attachmentStore.addForge(attachment, to: store.agentId, store: store)
+        } else {
+            draftTray.addForge(attachment)
+        }
     }
 
     private func retryAttachment(_ id: UUID) {
@@ -889,6 +917,8 @@ struct ComposerView: View {
             default: false
             }
         }) {
+            // Toggling an attached row off is a removal too: the URL may stay in the text.
+            forgeAutoAttach.markRemoved(existing)
             controller.attachmentStore.remove(existing.id, from: store.agentId, store: store)
             return
         }
