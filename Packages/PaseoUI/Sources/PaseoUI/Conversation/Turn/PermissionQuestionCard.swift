@@ -13,6 +13,8 @@ struct PermissionQuestionCard: View {
     let request: AgentPermissionRequest
     /// The chosen button's title while the daemon confirms.
     let pendingTitle: String?
+    /// The last answer was not confirmed; shown above the re-armed buttons.
+    let responseError: String?
     /// Reports the chosen answer to the parent, which sends it.
     let onAnswer: (String, AgentPermissionResponse) -> Void
 
@@ -56,6 +58,15 @@ struct PermissionQuestionCard: View {
                         ClaudeDivider().padding(.leading, 16)
                     }
                 }
+            }
+            if let responseError {
+                Label(responseError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.paseo(.footnote, weight: .medium))
+                    .foregroundStyle(Palette.failureInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
             }
             let allAnswered = form.questions.indices.allSatisfy {
                 questionState.isAnswered(index: $0, form: form)
