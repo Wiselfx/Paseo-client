@@ -210,6 +210,33 @@ public final class WorkspaceFiles {
         return "/"
     }
 
+    /// Files and folders matching `query` by name anywhere in the workspace, in the daemon's own
+    /// ranking. The road upstream's Files filter uses (`directory_suggestions_request`;
+    /// `packages/app/src/file-explorer/filter/internal/results.tsx`), so matches come from
+    /// collapsed folders and follow the workspace's ignore rules.
+    ///
+    /// A read only: `path`, `entries`, `file` and `phase` (what an open Files page shows) are
+    /// untouched.
+    public func suggest(
+        _ query: String,
+        includeFiles: Bool = true,
+        includeDirectories: Bool = false,
+        limit: Int = 100
+    ) async throws -> [FileSuggestion] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let response = try await client.send(
+            DirectorySuggestionsRequest(
+                cwd: cwd, query: trimmed, includeFiles: includeFiles,
+                includeDirectories: includeDirectories, limit: limit))
+        if let message = response.error {
+            throw PaseoStoreError.daemon(message: message)
+        }
+        return response.entries.map {
+            FileSuggestion(path: $0.path, isDirectory: $0.kind == .directory)
+        }
+    }
+
     /// A parent listing without touching the Files page's state (`read`/`list` reset
     /// `file`, `entries` and `phase`, which the open panel shows). Throws when the
     /// daemon answers without a directory. The transcript uses it for lazy file sizes.
@@ -311,12 +338,28 @@ public enum PaseoStoreError: LocalizedError, Sendable, Equatable {
     /// A streamed read that began but did not finish: bytes short of the advertised size, a chunk
     /// past the cap, or no end frame before the assembly deadline.
     case transferIncomplete(path: String)
+    /// A one-shot request the daemon answered with its own refusal text
+    /// (`directory_suggestions_response.payload.error`).
+    case daemon(message: String)
 
     public var errorDescription: String? {
         switch self {
         case .missingFile(_, let message): return message ?? "The daemon returned no file."
         case .transferIncomplete: return "The host didn't finish sending the file."
+        case .daemon(let message): return message
         }
+    }
+}
+
+/// One name match from `WorkspaceFiles.suggest`: a workspace-relative path and what it is.
+public struct FileSuggestion: Sendable, Hashable, Identifiable {
+    public var path: String
+    public var isDirectory: Bool
+    public var id: String { path }
+
+    public init(path: String, isDirectory: Bool) {
+        self.path = path
+        self.isDirectory = isDirectory
     }
 }
 
