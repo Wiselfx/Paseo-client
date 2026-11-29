@@ -48,6 +48,8 @@ struct WorkspaceTerminalsView: View {
     @State private var renameTarget: TerminalInfo?
     @State private var renameText = ""
     @State private var closeCandidate: TerminalInfo?
+    /// A close-left / close-right / close-others action waiting on its confirmation.
+    @State private var bulkClose: TerminalBulkClose?
     /// "Attach a file" from the key bar: the action sheet, the pickers, and the last upload's
     /// result toast.
     @State private var showAttachMenu = false
@@ -93,6 +95,7 @@ struct WorkspaceTerminalsView: View {
                     onSelect: { select($0) },
                     onRename: beginRename,
                     onClose: requestClose,
+                    onBulkClose: requestBulkClose,
                     onCreate: createTerminal,
                     onEnterFullScreen: { setFullScreen(true) })
                 ClaudeDivider()
@@ -246,6 +249,17 @@ struct WorkspaceTerminalsView: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Any running process in this terminal will be stopped immediately.")
+        }
+        // A bulk close always confirms: it closes several tabs at once, and upstream's copy
+        // warns about the running processes even when none of them is currently working.
+        .confirmationDialog(
+            bulkClose?.title ?? "Close tabs?",
+            item: $bulkClose,
+            titleVisibility: .visible) { target in
+            Button("Close", role: .destructive) { commitBulkClose(target) }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text(target.message)
         }
         .confirmationDialog(
             "Open service URL",
@@ -434,6 +448,27 @@ struct WorkspaceTerminalsView: View {
         Task {
             let ok = await store.killTerminal(target.id)
             if ok { Haptics.light() } else { Haptics.failure() }
+        }
+    }
+
+    /// Resolves the chips before, after or around the one whose menu opened and asks to confirm.
+    /// The rail is ordered newest first, the same order the chips draw in, so "left" and "right"
+    /// are that order (upstream's `handleCloseTabsToLeft/ToRight/OtherTabs`).
+    private func requestBulkClose(
+        _ terminal: TerminalInfo, _ placement: TerminalBulkClose.Placement
+    ) {
+        let targets = TerminalBulkClose.targets(
+            placement, in: orderedTerminals, selectedId: terminal.id)
+        guard !targets.isEmpty else { return }
+        bulkClose = TerminalBulkClose(placement: placement, terminals: targets)
+    }
+
+    /// One batch request for the whole set (`close_items_request`); the store drops the terminals
+    /// the daemon reports closed and keeps any it refused, with an error banner to retry.
+    private func commitBulkClose(_ target: TerminalBulkClose) {
+        Task {
+            let closed = await store.closeTerminals(target.terminals.map(\.id))
+            if closed.count == target.count { Haptics.light() } else { Haptics.failure() }
         }
     }
 

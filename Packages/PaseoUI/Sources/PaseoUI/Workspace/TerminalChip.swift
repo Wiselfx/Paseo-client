@@ -2,21 +2,32 @@
 import PaseoStore
 import SwiftUI
 
-/// One terminal's tab in the chip bar: a status dot and the name, with rename and close in the
-/// context menu. The dot only says "something happened" through colour and a pulse, so the
-/// chip also speaks the state as its accessibility value. The selected chip carries a glass
-/// capsule that morphs between chips (`glassEffectID`) inside the bar's glass container.
+/// One terminal's tab in the chip bar: a status dot and the name, with rename, bulk close and
+/// close in the context menu. The dot only says "something happened" through colour and a pulse,
+/// so the chip also speaks the state as its accessibility value. The selected chip carries a
+/// glass capsule that morphs between chips (`glassEffectID`) inside the bar's glass container.
+///
+/// `index` and `count` place the chip in the rail for the bulk close entries: closing before is
+/// disabled on the first chip, closing after on the last, and closing others when it is the only
+/// one (upstream `buildWorkspaceTabMenuEntries` disabled states).
 struct TerminalChip: View {
     let terminal: TerminalInfo
+    let index: Int
+    let count: Int
     let isSelected: Bool
     let dotState: StatusDot.State
     let namespace: Namespace.ID
     let onSelect: () -> Void
     let onRename: () -> Void
     let onClose: () -> Void
+    let onBulkClose: (TerminalBulkClose.Placement) -> Void
 
     /// The one glass shape that moves between chips.
     private static let selectionGlassID = "selection"
+
+    private var canCloseBefore: Bool { index > 0 }
+    private var canCloseAfter: Bool { index < count - 1 }
+    private var canCloseOthers: Bool { count > 1 }
 
     private var statusText: LocalizedStringKey {
         switch dotState {
@@ -61,6 +72,20 @@ struct TerminalChip: View {
         .accessibilityAction(named: "Close", onClose)
         .contextMenu {
             Button("Rename…", systemImage: "pencil", action: onRename)
+            Divider()
+            Button("Close tabs to the left", systemImage: "arrow.left.to.line") {
+                onBulkClose(.before)
+            }
+            .disabled(!canCloseBefore)
+            Button("Close tabs to the right", systemImage: "arrow.right.to.line") {
+                onBulkClose(.after)
+            }
+            .disabled(!canCloseAfter)
+            Button("Close other tabs", systemImage: "rectangle.stack.badge.minus") {
+                onBulkClose(.others)
+            }
+            .disabled(!canCloseOthers)
+            Divider()
             Button("Close", systemImage: "xmark", role: .destructive, action: onClose)
         }
     }

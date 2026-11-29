@@ -89,6 +89,37 @@ struct TerminalsStoreTests {
         #expect(store.error == nil)
     }
 
+    @Test func closeTerminalsBatchesAndDropsOnlyTheClosedOnes() async throws {
+        let client = FakeDaemonClient()
+        client.on(CloseItemsRequest.self) { request in
+            #expect(request.terminalIds == ["t1", "t2", "t3"])
+            #expect(request.agentIds.isEmpty)
+            return try JSONDecoder().decode(
+                SessionPayloadEnvelope<CloseItemsRequest.Response>.self,
+                from: Data(
+                    #"{"type":"session","message":{"type":"close_items_response","payload":{"agents":[],"terminals":[{"terminalId":"t1","success":true},{"terminalId":"t2","success":false},{"terminalId":"t3","success":true}],"requestId":"r"}}}"#
+                        .utf8)
+            ).payload
+        }
+        let store = TerminalsStore(client: client)
+        await store.handle(connection: .connected(try Load.serverInfo()))
+        store.handle(
+            messageType: "terminals_changed",
+            raw: Data(
+                #"{"type":"session","message":{"type":"terminals_changed","payload":{"workspaceId":"w1","terminals":[{"id":"t1","name":"one"},{"id":"t2","name":"two"},{"id":"t3","name":"three"}]}}}"#
+                    .utf8))
+        #expect(store.terminals(in: "w1").count == 3)
+
+        let closed = await store.closeTerminals(["t1", "t2", "t3"])
+
+        // One request for the whole set, and only the terminals the daemon reports closed leave
+        // the list; the refused one stays so it can be retried.
+        #expect(client.requests(CloseItemsRequest.self).count == 1)
+        #expect(closed == ["t1", "t3"])
+        #expect(store.terminals(in: "w1").map(\.id) == ["t2"])
+        #expect(store.error != nil)
+    }
+
     // MARK: Attach, replay and routing
 
     @Test func attachDeliversReplayMarkersAndLiveBytesBySlot() async throws {
