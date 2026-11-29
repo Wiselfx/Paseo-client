@@ -245,14 +245,33 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
         public var enabled: Bool?
         public var additionalModels: [DaemonProviderModel]?
         public var paseoTools: JSONValue?
+        /// A catalogue provider is written as an ACP definition: `extends` selects the adapter,
+        /// and `label`, `description`, `command`, `env` and `params` configure it. The daemon's
+        /// patch schema passes these through (`MutableDaemonProviderConfigSchema.passthrough`).
+        public var extends: String?
+        public var label: String?
+        /// The provider's summary, as shown by the catalogue and the provider page.
+        public var description: String?
+        public var command: [String]?
+        public var env: [String: String]?
+        /// Provider-owned options; kept raw because its shape is the provider's.
+        public var params: JSONValue?
 
         public init(
             enabled: Bool? = nil, additionalModels: [DaemonProviderModel]? = nil,
-            paseoTools: JSONValue? = nil
+            paseoTools: JSONValue? = nil, extends: String? = nil, label: String? = nil,
+            description: String? = nil, command: [String]? = nil,
+            env: [String: String]? = nil, params: JSONValue? = nil
         ) {
             self.enabled = enabled
             self.additionalModels = additionalModels
             self.paseoTools = paseoTools
+            self.extends = extends
+            self.label = label
+            self.description = description
+            self.command = command
+            self.env = env
+            self.params = params
         }
     }
 
