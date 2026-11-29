@@ -65,6 +65,18 @@ public struct AttentionTarget: Sendable, Hashable {
     }
 }
 
+/// One plugin row in Settings → Notifications: the id the mute list stores and the label to
+/// show. Source: `notifications-model.ts` `NotificationPluginEntry` / `collectNotificationPlugins`.
+public struct PluginNotificationEntry: Sendable, Hashable, Identifiable {
+    public let id: String
+    public let label: String
+
+    public init(id: String, label: String) {
+        self.id = id
+        self.label = label
+    }
+}
+
 /// UserDefaults keys shared by the settings toggles (PaseoUI) and the poster (App).
 public enum AttentionNotificationKeys {
     /// On by default. The OS permission prompt is separate and happens on first use.
@@ -95,6 +107,120 @@ public enum AttentionNotificationKeys {
         /// (malformed values normalize to the default, as upstream does).
         public func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
             defaults.object(forKey: rawValue) as? Bool ?? isOnByDefault
+        }
+    }
+
+    /// SN18: the plugin half of upstream `notification-preferences.ts` — `plugins.enabled`, a
+    /// per-device on/off switch, and `plugins.muted`, a sorted, trimmed, de-duplicated list of
+    /// plugin IDs that stay quiet. Plugins default on; muting starts empty.
+    public enum Plugin {
+        public static let enabledKey = "paseo.notifications.plugins.enabled"
+        public static let mutedKey = "paseo.notifications.plugins.muted"
+
+        /// Upstream `DEFAULT_NOTIFICATION_PREFERENCES.plugins.enabled`.
+        public static let isOnByDefault = true
+
+        /// The stored switch, or the upstream default when the reader never touched it.
+        public static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+            defaults.object(forKey: enabledKey) as? Bool ?? isOnByDefault
+        }
+
+        public static func setEnabled(
+            _ enabled: Bool, in defaults: UserDefaults = .standard
+        ) {
+            defaults.set(enabled, forKey: enabledKey)
+        }
+
+        /// The muted IDs, normalized the way upstream normalizes `plugins.muted` on every write:
+        /// trimmed, empty values dropped, de-duplicated and sorted. A stored array that mixes
+        /// strings with other types keeps its valid IDs, matching upstream's non-string filter;
+        /// `stringArray(forKey:)` would discard the whole list.
+        public static func muted(in defaults: UserDefaults = .standard) -> [String] {
+            let raw = defaults.array(forKey: mutedKey) ?? []
+            return normalized(raw.compactMap { $0 as? String })
+        }
+
+        public static func isMuted(
+            _ pluginID: String, in defaults: UserDefaults = .standard
+        ) -> Bool {
+            let trimmed = pluginID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            return muted(in: defaults).contains(trimmed)
+        }
+
+        /// Mutes or unmutes one plugin and keeps the stored list normalized
+        /// (`setNotificationPluginMuted`). A blank ID is ignored.
+        public static func setMuted(
+            _ pluginID: String, _ muted: Bool, in defaults: UserDefaults = .standard
+        ) {
+            let trimmed = pluginID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            var ids = Set(self.muted(in: defaults))
+            if muted {
+                ids.insert(trimmed)
+            } else {
+                ids.remove(trimmed)
+            }
+            store(ids, in: defaults)
+        }
+
+        /// Replaces the stored mute list, normalizing it first.
+        public static func setMuted(
+            _ ids: Set<String>, in defaults: UserDefaults = .standard
+        ) {
+            store(ids, in: defaults)
+        }
+
+        /// Upstream `shouldDeliverNotification` for a plugin target: the device master switch,
+        /// then the plugin switch, then the per-plugin mute. Used when a plugin notification
+        /// arrives; the built-in agent and terminal events go through `Event`.
+        public static func shouldDeliver(
+            pluginID: String, notificationsEnabled: Bool? = nil,
+            in defaults: UserDefaults = .standard
+        ) -> Bool {
+            let master =
+                notificationsEnabled
+                ?? (defaults.object(forKey: AttentionNotificationKeys.enabled) as? Bool ?? true)
+            guard master, isEnabled(in: defaults) else { return false }
+            return !isMuted(pluginID, in: defaults)
+        }
+
+        /// The rows Settings should show: installed plugins unioned with muted IDs (so a plugin
+        /// removed after being muted still has a switch to unmute), ID ascending
+        /// (`collectNotificationPlugins`). A real name wins over the bare ID, and the first real
+        /// name wins over a later one.
+        public static func entries(
+            installed: [(id: String, name: String?)], muted: [String]
+        ) -> [PluginNotificationEntry] {
+            var labels: [String: String] = [:]
+            func record(_ id: String, _ name: String?) {
+                let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedID.isEmpty else { return }
+                let trimmedName = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let label = trimmedName.isEmpty ? trimmedID : trimmedName
+                if let existing = labels[trimmedID], existing != trimmedID { return }
+                labels[trimmedID] = label
+            }
+            for plugin in installed { record(plugin.id, plugin.name) }
+            for mutedID in muted { record(mutedID, nil) }
+            return labels.keys.sorted().map {
+                PluginNotificationEntry(id: $0, label: labels[$0] ?? $0)
+            }
+        }
+
+        private static func store(_ ids: Set<String>, in defaults: UserDefaults) {
+            defaults.set(normalized(Array(ids)), forKey: mutedKey)
+        }
+
+        private static func normalized(_ ids: [String]) -> [String] {
+            var seen: Set<String> = []
+            var result: [String] = []
+            for id in ids {
+                let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+                result.append(trimmed)
+            }
+            return result.sorted()
         }
     }
 }

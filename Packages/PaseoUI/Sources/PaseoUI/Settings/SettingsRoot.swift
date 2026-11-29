@@ -333,7 +333,7 @@ struct SettingsRoot: View {
         // App-level pages and the saved-hosts list stay on the live session: HostsPage's switch
         // confirms against the running agents of the host the workspace is actually on.
         switch route {
-        case .general: GeneralPage()
+        case .general: GeneralPage(session: session)
         case .sidebar: SidebarPage()
         case .terminal: TerminalPage(session: session)
         case .hosts: HostsPage(session: session)
