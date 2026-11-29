@@ -29,9 +29,12 @@ public final class ForgeSearchStore {
     }
 
     /// One search, normalized across both transports. Returns nil only on transport
-    /// failure, with `error` set; a daemon-reported failure returns its payload.
+    /// failure; the failure is recorded in `error` when `recordsError` is true (the picker),
+    /// and just returned as nil when false (auto-attach, which stays silent like upstream
+    /// `fetchForgeRefSearch`). A daemon-reported failure returns its payload.
     public func search(
-        cwd: String, query: String, kinds: [ForgeSearchItem.Kind]? = nil, limit: Int = 20
+        cwd: String, query: String, kinds: [ForgeSearchItem.Kind]? = nil, limit: Int = 20,
+        recordsError: Bool = true
     ) async -> ForgeSearchResult? {
         do {
             if supportsForgeSearch {
@@ -39,7 +42,7 @@ public final class ForgeSearchStore {
                     ForgeSearchRequest(
                         cwd: cwd, query: query, limit: limit,
                         kinds: kinds?.map(\.wireValue)))
-                error = nil
+                if recordsError { error = nil }
                 return ForgeSearchResult(
                     items: response.items,
                     authState: ForgeAuthState(raw: response.authState?.stringValue) ?? .unauthenticated,
@@ -49,7 +52,7 @@ public final class ForgeSearchStore {
                 GitHubSearchRequest(
                     cwd: cwd, query: query, limit: limit,
                     kinds: kinds?.map(\.legacyWireValue)))
-            error = nil
+            if recordsError { error = nil }
             let featuresEnabled = response.featuresEnabled ?? response.githubFeaturesEnabled ?? true
             let authState: ForgeAuthState
             if let wire = response.authState?.stringValue, !wire.isEmpty {
@@ -60,7 +63,9 @@ public final class ForgeSearchStore {
             return ForgeSearchResult(
                 items: response.items, authState: authState, error: response.error)
         } catch {
-            self.error = forgeSearchErrorText(error)
+            if recordsError {
+                self.error = forgeSearchErrorText(error)
+            }
             return nil
         }
     }

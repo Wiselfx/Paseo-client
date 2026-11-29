@@ -156,6 +156,12 @@ final class DraftAttachmentTray {
         }
     }
 
+    /// A forge issue/change request picked or auto-attached: no bytes and no upload, so the
+    /// phase rides straight to the create request as a structured attachment.
+    func addForge(_ attachment: AgentAttachment) {
+        items.append(.forge(attachment))
+    }
+
     // MARK: Changing
 
     func remove(_ id: UUID) {
