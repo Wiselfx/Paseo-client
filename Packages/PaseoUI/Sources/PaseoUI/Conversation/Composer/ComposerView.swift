@@ -423,8 +423,9 @@ struct ComposerView: View {
                 showForgePicker = false
             }))
         .modifier(ComposerVoiceWiring(controller: controller))
-        // CP15: a workspace file row dragged from Files attaches a workspace-file pill, as
-        // upstream's file-tree drag does. Refused while an upload is in flight, the same window
+        // CP15/CP10: a workspace file row dragged from Files attaches a workspace-file pill; a
+        // file or image dropped from another app attaches its bytes (upstream
+        // `composer/attachments/drop.ts`). Refused while an upload is in flight, the same window
         // upstream disables drops in.
         .dropDestination(for: ComposerDropItem.self) { items, _ in
             guard !items.isEmpty, !hasUploadingAttachment else { return false }
@@ -876,14 +877,50 @@ struct ComposerView: View {
         Haptics.selection()
     }
 
-    /// A workspace file dragged from the app's own Files tree becomes a workspace-file pill.
+    /// An external drop, in order: a dragged file URL becomes an image attachment (raster) or a
+    /// file upload; a dragged workspace path becomes a workspace-file pill.
     private func handleDrop(_ items: [ComposerDropItem]) {
+        var files: [URL] = []
         for item in items {
             switch item.content {
             case .path(let path): attachWorkspaceFile(path)
+            case .file(let url):
+                if isRasterImage(url) {
+                    attachDroppedImage(url)
+                } else {
+                    files.append(url)
+                }
+            case .imageData(let data):
+                attachImage(data, fileName: "dropped-\(UUID().uuidString.prefix(8)).jpg")
             }
         }
+        if !files.isEmpty { attachFileURLs(files) }
         focused = true
+    }
+
+    /// Raster images are left to image handling, as upstream's `droppedItemsToSelectedFiles` does
+    /// (`isRasterImagePath`); everything else goes through the file upload path.
+    private func isRasterImage(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .image)
+    }
+
+    /// A dropped image file: read it off main (a dropped URL may need its security scope), then
+    /// the usual decode/downscale/upload path. A URL dropped from another app is scoped only for
+    /// the read.
+    private func attachDroppedImage(_ url: URL) {
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try? Data(contentsOf: url)
+            }.value
+            guard let data else {
+                reportAttachmentError("Couldn't read \(url.lastPathComponent).")
+                return
+            }
+            attachImage(data, fileName: url.lastPathComponent)
+        }
     }
 
     private func openForgePicker() {
