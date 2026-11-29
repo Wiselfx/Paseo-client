@@ -44,7 +44,11 @@ final class MentionIndex {
             await files.list(dir.isEmpty ? nil : dir)
             guard files.phase == .ready else { continue }
             for entry in files.entries {
-                if MentionIndex.skippedDirectories.contains(entry.name) { continue }
+                // Upstream applies `IGNORED_DIRECTORY_NAMES` only to directories
+                // (`shouldDiscover`); a file legitimately named `build` or `env` stays offerable.
+                if entry.isDirectory, MentionIndex.skippedDirectories.contains(entry.name) {
+                    continue
+                }
                 out.append(MentionIndexRow(path: entry.path, isDirectory: entry.isDirectory))
                 if entry.isDirectory {
                     let depth = entry.path.split(separator: "/").count

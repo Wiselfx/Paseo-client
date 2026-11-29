@@ -24,9 +24,10 @@ enum ChatMentions {
         return query
     }
 
-    /// Quote a path for insertion (`@"path with spaces"`), escaping any embedded quote.
-    /// Upstream's `formatQuotedFileMentionPath` quotes every mention: a space in the path
-    /// would otherwise end the mention before the daemon expands it.
+    /// Quote a path for insertion (`"path with spaces"`), escaping any embedded quote.
+    /// Upstream's `formatQuotedFileMentionPath` quotes every mention; the quotes keep a path
+    /// with spaces one token in the sent prompt. The replacement drops the `@` (upstream
+    /// `applyFileMentionReplacement`), so the draft holds `"README.md"`.
     static func quotedPath(_ path: String) -> String {
         "\"" + path.replacing("\"", with: "\\\"") + "\""
     }

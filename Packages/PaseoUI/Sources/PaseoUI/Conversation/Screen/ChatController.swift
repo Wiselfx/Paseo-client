@@ -1116,21 +1116,24 @@ extension EnvironmentValues {
             // Drill in: keep the popover open, token becomes `@path/`.
             replaceMentionToken(with: row.path + "/")
         } else {
-            // Quote every path (upstream `formatQuotedFileMentionPath`): unquoted, a space in
-            // the path ended the mention before the daemon could expand it.
-            replaceMentionToken(with: ChatMentions.quotedPath(row.path) + " ")
+            // Quote every path (upstream `formatQuotedFileMentionPath`) and drop the `@`:
+            // upstream's `applyFileMentionReplacement` replaces `@query` with the quoted path,
+            // so the draft becomes `"README.md"`, not `@"README.md"`.
+            replaceMentionToken(with: ChatMentions.quotedPath(row.path) + " ", keepingAt: false)
             recentMentions.removeAll { $0 == row.path }
             recentMentions.insert(row.path, at: 0)
             if recentMentions.count > 8 { recentMentions.removeLast() }
         }
     }
 
-    /// Replaces the trailing `@token` with `replacement` (mention insert / drill-in).
-    func replaceMentionToken(with replacement: String) {
+    /// Replaces the trailing `@token` with `replacement`. Drill-in keeps the `@` (`@dir/`) so
+    /// the menu stays open and filters by path; a file pick drops it, matching upstream's
+    /// `applyFileMentionReplacement` (the `@` is part of the replaced range).
+    func replaceMentionToken(with replacement: String, keepingAt: Bool = true) {
         let text = store.draft
         guard let at = text.lastIndex(of: "@") else { return }
         let before = text[..<at]
-        store.draft = String(before) + "@" + replacement
+        store.draft = String(before) + (keepingAt ? "@" : "") + replacement
     }
 
     // MARK: Attachments
