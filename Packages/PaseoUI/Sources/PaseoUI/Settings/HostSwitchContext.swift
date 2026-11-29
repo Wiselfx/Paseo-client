@@ -13,6 +13,11 @@ public final class HostSwitchContext {
     public var addHost: () -> Void = {}
     public var forgetHost: (UUID) -> Void = { _ in }
     public var renameHost: (UUID, String) -> Void = { _, _ in }
+    /// The live connection status behind a saved host's dot (SA48). The app owns the only
+    /// connection, so it answers for the current host and reports the rest as offline. The app
+    /// reads its phase and the session's connection inside this closure while a row draws, so
+    /// Observation refreshes the dot on a reconnect.
+    public var hostStatus: (UUID) -> HostConnectionStatus = { _ in .offline }
 
     public init() {}
 

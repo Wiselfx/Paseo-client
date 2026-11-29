@@ -374,6 +374,16 @@ final class AppModel {
         hostContext.addHost = { [weak self] in self?.addHost() }
         hostContext.forgetHost = { [weak self] id in self?.removeHost(id) }
         hostContext.renameHost = { [weak self] id, label in self?.renameSavedHost(id, label: label) }
+        hostContext.hostStatus = { [weak self] id in self?.liveHostStatus(id) ?? .offline }
+    }
+
+    /// The host rows' status dot (SA48). One connection at a time: only the host this session
+    /// is on has live state, and every other saved host is offline here. Called from a view body
+    /// through `HostSwitchContext.hostStatus`, so the session read is observed and the dot
+    /// follows a reconnect without rebuilding the saved-host snapshot.
+    private func liveHostStatus(_ id: UUID) -> HostConnectionStatus {
+        guard id == currentHostID, case .connected(let session) = phase else { return .offline }
+        return HostConnectionStatus(session.connection)
     }
 
     private func refreshHostContext() {
