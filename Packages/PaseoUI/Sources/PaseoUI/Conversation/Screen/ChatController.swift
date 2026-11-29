@@ -940,15 +940,6 @@ extension EnvironmentValues {
         }
     }
 
-    /// Sends text the reader chose to queue from the timeline.
-    func sendText(_ text: String, attachments: [AgentAttachment] = []) {
-        stickToEndForSend()
-        Haptics.send()
-        Task { [weak self] in
-            await self?.store.sendWithAttachments(text, attachments: attachments)
-        }
-    }
-
     // MARK: Queue
 
     var isQueueNonEmpty: Bool {
@@ -1013,12 +1004,25 @@ extension EnvironmentValues {
         return true
     }
 
-    /// Immediate steer of a queued message, cutting the line.
+    /// Immediate steer of a queued message, cutting the line. The message leaves the queue
+    /// before the send; a send that does not land puts it back at the front, so a failure never
+    /// drops it. Upstream re-queues the item on failure
+    /// (`composer/actions.ts:308-334`). The rollback does not touch the draft, which may hold
+    /// the reader's own unsent text.
     func sendQueuedNow(_ message: MessageQueue.QueuedMessage) {
         var taken: MessageQueue.QueuedMessage?
         composerQueue.mutate(store.agentId) { taken = $0.take(message.id) }
         guard let taken else { return }
-        sendText(taken.text, attachments: taken.attachments)
+        stickToEndForSend()
+        Haptics.send()
+        Task { [weak self] in
+            guard let self else { return }
+            let accepted = await self.store.sendWithAttachments(
+                taken.text, attachments: taken.attachments, restoringDraftOnFailure: false)
+            if accepted == nil {
+                self.composerQueue.mutate(self.store.agentId) { $0.restore(taken) }
+            }
+        }
     }
 
     // MARK: Saved drafts

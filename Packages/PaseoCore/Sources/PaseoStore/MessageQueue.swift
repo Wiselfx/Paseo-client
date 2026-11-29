@@ -74,6 +74,16 @@ public struct MessageQueue: Sendable, Equatable {
         messages.removeAll { $0.id == id }
     }
 
+    /// Puts a message back at the front, keeping its id and attachments. "Send now" takes its
+    /// message out before the send; a send that does not land restores it here, ahead of the
+    /// rest, so a failure never drops it. Upstream re-queues the item on failure
+    /// (`composer/actions.ts:308-334`). Removing the id first keeps a repeated restore from
+    /// duplicating the row.
+    public mutating func restore(_ message: QueuedMessage) {
+        messages.removeAll { $0.id == message.id }
+        messages.insert(message, at: 0)
+    }
+
     /// Removes and returns a message — its text and the attachments it carries — for "Edit"
     /// (back into the draft) and "Send now". Works for any position and regardless of
     /// `isSending`. Nil when the id is unknown.
