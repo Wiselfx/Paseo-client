@@ -3,13 +3,15 @@ import Foundation
 import PaseoStore
 import SwiftUI
 
-/// One changed file: status letter, path (and old path), +/- stat. Opens the file's diff; the
-/// context menu copies paths and offers discard.
+/// One changed file at its tree depth: status letter, file name (and old path), +/- stat. Opens
+/// the file's diff; the context menu copies paths and offers discard.
 struct ChangesFileRow: View {
     let file: ParsedDiffFile
     /// The checkout's working directory, for "Copy path".
     let cwd: String
     let canDiscard: Bool
+    /// Tree indentation; 0 for a root-level file.
+    var depth: Int = 0
     let onOpen: () -> Void
     let onDiscard: () -> Void
 
@@ -25,7 +27,8 @@ struct ChangesFileRow: View {
                     .frame(width: 22, height: 22)
                     .background(style.tint.opacity(0.16), in: .rect(cornerRadius: Radius.sm))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(file.path)
+                    // The tree's folder rows carry the directory; the file row shows its name.
+                    Text(fileName)
                         .font(.paseo(.codeSmall))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
@@ -44,7 +47,8 @@ struct ChangesFileRow: View {
                     .font(.glyph(.small, weight: .medium))
                     .foregroundStyle(Palette.tertiaryInk)
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, DiffFileTree.leadingInset(depth: depth))
+            .padding(.trailing, DiffFileTree.rowLeadingPadding)
             .padding(.vertical, 10)
             .contentShape(.rect)
             .draggable(file.path)
@@ -64,6 +68,10 @@ struct ChangesFileRow: View {
                 Button("Discard changes…", systemImage: "trash", role: .destructive, action: onDiscard)
             }
         }
+    }
+
+    private var fileName: String {
+        file.path.split(separator: "/").last.map(String.init) ?? file.path
     }
 
     private var statusStyle: (letter: String, tint: Color, word: String) {

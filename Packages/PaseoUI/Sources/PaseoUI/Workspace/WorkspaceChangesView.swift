@@ -32,6 +32,18 @@ struct WorkspaceChangesView: View {
     /// The latest compare-switch reload. Each flip chains onto the previous one so quick
     /// Uncommitted/Base toggles finish in order rather than racing.
     @State private var diffReload: Task<Void, Never>?
+    /// Folders the user folded shut, keyed by full uncompressed directory path. Empty means every
+    /// folder is expanded, the default. Persisted per workspace.
+    @State private var collapsedFolders: Set<String>
+
+    init(session: HostSession, checkout: CheckoutStore, agentId: String? = nil) {
+        self.session = session
+        self.checkout = checkout
+        self.agentId = agentId
+        _collapsedFolders = State(
+            initialValue: WorkspaceChangesView.readCollapsedFolders(
+                workspaceId: checkout.workspaceId))
+    }
 
     @Environment(\.toast) private var toast
     @Environment(\.openURL) private var openURL
@@ -135,7 +147,13 @@ struct WorkspaceChangesView: View {
     // MARK: Root list
 
     private var root: some View {
-        VStack(spacing: 0) {
+        let tree = DiffFileTree(files: files)
+        let folderPaths = tree.folderPaths
+        let presentFolders = Set(folderPaths)
+        // Reconcile at render: a folder that left the diff stops mattering, so it defaults to
+        // expanded if it ever comes back.
+        let rows = tree.rows(collapsed: collapsedFolders.intersection(presentFolders))
+        return VStack(spacing: 0) {
             header
             ClaudeDivider()
             if let visibleError {
@@ -155,19 +173,39 @@ struct WorkspaceChangesView: View {
                     if files.isEmpty {
                         listPlaceholder
                     } else {
-                        ForEach(files) { file in
+                        ForEach(rows) { row in
                             // One shape per row: the last divider is hidden, not left out.
                             VStack(spacing: 0) {
-                                ChangesFileRow(
-                                    file: file, cwd: checkout.cwd,
-                                    canDiscard: extras.capabilities.supportsDiscardChanges,
-                                    onOpen: { openFile = file },
-                                    onDiscard: { pendingDiscard = file })
+                                switch row {
+                                case .folder(let folder):
+                                    ChangesFolderRow(
+                                        dirPath: folder.dirPath,
+                                        displayName: folder.displayName,
+                                        depth: folder.depth,
+                                        collapsed: collapsedFolders.contains(folder.dirPath),
+                                        additions: folder.additions,
+                                        deletions: folder.deletions,
+                                        cwd: checkout.cwd,
+                                        onToggle: {
+                                            toggleFolder(
+                                                folder.dirPath, presentFolders: presentFolders)
+                                        },
+                                        onCollapse: {
+                                            collapseFolder(
+                                                folder.dirPath, presentFolders: presentFolders)
+                                        })
+                                case .file(let fileRow):
+                                    ChangesFileRow(
+                                        file: fileRow.file, cwd: checkout.cwd,
+                                        canDiscard: extras.capabilities.supportsDiscardChanges,
+                                        depth: fileRow.depth,
+                                        onOpen: { openFile = fileRow.file },
+                                        onDiscard: { pendingDiscard = fileRow.file })
+                                }
                                 ClaudeDivider()
-                                    .padding(.leading, 46)
-                                    .opacity(file.id == files.last?.id ? 0 : 1)
+                                    .padding(.leading, DiffFileTree.dividerInset(depth: row.depth))
+                                    .opacity(row.id == rows.last?.id ? 0 : 1)
                             }
-                            .id(file.id)
                         }
                         .padding(.bottom, Space.md)
                     }
@@ -179,7 +217,7 @@ struct WorkspaceChangesView: View {
                 }
             }
             .refreshable { await reload() }
-            actionBar
+            actionBar(folderPaths: folderPaths)
         }
         .background(Palette.panel)
         .foregroundStyle(Palette.ink)
@@ -353,12 +391,12 @@ struct WorkspaceChangesView: View {
 
     /// One quiet primary action, adapting: Commit when dirty, Push when ahead, Create PR when
     /// pushed with no PR open, View PR otherwise. The "…" menu holds the rest.
-    private var actionBar: some View {
+    private func actionBar(folderPaths: [String]) -> some View {
         VStack(spacing: 0) {
             ClaudeDivider()
             HStack(spacing: 10) {
                 primaryButton
-                moreMenu
+                moreMenu(folderPaths: folderPaths)
             }
             .padding(.horizontal, Space.xl)
             .padding(.top, 10)
@@ -432,7 +470,7 @@ struct WorkspaceChangesView: View {
 
     /// The "…" menu: Pull, Update from <base>, Merge PR (squash/merge/rebase with confirmation),
     /// and the auto-merge toggle when the host supports it. Disabled items carry a one-line reason.
-    private var moreMenu: some View {
+    private func moreMenu(folderPaths: [String]) -> some View {
         Menu {
             Section("Diff options") {
                 // Upstream: packages/app/src/git/diff-pane.tsx:842-844; en.ts:983 ("Hide whitespace").
@@ -440,6 +478,15 @@ struct WorkspaceChangesView: View {
                 Toggle("Wrap long lines", isOn: $wrapLongLines).tint(Palette.toggleTint)
                 Button(collapseAllHunks ? "Expand all files" : "Collapse all files") {
                     collapseAllHunks.toggle()
+                }
+                if !folderPaths.isEmpty {
+                    // Separate from "all files": this folds the tree, not the diff bodies.
+                    Button(
+                        allFoldersCollapsed(folderPaths)
+                            ? "Expand all folders" : "Collapse all folders"
+                    ) {
+                        toggleAllFolders(folderPaths)
+                    }
                 }
             }
             gitMenuItem("Pull", reason: pullReason) {
@@ -748,6 +795,58 @@ struct WorkspaceChangesView: View {
     /// Upstream's merge labels (`en.ts` mergePr.* and mergePr.*_mr).
     private func mergeLabel(_ method: PullRequestMergeMethod) -> String {
         wording.mergeMethodLabel(method)
+    }
+
+    // MARK: Folder tree
+
+    private func toggleFolder(_ dirPath: String, presentFolders: Set<String>) {
+        var next = collapsedFolders.intersection(presentFolders)
+        if next.contains(dirPath) {
+            next.remove(dirPath)
+        } else {
+            next.insert(dirPath)
+        }
+        collapsedFolders = next
+        persistCollapsedFolders()
+    }
+
+    /// Folds a folder together with every folder beneath it (upstream's folder-row menu).
+    private func collapseFolder(_ dirPath: String, presentFolders: Set<String>) {
+        let prefix = dirPath + "/"
+        var next = collapsedFolders.intersection(presentFolders)
+        for path in presentFolders where path == dirPath || path.hasPrefix(prefix) {
+            next.insert(path)
+        }
+        collapsedFolders = next
+        persistCollapsedFolders()
+    }
+
+    private func allFoldersCollapsed(_ folderPaths: [String]) -> Bool {
+        let all = Set(folderPaths)
+        guard !all.isEmpty else { return false }
+        return all.isSubset(of: collapsedFolders)
+    }
+
+    private func toggleAllFolders(_ folderPaths: [String]) {
+        collapsedFolders = allFoldersCollapsed(folderPaths) ? [] : Set(folderPaths)
+        persistCollapsedFolders()
+    }
+
+    private static func collapsedFoldersKey(workspaceId: String) -> String {
+        "paseo.diff.collapsedFolders.\(workspaceId)"
+    }
+
+    private static func readCollapsedFolders(workspaceId: String) -> Set<String> {
+        guard
+            let data = UserDefaults.standard.data(forKey: collapsedFoldersKey(workspaceId)),
+            let paths = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(paths)
+    }
+
+    private func persistCollapsedFolders() {
+        guard let data = try? JSONEncoder().encode(collapsedFolders.sorted()) else { return }
+        UserDefaults.standard.set(data, forKey: Self.collapsedFoldersKey(checkout.workspaceId))
     }
 
     // MARK: Not a git repository
