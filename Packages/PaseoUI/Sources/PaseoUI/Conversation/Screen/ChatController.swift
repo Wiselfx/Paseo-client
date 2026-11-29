@@ -1079,22 +1079,31 @@ extension EnvironmentValues {
     func loadMentionIndexIfNeeded() async {
         guard let checkout = mentionCheckout else { return }
         await mentionIndex.build(using: checkout.files)
+        // A cancelled debounce does not stop the build it started (cancel only shows at the
+        // awaits), so the newest query would otherwise match an empty or half-built index.
+        // Wait the shared build out; a cancelled waiter leaves it to its successor.
+        while mentionIndex.isBuilding {
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         if let query = ChatMentions.query(in: store.draft) {
             mentionMatches = mentionIndex.matches(query: query, recent: recentMentions)
         }
     }
 
-    /// The mention popover's debounce, driven by the composer's draft observer.
+    /// The mention popover's debounce, driven by the composer's draft observer. A bare `@`
+    /// (empty query) is a mention too: it opens on recents and shallow rows at once, which is
+    /// what the index's empty-query ranking already returns.
     func handleMentionQuery(_ query: String?) {
         mentionDebounce?.cancel()
-        guard let query, !query.isEmpty else {
+        guard let query else {
             mentionMatches = []
             return
         }
         let needsIndex = mentionIndex.rows.isEmpty
         mentionDebounce = Task { [weak self] in
             if needsIndex { await self?.loadMentionIndexIfNeeded() }
-            try? await Task.sleep(for: .milliseconds(150))
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
             guard !Task.isCancelled, let self else { return }
             self.mentionMatches = self.mentionIndex.matches(
                 query: query, recent: self.recentMentions)
@@ -1107,7 +1116,9 @@ extension EnvironmentValues {
             // Drill in: keep the popover open, token becomes `@path/`.
             replaceMentionToken(with: row.path + "/")
         } else {
-            replaceMentionToken(with: row.path + " ")
+            // Quote every path (upstream `formatQuotedFileMentionPath`): unquoted, a space in
+            // the path ended the mention before the daemon could expand it.
+            replaceMentionToken(with: ChatMentions.quotedPath(row.path) + " ")
             recentMentions.removeAll { $0 == row.path }
             recentMentions.insert(row.path, at: 0)
             if recentMentions.count > 8 { recentMentions.removeLast() }

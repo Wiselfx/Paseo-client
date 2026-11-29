@@ -10,11 +10,17 @@ final class MentionIndex {
     private(set) var truncated = false
 
     static let entryCap = 2000
-    static let depthCap = 5
-    /// Never worth offering in a mention: dependency directories and VCS metadata.
+    /// Upstream's `DEFAULT_MAX_DEPTH` for workspace suggestions. Five was too shallow: a file
+    /// nested past five directories could never be offered. The entry cap still bounds the walk.
+    static let depthCap = 12
+    /// Never worth offering in a mention: dependency, build-output and VCS directories.
+    /// Mirrors upstream's ignored names plus the build directories that filled its scan budget
+    /// (upstream 2a4945ad0): `target`, `out`, `coverage` and `vendor` cost real source files
+    /// their place before the cap.
     static let skippedDirectories: Set<String> = [
-        ".git", "node_modules", ".build", ".venv", "__pycache__", "Pods", "DerivedData",
-        ".next", "dist", ".cache", "build",
+        ".git", "node_modules", ".build", ".venv", "venv", "env", "virtualenv",
+        "__pycache__", "Pods", "DerivedData", ".next", "dist", ".cache", "build",
+        "target", "out", "coverage", "vendor",
     ]
 
     /// BFS walk of the workspace (breadth-first keeps shallow rows first). The walk skips
