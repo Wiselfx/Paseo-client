@@ -5,8 +5,8 @@ import UIKit
 import PaseoStore
 
 /// The "Changes" page of the workspace panel: branch and ahead/behind, the PR badge, a
-/// compare switch (Uncommitted / vs base), the changed-files list, and the commit/push bar.
-/// The per-file unified diff opens in `WorkspaceChangesDiffView`.
+/// compare switch (All changes / Uncommitted / Committed), the changed-files list, and the
+/// commit/push bar. The per-file unified diff opens in `WorkspaceChangesDiffView`.
 struct WorkspaceChangesView: View {
     let session: HostSession
     let checkout: CheckoutStore
@@ -33,7 +33,7 @@ struct WorkspaceChangesView: View {
     @AppStorage(PaseoSettingsKeys.diffWrapLongLines) private var wrapLongLines = false
     @AppStorage(PaseoSettingsKeys.diffCollapseAllHunks) private var collapseAllHunks = false
     /// The latest compare-switch reload. Each flip chains onto the previous one so quick
-    /// Uncommitted/Base toggles finish in order rather than racing.
+    /// scope toggles finish in order rather than racing.
     @State private var diffReload: Task<Void, Never>?
     /// Folders the user folded shut, keyed by full uncompressed directory path. Empty means every
     /// folder is expanded, the default. Persisted per workspace.
@@ -80,8 +80,8 @@ struct WorkspaceChangesView: View {
         session.gitExtras.timeline(for: checkout)
     }
 
-    /// The ref the "vs base" comparison diffs against. Daemons with the modern pipeline prefer
-    /// `comparisonBaseRef`; everyone else uses the exact, then the plain, base ref.
+    /// The ref the All changes and Committed comparisons diff against. Daemons with the modern
+    /// pipeline prefer `comparisonBaseRef`; everyone else uses the exact, then the plain, base ref.
     private var baseRef: String? {
         let status = checkout.status
         let modern = extras.capabilities.supportsModernDiff
@@ -122,6 +122,12 @@ struct WorkspaceChangesView: View {
 
     private var files: [ParsedDiffFile] { extras.files }
 
+    /// Whether the daemon can express the all-changes comparison. The modern pipeline builds it
+    /// directly; the legacy JSON route needs the `checkoutDiffAll` feature.
+    private var showsAllChanges: Bool {
+        extras.capabilities.supportsModernDiff || checkout.supportsDiffAll
+    }
+
     var body: some View {
         // Until the first status lands we don't know whether this is a git repo; show the
         // scaffolding (it reads "Loading changes…") rather than flashing the not-git state.
@@ -134,6 +140,7 @@ struct WorkspaceChangesView: View {
                     .navigationDestination(item: $openFile) { file in
                         WorkspaceChangesDiffView(
                             file: file, extras: extras,
+                            allowsDiscard: compare == .uncommitted,
                             workspaceId: checkout.workspaceId,
                             mode: compare.mode,
                             baseRef: baseRef)
@@ -217,7 +224,10 @@ struct WorkspaceChangesView: View {
                                 case .file(let fileRow):
                                     ChangesFileRow(
                                         file: fileRow.file, cwd: checkout.cwd,
-                                        canDiscard: extras.capabilities.supportsDiscardChanges,
+                                        // Only pending changes can be discarded; a file in the
+                                        // Committed or All changes scope may carry commits.
+                                        canDiscard: extras.capabilities.supportsDiscardChanges
+                                            && compare == .uncommitted,
                                         depth: fileRow.depth,
                                         onOpen: { openFile = fileRow.file },
                                         onDiscard: { pendingDiscard = fileRow.file })
@@ -350,7 +360,7 @@ struct WorkspaceChangesView: View {
                 Spacer(minLength: 0)
             }
             if baseRef != nil {
-                ChangesCompareSwitch(compare: $compare, baseRef: baseRef)
+                ChangesCompareSwitch(compare: $compare, showsAll: showsAllChanges)
             }
             ChangesSendFeedbackBar(
                 session: session, checkout: checkout, extras: extras, agentId: agentId,
@@ -405,8 +415,13 @@ struct WorkspaceChangesView: View {
 
     private var emptySubtitle: String {
         switch compare {
+        case .all:
+            baseRef.map { "No differences against \($0)." }
+                ?? "No differences against the base."
         case .uncommitted: "The working tree is clean."
-        case .base: baseRef.map { "No differences against \($0)." } ?? "No differences against the base."
+        case .base:
+            baseRef.map { "No committed differences against \($0)." }
+                ?? "No committed differences against the base."
         }
     }
 
@@ -832,17 +847,17 @@ struct WorkspaceChangesView: View {
         switch compare {
         case .uncommitted:
             await extras.loadWorkingDiff()
-        case .base:
+        case .all:
+            // The whole branch against its base: merge base to working tree, untracked included.
             guard let base = baseRef else { return }
-            if extras.capabilities.supportsModernDiff || checkout.supportsDiffAll {
-                await extras.loadBaseDiff(baseRef: base)
-            } else {
-                // Legacy daemon without `checkoutDiffAll`: the branch's committed changes vs the
-                // merge base, the closest thing to "vs base" it can express.
-                await extras.loadDiff(
-                    compare: DiffCompare(
-                        cwd: extras.cwd, base: .rev(base), head: .rev("HEAD"), mergeBase: true))
-            }
+            await extras.loadDiff(compare: .againstBase(cwd: extras.cwd, baseRef: base))
+        case .base:
+            // Committed changes only: merge base to HEAD. `legacyCompare` maps this to
+            // `mode: base`, so old daemons get the same view.
+            guard let base = baseRef else { return }
+            await extras.loadDiff(
+                compare: DiffCompare(
+                    cwd: extras.cwd, base: .rev(base), head: .rev("HEAD"), mergeBase: true))
         }
     }
 
