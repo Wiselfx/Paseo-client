@@ -17,12 +17,19 @@ struct TerminalColorsTests {
     private func makeView(style: UIUserInterfaceStyle) -> (TerminalView, PaseoTerminalCoordinator) {
         let view = PaseoTerminalSurface(
             frame: CGRect(x: 0, y: 0, width: 320, height: 240), font: PaseoTerminalFont.current())
-        view.overrideUserInterfaceStyle = style
+        setStyle(style, on: view)
         return (view, PaseoTerminalCoordinator())
+    }
+
+    /// A view outside a window only picks up a trait override once its traits are refreshed.
+    private func setStyle(_ style: UIUserInterfaceStyle, on view: UIView) {
+        view.traitOverrides.userInterfaceStyle = style
+        view.updateTraitsIfNeeded()
     }
 
     @Test func lightSchemeUsesDarkInkOnTheLightPanel() {
         let (view, coordinator) = makeView(style: .light)
+        #expect(view.traitCollection.userInterfaceStyle == .light)
         PaseoTerminalBackground.apply(to: view, coordinator: coordinator)
         #expect(luminance(view.nativeForegroundColor) < 0.2)
         #expect(luminance(view.nativeBackgroundColor) > 0.9)
@@ -30,10 +37,11 @@ struct TerminalColorsTests {
 
     @Test func schemeChangeReResolvesTheInk() {
         let (view, coordinator) = makeView(style: .dark)
+        #expect(view.traitCollection.userInterfaceStyle == .dark)
         PaseoTerminalBackground.apply(to: view, coordinator: coordinator)
         #expect(luminance(view.nativeForegroundColor) > 0.8)
 
-        view.overrideUserInterfaceStyle = .light
+        setStyle(.light, on: view)
         PaseoTerminalBackground.apply(to: view, coordinator: coordinator)
         #expect(luminance(view.nativeForegroundColor) < 0.2)
         #expect(luminance(view.nativeBackgroundColor) > 0.9)
