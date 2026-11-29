@@ -253,6 +253,7 @@ final class VoiceAudioEngine {
 
     func startCapture() async throws {
         guard !isCapturing, !isStarting else { return }
+        VoiceProbe.emit(.captureStart(at: Date.now.timeIntervalSince1970))
         isStarting = true
         captureGeneration += 1
         let generation = captureGeneration
@@ -313,6 +314,7 @@ final class VoiceAudioEngine {
         }
         isStarting = false
         isCapturing = true
+        VoiceProbe.emit(.captureLive(at: Date.now.timeIntervalSince1970))
         MicrophoneSessionOwner.voiceCaptureActive = true
         observeAudioEvents()
     }
@@ -328,6 +330,7 @@ final class VoiceAudioEngine {
         }
         isCapturing = false
         VoiceLog.log.info("capture: stop")
+        VoiceProbe.emit(.captureStop(at: Date.now.timeIntervalSince1970))
         setVoiceProcessingInputMuted(true)
         meter.reset()
         removeInputTap()
@@ -544,7 +547,8 @@ final class VoiceAudioEngine {
         VoiceLog.log.info(
             "capture: AEC warm-up window armed by \(source.rawValue, privacy: .public) — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")
         capturePipeline.discardInput(
-            until: Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds)
+            until: Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds,
+            source: source.rawValue)
     }
 
     /// Settings → Diagnostics "Test audio". Upstream plays the thinking-tone blob here

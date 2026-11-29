@@ -85,6 +85,8 @@ final class DictationController: NSObject {
     /// tap in the same frame must cancel the start (via the stop below), not queue a second one
     /// that the guard inside `start` then silently swallows.
     func toggle(currentDraft: String) {
+        let starting = !(isListening || isStarting)
+        VoiceProbe.emit(.dictationToggle(starting: starting, at: Date.now.timeIntervalSince1970))
         if isListening || isStarting {
             stop(keepingDraft: true)
         } else {
@@ -178,46 +180,91 @@ final class DictationController: NSObject {
             Task { @MainActor in
                 guard let self else { return }
                 if let text { self.handle(text: text, isFinal: isFinal) }
-                if failed || isFinal { self.stop(keepingDraft: true) }
+                if failed || isFinal { self.stop(keepingDraft: true, reason: "recognizer") }
             }
         }
 
         isListening = true
         isStarting = false
+        VoiceProbe.emit(.dictationLive(at: Date.now.timeIntervalSince1970))
         observeAudioEvents()
+        startSilenceWatch()
+    }
+
+    /// The half-second clock behind the overlay's `mm:ss` timer, and the silence auto-stop.
+    /// Split out so the harness can run the same clock without starting audio.
+    private func startSilenceWatch() {
         silenceTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self else { return }
+                let now = Date.now
                 // Whole seconds only: the overlay's label reads `duration`, and writing a new
                 // value twice a second would re-evaluate the composer for a digit that has not
                 // changed.
-                let whole = Date.now.timeIntervalSince(self.startedAt).rounded(.down)
-                if whole != self.duration { self.duration = whole }
+                let whole = now.timeIntervalSince(self.startedAt).rounded(.down)
+                if whole != self.duration {
+                    self.duration = whole
+                    VoiceProbe.emit(.dictationTick(
+                        seconds: whole, at: now.timeIntervalSince1970))
+                }
                 // Before any words: wait up to 8 s for the user to start. After: 2.5 s of quiet.
                 let limit: TimeInterval = self.hasHeardSpeech ? 2.5 : 8
-                if Date.now.timeIntervalSince(self.lastHeard) > limit {
-                    self.stop(keepingDraft: true)
+                if now.timeIntervalSince(self.lastHeard) > limit {
+                    self.stop(keepingDraft: true, reason: "silence")
                     return
                 }
             }
         }
     }
 
+    // MARK: Harness
+
+    /// Harness-only entry: runs the controller's real listening clock without touching
+    /// audio, the session or Speech, none of which a simulator test host can authorize.
+    /// `VoiceStartupHarnessTests` measures the time from the last heard word to the
+    /// automatic stop. Production never calls this.
+    func startHarnessListening(now: Date = .now) {
+        sessionBase = ""
+        committed = ""
+        currentPartial = ""
+        duration = 0
+        meter.reset()
+        startedAt = now
+        lastHeard = now
+        hasHeardSpeech = false
+        isListening = true
+        isStarting = false
+        VoiceProbe.emit(.dictationLive(at: now.timeIntervalSince1970))
+        startSilenceWatch()
+    }
+
+    /// Harness-only: deliver one recognized partial through the real `handle`.
+    func harnessHear(_ text: String) {
+        handle(text: text, isFinal: false)
+    }
+
     /// Cancels dictation and puts the draft back the way it was when recording started.
     func cancel() {
         guard isListening || isStarting || engine != nil else { return }
         let base = sessionBase
-        stop(keepingDraft: false)
+        stop(keepingDraft: false, reason: "cancel")
         onDraft?(base)
     }
 
     /// Stops recording, keeping the draft text (partial output committed).
     func stop(keepingDraft: Bool) {
+        stop(keepingDraft: keepingDraft, reason: "user")
+    }
+
+    /// `reason` is only for the harness probe; it never changes behavior.
+    private func stop(keepingDraft: Bool, reason: String) {
         // Not dictating: nothing to stop, and emitting here would overwrite the typed draft
         // with the (empty) dictation snapshot — send() calls this before reading the draft.
         let wasRecording = isListening || isStarting || engine != nil
         guard wasRecording else { return }
+        VoiceProbe.emit(.dictationStop(
+            reason: reason, at: Date.now.timeIntervalSince1970))
         generation += 1
         isStarting = false
         silenceTask?.cancel()
@@ -279,6 +326,7 @@ final class DictationController: NSObject {
         if !text.isEmpty {
             hasHeardSpeech = true
             lastHeard = Date.now
+            VoiceProbe.emit(.dictationHeard(at: Date.now.timeIntervalSince1970))
         }
         if isFinal {
             committed += (committed.isEmpty ? "" : " ") + text
@@ -317,7 +365,7 @@ final class DictationController: NSObject {
                 guard let self else { return }
                 guard raw == AVAudioSession.InterruptionType.began.rawValue else { return }
                 VoiceLog.log.info("dictation: interrupted, keeping the transcript")
-                self.stop(keepingDraft: true)
+                self.stop(keepingDraft: true, reason: "interruption")
             }
         })
         audioObservers.append(center.addObserver(
@@ -330,7 +378,7 @@ final class DictationController: NSObject {
                 case AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
                     AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue:
                     VoiceLog.log.info("dictation: audio route changed, keeping the transcript")
-                    self.stop(keepingDraft: true)
+                    self.stop(keepingDraft: true, reason: "route")
                 default:
                     break
                 }
