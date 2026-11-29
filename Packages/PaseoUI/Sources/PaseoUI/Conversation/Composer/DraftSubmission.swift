@@ -13,6 +13,9 @@ struct DraftSubmission {
     /// The trimmed prompt is not required: `DraftSession.create` decides what may be empty.
     var text: String
     var attachments: [AgentAttachment]
+    /// The review draft scopes the review pill carried, captured before the composer is torn
+    /// down so a successful create can clear them (upstream's `clearSentAttachments`).
+    var reviewDraftKeys: Set<WorkspaceReviewDraftKey> = []
 
     var isEmpty: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty

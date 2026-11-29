@@ -108,17 +108,17 @@ struct ChangesSendFeedbackBar: View {
         }
     }
 
-    /// Mirrors the drafts into the workspace agents' composers as editable pills (upstream's
-    /// workspace review attachment). Nothing is published while the diff is still loading; a
-    /// scope that emptied removes the pills.
+    /// Mirrors the drafts into the workspace's composers as editable pills (upstream's workspace
+    /// review attachment). Nothing is published while the diff is still loading; a scope that
+    /// emptied removes the pills.
+    ///
+    /// Deliberate deviation: the pill is not cleared when this page unmounts. On iPhone the panel
+    /// closes to add a prompt to the review, so the pill must outlive the panel; it can therefore
+    /// outlive the working tree it snapshotted until the diff scope changes or is sent.
     private func publishReviewPill() {
-        let agentIds = recipients.map(\.id)
-        guard !agentIds.isEmpty else { return }
         let comments = WorkspaceReviewDrafts.shared.comments(for: reviewKey)
         guard !comments.isEmpty else {
-            for id in agentIds {
-                ComposerAttachmentStore.shared.clearReview(reviewKey, for: id)
-            }
+            clearReviewPills()
             return
         }
         // A reload keeps the previous pill (no flicker); a failed diff has nothing to anchor
@@ -126,18 +126,30 @@ struct ChangesSendFeedbackBar: View {
         switch extras.diffPhase {
         case .ready: break
         case .failed:
-            for id in agentIds {
-                ComposerAttachmentStore.shared.clearReview(reviewKey, for: id)
-            }
+            clearReviewPills()
             return
         case .idle, .loading: return
         }
         let attachment = WorkspaceReviewAttachmentBuilder.buildAttachment(
             comments: comments, files: extras.files, cwd: checkout.cwd,
             mode: compare.mode, baseRef: baseRef)
-        for id in agentIds {
+        // The workspace scope: the draft composer reads this directly (it has no agent id yet),
+        // and it is upstream's workspace-scoped attachment.
+        WorkspaceReviewPillStore.shared.set(
+            attachment.map { WorkspaceReviewPill(key: reviewKey, attachment: $0) },
+            forWorkspace: checkout.workspaceId)
+        // Each agent composer in the workspace mirrors its own copy.
+        for id in recipients.map(\.id) {
             ComposerAttachmentStore.shared.syncReview(
                 attachment, reviewDraftKey: reviewKey, for: id)
+        }
+    }
+
+    /// The current diff has no review to show: retire the workspace's pill from every composer.
+    private func clearReviewPills() {
+        WorkspaceReviewPillStore.shared.set(nil, forWorkspace: checkout.workspaceId)
+        for id in recipients.map(\.id) {
+            ComposerAttachmentStore.shared.clearReview(reviewKey, for: id)
         }
     }
 

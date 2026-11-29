@@ -14,11 +14,11 @@ final class ComposerAttachmentStore {
 
     private var items: [String: [ComposerAttachmentItem]] = [:]
     private var pumps: [String: Task<Void, Never>] = [:]
-    /// Review pills the user removed, per agent, holding the attachment content that was
-    /// dismissed. A new or edited comment changes the content and brings the pill back — the
-    /// same content-keyed suppression upstream keeps in its composer binding.
+    /// Review pills the user removed, per agent, holding the content that was dismissed. A new or
+    /// edited comment changes the content and brings the pill back — the same content-keyed
+    /// suppression upstream keeps in its composer binding.
     private var dismissedReviews:
-        [String: [WorkspaceReviewDraftKey: AgentAttachment.ReviewAttachment]] = [:]
+        [String: [WorkspaceReviewDraftKey: WorkspaceReviewContent]] = [:]
 
     private init() {}
 
@@ -62,12 +62,30 @@ final class ComposerAttachmentStore {
         _ attachment: AgentAttachment.ReviewAttachment?,
         reviewDraftKey key: WorkspaceReviewDraftKey, for id: String
     ) {
-        let index = items[id]?.firstIndex { $0.reviewDraftKey == key }
-        guard let attachment, !isDismissed(attachment, key: key, for: id) else {
-            if let index { items[id]?.remove(at: index) }
+        // One workspace review per composer: upstream keeps a single workspace-scoped attachment
+        // and replaces it when the diff changes, so a switched scope retires the previous pill.
+        retireOtherWorkspaceReviews(key: key, for: id)
+
+        let content = attachment.map { WorkspaceReviewContent($0) }
+        if let dismissed = dismissedReviews[id]?[key] {
+            if dismissed == content {
+                // This exact review is still suppressed: keep it out of the tray.
+                items[id]?.removeAll { $0.reviewDraftKey == key }
+                return
+            }
+            // Content changed: upstream drops a suppressed key as soon as the attachment changes.
+            if var byKey = dismissedReviews[id] {
+                byKey[key] = nil
+                dismissedReviews[id] = byKey.isEmpty ? nil : byKey
+            }
+        }
+        guard let attachment else {
+            items[id]?.removeAll { $0.reviewDraftKey == key }
             return
         }
-        if let index, var list = items[id] {
+        if let index = items[id]?.firstIndex(where: { $0.reviewDraftKey == key }),
+            var list = items[id]
+        {
             list[index].phase = .attached(.review(attachment))
             items[id] = list
         } else {
@@ -78,20 +96,34 @@ final class ComposerAttachmentStore {
         }
     }
 
-    /// The scope emptied (or its drafts were sent elsewhere): forget the pill and any dismissal,
-    /// so a later review in the same scope starts clean.
+    /// The scope emptied (or its drafts were sent elsewhere): forget the workspace's pill and any
+    /// dismissal, so a later review in the same scope starts clean. Upstream keeps one attachment
+    /// per workspace, so a previous scope's pill goes with it.
     func clearReview(_ key: WorkspaceReviewDraftKey, for id: String) {
-        items[id]?.removeAll { $0.reviewDraftKey == key }
+        items[id]?.removeAll { item in
+            guard let other = item.reviewDraftKey else { return false }
+            return other.workspaceId == key.workspaceId
+        }
         if var byKey = dismissedReviews[id] {
-            byKey[key] = nil
-            dismissedReviews[id] = byKey
+            for other in Array(byKey.keys) where other.workspaceId == key.workspaceId {
+                byKey[other] = nil
+            }
+            dismissedReviews[id] = byKey.isEmpty ? nil : byKey
         }
     }
 
-    private func isDismissed(
-        _ attachment: AgentAttachment.ReviewAttachment, key: WorkspaceReviewDraftKey, for id: String
-    ) -> Bool {
-        dismissedReviews[id]?[key] == attachment
+    /// The previous diff scope's pill is replaced by the current one, and its suppression goes
+    /// with it (upstream filters its suppressed keys to the workspace's current attachment).
+    private func retireOtherWorkspaceReviews(key: WorkspaceReviewDraftKey, for id: String) {
+        items[id]?.removeAll { item in
+            guard let other = item.reviewDraftKey else { return false }
+            return other.workspaceId == key.workspaceId && other != key
+        }
+        guard var byKey = dismissedReviews[id] else { return }
+        for other in Array(byKey.keys) where other.workspaceId == key.workspaceId && other != key {
+            byKey[other] = nil
+        }
+        dismissedReviews[id] = byKey.isEmpty ? nil : byKey
     }
 
     /// Retry for a failed item. Only an item that still has bytes can be re-sent: the retry button
@@ -118,7 +150,7 @@ final class ComposerAttachmentStore {
         if let removed, let key = removed.reviewDraftKey,
             case .attached(.review(let attachment)) = removed.phase
         {
-            dismissedReviews[id, default: [:]][key] = attachment
+            dismissedReviews[id, default: [:]][key] = WorkspaceReviewContent(attachment)
         }
         items[id]?.removeAll { $0.id == itemId }
         // Cancel is whole-conversation: only cancel when the removed pill is the one in flight.
@@ -128,8 +160,14 @@ final class ComposerAttachmentStore {
     /// Drops the successful attachments (the ones that rode this send). Failed ones stay.
     /// A sent review clears its whole draft scope, and its pill leaves every workspace composer:
     /// the review is one workspace-scoped attachment upstream, not one per agent.
-    func consumeDoneAttachments(for id: String) {
-        var reviewKeys = Set<WorkspaceReviewDraftKey>()
+    ///
+    /// `sendingReviewKeys` is captured before the send, so a pill the user removed while the
+    /// request was in flight still clears its scope (upstream clears from the captured outgoing
+    /// attachments, not from the tray).
+    func consumeDoneAttachments(
+        for id: String, sendingReviewKeys: Set<WorkspaceReviewDraftKey> = []
+    ) {
+        var reviewKeys = sendingReviewKeys
         for item in items[id] ?? [] {
             switch item.phase {
             case .done, .attached:
@@ -140,17 +178,33 @@ final class ComposerAttachmentStore {
         }
         for key in reviewKeys {
             WorkspaceReviewDrafts.shared.clear(key: key)
-            for otherId in Array(items.keys) {
-                items[otherId]?.removeAll { $0.reviewDraftKey == key }
-            }
         }
+        WorkspaceReviewPillStore.shared.clear(keys: reviewKeys)
+        clearReview(reviewKeys)
         items[id]?.removeAll { item in
             switch item.phase {
             case .done, .attached: return true
             case .decoding, .pending, .uploading, .failed: return false
             }
         }
-        // A submit resets suppression (upstream `completeSubmit`).
+    }
+
+    /// A review sent from any composer leaves the workspace: its pill goes from every composer,
+    /// and its suppression goes with it.
+    func clearReview(_ keys: Set<WorkspaceReviewDraftKey>) {
+        guard !keys.isEmpty else { return }
+        for id in Array(items.keys) {
+            for key in keys { clearReview(key, for: id) }
+        }
+        for id in Array(dismissedReviews.keys) {
+            guard var byKey = dismissedReviews[id] else { continue }
+            for other in Array(byKey.keys) where keys.contains(other) { byKey[other] = nil }
+            dismissedReviews[id] = byKey.isEmpty ? nil : byKey
+        }
+    }
+
+    /// A failed send resets suppression in the sending composer (upstream `completeSubmit`).
+    func resetReviewSuppression(for id: String) {
         dismissedReviews[id] = nil
     }
 

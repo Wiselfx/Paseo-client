@@ -911,6 +911,10 @@ extension EnvironmentValues {
         // persist thumbnails off main only if the daemon accepts the send. Another
         // device's bubbles — and evicted entries — have nothing and show nothing.
         let trayImages = attachmentStore.items(for: store.agentId).filter(\.isImage)
+        // Capture the review scopes before the hop too: the user may remove the pill while the
+        // request is in flight, and the sent review still has to clear its drafts.
+        let reviewKeys = Set(
+            attachmentStore.items(for: store.agentId).compactMap(\.reviewDraftKey))
         let sendId = UUID().uuidString
         UserImageCache.shared.seed(trayImages.compactMap(\.thumbnail), for: sendId)
         Task { [weak self] in
@@ -919,10 +923,12 @@ extension EnvironmentValues {
                 text, attachments: attachments, behavior: behavior, clientId: sendId)
             if accepted != nil {
                 UserImageCache.shared.persist(trayImages.map(\.data), for: sendId)
-                self.attachmentStore.consumeDoneAttachments(for: self.store.agentId)
+                self.attachmentStore.consumeDoneAttachments(
+                    for: self.store.agentId, sendingReviewKeys: reviewKeys)
             } else {
                 // Refused or failed: the pending bubble rolls back, so forget the send.
                 UserImageCache.shared.discard(sendId)
+                self.attachmentStore.resetReviewSuppression(for: self.store.agentId)
             }
         }
     }

@@ -155,6 +155,10 @@ struct ComposerView: View {
             guard error != nil else { return }
             draftTray.restoreStash()
         }
+        // The draft composer mirrors the workspace's review pill, as upstream's draft composer
+        // subscribes to the same workspace attachment scope (an agent composer reads its own
+        // per-agent copy instead).
+        .task(id: draftReviewSync) { syncDraftReview() }
         .onAppear {
             guard isDraft else { return }
             draftDictation.onDraft = { text = $0 }
@@ -210,6 +214,18 @@ struct ComposerView: View {
 
     private var trayItems: [ComposerAttachmentItem] {
         controller?.trayItems ?? draftTray.items
+    }
+
+    /// The workspace review pill this draft mirrors; nil for a conversation (its pill lives in
+    /// the per-agent store) and for a workspace with no published review.
+    private var draftReviewSync: WorkspaceReviewPill? {
+        guard isDraft, let workspaceId = draftSession?.workspaceId else { return nil }
+        return WorkspaceReviewPillStore.shared.pill(forWorkspace: workspaceId)
+    }
+
+    private func syncDraftReview() {
+        guard isDraft else { return }
+        draftTray.syncReview(draftReviewSync)
     }
 
     private var hasUploadingAttachment: Bool {
@@ -719,7 +735,9 @@ struct ComposerView: View {
             // The tray leaves the field before the hop, with a copy kept for a failed create:
             // once the shell swaps the conversation in, this view's state is never written again
             // (D2 §3). The shell runs the create from a task it owns.
-            let submission = DraftSubmission(text: draft.text, attachments: readyAttachments)
+            let submission = DraftSubmission(
+                text: draft.text, attachments: readyAttachments,
+                reviewDraftKeys: draftTray.reviewDraftKeys)
             draftTray.stashForSubmission()
             onSubmit?(submission)
             return
@@ -816,9 +834,11 @@ struct ComposerView: View {
     }
 
     /// The review pill's tap opens the workspace Changes page, where the comments are edited
-    /// (upstream's `composer.attachments.openReview`). A draft has no workspace panel to open.
+    /// (upstream's `composer.attachments.openReview`). The page remembers the comparison it was
+    /// last shown with, so a review made in "vs base" reopens on that diff. Works from a draft too.
     private func openReview() {
-        guard let workspaceId = store?.agent?.workspaceId else { return }
+        let workspaceId = store?.agent?.workspaceId ?? draftSession?.workspaceId
+        guard let workspaceId else { return }
         WorkspacePanel.requestPage(.changes, workspaceId: workspaceId)
         shellDrawer?.open(.panel)
     }

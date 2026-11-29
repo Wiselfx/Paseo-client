@@ -15,8 +15,8 @@ struct ComposerAttachmentTray: View {
     let onRemove: (UUID) -> Void
     let onRetry: (UUID) -> Void
     let onTapImage: (UIImage) -> Void
-    /// Opens the workspace's Changes page to edit a review pill's comments. No-op in a draft,
-    /// and for pills that carry no editable content.
+    /// Opens the workspace's Changes page to edit a review pill's comments. Also works in a
+    /// draft, whose review pill mirrors the same workspace scope.
     let onOpenReview: () -> Void
 
     var body: some View {

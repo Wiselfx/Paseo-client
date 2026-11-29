@@ -40,7 +40,7 @@ struct ComposerAttachmentPill: View {
                 // The pill is one element; the remove button stays a separate action, so
                 // VoiceOver can remove an attachment without opening it.
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(accessibilityText)
+                .accessibilityLabel(pillAccessibilityLabel)
             AttachmentRemoveButton(label: removeLabel, onRemove: onRemove)
         }
     }
@@ -88,6 +88,16 @@ struct ComposerAttachmentPill: View {
             "\(item.fileName), \(AttachmentForgePill.kindWord(attachment))"
         case .failed(let message): "\(item.fileName), failed: \(message)"
         }
+    }
+
+    /// The pill's spoken label. The outer `.accessibilityLabel` replaces the review button's own,
+    /// so the combined element names the open action too (upstream's
+    /// `composer.attachments.openReview`).
+    private var pillAccessibilityLabel: String {
+        if case .attached(.review) = item.phase {
+            return "\(accessibilityText); open review attachment"
+        }
+        return accessibilityText
     }
 
     /// The remove button's label, per attachment: with several in the tray, "Remove attachment"
