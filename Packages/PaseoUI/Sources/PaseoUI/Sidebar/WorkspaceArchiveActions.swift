@@ -4,6 +4,9 @@ import SwiftUI
 
 /// The sidebar's workspace archive flow (M2.10 + PLAN §RH): a worktree risk check first, then
 /// either the undo toast or the confirmation a host without undo needs — never both.
+///
+/// SA15 adds the bulk half: the selection bar archives every checked workspace in one batch,
+/// with one risk confirmation for the worktrees among them and one Undo for the batch.
 @MainActor
 @Observable
 final class WorkspaceArchiveActions {
@@ -11,6 +14,10 @@ final class WorkspaceArchiveActions {
     var pendingConfirmation: WorkspaceDescriptor?
     /// Set when a worktree-kind workspace has uncommitted or unpushed changes.
     var pendingWarning: WorktreeArchiveWarning?
+    /// Set when a batch contains worktrees with uncommitted or unpushed changes.
+    var pendingBulkWarning: BulkArchiveWarning?
+    /// True while the bulk flow runs: the selection bar's two buttons stay disabled.
+    private(set) var isBulkArchiving = false
     /// Called after a successful archive. The workspace panel closes itself through it; the
     /// sidebar leaves it unset.
     var onArchived: ((WorkspaceDescriptor) -> Void)?
@@ -22,11 +29,12 @@ final class WorkspaceArchiveActions {
             return
         }
         Task { @MainActor in
-            if let message = await Self.worktreeRiskMessage(workspace, session: session) {
+            switch await Self.worktreeRisk(workspace, session: session) {
+            case .clean:
+                continueFlow(workspace, session: session, toast: toast)
+            case .risky(let message):
                 pendingWarning = WorktreeArchiveWarning(
                     workspace: workspace, message: message)
-            } else {
-                continueFlow(workspace, session: session, toast: toast)
             }
         }
     }
@@ -43,6 +51,63 @@ final class WorkspaceArchiveActions {
         guard let workspace = pendingConfirmation else { return }
         pendingConfirmation = nil
         archive(workspace, session: session, toast: toast)
+    }
+
+    // MARK: Bulk (SA15)
+
+    /// Entry point for the selection bar's Archive button. Reads every selected worktree's risk
+    /// first; a risky batch waits for the confirmation and keeps select mode up if it is canceled.
+    func requestBulk(
+        _ workspaces: [WorkspaceDescriptor], session: HostSession, toast: ToastCenter?,
+        selection: WorkspaceSelection
+    ) {
+        guard !isBulkArchiving, !workspaces.isEmpty else { return }
+        isBulkArchiving = true
+        selection.setArchiving(true)
+        Task { @MainActor in
+            var risks: [BulkArchiveRisk] = []
+            for workspace in workspaces where workspace.workspaceKind == .worktree {
+                if case .risky(let reason) = await Self.worktreeRisk(workspace, session: session) {
+                    risks.append(
+                        BulkArchiveRisk(
+                            id: workspace.id, name: Self.title(workspace), reason: reason))
+                }
+            }
+            guard risks.isEmpty else {
+                pendingBulkWarning = BulkArchiveWarning(workspaces: workspaces, risks: risks)
+                isBulkArchiving = false
+                selection.setArchiving(false)
+                return
+            }
+            await archiveBatch(
+                workspaces, session: session, toast: toast, selection: selection)
+        }
+    }
+
+    /// The destructive button of the bulk confirmation.
+    func confirmBulkWarning(
+        session: HostSession, toast: ToastCenter?, selection: WorkspaceSelection?
+    ) {
+        guard let warning = pendingBulkWarning else { return }
+        pendingBulkWarning = nil
+        // Own the batch synchronously: the bar is still on screen behind the dismissing dialog,
+        // and the dismiss callback and a second tap must not start another one. The Task below
+        // then closes select mode at `archiveBatch`'s start, like upstream's `onArchiveStarted`.
+        isBulkArchiving = true
+        selection?.setArchiving(true)
+        Task { @MainActor in
+            await archiveBatch(
+                warning.workspaces, session: session, toast: toast, selection: selection)
+        }
+    }
+
+    /// The bulk confirmation's cancel (and any other dismissal): keep select mode up, as upstream
+    /// does when a risky confirmation is declined.
+    func cancelBulkWarning(selection: WorkspaceSelection?) {
+        guard pendingBulkWarning != nil else { return }
+        pendingBulkWarning = nil
+        isBulkArchiving = false
+        selection?.setArchiving(false)
     }
 
     // MARK: Flow
@@ -88,6 +153,62 @@ final class WorkspaceArchiveActions {
         }
     }
 
+    /// Archives the batch as one store call and surfaces one outcome: a single Undo window for
+    /// every success, or the first failure when nothing archived. Select mode closes before the
+    /// rows hide, like upstream's `onArchiveStarted`.
+    private func archiveBatch(
+        _ workspaces: [WorkspaceDescriptor], session: HostSession, toast: ToastCenter?,
+        selection: WorkspaceSelection?
+    ) async {
+        isBulkArchiving = true
+        selection?.exit()
+        let directory = session.workspaceDirectory
+        let workspaceIds = workspaces.map(\.id)
+        let result = await directory.archiveWorkspacesWithUndo(workspaceIds)
+        isBulkArchiving = false
+
+        let failures = result.failures
+        let archived = workspaceIds.count - failures.count
+        guard archived > 0 else {
+            toast?.show(Self.failureMessage(failures, fallback: directory.actionError))
+            return
+        }
+        let message =
+            failures.isEmpty
+            ? Self.archivedMessage(count: archived)
+            : Self.failureMessage(failures, fallback: directory.actionError)
+        // Legacy hosts have no undo RPC; the rows are already archived, so no Undo button.
+        guard directory.supportsWorkspaceArchiveUndo else {
+            toast?.show(message)
+            return
+        }
+        let undoneIds = workspaceIds.filter { id in
+            !failures.contains { $0.workspaceId == id }
+        }
+        toast?.show(message, undo: {
+            Task {
+                let undoFailures = await directory.undoArchivedWorkspaces(undoneIds)
+                guard !undoFailures.isEmpty else { return }
+                toast?.show(directory.actionError ?? "Couldn't undo the archive.")
+            }
+        })
+    }
+
+    /// "Workspace archived" for one, "N workspaces archived" for a batch (upstream's strings).
+    private static func archivedMessage(count: Int) -> String {
+        count == 1 ? "Workspace archived" : "\(count) workspaces archived"
+    }
+
+    /// The daemon's own reason for a single failure; the plural count for several (upstream's
+    /// `sidebar.workspace.toasts.archiveMultipleFailed`).
+    private static func failureMessage(
+        _ failures: [WorkspaceArchiveBatchFailure], fallback: String?
+    ) -> String {
+        if failures.count > 1 { return "Failed to archive \(failures.count) workspaces" }
+        if let message = failures.first?.message, !message.isEmpty { return message }
+        return fallback ?? "Failed to archive the workspace."
+    }
+
     /// The workspace title, or the branch when there is no title — the row's own wording.
     private static func title(_ workspace: WorkspaceDescriptor) -> String {
         if let title = workspace.title,
@@ -100,20 +221,26 @@ final class WorkspaceArchiveActions {
 
     // MARK: Worktree risk
 
-    /// The risk line for archiving a worktree, or nil when it is clean.
+    /// Whether a worktree archive needs a warning, and what it should say.
+    private enum WorktreeRisk {
+        case clean
+        case risky(String)
+    }
+
+    /// The risk line for archiving a worktree, or clean.
     ///
     /// Reads checkout status (T11). Fails closed: an unreadable status warns with a generic
     /// line rather than archiving silently. Unpushed commits are `aheadOfOrigin` (vs the
     /// upstream ref), falling back to `aheadBehind` (vs the base ref) when the branch has no
     /// upstream — otherwise a never-pushed branch would look clean. The file count is the
     /// working-tree diff's (T11); when it can't be loaded the line is "Uncommitted changes".
-    private static func worktreeRiskMessage(
+    private static func worktreeRisk(
         _ workspace: WorkspaceDescriptor, session: HostSession
-    ) async -> String? {
+    ) async -> WorktreeRisk {
         let checkout = session.checkout(for: workspace)
         await checkout.loadStatus()
         guard let status = checkout.status else {
-            return "This worktree's status could not be read."
+            return .risky("This worktree's status could not be read.")
         }
         var parts: [String] = []
         if status.isDirty == true {
@@ -127,7 +254,7 @@ final class WorkspaceArchiveActions {
         if unpushed > 0 {
             parts.append(unpushed == 1 ? "1 unpushed commit" : "\(unpushed) unpushed commits")
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? .clean : .risky(parts.joined(separator: " · "))
     }
 
     /// The working-tree diff's file count (T11), or nil when it can't be determined.

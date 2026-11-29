@@ -26,5 +26,7 @@ final class SidebarState {
     /// while its agent streams. A plain `let`: the reference never changes, so Observation has
     /// nothing to track, and the cache is updated from `body` without invalidating it.
     let statusActivity = SidebarStatusActivityCache()
+    /// The sidebar's multi-select for bulk archive (SA15). Observable on its own.
+    let selection = WorkspaceSelection()
 }
 #endif

@@ -93,6 +93,20 @@ final class SidebarRowActions {
         sidebar.toggleHiddenFromSidebar(workspace)
     }
 
+    /// The row menu's "Select": begins multi-select with this workspace checked (SA15).
+    func select(_ workspace: WorkspaceDescriptor) {
+        Haptics.selection()
+        sidebar.selection.enter(workspace.id)
+    }
+
+    /// A row tap while multi-selecting toggles its check; it never opens or archives.
+    func toggleSelection(_ workspace: WorkspaceDescriptor) {
+        // While the risk check owns the rows the toggle is a no-op; don't haptic for it.
+        guard !sidebar.selection.isArchiving else { return }
+        Haptics.selection()
+        sidebar.selection.toggle(workspace.id)
+    }
+
     func archive(_ workspace: WorkspaceDescriptor) {
         sidebar.archive.request(workspace, session: sidebar.session, toast: sidebar.toast)
     }

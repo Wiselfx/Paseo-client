@@ -134,6 +134,8 @@ extension WorkspaceDirectory {
                 return false
             }
             lastArchiveSnapshot = snapshot
+            // One undo window at a time: this archive replaces a previous batch's undo.
+            lastArchiveSnapshots = []
             setActionError(nil)
             return true
         } catch {

@@ -10,6 +10,10 @@ struct SidebarRowModel: Equatable {
     let title: String
     let statusKind: StatusDot.State
     let selected: Bool
+    /// Select mode is up: the row leads with a checkbox and a tap toggles it (SA15).
+    let isSelectionMode: Bool
+    /// This row is checked in select mode.
+    let bulkSelected: Bool
     let attention: Bool
     let manuallyUnread: Bool
     let hidden: Bool

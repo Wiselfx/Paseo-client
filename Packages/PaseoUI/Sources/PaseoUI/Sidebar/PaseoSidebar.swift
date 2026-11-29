@@ -56,6 +56,8 @@ struct PaseoSidebar: View {
     var archive: WorkspaceArchiveActions { state.archive }
     /// The previous directory pass's status-entry dates (status grouping only).
     var statusActivity: SidebarStatusActivityCache { state.statusActivity }
+    /// The sidebar's multi-select for bulk archive (SA15).
+    var selection: WorkspaceSelection { state.selection }
     @AppStorage(PaseoSettingsKeys.yourName) private var name = ""
     @AppStorage("paseo.sidebar.sort") var sidebarSort: SidebarSort = .activity
     /// Whether a row's title is the workspace title or its branch (SA6). Default: the title.
@@ -122,6 +124,7 @@ struct PaseoSidebar: View {
                 await session.refreshAgents()
             }
 
+            SidebarSelectionBarHost(sidebar: self)
             usageSection
             SidebarFooter(initial: initial) {
                 sheet = .settings
@@ -156,7 +159,7 @@ struct PaseoSidebar: View {
         return chrome
             .sheet(item: $state.sheet) { sheetContent($0) }
             .modifier(SidebarRenameAlerts(state: state, session: session))
-            .workspaceArchiveDialogs(archive, session: session)
+            .workspaceArchiveDialogs(archive, session: session, selection: state.selection)
             .modifier(SidebarProjectRemovalDialog(state: state, session: session))
     }
 

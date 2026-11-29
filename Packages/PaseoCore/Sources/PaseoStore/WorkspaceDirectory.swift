@@ -56,6 +56,9 @@ public final class WorkspaceDirectory {
     /// Snapshot of the last optimistically-archived workspace, kept for `undoArchive`. One at a
     /// time: a newer archive overwrites it.
     internal var lastArchiveSnapshot: WorkspaceDescriptor?
+    /// Snapshots of the latest batch archive, kept for `undoArchivedWorkspaces`. One undo window
+    /// at a time: a newer single or batch archive replaces it.
+    internal var lastArchiveSnapshots: [WorkspaceDescriptor] = []
 
     // internal so WorkspaceDirectory+Mutations.swift (same module) can send RPCs.
     internal let client: any DaemonClient

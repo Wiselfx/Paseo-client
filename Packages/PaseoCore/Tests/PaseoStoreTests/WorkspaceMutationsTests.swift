@@ -401,6 +401,123 @@ struct WorkspaceMutationsTests {
         #expect(directory.workspace(id: workspace.id) != nil)
     }
 
+    // MARK: Archive a batch with undo (SA15)
+
+    @Test func archiveBatchHidesEveryRowAndOneUndoRestoresThem() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: [
+            "workspaceArchiveUndo": true,
+        ]))
+        let first = try Load.sandboxWorkspace()
+        var second = first
+        second.id = "wks_second"
+        second.name = "second"
+        directory.apply(.upsert(first, seq: nil))
+        directory.apply(.upsert(second, seq: nil))
+
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+        let result = await directory.archiveWorkspacesWithUndo([first.id, second.id])
+        #expect(result.allSucceeded)
+        #expect(directory.workspace(id: first.id) == nil)
+        #expect(directory.workspace(id: second.id) == nil)
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: true,
+                error: nil)
+        }
+        let failures = await directory.undoArchivedWorkspaces([first.id, second.id])
+        #expect(failures.isEmpty)
+        #expect(directory.workspace(id: first.id) != nil)
+        #expect(directory.workspace(id: second.id) != nil)
+    }
+
+    @Test func archiveBatchRestoresOnlyTheRowThatFailed() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: [
+            "workspaceArchiveUndo": true,
+        ]))
+        let first = try Load.sandboxWorkspace()
+        var second = first
+        second.id = "wks_second"
+        second.name = "second"
+        directory.apply(.upsert(first, seq: nil))
+        directory.apply(.upsert(second, seq: nil))
+
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            if request.workspaceId == "wks_second" {
+                return ArchiveWorkspaceRequest.Response(
+                    requestId: request.requestId,
+                    workspaceId: request.workspaceId,
+                    archivedAt: nil,
+                    error: "host refused",
+                    canceled: nil)
+            }
+            return ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+        let result = await directory.archiveWorkspacesWithUndo([first.id, second.id])
+        #expect(result.failures.map(\.workspaceId) == [second.id])
+        #expect(result.failures.first?.message == "host refused")
+        #expect(directory.workspace(id: first.id) == nil)
+        #expect(directory.workspace(id: second.id) != nil)
+    }
+
+    @Test func batchUndoFailureKeepsTheSnapshotForRetry() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: [
+            "workspaceArchiveUndo": true,
+        ]))
+        let workspace = try Load.sandboxWorkspace()
+        directory.apply(.upsert(workspace, seq: nil))
+
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+        let archived = await directory.archiveWorkspacesWithUndo([workspace.id])
+        #expect(archived.allSucceeded)
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: false,
+                error: "already restored")
+        }
+        let failures = await directory.undoArchivedWorkspaces([workspace.id])
+        #expect(failures.map(\.workspaceId) == [workspace.id])
+        #expect(directory.workspace(id: workspace.id) == nil)
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: true,
+                error: nil)
+        }
+        let retried = await directory.undoArchivedWorkspaces([workspace.id])
+        #expect(retried.isEmpty)
+        #expect(directory.workspace(id: workspace.id) != nil)
+    }
+
     // MARK: Fixtures
 
     @Test func mutationFixturesDecode() throws {
