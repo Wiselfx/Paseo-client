@@ -26,6 +26,10 @@ struct ComposerTextView: UIViewRepresentable {
     /// True while the card's corner expand control is drawn over the field: the text column then
     /// stops short of it, so nothing typed there runs under the button (H3 §2).
     let reservesCornerControl: Bool
+    /// The composer's model, effort and mode chords (CP6), dispatched only while the field edits.
+    var onToggleModel: () -> Void = {}
+    var onCycleEffort: () -> Void = {}
+    var onCycleMode: () -> Void = {}
     /// Images pasted into the field, in pasteboard order.
     let onPasteImages: ([Data]) -> Void
 
@@ -39,6 +43,9 @@ struct ComposerTextView: UIViewRepresentable {
         view.isTall = expandVisible
         view.reservesCornerControl = reservesCornerControl
         view.onPasteImages = onPasteImages
+        view.onToggleModel = onToggleModel
+        view.onCycleEffort = onCycleEffort
+        view.onCycleMode = onCycleMode
         view.onTallChanged = { tall in context.coordinator.stageTall(tall) }
         return view
     }
@@ -47,6 +54,9 @@ struct ComposerTextView: UIViewRepresentable {
         // The coordinator holds the current bindings; a stale `parent` would write into a dead one.
         context.coordinator.parent = self
         uiView.onPasteImages = onPasteImages
+        uiView.onToggleModel = onToggleModel
+        uiView.onCycleEffort = onCycleEffort
+        uiView.onCycleMode = onCycleMode
         uiView.lineLimit = lineLimit
         uiView.onTallChanged = { tall in context.coordinator.stageTall(tall) }
         uiView.isTall = expandVisible

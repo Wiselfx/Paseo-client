@@ -492,7 +492,10 @@ struct ComposerView: View {
             expandVisible: $expandVisible,
             // The field gives the control its column back while the control is on screen: written
             // only when the control appears or disappears, never per keystroke.
-            reservesCornerControl: expandControlShown
+            reservesCornerControl: expandControlShown,
+            onToggleModel: { toggleModelPicker() },
+            onCycleEffort: { cycleEffort() },
+            onCycleMode: { cycleMode() }
         ) { images in
             attachPastedImages(images)
         }
@@ -944,6 +947,66 @@ struct ComposerView: View {
         }
         startVoiceMode()
         return true
+    }
+
+    // MARK: Cycles
+
+    /// ⌘/ (upstream `model-toggle`): opens the model picker — the agent sheet in a conversation,
+    /// the draft's settings sheet before it exists.
+    private func toggleModelPicker() {
+        focused = false
+        if controller != nil {
+            controller?.sheet = .controls
+        } else {
+            showDraftControls = true
+        }
+    }
+
+    /// ⇧⌘/ (upstream `effort-cycle`): advances to the next thinking level shown by the picker.
+    private func cycleEffort() {
+        if let draft = draftSession, let catalog = draftHost?.agentControl {
+            guard let provider = draft.providerId, let modelId = draft.modelId else { return }
+            let ids = catalog.thinkingOptions(forProvider: provider, modelId: modelId).map(\.id)
+            guard let next = Self.nextChoice(ids, current: draft.thinkingOptionId) else { return }
+            draft.selectThinking(next)
+            return
+        }
+        guard let store, let agent = store.agent,
+            let catalog = controller?.session.agentControl, let modelId = agent.model
+        else { return }
+        let current = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
+        let ids = catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId).map(\.id)
+        guard let next = Self.nextChoice(ids, current: current) else { return }
+        Task { await store.setThinking(next) }
+    }
+
+    /// ⇧⇥ (upstream `mode-cycle`): advances to the next agent mode the agent offers.
+    private func cycleMode() {
+        if let draft = draftSession, let catalog = draftHost?.agentControl {
+            guard let provider = draft.providerId else { return }
+            let ids = catalog.modes(forProvider: provider).map(\.id)
+            guard let next = Self.nextChoice(ids, current: draft.modeId) else { return }
+            draft.selectMode(next)
+            return
+        }
+        guard let store, let agent = store.agent,
+            let catalog = controller?.session.agentControl
+        else { return }
+        let modes = agent.availableModes.isEmpty
+            ? catalog.modes(forProvider: agent.provider) : agent.availableModes
+        guard let next = Self.nextChoice(modes.map(\.id), current: agent.currentModeId) else {
+            return
+        }
+        Task { await store.setMode(next) }
+    }
+
+    /// Upstream `resolveNextChoiceId`: the option after the current one, wrapping; with nothing
+    /// selected it starts from the first, so the first press picks the second option. Nil when
+    /// there is nothing to cycle.
+    private static func nextChoice(_ ids: [String], current: String?) -> String? {
+        guard ids.count > 1 else { return nil }
+        let index = current.flatMap { ids.firstIndex(of: $0) } ?? 0
+        return ids[(index + 1) % ids.count]
     }
 
     // MARK: Voice
