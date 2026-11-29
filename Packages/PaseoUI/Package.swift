@@ -35,5 +35,6 @@ let package = Package(
                 .product(name: "PaseoStore", package: "PaseoCore"),
                 .product(name: "PaseoKit", package: "PaseoCore"),
                 .product(name: "PaseoProtocol", package: "PaseoCore"),
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
     ])

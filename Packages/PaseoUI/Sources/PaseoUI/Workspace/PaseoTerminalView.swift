@@ -64,7 +64,6 @@ struct PaseoTerminalView: UIViewRepresentable {
         context.coordinator.appliedScrollback = scrollback
         // The palette's ink on the panel's canvas, in both schemes, so the terminal always reads
         // as a terminal and the page has no band (E2b §3). Re-resolved on every trait change.
-        view.nativeForegroundColor = UIColor(Palette.ink)
         PaseoTerminalBackground.apply(to: view, coordinator: context.coordinator)
         let backgroundTraits: [UITrait] = [UITraitUserInterfaceStyle.self, PureBlackTrait.self]
         view.registerForTraitChanges(backgroundTraits) {
