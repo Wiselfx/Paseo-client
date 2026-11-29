@@ -162,7 +162,7 @@ struct VideoCard: View {
             .paseoFeedback(.light, trigger: tapCount)
             .sheet(isPresented: $showShare) {
                 if let shareTarget {
-                    ActivityView(items: [shareTarget])
+                    ActivityView(fileURL: shareTarget, fileName: fileName)
                 }
             }
     }
