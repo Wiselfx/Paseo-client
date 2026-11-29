@@ -92,6 +92,14 @@ public final class AgentControlStore {
         (provider(providerId)?.models ?? []).filter { $0.isSelectable != false }
     }
 
+    /// Selectable models with the user's shown models first, in the order they were picked, then
+    /// the rest in the daemon's order. The daemon overlays `shownModels` on the snapshot.
+    /// Upstream: `arrangeShownFirst` in `provider-settings/internal/shown-models.ts`.
+    public func modelsShownFirst(forProvider providerId: String) -> [AgentModelDefinition] {
+        ShownModels.arrangeFirst(
+            models(forProvider: providerId), shown: provider(providerId)?.shownModels ?? [])
+    }
+
     public func modes(forProvider providerId: String) -> [AgentMode] {
         provider(providerId)?.modes ?? []
     }

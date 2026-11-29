@@ -22,7 +22,9 @@ struct ProviderDetailSheet: View {
             VStack(alignment: .leading, spacing: Space.lg) {
                 ProviderStatusSection(session: session, providerID: providerID)
                 ProviderDiagnosticSection(diagnostic: diagnostic)
-                DiscoveredModelsSection(models: discoveredModels, emptyText: emptyDiscoveredText)
+                DiscoveredModelsSection(
+                    session: session, providerID: providerID,
+                    models: discoveredModels, emptyText: emptyDiscoveredText)
                 CustomModelsSection(session: session, providerID: providerID)
             }
             .padding(.bottom, Space.xxl)
