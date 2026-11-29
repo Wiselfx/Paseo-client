@@ -66,19 +66,20 @@ struct ButterflyLoader: View {
     /// The half plane on one side of the hinge, grown `seam` units over it.
     private static func halfPlane(sign: Double) -> Path {
         let origin = ButterflyFlap.hingeStart
-        let reach = 2 * PaseoButterflyPath.side
+        let reach = CGFloat(2 * PaseoButterflyPath.side)
+        let direction = CGFloat(sign)
         let (along, across) = hinge
-        func point(_ a: Double, _ n: Double) -> CGPoint {
+        func point(_ a: CGFloat, _ n: CGFloat) -> CGPoint {
             CGPoint(
                 x: origin.x + along.dx * a + across.dx * n,
                 y: origin.y + along.dy * a + across.dy * n)
         }
-        let edge = -sign * seam
+        let edge = CGFloat(-sign * seam)
         var path = Path()
         path.move(to: point(-reach, edge))
         path.addLine(to: point(reach, edge))
-        path.addLine(to: point(reach, sign * reach))
-        path.addLine(to: point(-reach, sign * reach))
+        path.addLine(to: point(reach, direction * reach))
+        path.addLine(to: point(-reach, direction * reach))
         path.closeSubpath()
         return path
     }
@@ -90,10 +91,10 @@ struct ButterflyLoader: View {
     private static func fold(_ scale: Double) -> CGAffineTransform {
         let origin = ButterflyFlap.hingeStart
         let n = hinge.across
-        let k = scale - 1
-        let a = 1 + k * n.dx * n.dx
-        let b = k * n.dx * n.dy
-        let d = 1 + k * n.dy * n.dy
+        let k = CGFloat(scale - 1)
+        let a: CGFloat = 1 + k * n.dx * n.dx
+        let b: CGFloat = k * n.dx * n.dy
+        let d: CGFloat = 1 + k * n.dy * n.dy
         return CGAffineTransform(
             a: a, b: b, c: b, d: d,
             tx: origin.x - (a * origin.x + b * origin.y),
