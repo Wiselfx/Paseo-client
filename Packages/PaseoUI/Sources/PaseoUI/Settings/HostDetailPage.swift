@@ -2,18 +2,17 @@
 import PaseoStore
 import SwiftUI
 
-/// One saved host: rename, its connection routes and remove. `Back` returns to the list.
-/// The routes section mirrors upstream `ClientHostRoutesSection`
+/// One saved host: its appearance (name, icon, colour, badge), its connection routes and remove.
+/// `Back` returns to the list. The routes section mirrors upstream `ClientHostRoutesSection`
 /// (packages/app/src/screens/settings/client-hosts-page.tsx:273-420): each saved route with its
 /// kind, endpoint, the Active badge and the live latency, plus Add route and a confirmed
 /// remove. Removing the last route removes the host, as upstream's `removeConnection` does.
 struct HostDetailPage: View {
+    let session: HostSession
     let hostID: UUID
 
     @Environment(\.hostSwitch) private var context
 
-    @State private var renameText = ""
-    @State private var renaming = false
     @State private var confirmRemove = false
     @State private var routeRemoveTarget: HostSwitchEntry.Route?
     @State private var latencyByRoute: [String: Double] = [:]
@@ -37,18 +36,9 @@ struct HostDetailPage: View {
     var body: some View {
         PageList {
             if let host {
-                Section {
-                    ListRow(title: "Name", accessory: ListRow.Accessory.value(host.label))
-                        .panelRow()
-                    ListRow(title: "Rename") {
-                        renameText = host.label
-                        renaming = true
-                    }
-                    .panelRow()
-                    .accessibilityIdentifier("settings.hosts.rename")
-                } header: {
-                    Text("Label")
-                }
+                HostAppearanceSection(
+                    host: host,
+                    detectedMachineKind: host.isCurrent ? session.serverInfo?.machineKind : nil)
                 Section {
                     ForEach(host.routes) { route in
                         HostRouteRow(
@@ -123,16 +113,6 @@ struct HostDetailPage: View {
             Button("Cancel", role: .cancel) {}
         } message: { route in
             Text("Remove \(name(of: route))? This cannot be undone.")
-        }
-        .alert("Rename host", isPresented: $renaming) {
-            TextField("Label", text: $renameText)
-                .textInputAutocapitalization(.words)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                context?.renameHost(hostID, trimmed)
-            }
         }
     }
 

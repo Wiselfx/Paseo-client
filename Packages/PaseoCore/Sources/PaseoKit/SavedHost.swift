@@ -36,12 +36,16 @@ public struct SavedHost: Codable, Sendable, Equatable, Identifiable {
     /// added with on the same device. TLS is carried by the scheme. Nil until a direct row for
     /// the same daemon is merged in (`SavedHostMerge`).
     public var directURL: String? = nil
+    /// This device's presentation of the host (icon, colour, badge). Absent in records written
+    /// before host appearance existed; they decode as the default. Upstream keeps the same field
+    /// on its host profile (`types/host-connection.ts:80`).
+    public var appearance: HostAppearance = HostAppearance()
 
     public init(
         id: UUID = UUID(), label: String, url: String, lastConnectedAt: Date? = nil,
         serverID: String? = nil, daemonPublicKeyB64: String? = nil,
         relayEndpoint: String? = nil, relayUseTLS: Bool? = nil,
-        directServerID: String? = nil
+        directServerID: String? = nil, appearance: HostAppearance = HostAppearance()
     ) {
         self.id = id
         self.label = label
@@ -52,6 +56,7 @@ public struct SavedHost: Codable, Sendable, Equatable, Identifiable {
         self.relayEndpoint = relayEndpoint
         self.relayUseTLS = relayUseTLS
         self.directServerID = directServerID
+        self.appearance = appearance
     }
 
     public var isRelay: Bool { serverID != nil }
@@ -144,7 +149,7 @@ public struct SavedHost: Codable, Sendable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, label, url, lastConnectedAt, serverID, daemonPublicKeyB64, relayEndpoint
-        case relayUseTLS, directServerID, directURL
+        case relayUseTLS, directServerID, directURL, appearance
     }
 
     /// Tolerant: pre-relay blobs (no relay keys at all) decode with nil relay fields.
@@ -160,6 +165,9 @@ public struct SavedHost: Codable, Sendable, Equatable, Identifiable {
         relayUseTLS = try c.decodeIfPresent(Bool.self, forKey: .relayUseTLS)
         directServerID = try c.decodeIfPresent(String.self, forKey: .directServerID)
         directURL = try c.decodeIfPresent(String.self, forKey: .directURL)
+        // A corrupt appearance must not lose the host; its default is the pre-feature look.
+        appearance = (try? c.decode(HostAppearance.self, forKey: .appearance))
+            ?? HostAppearance()
     }
 }
 

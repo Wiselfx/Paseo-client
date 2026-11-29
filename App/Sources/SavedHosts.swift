@@ -76,7 +76,8 @@ final class SavedHosts {
                                 : HostSwitchEntry.Route.classifyDirectEndpoint(connection.endpoint),
                             endpoint: HostSwitchEntry.Route.displayEndpoint(connection.endpoint),
                             isActive: connection.id == activeID)
-                    })
+                    },
+                    appearance: host.appearance)
             }
     }
 
@@ -240,6 +241,34 @@ final class SavedHosts {
         }
         persist()
         return false
+    }
+
+    // MARK: Appearance
+
+    /// Per-device presentation only: nothing here reaches the daemon.
+    func setColor(_ id: UUID, color: HostColor) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }),
+            hosts[index].appearance.color != color
+        else { return }
+        hosts[index].appearance.color = color
+        persist()
+    }
+
+    /// `nil` is Auto and clears any stored raw icon name (upstream keeps the field absent then).
+    func setIcon(_ id: UUID, icon: HostIcon?) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }),
+            hosts[index].appearance.icon != icon?.rawValue
+        else { return }
+        hosts[index].appearance.icon = icon?.rawValue
+        persist()
+    }
+
+    func setBadgeDisplay(_ id: UUID, display: HostBadgeDisplay) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }),
+            hosts[index].appearance.badgeDisplay != display
+        else { return }
+        hosts[index].appearance.badgeDisplay = display
+        persist()
     }
 
     // MARK: Passwords

@@ -317,7 +317,7 @@ struct SettingsRoot: View {
         case .sidebar: SidebarPage()
         case .terminal: TerminalPage(session: session)
         case .hosts: HostsPage(session: session)
-        case .hostDetail(let id): HostDetailPage(hostID: id)
+        case .hostDetail(let id): HostDetailPage(session: session, hostID: id)
         default:
             if let activeSession {
                 hostDestination(route, session: activeSession)

@@ -599,6 +599,21 @@ final class AppModel {
             await self?.settingsSession(for: id)
         }
         hostContext.endSettingsSessions = { [weak self] in self?.closeAllSettingsSessions() }
+        hostContext.setHostColor = { [weak self] id, color in
+            guard let self else { return }
+            self.savedHosts.setColor(id, color: color)
+            self.refreshHostContext()
+        }
+        hostContext.setHostIcon = { [weak self] id, icon in
+            guard let self else { return }
+            self.savedHosts.setIcon(id, icon: icon)
+            self.refreshHostContext()
+        }
+        hostContext.setHostBadgeDisplay = { [weak self] id, display in
+            guard let self else { return }
+            self.savedHosts.setBadgeDisplay(id, display: display)
+            self.refreshHostContext()
+        }
     }
 
     /// The host rows' status dot (SA48). One connection at a time: only the host this session

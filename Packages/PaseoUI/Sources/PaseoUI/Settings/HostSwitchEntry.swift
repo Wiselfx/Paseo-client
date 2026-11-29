@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import Foundation
 import Observation
+import PaseoStore
 import SwiftUI
 
 /// One saved daemon in the host picker / hosts list. The app builds these from its store.
@@ -20,10 +21,13 @@ public struct HostSwitchEntry: Identifiable, Hashable, Sendable {
     /// Upstream `HostProfile.connections`
     /// (packages/app/src/types/host-connection.ts:60-68).
     public let routes: [Route]
+    /// This device's icon, colour and badge choice for the host.
+    public let appearance: HostAppearance
 
     public init(
         id: UUID, label: String, urlLine: String, lastConnectedAt: Date?, isCurrent: Bool,
-        isRelay: Bool = false, routes: [Route] = []
+        isRelay: Bool = false, routes: [Route] = [],
+        appearance: HostAppearance = HostAppearance()
     ) {
         self.id = id
         self.label = label
@@ -32,6 +36,7 @@ public struct HostSwitchEntry: Identifiable, Hashable, Sendable {
         self.isCurrent = isCurrent
         self.isRelay = isRelay
         self.routes = routes
+        self.appearance = appearance
     }
 
     /// One connection route, as the host detail page lists it. Upstream `ClientHostRouteRow`

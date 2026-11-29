@@ -35,6 +35,11 @@ public final class HostSwitchContext {
     /// Settings sheet is dismissed so they live for the visit that needed them and no longer.
     /// Never touches the live/workspace session.
     public var endSettingsSessions: () -> Void = {}
+    /// Per-host appearance writers. Each persists on this device and republishes `hosts`.
+    public var setHostColor: (UUID, HostColor) -> Void = { _, _ in }
+    /// `nil` selects Auto, which also clears any stored raw icon name.
+    public var setHostIcon: (UUID, HostIcon?) -> Void = { _, _ in }
+    public var setHostBadgeDisplay: (UUID, HostBadgeDisplay) -> Void = { _, _ in }
 
     public init() {}
 
