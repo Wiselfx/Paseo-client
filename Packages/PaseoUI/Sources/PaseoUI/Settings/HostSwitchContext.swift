@@ -13,6 +13,11 @@ public final class HostSwitchContext {
     public var addHost: () -> Void = {}
     public var forgetHost: (UUID) -> Void = { _ in }
     public var renameHost: (UUID, String) -> Void = { _, _ in }
+    /// Opens an agent on the given host. The app makes that host primary first, so the shell
+    /// and composer follow the agent's own daemon (SA47).
+    public var openAgent: (UUID, String) -> Void = { _, _ in }
+    /// Nudges every connected host, not only the one on screen.
+    public var reconnectAll: () -> Void = {}
 
     public init() {}
 

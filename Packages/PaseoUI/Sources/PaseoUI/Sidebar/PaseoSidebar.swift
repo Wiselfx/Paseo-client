@@ -99,6 +99,10 @@ struct PaseoSidebar: View {
                     SidebarNavigation(
                         session: session, showHistory: showHistory, showSchedules: showSchedules
                     ) { sheet = $0 }
+                    // SA47: every connected host's agents, when there is more than one. Empty
+                    // (and zero-height) on a single-host app.
+                    SidebarAllHostsAgents()
+                        .padding(.horizontal, 20)
                     // Reads the agent and workspace lists in its own body (R-1).
                     SidebarDirectoryHost(sidebar: self)
                         .padding(.horizontal, 20)

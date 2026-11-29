@@ -13,7 +13,6 @@ struct HostsPage: View {
     @Environment(\.hostSwitch) private var context
 
     @State private var removeTarget: HostSwitchEntry?
-    @State private var switchTarget: HostSwitchEntry?
 
     private var hosts: [HostSwitchEntry] { context?.hosts ?? [] }
 
@@ -52,17 +51,6 @@ struct HostsPage: View {
         } message: { _ in
             Text("Removes this host and its saved connections from this device")
         }
-        .confirmationDialog(
-            "Switch host",
-            item: $switchTarget,
-            titleVisibility: .visible
-        ) { target in
-            Button("Switch host") { context?.switchTo(target.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            // The existing disconnect wording: switching closes this host's connection.
-            Text("The connection to the host will be closed. Your settings are kept.")
-        }
     }
 
     private func hostRow(_ host: HostSwitchEntry) -> some View {
@@ -97,14 +85,10 @@ struct HostsPage: View {
         }
     }
 
-    /// Switching confirms first only while agents are running on this host.
+    /// Switching no longer tears down the host on screen (SA47), so no running-agent warning.
     private func requestSwitch(_ host: HostSwitchEntry) {
         guard !host.isCurrent else { return }
-        if session.runningAgentCount > 0 {
-            switchTarget = host
-        } else {
-            context?.switchTo(host.id)
-        }
+        context?.switchTo(host.id)
     }
 }
 #endif
