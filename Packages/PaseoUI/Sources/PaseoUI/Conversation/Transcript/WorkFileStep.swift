@@ -13,9 +13,16 @@ struct WorkFileStep: View {
     let onOpenFile: (String) -> Void
 
     @State private var userExpanded: Bool?
+    /// The run's calls shown in a sheet on a compact width (a phone, or a narrow iPad split).
+    @State private var detailSheet: ToolCallSheetSelection?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    private var isExpanded: Bool { userExpanded ?? findHit }
+    /// Upstream opens tool details in a sheet on its mobile form factor (`tool-call-sheet.tsx`)
+    /// and expands them inline only on a wide layout. The size class is that same choice here.
+    private var usesDetailSheet: Bool { horizontalSizeClass == .compact }
+
+    private var isExpanded: Bool { !usesDetailSheet && (userExpanded ?? findHit) }
     private var last: ToolCall? { call.calls.last }
     private var running: Bool { last?.status == .running }
     private var failed: Bool { last?.status == .failed }
@@ -55,6 +62,7 @@ struct WorkFileStep: View {
                             .frame(minHeight: WorkTimelineMetrics.headerHeight)
                             .contentShape(.rect)
                     }
+                    .accessibilityHint(usesDetailSheet ? "Shows details" : "")
                     Button {
                         onOpenFile(call.path)
                     } label: {
@@ -107,6 +115,7 @@ struct WorkFileStep: View {
             }
         }
         .paseoFeedback(.selection, trigger: userExpanded)
+        .sheet(item: $detailSheet, content: ToolCallSheet.init)
     }
 
     /// The diff stat and a failure, which the trailing part of the line draws and the spoken label
@@ -125,6 +134,13 @@ struct WorkFileStep: View {
     }
 
     private func toggleExpanded() {
+        if usesDetailSheet {
+            let title = call.count > 1
+                ? "\(verb) \(call.fileName) ×\(PaseoFormat.integer(call.count))"
+                : "\(verb) \(call.fileName)"
+            detailSheet = ToolCallSheetSelection(title: title, calls: call.calls)
+            return
+        }
         withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
             userExpanded = !isExpanded
         }
