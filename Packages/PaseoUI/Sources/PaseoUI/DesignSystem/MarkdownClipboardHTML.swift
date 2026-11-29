@@ -30,6 +30,9 @@ enum MarkdownClipboardHTML {
             return "<\(tag)>\(renderInline(content))</\(tag)>\n"
         case .quote(let children):
             return "<blockquote>\n\(renderBlocks(children))</blockquote>\n"
+        case .admonition(_, _, let children):
+            // Admonitions are block containers; the pasteboard keeps their content as a quote.
+            return "<blockquote>\n\(renderBlocks(children))</blockquote>\n"
         case .rule:
             return "<hr>\n"
         case .list(let start, let items):
