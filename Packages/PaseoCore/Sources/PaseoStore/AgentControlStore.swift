@@ -35,6 +35,11 @@ public final class AgentControlStore {
     /// `providers_snapshot_update` frames for other workspaces share the socket; applying those
     /// would swap the pickers' models out from under the user.
     private var catalogCwd: String?
+
+    /// The `cwd` scope of the catalogue currently held; `nil` is the global one. A screen that
+    /// shows a workspace-scoped catalogue can reload when this differs from the workspace it
+    /// needs, instead of trusting a catalogue another screen loaded for a different directory.
+    public var catalogScopeCwd: String? { catalogCwd }
     /// Plain capability flag, read once from `server_info.features.creationLifecycle`. With it the
     /// caller's create is sent as `agent.create.request` (receipts, caller-owned key); without it
     /// the legacy `create_agent_request` is the only path. Never branch on this in a view.

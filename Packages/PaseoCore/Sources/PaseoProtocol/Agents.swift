@@ -23,6 +23,9 @@ public struct AgentMode: Sendable, Hashable, Decodable {
     public var label: String
     public var description: String?
     public var icon: String?
+    /// `planning` marks a plan-only mode, which upstream keeps out of the Mode picker
+    /// (`agent-controls/policy.ts: isPlanningAgentMode`).
+    public var colorTier: String?
 }
 
 /// The provider session the agent runs in (`AgentRuntimeInfoSchema`, messages.ts). Only the

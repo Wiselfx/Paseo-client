@@ -52,6 +52,8 @@ struct CommandCenterSheet: View {
     /// rows stand in while the next search runs, but must still match that query on their own.
     @State private var archivedQuery = ""
     @State private var archivedMatchedByHost = false
+    /// The sidebar's grouping preference; the query-only Group row flips it.
+    @AppStorage("paseo.sidebar.groupBy") private var sidebarGrouping: SidebarGrouping = .project
 
     enum Screen: String, Identifiable {
         case history
@@ -99,6 +101,9 @@ struct CommandCenterSheet: View {
             if session.agentLifecycle.phase == .idle {
                 await session.agentLifecycle.load()
             }
+            if let agent = openAgentSnapshot {
+                await loadCatalogIfNeeded(for: agent)
+            }
             if let workspace = openWorkspace {
                 let checkout = session.checkout(for: workspace)
                 await mentionIndex.build(using: checkout.files)
@@ -138,6 +143,8 @@ struct CommandCenterSheet: View {
         .onChange(of: session.agentLifecycle.entries) { refresh() }
         .onChange(of: session.workspaceDirectory.workspaces) { refresh() }
         .onChange(of: session.workspaceDirectory.projects) { refresh() }
+        // The model, thinking and mode choices read the provider catalogue.
+        .onChange(of: session.agentControl.providers) { refresh() }
     }
 
     // MARK: Field
@@ -272,6 +279,28 @@ struct CommandCenterSheet: View {
             guard let entry = row.hostEntry, let hostSwitch else { return }
             onClose()
             hostSwitch.switchTo(entry.id)
+        case .choice:
+            guard let choice = row.choice, let agentId = selectedAgentId else { return }
+            // Already the current value: the pick is a no-op, but the palette still closes.
+            if !row.choiceSelected { apply(choice, to: agentId) }
+            onClose()
+        case .grouping:
+            if let target = row.groupingTarget { sidebarGrouping = target }
+            onClose()
+        }
+    }
+
+    /// Applies a model, thinking or mode pick to the open agent. The store sends the change and
+    /// applies the daemon's accepted snapshot; a rejection surfaces as a toast.
+    private func apply(_ choice: SearchModel.ChoiceAction, to agentId: String) {
+        let store = session.conversation(for: agentId)
+        Task {
+            switch choice {
+            case .model(let id): await store.setModel(id)
+            case .thinking(let id): await store.setThinking(id)
+            case .mode(let id): await store.setMode(id)
+            }
+            if let error = store.actionError { showToast(error) }
         }
     }
 
@@ -435,14 +464,33 @@ struct CommandCenterSheet: View {
 
     // MARK: Inputs
 
+    /// The agent open in the chat. It supplies the workspace to search and is the target of the
+    /// model, thinking and mode choices.
+    private var openAgentSnapshot: AgentSnapshot? {
+        guard let selected = selectedAgentId else { return nil }
+        return session.agents.first { $0.id == selected }
+            ?? session.agentLifecycle.entries.first { $0.id == selected }
+    }
+
     private var openWorkspace: WorkspaceDescriptor? {
-        guard
-            let selected = selectedAgentId,
-            let agent = session.agents.first(where: { $0.id == selected })
-                ?? session.agentLifecycle.entries.first(where: { $0.id == selected }),
-            let workspaceId = agent.workspaceId
-        else { return nil }
+        guard let agent = openAgentSnapshot, let workspaceId = agent.workspaceId else { return nil }
         return session.workspaceDirectory.workspace(id: workspaceId)
+    }
+
+    /// The catalogue behind the agent-control choices. The store holds a single scope, so reload
+    /// when it was loaded for another workspace: a catalogue for the wrong `cwd` would offer the
+    /// wrong models and modes. Upstream scopes the snapshot to `agent.cwd`
+    /// (`composer/agent-controls/index.tsx`).
+    private func loadCatalogIfNeeded(for agent: AgentSnapshot) async {
+        let catalog = session.agentControl
+        switch catalog.phase {
+        case .idle, .failed:
+            await catalog.loadCatalog(cwd: agent.cwd)
+        case .loading, .ready:
+            if catalog.catalogScopeCwd != agent.cwd {
+                await catalog.loadCatalog(cwd: agent.cwd)
+            }
+        }
     }
 
     private var actionList: [SearchModel.CommandAction] {
@@ -474,6 +522,13 @@ struct CommandCenterSheet: View {
         for provider in session.agentControl.providers {
             providerLabels[provider.provider] = provider.label ?? provider.provider
         }
+        let choiceGroups: [SearchModel.ChoiceGroup]
+        if let agent = openAgentSnapshot {
+            choiceGroups = SearchModel.makeChoiceGroups(
+                agent: agent, catalog: session.agentControl)
+        } else {
+            choiceGroups = []
+        }
         model.update(
             agents: session.agents,
             workspaces: session.workspaceDirectory.workspaces,
@@ -487,7 +542,9 @@ struct CommandCenterSheet: View {
             hostEntries: hostSwitch?.hosts ?? [],
             hostExpanded: hostExpanded,
             providerLabels: providerLabels,
-            fileWorkspaceID: openWorkspace?.id)
+            fileWorkspaceID: openWorkspace?.id,
+            choiceGroups: choiceGroups,
+            grouping: sidebarGrouping)
     }
 }
 #endif
