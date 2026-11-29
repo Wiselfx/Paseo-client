@@ -88,6 +88,11 @@ final class RichWebSnapshotRenderer: NSObject, WKNavigationDelegate {
     /// A 20 s timeout races the render; a timed-out render's late completion is
     /// discarded by generation and never touches the view under the next render.
     func renderMermaid(source: String, dark: Bool, slotWidth: CGFloat) async -> MermaidRenderOutcome {
+        // RC11: mermaid can fetch a resource while laying the diagram out (image shapes,
+        // CSS url()/@import) before output sanitization runs. The documents' CSP and the
+        // content rules are the second layer; `securityLevel: "strict"` is not one. Refuse
+        // the source up front, before a view, queue slot or runtime is touched.
+        guard !MermaidSourcePolicy.isUnsafe(source) else { return .rejected }
         guard slotWidth > 1, let webView = ensureWebView(width: slotWidth) else {
             return .unavailable
         }

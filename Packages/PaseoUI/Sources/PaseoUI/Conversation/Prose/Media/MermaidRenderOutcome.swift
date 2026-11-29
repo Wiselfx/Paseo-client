@@ -16,6 +16,9 @@ enum MermaidRenderOutcome: Sendable {
     /// Mermaid refused the source: the card shows the source as code plus this message
     /// (upstream shows the source on syntax errors too).
     case error(message: String)
+    /// The source policy refused it before any render (RC11): the card shows the source as
+    /// code, with no failure line — the same fallback as upstream's rejected state.
+    case rejected
     /// No scene, no bundle, or WebKit refused: the card shows one honest failure line.
     case unavailable
 }

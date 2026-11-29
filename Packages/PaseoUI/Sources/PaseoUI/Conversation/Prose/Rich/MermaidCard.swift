@@ -12,9 +12,18 @@ import WebKit
 ///
 /// Box: the cached true ratio, else 4:3 until the render lands (one animated settle, then
 /// never again for that source). Failures keep the box and show the source as code plus
-/// the renderer's error. Tap opens the live vector diagram on the artifact page.
+/// the renderer's error. A source the policy refuses (RC11) is shown as code from the
+/// start, with no render attempt. Tap opens the live vector diagram on the artifact page.
 struct MermaidCard: View {
     let code: String
+    /// RC11: the source policy refuses diagrams that could fetch a resource while
+    /// rendering. The card shows the source as code and never starts a render.
+    private let unsafeSource: Bool
+
+    init(code: String) {
+        self.code = code
+        unsafeSource = MermaidSourcePolicy.isUnsafe(code)
+    }
 
     /// The render this card made. A reused cell reads the shared cache through `image` before
     /// its render task runs, so a diagram seen before draws at its true size in the first pass.
@@ -100,15 +109,19 @@ struct MermaidCard: View {
     var body: some View {
         PaseoCard(content:
             VStack(alignment: .leading, spacing: 10) {
-                RichCardSourceHeader(title: "Diagram", showSource: $showSource, hideLabel: "View diagram")
-                if showSource {
+                if unsafeSource {
                     RichSourcePanel(code: code, role: .codeSmall)
-                } else if let errorMessage, errorMessage == Self.unavailable {
-                    unavailableStage
-                } else if let errorMessage {
-                    errorStage(message: errorMessage)
                 } else {
-                    diagram
+                    RichCardSourceHeader(title: "Diagram", showSource: $showSource, hideLabel: "View diagram")
+                    if showSource {
+                        RichSourcePanel(code: code, role: .codeSmall)
+                    } else if let errorMessage, errorMessage == Self.unavailable {
+                        unavailableStage
+                    } else if let errorMessage {
+                        errorStage(message: errorMessage)
+                    } else {
+                        diagram
+                    }
                 }
             })
         .background { widthReader }
@@ -202,6 +215,7 @@ struct MermaidCard: View {
     /// One render per (content, width, scheme); hits draw from cache with no fade.
     @MainActor
     private func render() async {
+        guard !unsafeSource else { return }
         guard let key = renderKey else { return }
         if let cached = RichSnapshotCache.image(for: key) {
             renderedImage = cached
@@ -221,6 +235,9 @@ struct MermaidCard: View {
             svg = renderedSVG
         case .error(let message):
             errorMessage = message
+        case .rejected:
+            // The card does not ask for an unsafe source; the body already shows the code.
+            break
         case .unavailable:
             // The title alone: the source, then no second copy of the same sentence.
             errorMessage = Self.unavailable
