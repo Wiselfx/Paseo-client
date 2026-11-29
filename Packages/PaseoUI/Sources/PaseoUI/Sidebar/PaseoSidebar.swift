@@ -12,6 +12,9 @@ struct PaseoSidebar: View {
     let session: HostSession
     var selectedAgentId: String?
     var onSelectAgent: (String) -> Void
+    /// A History/Search row named an agent whose workspace is archived or gone: the shell inspects
+    /// recovery for it instead of opening a conversation that cannot load.
+    var onRecoverWorkspace: (String) -> Void
     /// Starts a session in the given workspace, or the most recently used one when nil (§2.2).
     var onNewSession: (String?) -> Void
     var onNewAgent: (WorkspaceDescriptor) -> Void
@@ -177,6 +180,10 @@ struct PaseoSidebar: View {
                 onOpenAgent: { agentId in
                     sheet = nil
                     onSelectAgent(agentId)
+                },
+                onRecoverWorkspace: { workspaceId in
+                    sheet = nil
+                    onRecoverWorkspace(workspaceId)
                 })
         case .search:
             CommandCenterSheet(
@@ -184,6 +191,10 @@ struct PaseoSidebar: View {
                 onOpenAgent: { agentId in
                     sheet = nil
                     onSelectAgent(agentId)
+                },
+                onRecoverWorkspace: { workspaceId in
+                    sheet = nil
+                    onRecoverWorkspace(workspaceId)
                 },
                 onNewAgent: { workspace in
                     sheet = nil

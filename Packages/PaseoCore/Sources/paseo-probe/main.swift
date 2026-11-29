@@ -204,6 +204,18 @@ final class LoggingDaemonClient: DaemonClient, @unchecked Sendable {
         }
     }
 
+    func sendWithoutTimeout<R: PaseoRequest>(_ request: R) async throws -> R.Response {
+        let started = Date()
+        do {
+            let response = try await inner.sendWithoutTimeout(request)
+            print("  req \(R.type) \(milliseconds(since: started)) ok")
+            return response
+        } catch {
+            print("  req \(R.type) \(milliseconds(since: started)) FAILED \(error)")
+            throw error
+        }
+    }
+
     func initiate<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> InitiatedResponse<R> {
         let started = Date()
         do {

@@ -156,6 +156,12 @@ public protocol DaemonClient: AnyObject, Sendable {
     /// `requestId` (unless one was pre-set on the request); throws `ConnectionError`.
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response
 
+    /// Sends a request and waits for the response with no client-side deadline. Only for a flow
+    /// the host runs in bounded stages (workspace restore), where a local timeout would drop a
+    /// request the host is still completing; the caller relies on the terminal response or a
+    /// transport disconnect instead (`workspace.recovery.restore.request`, upstream `timeout: 0`).
+    func sendWithoutTimeout<R: PaseoRequest>(_ request: R) async throws -> R.Response
+
     /// Sends a request and returns as soon as its frame has been written to the socket —
     /// without awaiting the response. Multi-phase flows (file upload) initiate, stream their
     /// correlated binary frames in order, then await the response.

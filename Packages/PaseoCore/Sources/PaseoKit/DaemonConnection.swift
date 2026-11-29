@@ -206,6 +206,16 @@ public final class DaemonConnection: DaemonClient, Sendable {
     }
 
     public func initiate<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> InitiatedResponse<R> {
+        try await initiateCore(request, timeout: timeout)
+    }
+
+    public func sendWithoutTimeout<R: PaseoRequest>(_ request: R) async throws -> R.Response {
+        try await initiateCore(request, timeout: nil).value()
+    }
+
+    private func initiateCore<R: PaseoRequest>(
+        _ request: R, timeout: Duration?
+    ) async throws -> InitiatedResponse<R> {
         let isConnected = mutex.withLock { core -> Bool in
             if case .connected = core.state, core.transport != nil { return true }
             return false
@@ -259,7 +269,7 @@ public final class DaemonConnection: DaemonClient, Sendable {
             throw mapped
         }
 
-        startTimeout(requestId: requestId, timeout: timeout)
+        if let timeout { startTimeout(requestId: requestId, timeout: timeout) }
         return InitiatedResponse(requestId: requestId) {
             let data = try await waiter.wait()
             do {
