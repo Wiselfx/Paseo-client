@@ -98,6 +98,7 @@ struct OverviewPage: View {
                 if hostSettings.terminalsSurviveRestart {
                     closeTerminalsRow
                 }
+                DaemonUpdateCard(session: session)
                 if let restartError = hostSettings.restartError {
                     InlineBanner(
                         .failure, title: restartErrorTitle(restartError),
