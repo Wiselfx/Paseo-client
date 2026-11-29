@@ -92,7 +92,7 @@ final class MultiHostHarnessTests: XCTestCase {
         _ = sessionB
 
         // 4. Report.
-        let rows = [
+        let rows: [[String: Any]] = [
             [
                 "name": "aggregation",
                 "hosts": Self.hostCount,
@@ -117,7 +117,7 @@ final class MultiHostHarnessTests: XCTestCase {
                 "hostBFetchesAfter": fetchesBAfter,
                 "isolated": fetchesBAfter == fetchesBBefore,
             ],
-        ] as [[String: Any]]
+        ]
         let data = try JSONSerialization.data(
             withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: URL(fileURLWithPath: outDirectory).appendingPathComponent("report.json"))
