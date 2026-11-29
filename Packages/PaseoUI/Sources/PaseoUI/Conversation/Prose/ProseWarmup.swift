@@ -76,7 +76,9 @@ enum ProseWarmup {
         var code: [(language: String?, content: String)] = []
         for text in texts {
             if Task.isCancelled { return }
-            let pieces = PaseoPerf.measure("warm.pieces") { RichPiecesCache.pieces(text, home: home) }
+            let pieces = PaseoPerf.measure("warm.pieces") {
+                RichPiecesCache.pieces(text, home: home, references: references)
+            }
             for piece in pieces {
                 guard case .markdown(let chunk) = piece else { continue }
                 let trimmed = chunk.trimmingCharacters(in: .whitespacesAndNewlines)

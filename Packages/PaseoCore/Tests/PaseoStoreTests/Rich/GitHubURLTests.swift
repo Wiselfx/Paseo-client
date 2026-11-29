@@ -62,8 +62,16 @@ struct GitHubURLTests {
         #expect(
             GitHubURL.repositoryName(fromRemote: "ssh://git@github.com/getpaseo/paseo")
                 == "getpaseo/paseo")
+        // A scheme's authority may carry a port: it is not part of the repository path.
+        #expect(
+            GitHubURL.repositoryName(fromRemote: "ssh://git@github.com:22/getpaseo/paseo.git")
+                == "getpaseo/paseo")
+        #expect(
+            GitHubURL.repositoryName(fromRemote: "https://github.com:443/getpaseo/paseo")
+                == "getpaseo/paseo")
         #expect(GitHubURL.repositoryName(fromRemote: "/tmp/fixture-remote.git") == nil)
         #expect(GitHubURL.repositoryName(fromRemote: "git@gitlab.com:g/p.git") == nil)
+        #expect(GitHubURL.repositoryName(fromRemote: "git@github.com:../x.git") == nil)
         #expect(GitHubURL.repositoryName(fromRemote: "") == nil)
     }
 
@@ -88,5 +96,7 @@ struct GitHubURLTests {
         #expect(GitHubURL.referenceURL(remote: remote, number: 0) == nil)
         #expect(GitHubURL.referenceURL(remote: remote, repository: "../escape", number: 12) == nil)
         #expect(GitHubURL.referenceURL(remote: "/tmp/repo.git", number: 12) == nil)
+        // A malformed remote never feeds its path into the URL.
+        #expect(GitHubURL.referenceURL(remote: "git@github.com:../x.git", number: 3) == nil)
     }
 }

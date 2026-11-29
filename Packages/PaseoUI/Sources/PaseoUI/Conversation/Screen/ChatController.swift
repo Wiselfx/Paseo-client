@@ -1083,17 +1083,16 @@ extension EnvironmentValues {
     }
 
     /// Inserts a command link's token into the draft (upstream `CommandHints.insert`); the
-    /// slash menu sets the same token. Whatever the user had typed is kept.
+    /// slash menu sets the same token. Whatever the user had typed is kept, and the composer
+    /// takes focus so typing can continue (upstream `insertCommand`).
     private func insertSlashCommand(_ token: String) {
         let command = token.hasPrefix("/") ? token : "/" + token
         let current = store.draft
-        if current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            store.draft = command + " "
-        } else if current.last?.isWhitespace == true {
-            store.draft = current + command + " "
-        } else {
-            store.draft = current + " " + command + " "
-        }
+        // Upstream: a separating space only when the draft has text that does not already end in
+        // whitespace; a whitespace-only draft is kept rather than trimmed.
+        let separator = current.isEmpty || current.last?.isWhitespace == true ? "" : " "
+        store.draft = current + separator + command + " "
+        focusComposer?()
     }
 
     /// The composer's placeholder: the generic upstream string, in both modes.
@@ -1266,6 +1265,11 @@ extension EnvironmentValues {
 
     /// Set by `ChatScreen` from `@Environment(\.openURL)`.
     var openURLFromEnvironment: ((URL) -> Void)?
+
+    /// Focuses the composer (caret at its end). Wired by `ChatInputWiring` from the composer's
+    /// focus binding; nil until that view appears. CH29: a tapped prose command link inserts the
+    /// token and focuses, as upstream's `ComposerEditingSession.insertCommand` does.
+    var focusComposer: (() -> Void)?
 
     /// Reads an inline image through `WorkspaceFiles.fetch` (never `read`, which writes the Files
     /// page's visible state) and decodes it off main at display resolution. Cached by

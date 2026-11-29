@@ -79,6 +79,7 @@ public struct GitHubURL: Sendable, Equatable, Hashable {
         let trimmed = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var rest = trimmed
+        let hasScheme = rest.range(of: "://") != nil
         if let scheme = rest.range(of: "://") {
             rest = String(rest[scheme.upperBound...])
         }
@@ -86,17 +87,30 @@ public struct GitHubURL: Sendable, Equatable, Hashable {
         if let at = rest.firstIndex(of: "@") {
             rest = String(rest[rest.index(after: at)...])
         }
-        guard let separator = rest.firstIndex(where: { $0 == ":" || $0 == "/" }) else {
+        // Split the authority (`host[:port]`) from the path. A scheme always ends its
+        // authority at the first `/`; `ssh://git@host:22/owner/repo` otherwise read `22/owner`
+        // as the repository. An scp-style remote splits at `:`, and a bare `host/path` at `/`.
+        let separator: String.Index
+        if hasScheme {
+            guard let slash = rest.firstIndex(of: "/") else { return nil }
+            separator = slash
+        } else if let colon = rest.firstIndex(of: ":") {
+            separator = colon
+        } else if let slash = rest.firstIndex(of: "/") {
+            separator = slash
+        } else {
             return nil
         }
-        let host = rest[..<separator].lowercased()
+        var host = rest[..<separator].lowercased()
+        // A scheme present may still carry `:port` in the authority.
+        if let colon = host.firstIndex(of: ":") { host = String(host[..<colon]) }
         guard host == "github.com" || host == "www.github.com" else { return nil }
         var path = String(rest[rest.index(after: separator)...])
         while path.hasPrefix("/") { path = String(path.dropFirst()) }
         while path.hasSuffix("/") { path = String(path.dropLast()) }
         if path.hasSuffix(".git") { path = String(path.dropLast(4)) }
         let parts = path.split(separator: "/").filter { !$0.isEmpty }
-        guard parts.count >= 2 else { return nil }
+        guard parts.count >= 2, parts.allSatisfy({ $0 != ".." }) else { return nil }
         return "\(parts[0])/\(parts[1])"
     }
 
@@ -118,6 +132,9 @@ public struct GitHubURL: Sendable, Equatable, Hashable {
         } else {
             target = remoteRepository
         }
+        // The remote-derived repository can be malformed (`git@github.com:../x.git`); never
+        // build a URL from it.
+        guard isValidRepository(target) else { return nil }
         return "https://github.com/\(target)/issues/\(number)"
     }
 

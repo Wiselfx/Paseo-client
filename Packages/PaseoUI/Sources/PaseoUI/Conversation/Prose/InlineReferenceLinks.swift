@@ -18,6 +18,14 @@ struct InlineReferenceContext: Hashable, Sendable {
 
     /// The app's forge links are GitHub cloud links; another forge's shorthand stays plain.
     var isGitHub: Bool { forge == nil || forge?.lowercased() == "github" }
+
+    /// Whether a reference can resolve at all: a GitHub forge with a remote that parses to
+    /// `owner/repo`. The path pre-pass only needs this (never the URL itself), so it stays a
+    /// cheap value and the resolved URL is still computed by the parse.
+    var enablesForgeReferences: Bool {
+        isGitHub
+            && remoteURL.map { GitHubURL.repositoryName(fromRemote: $0) != nil } == true
+    }
 }
 
 enum InlineReferenceLinks {
@@ -47,17 +55,7 @@ enum InlineReferenceLinks {
         var pieces: [MarkdownInline] = []
         var cursor = 0
         for match in matches where match.range.location >= cursor {
-            let numberRange = match.range(at: 2)
-            guard numberRange.location != NSNotFound,
-                let number = Int(ns.substring(with: numberRange))
-            else { continue }
-            let repositoryRange = match.range(at: 1)
-            let repository =
-                repositoryRange.location == NSNotFound ? nil : ns.substring(with: repositoryRange)
-            guard
-                let url = GitHubURL.referenceURL(
-                    remote: remote, repository: repository, number: number)
-            else { continue }
+            guard let url = resolvedURL(for: match, in: ns, remote: remote) else { continue }
             if match.range.location > cursor {
                 pieces.append(
                     .text(
@@ -71,6 +69,41 @@ enum InlineReferenceLinks {
         }
         if cursor < ns.length { pieces.append(.text(ns.substring(from: cursor))) }
         return pieces.isEmpty ? [.text(text)] : pieces
+    }
+
+    /// Whether a reference begins exactly at `location` and resolves. The file-path pre-pass
+    /// asks this before it wraps a token: upstream puts the reference alternative ahead of path
+    /// recognition, so `group/project.ts#12` is an issue reference, not a file path.
+    static func matches(
+        at location: Int, in text: String, context: InlineReferenceContext
+    ) -> Bool {
+        guard context.isGitHub, let remote = context.remoteURL, let referenceRegex,
+            location >= 0
+        else { return false }
+        let ns = text as NSString
+        guard location < ns.length else { return false }
+        let range = NSRange(location: location, length: ns.length - location)
+        guard
+            let match = referenceRegex.firstMatch(in: text, options: .anchored, range: range),
+            match.range.location == location
+        else { return false }
+        return resolvedURL(for: match, in: ns, remote: remote) != nil
+    }
+
+    /// The web URL of one regex match — `#12` or `owner/repo#12` — or nil when it does not
+    /// resolve (unknown repository shape, non-positive number).
+    private static func resolvedURL(
+        for match: NSTextCheckingResult, in text: NSString, remote: String
+    ) -> String? {
+        let numberRange = match.range(at: 2)
+        guard numberRange.location != NSNotFound,
+            let number = Int(text.substring(with: numberRange))
+        else { return nil }
+        let repositoryRange = match.range(at: 1)
+        let repository =
+            repositoryRange.location == NSNotFound ? nil : text.substring(with: repositoryRange)
+        return GitHubURL.referenceURL(
+            remote: remote, repository: repository, number: number)
     }
 
     /// An inline code span naming a loaded command (`/code-review`) becomes a link that inserts

@@ -137,7 +137,7 @@ public struct MarkdownDocumentModel: Equatable, Sendable {
     }
 
     /// The document for a streamed piece's intermediate text: read from the cache when present, never
-    /// stored (see `RichPiecesCache.pieces(_:home:transient:)`).
+    /// stored (see `RichPiecesCache.pieces(_:home:references:transient:)`).
     static func transient(
         _ source: String, home: String? = nil, references: InlineReferenceContext? = nil
     ) -> MarkdownDocumentModel {

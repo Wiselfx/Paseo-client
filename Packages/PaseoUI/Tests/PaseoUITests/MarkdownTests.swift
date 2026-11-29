@@ -222,3 +222,47 @@ import Testing
             references: InlineReferenceContext(remoteURL: "/tmp/repo.git")
         ).blocks == [.paragraph([.text("#12")])])
 }
+
+@Test func prosePathPrePassYieldsADottedCrossRepoReferenceToTheParser() {
+    let references = InlineReferenceContext(remoteURL: "git@github.com:getpaseo/paseo.git")
+    let pieces = richPieces("See acme/util.ts#3.", home: nil, references: references)
+    guard pieces.count == 1, case .markdown(let chunk) = pieces[0] else {
+        Issue.record("Expected one Markdown chunk")
+        return
+    }
+    // The pre-pass must not wrap `acme/util.ts`, which would split the reference and leave
+    // `#3` resolving against the wrong repository.
+    #expect(!chunk.contains("paseo-file://"))
+    #expect(
+        MarkdownDocumentModel(source: chunk, home: nil, references: references).blocks == [
+            .paragraph([
+                .text("See "),
+                .link(
+                    destination: "https://github.com/acme/util.ts/issues/3",
+                    children: [.text("acme/util.ts#3")]),
+                .text("."),
+            ])
+        ])
+    // Without forge references the token keeps the historical file link.
+    let plain = richPieces("See acme/util.ts#3.", home: nil)
+    guard plain.count == 1, case .markdown(let plainChunk) = plain[0] else {
+        Issue.record("Expected one plain chunk")
+        return
+    }
+    #expect(plainChunk.contains("paseo-file://"))
+}
+
+@Test func markdownLinkifiesBareURLsInsideEmphasis() {
+    let doc = MarkdownDocumentModel(source: "**see https://swift.org/blog/**")
+    #expect(
+        doc.blocks == [
+            .paragraph([
+                .strong([
+                    .text("see "),
+                    .link(
+                        destination: "https://swift.org/blog/",
+                        children: [.text("https://swift.org/blog/")]),
+                ])
+            ])
+        ])
+}
