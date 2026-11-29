@@ -358,8 +358,9 @@ import UIKit
         }
     }
 
-    /// Every whitespace-separated query token must appear in some field, mirroring upstream's
-    /// per-token scoring so `opus plan` finds a row whose label and keyword split the tokens.
+    /// Every whitespace-separated query token must appear in some field, so `opus plan` finds a
+    /// row whose label and keyword split the tokens. Upstream ranks by field; this app's search
+    /// keeps containment, with the same stable ordering.
     private func matches(_ q: String, fields: [String]) -> Bool {
         let tokens = q.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard !tokens.isEmpty else { return true }
@@ -492,30 +493,67 @@ extension SearchModel {
     static func makeChoiceGroups(agent: AgentSnapshot, catalog: AgentControlStore) -> [ChoiceGroup] {
         let providerId = agent.provider
         let providerLabel = catalog.provider(providerId)?.label ?? providerId
+        let models = catalog.models(forProvider: providerId)
+        // The composer shows the provider default when the agent has no model override
+        // (`ComposerView.modelLabel`); upstream resolves the same effective id before marking a
+        // choice selected (`composer/agent-controls/index.tsx:1207`, `utils.ts:148-158`). Without
+        // it the default row carries no checkmark and tapping it sends a real `setModel`.
+        let effectiveModelId: String? = {
+            guard let configured = agent.model else {
+                return catalog.defaultModel(forProvider: providerId)?.id
+            }
+            if let byID = models.first(where: { $0.id == configured }) { return byID.id }
+            if let byAlias = models.first(where: { ($0.aliases ?? []).contains(configured) }) {
+                return byAlias.id
+            }
+            return configured
+        }()
 
-        let modelChoices = catalog.models(forProvider: providerId)
+        let modelChoices = models
             .filter { !$0.id.isEmpty }
             .map { model in
                 Choice(
                     id: "choice.model.\(model.id)",
                     title: model.label.isEmpty ? model.id : model.label,
-                    subtitle: providerLabel, symbol: "cpu", selected: agent.model == model.id,
+                    subtitle: providerLabel, symbol: "cpu", selected: model.id == effectiveModelId,
                     keywords: model.id, action: .model(model.id))
             }
 
-        let thinkingModelId = agent.model ?? catalog.defaultModel(forProvider: providerId)?.id
+        let selectedModel = effectiveModelId.flatMap { id in models.first { $0.id == id } }
         let thinkingOptions =
-            thinkingModelId.map { catalog.thinkingOptions(forProvider: providerId, modelId: $0) }
+            effectiveModelId.map { catalog.thinkingOptions(forProvider: providerId, modelId: $0) }
             ?? []
-        let selectedThinking = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
+        // Upstream also appends the running level when the model's list omits it, so the controls
+        // show and check it instead of silently falling back to the first option
+        // (`utils.ts: includeResolvedThinkingOption`). The preferred id falls back to the model's
+        // default and then the option marked default, matching `resolveThinkingId`.
+        let explicitThinking =
+            agent.effectiveThinkingOptionId
+            ?? agent.thinkingOptionId.flatMap { $0 == "default" ? nil : $0 }
+        let preferredThinking =
+            explicitThinking
+            ?? selectedModel?.defaultThinkingOptionId
+            ?? thinkingOptions.first { $0.isDefault == true }?.id
+        var thinkingEntries: [(id: String, label: String, description: String?)] =
+            thinkingOptions.map { (id: $0.id, label: $0.label, description: $0.description) }
+        if let preferredThinking, !thinkingEntries.isEmpty,
+            !thinkingEntries.contains(where: { $0.id == preferredThinking })
+        {
+            thinkingEntries.append(
+                (id: preferredThinking, label: preferredThinking, description: nil))
+        }
+        // Upstream falls back to the first option when the resolved id is not in the list.
+        let selectedThinking =
+            preferredThinking.flatMap { id in thinkingEntries.first { $0.id == id }?.id }
+            ?? thinkingEntries.first?.id
         let thinkingChoices: [Choice] =
-            thinkingOptions.count > 1
-            ? thinkingOptions.map { option in
+            thinkingEntries.count > 1
+            ? thinkingEntries.map { entry in
                 Choice(
-                    id: "choice.thinking.\(option.id)", title: option.label,
-                    subtitle: option.description, symbol: "sparkles",
-                    selected: option.id == selectedThinking, keywords: "",
-                    action: .thinking(option.id))
+                    id: "choice.thinking.\(entry.id)", title: entry.label,
+                    subtitle: entry.description, symbol: "sparkles",
+                    selected: entry.id == selectedThinking, keywords: "",
+                    action: .thinking(entry.id))
             } : []
 
         let modes =
@@ -550,10 +588,11 @@ extension SearchModel {
         return groups
     }
 
-    /// Upstream excludes planning modes from the Mode group; it has no `colorTier` on the wire,
-    /// so the id is the only signal we have (`policy.ts: isPlanningAgentMode`).
+    /// Upstream excludes planning modes from the Mode group; it exposes them as its own Plan
+    /// toggle instead. The wire carries the same `colorTier` signal (`AgentModeSchema`), so match
+    /// `policy.ts: isPlanningAgentMode`.
     static func isPlanningMode(_ mode: AgentMode) -> Bool {
-        mode.id == "plan" || mode.id.hasSuffix("#plan")
+        mode.colorTier == "planning" || mode.id == "plan" || mode.id.hasSuffix("#plan")
     }
 }
 

@@ -256,8 +256,8 @@ struct CommandCenterSheet: View {
         }
     }
 
-    /// Applies a model, thinking or mode pick to the open agent. The store settles the change and
-    /// rolls it back on failure; a failure surfaces as a toast.
+    /// Applies a model, thinking or mode pick to the open agent. The store sends the change and
+    /// applies the daemon's accepted snapshot; a rejection surfaces as a toast.
     private func apply(_ choice: SearchModel.ChoiceAction, to agentId: String) {
         let store = session.conversation(for: agentId)
         Task {
@@ -357,15 +357,17 @@ struct CommandCenterSheet: View {
         return session.workspaceDirectory.workspace(id: workspaceId)
     }
 
-    /// The catalogue behind the agent-control choices. Another screen may have loaded one for a
-    /// different workspace, so reload when this agent's provider is missing.
+    /// The catalogue behind the agent-control choices. The store holds a single scope, so reload
+    /// when it was loaded for another workspace: a catalogue for the wrong `cwd` would offer the
+    /// wrong models and modes. Upstream scopes the snapshot to `agent.cwd`
+    /// (`composer/agent-controls/index.tsx`).
     private func loadCatalogIfNeeded(for agent: AgentSnapshot) async {
         let catalog = session.agentControl
         switch catalog.phase {
         case .idle, .failed:
             await catalog.loadCatalog(cwd: agent.cwd)
         case .loading, .ready:
-            if catalog.provider(agent.provider) == nil {
+            if catalog.catalogScopeCwd != agent.cwd {
                 await catalog.loadCatalog(cwd: agent.cwd)
             }
         }

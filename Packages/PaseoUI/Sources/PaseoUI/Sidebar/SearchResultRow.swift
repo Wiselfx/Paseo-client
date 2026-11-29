@@ -71,9 +71,12 @@ struct SearchResultRow: View {
                 .font(.glyph(.small, weight: .semibold))
                 .foregroundStyle(Palette.tertiaryInk)
         } else if row.kind == .choice, row.choiceSelected {
+            // Hidden from VoiceOver: the `.isSelected` trait above announces the state, matching
+            // `ListRow`/`ListRowAccessoryView`.
             Image(systemName: "checkmark")
                 .font(.glyph(.small, weight: .semibold))
-                .foregroundStyle(Palette.secondaryInk)
+                .foregroundStyle(Palette.selection)
+                .accessibilityHidden(true)
         } else {
             Color.clear
         }
