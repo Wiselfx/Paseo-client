@@ -198,9 +198,47 @@ public final class HostSettingsStore {
         return config?.agentProfiles ?? []
     }
 
+    /// Tail of the serialized profile-write queue. Profile writes are whole-list patches and there
+    /// is no per-profile RPC, so two mutations that both read `profiles` before either reply lands
+    /// would overwrite each other (two quick moves, duplicate then move, a profile save racing a
+    /// roster action). Upstream fixed the same race with a per-host queue:
+    /// `packages/app/src/agent-profiles/internal/profile-write-queue.ts`.
+    private var profileWriteTail: Task<Bool, Never>?
+
+    /// Applies `update` to the latest profile list and writes the result. Mutations on one host
+    /// are serialized, and each computes its change against the list the previous write adopted,
+    /// so overlapping edits compose instead of clobbering each other. Returns false with `error`
+    /// set when the daemon rejects the write or the host cannot store profiles.
+    @discardableResult
+    public func mutateProfiles(
+        _ update: @escaping @MainActor (inout [AgentProfile]) -> Void
+    ) async -> Bool {
+        // Never compute a whole-list write from a list we have not read: an unknown list looks
+        // empty, and writing [new] would delete the profiles the daemon holds. Upstream's queue
+        // skips a mutation whose `readCurrent` returns null for the same reason.
+        guard supportsProfiles, config != nil else {
+            error = supportsProfiles
+                ? "The host configuration is not loaded yet."
+                : "This host cannot store agent profiles."
+            return false
+        }
+        let previous = profileWriteTail
+        let write = Task { @MainActor () -> Bool in
+            _ = await previous?.value
+            var next = profiles
+            update(&next)
+            return await saveProfiles(next)
+        }
+        profileWriteTail = write
+        return await write.value
+    }
+
     /// Persists the whole profile list; there is no per-profile RPC. Gated on the daemon's
     /// `features.agentProfiles`: returns false with `error` set when the daemon cannot store
     /// profiles (an old daemon would silently drop the key on save).
+    ///
+    /// Callers that mutate an existing list should use `mutateProfiles(_:)` instead, which
+    /// serializes overlapping writes.
     @discardableResult
     public func saveProfiles(_ next: [AgentProfile]) async -> Bool {
         guard supportsProfiles else {

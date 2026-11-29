@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The profile editor: icon, name, provider, model, mode, thinking, system prompt, notes and the
 /// provider's feature switches. Seeded from an existing profile in edit mode; empty in create
-/// mode. Saves by writing the whole list through `HostSettingsStore.saveProfiles` (daemon config
+/// mode. Saves by writing the whole list through `HostSettingsStore.mutateProfiles` (daemon config
 /// `agentProfiles`), like upstream.
 ///
 /// The system prompt is creation-only: clients apply it when starting a new agent from the
@@ -25,6 +25,12 @@ struct AgentProfileEditSheet: View {
     /// The provider's option values for this profile. Seeded from `options`, falling back to the
     /// older `featureValues`, and edited by the feature rows.
     @State private var options: [String: JSONValue] = [:]
+    /// Option keys some feature answer ever drew as a control, and the keys the latest answer
+    /// draws. A key in the first but not the second belongs to a model/mode that is no longer in
+    /// use, so it is not saved (upstream `withoutLostControls`). A key no answer ever drew is a
+    /// stored option with no control and always applies.
+    @State private var drawnControlKeys: Set<String> = []
+    @State private var answeredControlKeys: Set<String> = []
     @State private var features: [AgentFeature] = []
     @State private var featuresLoading = false
     @State private var featuresError: String?
@@ -95,11 +101,21 @@ struct AgentProfileEditSheet: View {
     /// The sheet asks before throwing edits away.
     private var isDirty: Bool { didSeed && hasEdits }
 
+    /// What the profile saves, and what the daemon resolves when re-listing features. An option a
+    /// control used to draw but the latest answer no longer draws (the model changed to one that
+    /// does not offer it) is dropped, so a later agent never receives an option its model ignores.
+    /// Mirrors upstream `withoutLostControls` in `agent-controls/lost-controls.ts`.
+    private var savedOptions: [String: JSONValue] {
+        options.filter { key, _ in
+            !drawnControlKeys.contains(key) || answeredControlKeys.contains(key)
+        }
+    }
+
     private var hasEdits: Bool {
         name != seeded.name || notes != seeded.notes || providerID != seeded.providerID
             || model != seeded.model || modeId != seeded.modeId
             || thinkingOptionId != seeded.thinkingOptionId || icon != seeded.icon
-            || systemPrompt != seeded.systemPrompt || options != seeded.options
+            || systemPrompt != seeded.systemPrompt || savedOptions != seeded.options
     }
 
     private var iconLabel: String { ProfileIcon.resolve(icon)?.label ?? "None" }
@@ -251,6 +267,11 @@ struct AgentProfileEditSheet: View {
             modeId = nil
             thinkingOptionId = nil
             options = [:]
+            drawnControlKeys = []
+            answeredControlKeys = []
+        }
+        .onChange(of: model) { old, new in
+            reseedThinkingIfNeeded(from: old, to: new)
         }
         .sheet(isPresented: $showIconPicker) {
             ProfileIconPicker(selection: $icon)
@@ -356,10 +377,13 @@ struct AgentProfileEditSheet: View {
             model: effectiveModelID,
             modeId: modeId,
             thinkingOptionId: thinkingOptionId,
-            options: options.isEmpty ? nil : options)
+            options: savedOptions.isEmpty ? nil : savedOptions)
         guard !Task.isCancelled else { return }
         switch result {
         case .success(let list):
+            let answered = Set(list.map(\.id).filter { !$0.isEmpty })
+            answeredControlKeys = answered
+            drawnControlKeys.formUnion(answered)
             features = list
             featuresError = nil
         case .failure(let message):
@@ -480,6 +504,33 @@ struct AgentProfileEditSheet: View {
         entries.first { $0.status == .ready }?.provider ?? entries.first?.provider ?? ""
     }
 
+    /// Thinking options belong to a model, so a level the newly chosen model does not offer has
+    /// to go; upstream reseeds it to that model's default (`setModel` in
+    /// `profile-form-model.ts`). The seed is skipped: a stored profile may name a model the
+    /// catalogue does not know yet, and an unknown catalogue must never clear a stored level.
+    private func reseedThinkingIfNeeded(from oldModel: String?, to newModel: String?) {
+        guard oldModel != nil, let newModel,
+            models.contains(where: { $0.id == newModel })
+        else { return }
+        let available = session.agentControl.thinkingOptions(
+            forProvider: providerID, modelId: newModel)
+        if let thinkingOptionId, available.contains(where: { $0.id == thinkingOptionId }) {
+            return
+        }
+        thinkingOptionId = defaultThinkingOption(forModel: newModel)
+    }
+
+    private func defaultThinkingOption(forModel modelId: String) -> String? {
+        if let declared = models.first(where: { $0.id == modelId })?.defaultThinkingOptionId,
+            !declared.isEmpty
+        {
+            return declared
+        }
+        let options = session.agentControl.thinkingOptions(
+            forProvider: providerID, modelId: modelId)
+        return options.first { $0.isDefault == true }?.id ?? options.first?.id
+    }
+
     // MARK: Save
 
     private func save() {
@@ -501,18 +552,23 @@ struct AgentProfileEditSheet: View {
         profile.systemPrompt = trimmedPrompt
         profile.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : notes.trimmingCharacters(in: .whitespacesAndNewlines)
         // Always sent, empty included: the daemon reads a write without `options` as one from
-        // an app that predates them and keeps the profile's stored options. The legacy
-        // `featureValues` key is retired here; its values were folded into `options` at seed.
-        profile.options = options
+        // an app that predates them and keeps the profile's stored options. Options a model no
+        // longer draws are dropped here. The legacy `featureValues` key is retired; its values
+        // were folded into `options` at seed.
+        profile.options = savedOptions
         profile.featureValues = nil
-        var next = session.hostSettings.profiles
-        if target.mode == .edit, let existing = next.firstIndex(where: { $0.id == profile.id }) {
-            next[existing] = profile
-        } else {
-            next.append(profile)
-        }
         Task {
-            let ok = await session.hostSettings.saveProfiles(next)
+            // Serialized with roster writes, so an in-flight move/duplicate cannot be clobbered
+            // by this save or vice versa.
+            let ok = await session.hostSettings.mutateProfiles { current in
+                if target.mode == .edit,
+                    let existing = current.firstIndex(where: { $0.id == profile.id })
+                {
+                    current[existing] = profile
+                } else {
+                    current.append(profile)
+                }
+            }
             saving = false
             if ok {
                 Haptics.success()
@@ -521,69 +577,6 @@ struct AgentProfileEditSheet: View {
                 saveError = session.hostSettings.error ?? "The host rejected that profile."
             }
         }
-    }
-}
-
-/// The icon grid: a fixed registry, five across, with a None cell that draws the default. Mirrors
-/// upstream's appearance field.
-private struct ProfileIconPicker: View {
-    @Binding var selection: String
-    @Environment(\.dismiss) private var dismiss
-
-    private let columns = Array(
-        repeating: GridItem(.flexible(), spacing: Space.sm), count: 5)
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: Space.sm) {
-                    cell(key: "", symbol: "star", label: "None")
-                    ForEach(ProfileIcon.all) { icon in
-                        cell(key: icon.key, symbol: icon.symbol, label: icon.label)
-                    }
-                }
-                .padding(Space.lg)
-            }
-            .background(Palette.background)
-            .navigationTitle("Icon")
-            .toolbarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .accessibilityIdentifier("settings.profiles.icon.done")
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Palette.background)
-    }
-
-    private func cell(key: String, symbol: String, label: String) -> some View {
-        Button {
-            selection = key
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.glyph(.large))
-                Text(label)
-                    .font(.paseo(.caption2))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(Palette.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 60)
-            .background(Palette.chip, in: .rect(cornerRadius: Radius.sm, style: .continuous))
-            .overlay {
-                if selection == key {
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
-                        .strokeBorder(Palette.selection, lineWidth: 2)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(selection == key ? .isSelected : [])
     }
 }
 #endif

@@ -65,7 +65,6 @@ struct AgentProfilesSection: View {
                 RowDivider()
             } else if filteredProfiles.isEmpty {
                 noMatchesState
-                RowDivider()
             } else {
                 ForEach(filteredProfiles.enumerated(), id: \.element.id) { index, profile in
                     AgentProfileRow(
@@ -84,8 +83,12 @@ struct AgentProfilesSection: View {
                 }
                 RowDivider()
             }
-            AddProfileRow {
-                editing = ProfileEditTarget(mode: .create, profile: nil)
+            // Upstream's no-matches card stands alone; the add row belongs to the empty and
+            // populated states only (`agent-profiles-section.tsx` roster render).
+            if !(isSearching && filteredProfiles.isEmpty) {
+                AddProfileRow {
+                    editing = ProfileEditTarget(mode: .create, profile: nil)
+                }
             }
         }
         if let error = session.hostSettings.error {
@@ -180,43 +183,61 @@ struct AgentProfilesSection: View {
 
     // MARK: Mutations
 
+    // Every mutation goes through `mutateProfiles`, which computes it against the list the
+    // previous write adopted. Reading `profiles` up front and then saving would let two quick
+    // taps overwrite each other, since the store only adopts the new list when the daemon replies.
+
     private func move(profile: AgentProfile, offset: Int) {
-        var next = profiles
-        guard let index = next.firstIndex(where: { $0.id == profile.id }) else { return }
-        let target = index + offset
-        guard target >= 0, target < next.count else { return }
-        next.swapAt(index, target)
-        Task { _ = await session.hostSettings.saveProfiles(next) }
+        Task {
+            _ = await session.hostSettings.mutateProfiles { current in
+                guard let index = current.firstIndex(where: { $0.id == profile.id }) else {
+                    return
+                }
+                let target = index + offset
+                guard target >= 0, target < current.count else { return }
+                current.swapAt(index, target)
+            }
+        }
     }
 
     private func moveToTop(_ profile: AgentProfile) {
-        var next = profiles
-        guard let index = next.firstIndex(where: { $0.id == profile.id }), index > 0 else {
-            return
+        Task {
+            _ = await session.hostSettings.mutateProfiles { current in
+                guard let index = current.firstIndex(where: { $0.id == profile.id }), index > 0
+                else { return }
+                let item = current.remove(at: index)
+                current.insert(item, at: 0)
+            }
         }
-        next.remove(at: index)
-        next.insert(profile, at: 0)
-        Task { _ = await session.hostSettings.saveProfiles(next) }
     }
 
     /// Inserts a copy right after its source and opens it, so the user can rename it at once.
     /// The copy gets a fresh id; everything else, including icon and options, carries over.
     private func duplicate(_ profile: AgentProfile) {
-        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
-        var copy = profile
-        copy.id = UUID().uuidString
-        copy.name = "\(profile.name) (copy)"
-        var next = profiles
-        next.insert(copy, at: index + 1)
+        let copyID = UUID().uuidString
         Task {
-            if await session.hostSettings.saveProfiles(next) {
-                editing = ProfileEditTarget(mode: .edit, profile: copy)
+            let saved = await session.hostSettings.mutateProfiles { current in
+                guard let index = current.firstIndex(where: { $0.id == profile.id }) else {
+                    return
+                }
+                var copy = current[index]
+                copy.id = copyID
+                copy.name = "\(copy.name) (copy)"
+                current.insert(copy, at: index + 1)
             }
+            guard saved,
+                let copy = session.hostSettings.profiles.first(where: { $0.id == copyID })
+            else { return }
+            editing = ProfileEditTarget(mode: .edit, profile: copy)
         }
     }
 
     private func remove(_ profile: AgentProfile) {
-        Task { _ = await session.hostSettings.saveProfiles(profiles.filter { $0.id != profile.id }) }
+        Task {
+            _ = await session.hostSettings.mutateProfiles { current in
+                current.removeAll { $0.id == profile.id }
+            }
+        }
     }
 }
 #endif
