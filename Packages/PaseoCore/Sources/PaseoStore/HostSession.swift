@@ -1120,8 +1120,12 @@ public final class ConversationStore: Identifiable {
     /// Upstream answers with `respondToPermissionAndWait` (`packages/app/src/agent-stream/view.tsx:1552`):
     /// the daemon echoes `agent_permission_resolved` correlated by the permission request id, and a
     /// failure surfaces instead of vanishing (15 s timeout, `packages/client/src/daemon-client.ts:6724`).
-    public func respond(to requestId: String, with response: AgentPermissionResponse) async {
-        guard let client else { return }
+    ///
+    /// Returns whether the daemon confirmed the answer. A card keeps that outcome for its own
+    /// retry state instead of reading `actionError`, which another action may have replaced.
+    @discardableResult
+    public func respond(to requestId: String, with response: AgentPermissionResponse) async -> Bool {
+        guard let client else { return false }
         var request = RespondToAgentPermissionRequest(
             agentId: agentId, permissionRequestId: requestId, response: response)
         // The permission request id is the correlation id: it is what the daemon echoes back and
@@ -1131,8 +1135,10 @@ public final class ConversationStore: Identifiable {
             _ = try await client.send(request, timeout: .seconds(15))
             removePermission(requestId: requestId)
             actionError = nil
+            return true
         } catch {
             actionError = errorText(error)
+            return false
         }
     }
 
