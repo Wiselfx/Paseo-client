@@ -203,6 +203,20 @@ public final class TerminalsStore {
         }
     }
 
+    /// Creates a terminal from a saved profile. The prompt sentinel is resolved here, at the one
+    /// creation boundary, so no caller can forward raw profile args to the daemon (upstream:
+    /// "resolve terminal profiles at creation boundary"). An empty prompt drops prompt-only args,
+    /// leaving the bare command.
+    public func createTerminal(
+        profile: TerminalProfile, prompt: String = "", in workspaceId: String,
+        cwd: String? = nil, size: TerminalSize? = nil
+    ) async -> TerminalInfo? {
+        let launch = TerminalProfiles.resolveLaunch(profile, prompt: prompt)
+        return await createTerminal(
+            in: workspaceId, cwd: cwd, name: launch.name, command: launch.command,
+            args: launch.args, size: size)
+    }
+
     /// Kills a terminal. Returns false and sets `error` when the daemon refuses.
     public func killTerminal(_ terminalId: String) async -> Bool {
         let scriptWorkspaces = workspaceIds(forScriptTerminal: terminalId)

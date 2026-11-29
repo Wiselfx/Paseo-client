@@ -1,9 +1,12 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 
-/// Settings → Terminal: how much scrollback SwiftTerm keeps, and what tapping a script's service
-/// URL does. Read live by `PaseoTerminalView`.
+/// Settings → Terminal: how much scrollback SwiftTerm keeps, what tapping a script's service URL
+/// does, and the host's saved terminal launch profiles. Read live by `PaseoTerminalView`.
 struct TerminalPage: View {
+    let session: HostSession
+
     /// Shared with `Workspace/PaseoTerminalView.swift`. Default 2,000 lines.
     @AppStorage("paseo.terminal.scrollback") private var scrollback = 2_000
     /// Shared with `Workspace/WorkspaceTerminalsView.swift`. Default `ask` (upstream).
@@ -54,8 +57,10 @@ struct TerminalPage: View {
             } footer: {
                 Text("Applies to new and already-open terminal views on this device.")
             }
+            TerminalProfilesSection(session: session)
         }
         .inlinePageTitle("Terminal")
+        .refreshable { await session.hostSettings.load() }
     }
 }
 #endif

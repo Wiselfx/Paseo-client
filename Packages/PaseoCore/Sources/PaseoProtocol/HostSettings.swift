@@ -151,6 +151,7 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
     public var resumeOnStartup: Bool?
     public var resumePrompt: String?
     public var appendSystemPrompt: String
+    public var terminalProfiles: [TerminalProfile]?
     public var agentProfiles: [AgentProfile]?
     public var pluginsEnabled: Bool?
     /// Read-only through `set_daemon_config_request`, but useful for diagnostics.
@@ -168,7 +169,8 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
     private enum K: String, CodingKey {
         case relay, mcp, usage, browserTools, providers, metadataGeneration
         case autoArchiveAfterMerge, enableTerminalAgentHooks, idleRuntimeCleanup
-        case resumeOnStartup, resumePrompt, appendSystemPrompt, agentProfiles, pluginsEnabled
+        case resumeOnStartup, resumePrompt, appendSystemPrompt, terminalProfiles
+        case agentProfiles, pluginsEnabled
         case hostnames, cors, trustedProxies, git, app, features, skills, plugins, envOverrides
     }
 
@@ -186,6 +188,7 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
         resumeOnStartup = try? c.decodeIfPresent(Bool.self, forKey: .resumeOnStartup)
         resumePrompt = try? c.decodeIfPresent(String.self, forKey: .resumePrompt)
         appendSystemPrompt = try c.decodeIfPresent(String.self, forKey: .appendSystemPrompt) ?? ""
+        terminalProfiles = try? c.decodeIfPresent([TerminalProfile].self, forKey: .terminalProfiles)
         agentProfiles = try? c.decodeIfPresent([AgentProfile].self, forKey: .agentProfiles)
         pluginsEnabled = try? c.decodeIfPresent(Bool.self, forKey: .pluginsEnabled)
         hostnames = try? c.decodeIfPresent(JSONValue.self, forKey: .hostnames)
@@ -277,6 +280,7 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
     public var resumeOnStartup: Bool?
     public var resumePrompt: String?
     public var appendSystemPrompt: String?
+    public var terminalProfiles: [TerminalProfile]?
     public var agentProfiles: [AgentProfile]?
     public var pluginsEnabled: Bool?
     /// Speech settings (`config.features`), as a deep-partial JSON object. The Voice page
