@@ -750,12 +750,12 @@ struct ComposerView: View {
         }
     }
 
-    /// Nothing while voice mode owns the mic (E1 §3): a second owner would set the session's
-    /// category to `.measurement` and its teardown would deactivate voice mode's session.
+    /// Nothing while voice mode owns the mic (E1 §3): a second owner would take the shared
+    /// `.playAndRecord` session and its teardown would deactivate voice mode's session.
     @ViewBuilder private var dictateButton: some View {
         // Also hidden while the lane is starting: `isVoiceMode` only becomes true once the daemon
-        // accepts, and dictation must never own the mic inside that window — it would switch the
-        // session category out from under the capture that is about to start.
+        // accepts, and dictation must never own the mic inside that window — it would take the
+        // shared session out from under the capture that is about to start.
         if !voiceActiveForAgent, voice?.phase != .starting, let dictation = activeDictation {
             // DV3: the host gates the mic. Offline or dictation off disables it; a reported
             // reason keeps it live so a tap says why instead of recording.
