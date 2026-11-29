@@ -41,9 +41,6 @@ extension EnvironmentValues {
     /// The cards' verbs (G1 §1.2): the same instance for the screen's life, so it is never
     /// part of any row's `==`. Wired once in `configureActions`; cards read values from it.
     let richActions = RichActions()
-    /// Which long prompts this conversation's reader has opened. It lives here, not in a cell, so a
-    /// recycled or remounted row paints the choice the reader made (upstream `expansion.ts`).
-    let promptExpansion = PromptExpansion()
 
     // Sheet routing.
     var sheet: ClaudeChatSheet?

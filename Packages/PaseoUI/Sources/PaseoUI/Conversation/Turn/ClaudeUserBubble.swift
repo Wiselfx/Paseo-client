@@ -13,13 +13,6 @@ import UIKit
 /// The long-press preview is the bubble itself, clipped to its rounded shape (UX spec §4.3),
 /// and text selection moved out of the bubble into "Select text": selection drawn inside the
 /// padded, filled bubble painted a full-width rectangle (B12).
-///
-/// A prompt taller than the preview cap draws collapsed, its last lines faded, with "Show more"
-/// under the bubble; opened, the whole prompt shows and the control says "Show less" (upstream
-/// `MessagePreview`, packages/app/src/components/user-message/index.tsx). Whether it overflows is
-/// decided in the same layout pass that caps it, so the hosting cell is sized with the fade and the
-/// control already in place (upstream #8089 measures the uncapped body; #9302 settles the shape in
-/// that first commit).
 struct ClaudeUserBubble: View {
     var text: String
     var isPending: Bool
@@ -36,12 +29,7 @@ struct ClaudeUserBubble: View {
     /// When the daemon recorded the message; drawn under the bubble once it is acknowledged
     /// (upstream `message.tsx:423,527`, `user-message-timestamp`).
     var sentAt: Date? = nil
-    /// The timeline row this bubble stands for, keying the conversation's expansion store so a
-    /// remounted row paints the reader's choice (upstream `expansion.ts`). Nil off the transcript
-    /// (the draft's pending bubble): there the choice lives with the view.
-    var itemID: Int? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.promptExpansion) private var promptExpansion
     /// Disk entries for a send whose memory seed is gone (relaunch, eviction).
     @State private var diskImages: [UIImage]? = nil
 
@@ -52,23 +40,11 @@ struct ClaudeUserBubble: View {
     @State private var showingText = false
     /// Counts copies so the confirmation haptic fires per tap.
     @State private var copyCount = 0
-    /// The reader opened the whole prompt, when there is no conversation store to keep it in.
-    @State private var localExpanded = false
-
-    /// The collapsed prompt's content cap (upstream `PREVIEW_HEIGHT`).
-    private static let previewHeight: CGFloat = 240
-    /// The bubble's vertical padding, part of the capped height the layout sees.
-    private static let bubbleVerticalPadding: CGFloat = Space.md
-    /// The collapsed bubble's height: the content cap plus its padding.
-    private static let bubbleCap: CGFloat = previewHeight + bubbleVerticalPadding * 2
-    /// The fade under the capped text (upstream `theme.spacing[12]`).
-    private static let fadeHeight: CGFloat = 48
 
     init(
         text: String, isPending: Bool, rewindChoices: [RewindScope] = [],
         onRewind: ((RewindScope) -> Void)? = nil,
-        rewindInFlight: Bool = false, clientMessageId: String? = nil, sentAt: Date? = nil,
-        itemID: Int? = nil
+        rewindInFlight: Bool = false, clientMessageId: String? = nil, sentAt: Date? = nil
     ) {
         self.text = text
         self.isPending = isPending
@@ -77,7 +53,6 @@ struct ClaudeUserBubble: View {
         self.rewindInFlight = rewindInFlight
         self.clientMessageId = clientMessageId
         self.sentAt = sentAt
-        self.itemID = itemID
         self._entered = State(initialValue: !isPending)
     }
 
@@ -136,40 +111,7 @@ struct ClaudeUserBubble: View {
     }
 
     /// The filled bubble, and the thing the context-menu preview shows.
-    ///
-    /// The control sits under the bubble rather than on it. Upstream renders it inside the bubble,
-    /// whose surface is `surface3`; Paseo's bubble is the opaque send blue, where a control inside
-    /// it would read as a button painted on the bubble. That is a deliberate deviation from
-    /// upstream's placement, not an oversight.
     private var bubble: some View {
-        PromptPreviewLayout(collapsed: !isExpanded, cap: Self.bubbleCap, spacing: Space.xs) {
-            PromptBodyLayout(fadeHeight: Self.fadeHeight) {
-                bodyContent
-                previewFade
-            }
-            .compositingGroup()
-            .clipped()
-            .padding(.horizontal, 16)
-            .padding(.vertical, Self.bubbleVerticalPadding)
-            .background(Palette.userBubble, in: .rect(cornerRadius: Radius.bubble))
-            .contentShape(
-                .contextMenuPreview,
-                RoundedRectangle(cornerRadius: Radius.bubble))
-            .opacity(isPending ? 0.6 : 1)
-            .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: isPending)
-            .contextMenu { menuItems }
-            .sheet(isPresented: $showingText) { MessageTextSheet(text: text) }
-            .paseoFeedback(.light, trigger: copyCount)
-
-            expansionToggle
-        }
-        // Hides the control when it is not shown: it is placed outside these bounds, not sized out.
-        .clipped()
-    }
-
-    /// The message body: sent images, their reserved boxes, and the text. Laid out at its natural
-    /// size; `PromptBodyLayout` caps and fades it against the bubble's background.
-    private var bodyContent: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             ForEach(sentImages.enumerated(), id: \.offset) { index, image in
                 Image(uiImage: image)
@@ -190,63 +132,24 @@ struct ClaudeUserBubble: View {
             }
             bodyText
         }
-        // UX-SPEC §4.1 (amended): the user bubble is 17 pt with 4 pt line spacing.
-        .font(.paseo(.body))
-        .foregroundStyle(Palette.onUserBubble)
-        // Links in your bubble read in the bubble's own text colour: the link blue would vanish on blue.
-        .tint(Palette.onUserBubble)
-        .lineSpacing(4)
-        // The natural height stays the natural height even when the bubble is capped: the cap
-        // clips this, it never squeezes the text.
-        .fixedSize(horizontal: false, vertical: true)
         .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: sentImages.count)
-    }
-
-    /// The fade that dissolves the clipped bottom of the prompt into the bubble. It erases the text
-    /// (`destinationOut`) instead of painting the bubble's colour over it, so it hides the text on
-    /// a translucent bubble too: Claude dark's bubble is 6 % white over the transcript, and a
-    /// painted surface-coloured fade would veil the text rather than fade it.
-    private var previewFade: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .black, location: 1),
-            ],
-            startPoint: .top, endPoint: .bottom)
-            .blendMode(.destinationOut)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    /// "Show more" / "Show less" under the bubble, left-aligned with the text it opens and closes.
-    private var expansionToggle: some View {
-        Button(action: toggleExpanded) {
-            Text(isExpanded ? "Show less" : "Show more")
-                .font(.paseo(.caption, weight: .medium))
-                .foregroundStyle(Palette.secondaryInk)
-                .frame(minHeight: Metrics.hitSize)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isExpanded ? "Show less of this message" : "Show more of this message")
-        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-        .paseoFeedback(.selection, trigger: isExpanded)
-    }
-
-    /// The conversation's choice when this bubble stands for a transcript row; otherwise the view's.
-    private var isExpanded: Bool {
-        if let itemID, let promptExpansion { return promptExpansion.isExpanded(itemID) }
-        return localExpanded
-    }
-
-    private func toggleExpanded() {
-        withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
-            if let itemID, let promptExpansion {
-                promptExpansion.toggle(itemID)
-            } else {
-                localExpanded.toggle()
-            }
-        }
+            // UX-SPEC §4.1 (amended): the user bubble is 17 pt with 4 pt line spacing.
+            .font(.paseo(.body))
+            .foregroundStyle(Palette.onUserBubble)
+            // Links in your bubble read in the bubble's own text colour: the link blue would vanish on blue.
+            .tint(Palette.onUserBubble)
+            .lineSpacing(4)
+            .padding(.horizontal, 16)
+            .padding(.vertical, Space.md)
+            .background(Palette.userBubble, in: .rect(cornerRadius: Radius.bubble))
+            .contentShape(
+                .contextMenuPreview,
+                RoundedRectangle(cornerRadius: Radius.bubble))
+            .opacity(isPending ? 0.6 : 1)
+            .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: isPending)
+            .contextMenu { menuItems }
+            .sheet(isPresented: $showingText) { MessageTextSheet(text: text) }
+            .paseoFeedback(.light, trigger: copyCount)
     }
 
     @ViewBuilder private var menuItems: some View {

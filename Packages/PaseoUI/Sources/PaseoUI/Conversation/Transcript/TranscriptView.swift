@@ -164,7 +164,6 @@ struct TranscriptView: View {
             engine: engine,
             ui: engine.ui,
             rowFrames: engine.rowFrames,
-            promptExpansion: controller.promptExpansion,
             openURL: engine.openURL(for: controller),
             column: max(available - 2 * sideInset(for: available), 0),
             viewport: stableViewportHeight > 0 ? stableViewportHeight : height,

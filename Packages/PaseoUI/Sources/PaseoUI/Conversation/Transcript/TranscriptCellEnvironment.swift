@@ -12,8 +12,6 @@ struct TranscriptCellEnvironment {
     weak var engine: TranscriptEngine?
     var ui: TranscriptUIState
     var rowFrames: TranscriptRowFrames
-    /// The open conversation's long-prompt choices: a remounted row paints the reader's.
-    var promptExpansion: PromptExpansion
     var openURL: OpenURLAction
     /// The prose column (the transcript's width less its margins).
     var column: CGFloat
