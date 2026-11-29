@@ -39,6 +39,7 @@ struct VoiceBar: View {
                 buffer: engine.waveform, isActive: !voice.isMuted,
                 barWidth: ComposerMetrics.waveformBarWidth, barGap: ComposerMetrics.waveformBarGap,
                 maxBarHeight: ComposerMetrics.waveformHeight,
+                tint: meterTint,
                 accessibilityText: "Voice volume")
                 .accessibilityIdentifier("composer.voice.volume")
 
@@ -61,6 +62,15 @@ struct VoiceBar: View {
         }
         // The circles sit 8 pt from the card's edge, like every other row (E1 §4).
         .padding(.horizontal, -ComposerMetrics.controlOverhang)
+    }
+
+    /// Server VAD is the only signal that the *daemon* can hear the user; the capture level
+    /// itself drives the bar heights. Upstream's `VolumeMeter` shows it as the meter's white
+    /// state — dim in silence, bright while the daemon hears speech, dimmer still when muted —
+    /// so the row visibly reacts to the daemon rather than only to the local mic.
+    private var meterTint: Color {
+        if voice.isMuted { return Palette.ink.opacity(0.3) }
+        return Palette.ink.opacity(voice.isSpeaking ? 0.9 : 0.5)
     }
 }
 #endif
