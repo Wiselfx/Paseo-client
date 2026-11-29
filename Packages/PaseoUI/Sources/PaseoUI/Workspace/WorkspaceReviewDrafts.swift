@@ -62,6 +62,14 @@ public final class WorkspaceReviewDrafts {
         persist()
     }
 
+    /// Drops every draft in a scope. The composer's submit sends the whole review as one
+    /// attachment, and upstream clears the key there rather than only the acknowledged versions.
+    public func clear(key: WorkspaceReviewDraftKey) {
+        guard drafts[key] != nil else { return }
+        drafts[key] = nil
+        persist()
+    }
+
     /// Acknowledged set: removes only the versions included in the submission (id + updatedAt
     /// + body), so an edit made while the send was in flight is kept. Upstream semantic.
     public func clearSent(key: WorkspaceReviewDraftKey, comments: [WorkspaceReviewDraftComment]) {

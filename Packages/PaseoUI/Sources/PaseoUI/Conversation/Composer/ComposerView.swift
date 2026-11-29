@@ -100,6 +100,7 @@ struct ComposerView: View {
     @Environment(\.chatMentionAction) private var chatMentionAction
     @Environment(\.shellDrawer) private var shellDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shellDrawer) private var shellDrawer
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
     @AppStorage(PaseoSettingsKeys.queueHintSeen) private var queueHintSeen = false
@@ -179,6 +180,10 @@ struct ComposerView: View {
             guard error != nil else { return }
             draftTray.restoreStash()
         }
+        // The draft composer mirrors the workspace's review pill, as upstream's draft composer
+        // subscribes to the same workspace attachment scope (an agent composer reads its own
+        // per-agent copy instead).
+        .task(id: draftReviewSync) { syncDraftReview() }
         .onAppear {
             guard isDraft else { return }
             draftDictation.host = draftHost
@@ -235,6 +240,18 @@ struct ComposerView: View {
 
     private var trayItems: [ComposerAttachmentItem] {
         controller?.trayItems ?? draftTray.items
+    }
+
+    /// The workspace review pill this draft mirrors; nil for a conversation (its pill lives in
+    /// the per-agent store) and for a workspace with no published review.
+    private var draftReviewSync: WorkspaceReviewPill? {
+        guard isDraft, let workspaceId = draftSession?.workspaceId else { return nil }
+        return WorkspaceReviewPillStore.shared.pill(forWorkspace: workspaceId)
+    }
+
+    private func syncDraftReview() {
+        guard isDraft else { return }
+        draftTray.syncReview(draftReviewSync)
     }
 
     private var hasUploadingAttachment: Bool {
@@ -385,7 +402,8 @@ struct ComposerView: View {
                         uploads: store?.uploads ?? draftHost?.fileUploader,
                         onRemove: removeAttachment,
                         onRetry: retryAttachment,
-                        onTapImage: { image in viewedImage = ViewedAttachmentImage(image: image) })
+                        onTapImage: { image in viewedImage = ViewedAttachmentImage(image: image) },
+                        onOpenReview: openReview)
                 }
                 if composerExpanded, activeDictation?.isDenied == true {
                     ComposerDictationDeniedBanner()
@@ -822,7 +840,9 @@ struct ComposerView: View {
             // The tray leaves the field before the hop, with a copy kept for a failed create:
             // once the shell swaps the conversation in, this view's state is never written again
             // (D2 §3). The shell runs the create from a task it owns.
-            let submission = DraftSubmission(text: draft.text, attachments: readyAttachments)
+            let submission = DraftSubmission(
+                text: draft.text, attachments: readyAttachments,
+                reviewDraftKeys: draftTray.reviewDraftKeys)
             draftTray.stashForSubmission()
             onSubmit?(submission)
             return
@@ -926,6 +946,23 @@ struct ComposerView: View {
         }
         guard let session = draftHost else { return }
         draftTray.retry(id, session: session)
+    }
+
+    /// The review pill's tap opens the workspace Changes page, where the comments are edited
+    /// (upstream's `composer.attachments.openReview`). The page remembers the comparison it was
+    /// last shown with, so a review made in "vs base" reopens on that diff. Works from a draft too.
+    private func openReview() {
+        let workspaceId = store?.agent?.workspaceId ?? draftSession?.workspaceId
+        guard let workspaceId else { return }
+        if let onOpenChanges = controller?.onOpenChanges {
+            // A conversation: the shell's scene-local request opens Changes in this window's
+            // panel, leaving another window on the same workspace alone.
+            onOpenChanges()
+        } else {
+            // A draft has no conversation controller to route through; ask the panel directly.
+            WorkspacePanel.requestPage(.changes, workspaceId: workspaceId)
+        }
+        shellDrawer?.open(.panel)
     }
 
     private func pasteImageFromClipboard() {

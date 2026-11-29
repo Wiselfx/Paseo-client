@@ -20,6 +20,10 @@ final class DraftAttachmentTray {
     private(set) var items: [ComposerAttachmentItem] = []
     /// What went wrong with a pick or a paste, shown under the field.
     var error: String?
+    /// Review content the user removed, per scope. The workspace's published pill is kept out of
+    /// this tray while it matches; a scope or content change drops the suppression (upstream keeps
+    /// a suppressed key only while that attachment is present).
+    private var dismissedReviews: [WorkspaceReviewDraftKey: WorkspaceReviewContent] = [:]
 
     /// The tray while creation is in flight: it comes back if the shell reports a failure
     /// (D2 §3). Never written after an `await`.
@@ -108,9 +112,61 @@ final class DraftAttachmentTray {
                 thumbnail: nil, phase: .attached(attachment)))
     }
 
+    // MARK: Workspace review
+
+    /// The review draft scopes this tray's review pill carries, captured by the composer before
+    /// the send so a successful create can clear them (upstream clears the sent attachments).
+    var reviewDraftKeys: Set<WorkspaceReviewDraftKey> {
+        Set(items.compactMap(\.reviewDraftKey))
+    }
+
+    /// Mirrors the workspace's published review pill into this draft's tray. Upstream's draft
+    /// composer subscribes to the same workspace attachment scope as agent composers. A nil pill
+    /// (or a scope change) retires the previous one; a removed pill stays removed while its
+    /// content is unchanged.
+    func syncReview(_ pill: WorkspaceReviewPill?) {
+        // One workspace review per draft: a switched scope replaces the previous pill.
+        items.removeAll { item in
+            guard let key = item.reviewDraftKey else { return false }
+            return key != pill?.key
+        }
+        // Suppression only belongs while its attachment is the published one.
+        guard let pill else {
+            dismissedReviews = [:]
+            return
+        }
+        for key in Array(dismissedReviews.keys) where key != pill.key {
+            dismissedReviews[key] = nil
+        }
+        let content = WorkspaceReviewContent(pill.attachment)
+        if dismissedReviews[pill.key] == content {
+            items.removeAll { $0.reviewDraftKey == pill.key }
+            return
+        }
+        // A changed attachment drops the stale suppression (upstream filters to the current key).
+        dismissedReviews[pill.key] = nil
+        if let index = items.firstIndex(where: { $0.reviewDraftKey == pill.key }) {
+            items[index].phase = .attached(.review(pill.attachment))
+        } else {
+            items.append(
+                ComposerAttachmentItem(
+                    fileName: "Review", mimeType: pill.attachment.mimeType, byteCount: 0,
+                    data: Data(), thumbnail: nil, phase: .attached(.review(pill.attachment)),
+                    reviewDraftKey: pill.key))
+        }
+    }
+
     // MARK: Changing
 
     func remove(_ id: UUID) {
+        // A removed review pill stays dismissed for its exact content: the publisher must not put
+        // it straight back.
+        if let removed = items.first(where: { $0.id == id }),
+            let key = removed.reviewDraftKey,
+            case .attached(.review(let attachment)) = removed.phase
+        {
+            dismissedReviews[key] = WorkspaceReviewContent(attachment)
+        }
         items.removeAll { $0.id == id }
     }
 

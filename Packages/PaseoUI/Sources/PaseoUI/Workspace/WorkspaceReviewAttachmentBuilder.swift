@@ -45,6 +45,15 @@ public enum WorkspaceReviewAttachmentBuilder {
         return (attachment, sent)
     }
 
+    /// The composer pill's attachment: the same mapping as `buildAll`, without the sent-draft
+    /// list. Nil when no saved comment still anchors to the diff.
+    public static func buildAttachment(
+        comments: [WorkspaceReviewDraftComment], files: [ParsedDiffFile], cwd: String,
+        mode: String, baseRef: String?
+    ) -> AgentAttachment.ReviewAttachment? {
+        buildAll(comments: comments, files: files, cwd: cwd, mode: mode, baseRef: baseRef)?.0
+    }
+
     private static func match(
         comments: [WorkspaceReviewDraftComment], file: ParsedDiffFile
     ) -> [(WorkspaceReviewDraftComment, AgentAttachment.ReviewAttachment.Context)] {

@@ -13,7 +13,9 @@ struct WorkspaceChangesView: View {
     /// The open chat's agent, the default recipient for review feedback.
     var agentId: String? = nil
 
-    @State private var compare: ChangesCompare = .uncommitted
+    /// The comparison is remembered per workspace (upstream persists it): reopening Changes, or
+    /// tapping a review pill made in "vs base", lands on the diff the review was built from.
+    @AppStorage private var compare: ChangesCompare
     @State private var openFile: ParsedDiffFile?
     @State private var openCommit: CheckoutCommit?
     @State private var showCommitSheet = false
@@ -35,6 +37,19 @@ struct WorkspaceChangesView: View {
 
     @Environment(\.toast) private var toast
     @Environment(\.openURL) private var openURL
+
+    init(session: HostSession, checkout: CheckoutStore, agentId: String? = nil) {
+        self.session = session
+        self.checkout = checkout
+        self.agentId = agentId
+        _compare = AppStorage(
+            wrappedValue: ChangesCompare.uncommitted, Self.compareKey(checkout.workspaceId))
+    }
+
+    /// The key the comparison is remembered under for one workspace.
+    private static func compareKey(_ workspaceId: String) -> String {
+        "paseo.changes.compare.\(workspaceId)"
+    }
 
     /// The modern-diff helper for this checkout. Idempotent: the same instance is returned while
     /// the workspace is open. Created through the store (never constructed by hand).

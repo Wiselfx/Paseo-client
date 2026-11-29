@@ -6,8 +6,9 @@ import UIKit
 import UniformTypeIdentifiers
 import PaseoStore
 
-/// A no-upload pill: a forge issue/change request ("#42", kind) or a workspace file (name and
-/// relative path, upstream's `workspace_file` pill).
+/// A structured attachment pill: a forge issue/change request ("#42" and the kind word), the
+/// workspace review ("Review" and its comment count), or a workspace file (name and relative
+/// path, upstream's `workspace_file` pill).
 struct AttachmentForgePill: View {
     let item: ComposerAttachmentItem
     let attachment: AgentAttachment
@@ -45,6 +46,7 @@ struct AttachmentForgePill: View {
         return switch attachment {
         case .forgeChangeRequest: "arrow.triangle.branch"
         case .forgeIssue: "exclamationmark.circle"
+        case .review: "text.bubble"
         default: "doc"
         }
     }
@@ -54,13 +56,16 @@ struct AttachmentForgePill: View {
         attachment.workspaceFilePath ?? kindWord(attachment)
     }
 
-    /// "Pull request", "Merge request" or "Issue": under the number, and in the pill's spoken label.
+    /// "Pull request", "Merge request", "Issue" or "N comments": under the title, and in the
+    /// pill's spoken label. The review subtitle is upstream's `message.attachments.comments*`.
     static func kindWord(_ attachment: AgentAttachment) -> String {
         if attachment.workspaceFilePath != nil { return "Workspace file" }
         return switch attachment {
         case .forgeChangeRequest(let forge):
             forge.forge?.lowercased() == "gitlab" ? "Merge request" : "Pull request"
         case .forgeIssue: "Issue"
+        case .review(let review):
+            review.comments.count == 1 ? "1 comment" : "\(review.comments.count) comments"
         default: "Attachment"
         }
     }

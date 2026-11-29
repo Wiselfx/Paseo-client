@@ -14,6 +14,11 @@ final class ComposerAttachmentStore {
 
     private var items: [String: [ComposerAttachmentItem]] = [:]
     private var pumps: [String: Task<Void, Never>] = [:]
+    /// Review pills the user removed, per agent, holding the content that was dismissed. A new or
+    /// edited comment changes the content and brings the pill back — the same content-keyed
+    /// suppression upstream keeps in its composer binding.
+    private var dismissedReviews:
+        [String: [WorkspaceReviewDraftKey: WorkspaceReviewContent]] = [:]
 
     private init() {}
 
@@ -114,6 +119,77 @@ final class ComposerAttachmentStore {
         items[id, default: []].append(item)
     }
 
+    /// Mirrors the workspace's review drafts as one editable composer pill for `id`. A nil
+    /// attachment (or one no current draft anchors to) removes the pill; the drafts themselves
+    /// are never touched here.
+    func syncReview(
+        _ attachment: AgentAttachment.ReviewAttachment?,
+        reviewDraftKey key: WorkspaceReviewDraftKey, for id: String
+    ) {
+        // One workspace review per composer: upstream keeps a single workspace-scoped attachment
+        // and replaces it when the diff changes, so a switched scope retires the previous pill.
+        retireOtherWorkspaceReviews(key: key, for: id)
+
+        let content = attachment.map { WorkspaceReviewContent($0) }
+        if let dismissed = dismissedReviews[id]?[key] {
+            if dismissed == content {
+                // This exact review is still suppressed: keep it out of the tray.
+                items[id]?.removeAll { $0.reviewDraftKey == key }
+                return
+            }
+            // Content changed: upstream drops a suppressed key as soon as the attachment changes.
+            if var byKey = dismissedReviews[id] {
+                byKey[key] = nil
+                dismissedReviews[id] = byKey.isEmpty ? nil : byKey
+            }
+        }
+        guard let attachment else {
+            items[id]?.removeAll { $0.reviewDraftKey == key }
+            return
+        }
+        if let index = items[id]?.firstIndex(where: { $0.reviewDraftKey == key }),
+            var list = items[id]
+        {
+            list[index].phase = .attached(.review(attachment))
+            items[id] = list
+        } else {
+            items[id, default: []].append(
+                ComposerAttachmentItem(
+                    fileName: "Review", mimeType: attachment.mimeType, byteCount: 0, data: Data(),
+                    thumbnail: nil, phase: .attached(.review(attachment)), reviewDraftKey: key))
+        }
+    }
+
+    /// The scope emptied (or its drafts were sent elsewhere): forget the workspace's pill and any
+    /// dismissal, so a later review in the same scope starts clean. Upstream keeps one attachment
+    /// per workspace, so a previous scope's pill goes with it.
+    func clearReview(_ key: WorkspaceReviewDraftKey, for id: String) {
+        items[id]?.removeAll { item in
+            guard let other = item.reviewDraftKey else { return false }
+            return other.workspaceId == key.workspaceId
+        }
+        if var byKey = dismissedReviews[id] {
+            for other in Array(byKey.keys) where other.workspaceId == key.workspaceId {
+                byKey[other] = nil
+            }
+            dismissedReviews[id] = byKey.isEmpty ? nil : byKey
+        }
+    }
+
+    /// The previous diff scope's pill is replaced by the current one, and its suppression goes
+    /// with it (upstream filters its suppressed keys to the workspace's current attachment).
+    private func retireOtherWorkspaceReviews(key: WorkspaceReviewDraftKey, for id: String) {
+        items[id]?.removeAll { item in
+            guard let other = item.reviewDraftKey else { return false }
+            return other.workspaceId == key.workspaceId && other != key
+        }
+        guard var byKey = dismissedReviews[id] else { return }
+        for other in Array(byKey.keys) where other.workspaceId == key.workspaceId && other != key {
+            byKey[other] = nil
+        }
+        dismissedReviews[id] = byKey.isEmpty ? nil : byKey
+    }
+
     /// Retry for a failed item. Only an item that still has bytes can be re-sent: the retry button
     /// on a pill whose *read* failed (`addImage`/`addFile` decode or file error, no data) has
     /// nothing to upload, and re-phasing it would push a 0-byte file at the agent.
@@ -128,10 +204,18 @@ final class ComposerAttachmentStore {
     /// Removes an item; cancels the in-flight upload when there is one (the daemon-side partial
     /// file is abandoned to its stale timeout).
     func remove(_ itemId: UUID, from id: String, store: ConversationStore) {
-        let wasUploading = items[id]?.contains { item in
-            guard item.id == itemId, case .uploading = item.phase else { return false }
-            return true
-        } ?? false
+        let removed = items[id]?.first { $0.id == itemId }
+        let wasUploading: Bool
+        if let removed, case .uploading = removed.phase { wasUploading = true } else {
+            wasUploading = false
+        }
+        // A removed review pill stays dismissed for its exact content (upstream's
+        // `suppressedKeys`): the publisher must not put it straight back.
+        if let removed, let key = removed.reviewDraftKey,
+            case .attached(.review(let attachment)) = removed.phase
+        {
+            dismissedReviews[id, default: [:]][key] = WorkspaceReviewContent(attachment)
+        }
         items[id]?.removeAll { $0.id == itemId }
         // Cancel is whole-conversation: only cancel when the removed pill is the one in flight.
         if wasUploading { store.cancelUpload() }
@@ -139,7 +223,29 @@ final class ComposerAttachmentStore {
     }
 
     /// Drops the successful attachments (the ones that rode this send). Failed ones stay.
-    func consumeDoneAttachments(for id: String) {
+    /// A sent review clears its whole draft scope, and its pill leaves every workspace composer:
+    /// the review is one workspace-scoped attachment upstream, not one per agent.
+    ///
+    /// `sendingReviewKeys` is captured before the send, so a pill the user removed while the
+    /// request was in flight still clears its scope (upstream clears from the captured outgoing
+    /// attachments, not from the tray).
+    func consumeDoneAttachments(
+        for id: String, sendingReviewKeys: Set<WorkspaceReviewDraftKey> = []
+    ) {
+        var reviewKeys = sendingReviewKeys
+        for item in items[id] ?? [] {
+            switch item.phase {
+            case .done, .attached:
+                if let key = item.reviewDraftKey { reviewKeys.insert(key) }
+            case .decoding, .pending, .uploading, .failed:
+                break
+            }
+        }
+        for key in reviewKeys {
+            WorkspaceReviewDrafts.shared.clear(key: key)
+        }
+        WorkspaceReviewPillStore.shared.clear(keys: reviewKeys)
+        clearReview(reviewKeys)
         items[id]?.removeAll { item in
             switch item.phase {
             case .done, .attached: return true
@@ -164,6 +270,25 @@ final class ComposerAttachmentStore {
         // Cancel is whole-conversation: only when the removed tray was actually uploading.
         if wasUploading { store.cancelUpload() }
         persist(id)
+    }
+
+    /// A review sent from any composer leaves the workspace: its pill goes from every composer,
+    /// and its suppression goes with it.
+    func clearReview(_ keys: Set<WorkspaceReviewDraftKey>) {
+        guard !keys.isEmpty else { return }
+        for id in Array(items.keys) {
+            for key in keys { clearReview(key, for: id) }
+        }
+        for id in Array(dismissedReviews.keys) {
+            guard var byKey = dismissedReviews[id] else { continue }
+            for other in Array(byKey.keys) where keys.contains(other) { byKey[other] = nil }
+            dismissedReviews[id] = byKey.isEmpty ? nil : byKey
+        }
+    }
+
+    /// A failed send resets suppression in the sending composer (upstream `completeSubmit`).
+    func resetReviewSuppression(for id: String) {
+        dismissedReviews[id] = nil
     }
 
     func resumePump(_ id: String, store: ConversationStore) {

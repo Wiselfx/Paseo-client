@@ -28,6 +28,8 @@ struct ComposerAttachmentPill: View {
     let onRemove: () -> Void
     let onRetry: () -> Void
     let onTapImage: (UIImage) -> Void
+    /// Opens the review's comments in the Changes page.
+    let onOpenReview: () -> Void
 
     /// The thumbnail tile's edge length (the file and forge pills are 56 pt tall).
     static let tileSize: CGFloat = 56
@@ -38,14 +40,24 @@ struct ComposerAttachmentPill: View {
                 // The pill is one element; the remove button stays a separate action, so
                 // VoiceOver can remove an attachment without opening it.
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(accessibilityText)
+                .accessibilityLabel(pillAccessibilityLabel)
             AttachmentRemoveButton(label: removeLabel, onRemove: onRemove)
         }
     }
 
     @ViewBuilder private var pill: some View {
         if case .attached(let attachment) = item.phase {
-            AttachmentForgePill(item: item, attachment: attachment)
+            if case .review = attachment {
+                Button {
+                    onOpenReview()
+                } label: {
+                    AttachmentForgePill(item: item, attachment: attachment)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open review attachment")
+            } else {
+                AttachmentForgePill(item: item, attachment: attachment)
+            }
         } else if case .decoding = item.phase {
             decodingTile
         } else if item.isImage, let thumbnail = item.thumbnail {
@@ -80,6 +92,16 @@ struct ComposerAttachmentPill: View {
         }
     }
 
+    /// The pill's spoken label. The outer `.accessibilityLabel` replaces the review button's own,
+    /// so the combined element names the open action too (upstream's
+    /// `composer.attachments.openReview`).
+    private var pillAccessibilityLabel: String {
+        if case .attached(.review) = item.phase {
+            return "\(accessibilityText); open review attachment"
+        }
+        return accessibilityText
+    }
+
     /// The remove button's label, per attachment: with several in the tray, "Remove attachment"
     /// would be the same for each. A forge pill uses upstream's "Remove {{kind}} {{number}}".
     private var removeLabel: String {
@@ -90,6 +112,7 @@ struct ComposerAttachmentPill: View {
         case .forgeChangeRequest(let forge):
             return "Remove \(forge.forge?.lowercased() == "gitlab" ? "MR" : "PR") \(forge.number)"
         case .forgeIssue(let forge): return "Remove issue \(forge.number)"
+        case .review: return "Remove review attachment"
         default: return "Remove \(item.fileName)"
         }
     }

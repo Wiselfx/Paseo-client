@@ -685,6 +685,23 @@ public struct ShellView: View {
         // The agent exists: the draft is spent whether or not its screen is still the one on
         // show (upstream clears the draft's input on create success).
         draft.markSent()
+        // A review pill that rode the create leaves the workspace: its drafts are sent and its
+        // pill goes from every composer, even though this draft is already being swapped out
+        // (upstream `clearSentAttachments`).
+        if !submission.reviewDraftKeys.isEmpty {
+            for key in submission.reviewDraftKeys {
+                WorkspaceReviewDrafts.shared.clear(key: key)
+            }
+            WorkspaceReviewPillStore.shared.clear(keys: submission.reviewDraftKeys)
+            ComposerAttachmentStore.shared.clearReview(submission.reviewDraftKeys)
+        } else if let workspaceId = draft.workspaceId,
+            let pill = WorkspaceReviewPillStore.shared.pill(forWorkspace: workspaceId)
+        {
+            // A review the user left unsent follows the new agent into its composer, the way
+            // upstream's workspace-scoped attachment reaches every composer in the scope.
+            ComposerAttachmentStore.shared.syncReview(
+                pill.attachment, reviewDraftKey: pill.key, for: agentId)
+        }
         // The user may have opened something else while the create was in flight; their screen
         // wins over this draft's.
         guard self.draft === draft else { return }
