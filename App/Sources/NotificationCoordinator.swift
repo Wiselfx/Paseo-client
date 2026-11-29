@@ -108,11 +108,19 @@ final class NotificationCoordinator {
         }
     }
 
-    /// Posts every intent. Silently drops them when notifications are off or permission is denied.
+    /// Posts every intent whose event switch is on. Silently drops them when notifications are
+    /// off or permission is denied.
+    ///
+    /// Settings → Notifications → Events has one switch per built-in event. An intent naming an
+    /// event this build does not know yet is delivered rather than silently dropped.
     func deliver(_ intents: [AttentionIntent]) async {
-        guard !intents.isEmpty, isEnabled else { return }
+        guard isEnabled else { return }
+        let deliverable = intents.filter { intent in
+            intent.notificationEvent?.isEnabled() ?? true
+        }
+        guard !deliverable.isEmpty else { return }
         guard await ensureAuthorization() else { return }
-        for intent in intents { post(intent) }
+        for intent in deliverable { post(intent) }
     }
 
     private func ensureAuthorization() async -> Bool {
