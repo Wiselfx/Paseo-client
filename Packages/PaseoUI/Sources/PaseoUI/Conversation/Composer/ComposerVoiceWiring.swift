@@ -62,16 +62,21 @@ struct ComposerVoiceWiring: ViewModifier {
                 .onChange(of: voice.phase) { _, phase in
                     VoiceLog.log.info(
                         "lane phase: \(String(describing: phase), privacy: .public)")
-                    switch phase {
+                    VoiceProbe.emit(.phase(
+                        name: String(describing: phase),
+                        at: Date.now.timeIntervalSince1970))
+                    switch VoicePhaseCapture.action(for: phase) {
                     // Only `.listening` needs a capture start: the engine keeps recording through
                     // `.waiting` and `.playing` (the daemon needs the mic for barge-in), so a
                     // start on every phase change was three Tasks that all returned at the
                     // engine's guard.
-                    case .listening:
+                    case .start:
                         Task { await startCapture() }
-                    default:
+                    case .stop:
                         controller.voiceEngineIfCreated?.stopCapture()
                         UIApplication.shared.isIdleTimerDisabled = false
+                    case .keep:
+                        break
                     }
                 }
                 .onChange(of: voice.nextAudioChunk) { _, chunk in
