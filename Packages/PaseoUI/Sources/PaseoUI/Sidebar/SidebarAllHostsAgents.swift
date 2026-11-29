@@ -22,7 +22,9 @@ struct SidebarAllHostsAgents: View {
         if let fleet, fleet.hasMultipleHosts || !fleet.connectionErrors.isEmpty {
             let agents = fleet.aggregatedAgents
             let failed = fleet.failedHosts
-            VStack(alignment: .leading, spacing: 0) {
+            // Its parent is already lazy, but this section can hold every agent of every host;
+            // a row should not be built until it scrolls near the viewport.
+            LazyVStack(alignment: .leading, spacing: 0) {
                 SidebarSectionHeader(title: "All hosts")
                 if agents.isEmpty && failed.isEmpty {
                     Text("No active agents across your hosts.")
