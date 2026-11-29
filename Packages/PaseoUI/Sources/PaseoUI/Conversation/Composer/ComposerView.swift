@@ -103,7 +103,6 @@ struct ComposerView: View {
     @Environment(\.chatMentionAction) private var chatMentionAction
     @Environment(\.shellDrawer) private var shellDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.shellDrawer) private var shellDrawer
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
     @AppStorage(PaseoSettingsKeys.queueHintSeen) private var queueHintSeen = false

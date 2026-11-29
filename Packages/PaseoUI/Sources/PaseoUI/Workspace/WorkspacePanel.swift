@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Combine
 import PaseoStore
 import SwiftUI
 import UIKit
