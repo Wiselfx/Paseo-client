@@ -111,9 +111,10 @@ does this with an explicit host chooser on the New-workspace screen.
 
 - A background host that refuses a password is marked failed and retried on the next foreground;
   it never opens the password sheet by itself.
-- Adding a host while connected keeps the existing sessions; only the pairing/connect result
-  changes the primary. (The current Add-host sheet still disconnects; that is the next small
-  change.)
+- Adding a host through Scan/Paste pairing while connected keeps the existing sessions; only the
+  new connection becomes primary. The Direct-connection sheet still goes through the standalone
+  connect screen and therefore disconnects the fleet; making that form additive is the next small
+  change.
 - Archived agents are filtered out of the aggregate. Background/hidden workspace agents are not
   included until the daemon advertises them.
 - Aggregation is computed from session properties inside the observing view body, so a delta on

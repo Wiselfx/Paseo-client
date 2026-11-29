@@ -150,6 +150,7 @@ struct RootView: View {
                 .frame(width: 0, height: 0)
         }
         .environment(\.hostSwitch, model.hostContext)
+        .environment(\.hostFleet, model.fleet)
         .sheet(isPresented: $model.addHostRequested) {
             AddHostMethodsSheet(
                 onDirect: { model.addHostRequested = false },
@@ -176,12 +177,22 @@ struct RootView: View {
         .onOpenURL { url in
             handleDeepLink(url)
         }
+        // SA47: the All-hosts sidebar switched primary and asked the shell to open an agent.
+        .onChange(of: model.pendingDeepLink) { _, link in
+            guard let link else { return }
+            model.pendingDeepLink = nil
+            deepLinkTarget = link
+        }
         // A Spotlight agent result routes through the same deep-link path (G16):
         // the id carries no host, so the persisted directory resolves it.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             handleSpotlight(activity)
         }
         .alert(deepLinkMessage?.message ?? "", item: $deepLinkMessage) { _ in
+            Button("OK", role: .cancel) {}
+        }
+        // SA47: a failed switch/add-host connect keeps the current shell up and reports here.
+        .alert(model.hostConnectFailure?.message ?? "", item: $model.hostConnectFailure) { _ in
             Button("OK", role: .cancel) {}
         }
         .onChange(of: model.relayPasswordRequest) { _, request in
@@ -197,10 +208,17 @@ struct RootView: View {
     /// Draft writes are coalesced (200 ms); leaving the app flushes the last keystrokes
     /// whatever screen is up (R1.A; upstream flushes its draft storage on AppState,
     /// `packages/app/src/app/_layout.tsx:997`), and writes the glance snapshot (G14).
+    /// Returning to the front nudges every connected host, not only the one on screen (SA47).
     private func handleScenePhase(_ phase: ScenePhase, session: HostSession) {
-        guard phase == .background else { return }
-        DraftStore.shared.flush()
-        Task { await model.publishGlanceSnapshot(session: session, force: true) }
+        switch phase {
+        case .active:
+            model.reconnectHosts()
+        case .background:
+            DraftStore.shared.flush()
+            Task { await model.publishGlanceSnapshot(session: session, force: true) }
+        default:
+            break
+        }
     }
 
     /// A Spotlight agent result routes through the same deep-link path (G16): the id carries
