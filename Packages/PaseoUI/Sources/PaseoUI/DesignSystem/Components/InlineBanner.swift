@@ -1,11 +1,12 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// One inline message under or above a list: info, warning or failure, with an optional action
-/// and an optional dismiss.
+/// One inline message under or above a list: info, success, warning or failure, with an optional
+/// action and an optional dismiss.
 struct InlineBanner: View {
     enum Kind {
         case info
+        case success
         case warning
         case failure
     }
@@ -83,6 +84,7 @@ struct InlineBanner: View {
     private var fill: Color {
         switch kind {
         case .info, .warning: Palette.chip
+        case .success: Palette.successInk.opacity(0.10)
         case .failure: Palette.failureInk.opacity(0.10)
         }
     }
@@ -90,6 +92,7 @@ struct InlineBanner: View {
     private var titleColor: Color {
         switch kind {
         case .info, .warning: Palette.secondaryInk
+        case .success: Palette.successInk
         case .failure: Palette.failureInk
         }
     }
@@ -97,6 +100,7 @@ struct InlineBanner: View {
     private var iconColor: Color {
         switch kind {
         case .info: Palette.secondaryInk
+        case .success: Palette.successInk
         case .warning: Palette.warning
         case .failure: Palette.failureInk
         }

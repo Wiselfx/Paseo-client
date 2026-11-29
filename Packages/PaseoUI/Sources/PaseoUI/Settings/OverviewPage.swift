@@ -94,6 +94,7 @@ struct OverviewPage: View {
                         message: restartErrorMessage(restartError))
                         .panelRow(Palette.background)
                 }
+                DaemonUpdateCard(session: session)
             } header: {
                 Text("Daemon")
             }

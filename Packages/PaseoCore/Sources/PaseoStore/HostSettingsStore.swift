@@ -71,6 +71,13 @@ public final class HostSettingsStore {
     /// only makes sense when it is advertised. Upstream gates the same row on it
     /// (`packages/app/src/screens/settings/host-page.tsx:568-571`).
     public private(set) var terminalsSurviveRestart = false
+    /// `features.daemonSelfUpdate`: only capable daemons accept `daemon.update.request`.
+    public private(set) var supportsSelfUpdate = false
+    /// `features.daemonStatusRpc`: the update flow reads `daemon.get_status` to prove the
+    /// replacement worker's version.
+    public private(set) var supportsDaemonStatus = false
+    /// A Desktop-bundled daemon: it reports self-update but only Paseo Desktop may run it.
+    public private(set) var desktopManaged = false
 
     // Presence state. The app drives this from focus and visibility changes.
     public private(set) var isPresenting = false
@@ -755,6 +762,141 @@ public final class HostSettingsStore {
         return false
     }
 
+    // MARK: Daemon update
+
+    /// The daemon's update phases, plus the two outcomes that outlive the request.
+    public enum DaemonUpdateState: Sendable, Equatable {
+        case idle
+        /// A phase reported by `daemon.update.progress` (or `.starting` until the first one).
+        case updating(DaemonUpdatePhase)
+        /// The replacement worker answered and reported the installed version.
+        case complete(workerVersion: String)
+        /// `title` is the card's banner title; `message` is the daemon's or upstream's detail.
+        case failed(title: String, message: String)
+    }
+
+    public private(set) var daemonUpdate: DaemonUpdateState = .idle
+    /// Correlates `daemon.update.progress` with the request this store sent.
+    private var activeUpdateRequestId: String?
+
+    private var isUpdatingDaemon: Bool {
+        if case .updating = daemonUpdate { return true }
+        return false
+    }
+
+    /// Updates the daemon to the latest published version and waits for the replacement worker.
+    ///
+    /// Upstream `updateDaemonFromSettings` (`daemon-lifecycle.ts:61-93`): read the worker's
+    /// status, send the update, poll until a different pid answers, then require that worker's
+    /// version to equal the one the daemon installed. The update response arrives before the
+    /// restart, so it alone is not success.
+    public func updateDaemon() async {
+        guard !isUpdatingDaemon, supportsSelfUpdate, !desktopManaged else { return }
+        guard supportsDaemonStatus else {
+            daemonUpdate = .failed(
+                title: "Update failed",
+                message: "Failed to update the daemon: Update the host to read daemon status.")
+            return
+        }
+        daemonUpdate = .updating(.starting)
+        defer { activeUpdateRequestId = nil }
+        do {
+            let previous = try await readDaemonStatus()
+            guard previous.serverId == serverID else {
+                throw UpdateFailure(
+                    title: "Update failed",
+                    message: "Failed to update the daemon: Daemon identity changed.")
+            }
+
+            let requestId = "settings_daemon_update_\(previous.serverId)"
+            activeUpdateRequestId = requestId
+            var request = DaemonUpdateRequest()
+            request.requestId = requestId
+            // The daemon answers only after npm finishes, which can take minutes on a remote
+            // host; upstream gives this call five minutes (daemon-client-core.ts:4728-4749).
+            let installed = try await client.send(request, timeout: .seconds(300))
+            guard installed.success else {
+                throw UpdateFailure(
+                    title: "Update failed",
+                    message: "Failed to update the daemon: "
+                        + (installed.error ?? "Package installation failed"))
+            }
+
+            let worker: DaemonGetStatusRequest.Response
+            do {
+                worker = try await replacementWorker(after: previous)
+            } catch {
+                throw UpdateFailure(
+                    title: "Update failed",
+                    message: "Package installed; replacement worker version was not confirmed. "
+                        + hostSettingsErrorText(error))
+            }
+            guard let newVersion = installed.newVersion, let workerVersion = worker.version,
+                workerVersion == newVersion
+            else {
+                throw UpdateFailure(
+                    title: "Update failed",
+                    message: "Package installed; replacement worker version was not confirmed. "
+                        + "Expected installed version \(installed.newVersion ?? "unknown"); "
+                        + "observed worker \(worker.version ?? "unknown").")
+            }
+            daemonUpdate = .complete(workerVersion: workerVersion)
+        } catch let failure as UpdateFailure {
+            daemonUpdate = .failed(title: failure.title, message: failure.message)
+        } catch {
+            daemonUpdate = .failed(
+                title: "Update failed",
+                message: "Failed to update the daemon: \(hostSettingsErrorText(error))")
+        }
+    }
+
+    private func readDaemonStatus() async throws -> DaemonGetStatusRequest.Response {
+        try await client.send(DaemonGetStatusRequest(), timeout: .seconds(60))
+    }
+
+    /// Polls until the worker pid changes. While the daemon restarts the socket drops; those
+    /// connection failures are expected and retried. A different daemon identity is not.
+    private func replacementWorker(
+        after previous: DaemonGetStatusRequest.Response
+    ) async throws -> DaemonGetStatusRequest.Response {
+        let deadline = ContinuousClock.now + .seconds(600)
+        while ContinuousClock.now < deadline {
+            do {
+                let current = try await readDaemonStatus()
+                guard current.serverId == previous.serverId else {
+                    throw DaemonIdentityChanged()
+                }
+                if current.pid != previous.pid { return current }
+            } catch let error as ConnectionError where isReconnectFailure(error) {
+                // Expected while the daemon restarts.
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        throw DaemonReplacementTimeout()
+    }
+
+    private func isReconnectFailure(_ error: ConnectionError) -> Bool {
+        switch error {
+        case .disconnected, .timeout, .closed, .transport: true
+        case .rejected, .protocolViolation: false
+        }
+    }
+
+    private struct UpdateFailure: Error, Sendable {
+        var title: String
+        var message: String
+    }
+
+    private struct DaemonIdentityChanged: LocalizedError, Sendable {
+        var errorDescription: String? { "Daemon identity changed." }
+    }
+
+    private struct DaemonReplacementTimeout: LocalizedError, Sendable {
+        var errorDescription: String? {
+            "Replacement worker could not be confirmed. Check daemon status and logs."
+        }
+    }
+
     // MARK: Presence
 
     /// Starts the 15 s heartbeat and sends one immediately. Call when the app becomes active.
@@ -905,6 +1047,9 @@ public final class HostSettingsStore {
         supportsMetadataInstructions = info?.hasFeature("metadataGenerationInstructions") ?? false
         supportsConfigReload = info?.hasFeature("daemonConfigReload") ?? false
         terminalsSurviveRestart = info?.hasFeature("terminalsSurviveRestart") ?? false
+        supportsSelfUpdate = info?.hasFeature("daemonSelfUpdate") ?? false
+        supportsDaemonStatus = info?.hasFeature("daemonStatusRpc") ?? false
+        desktopManaged = info?.desktopManaged == true
         serverID = info?.serverId
         if !supportsDaemonDiagnostics, diagnosticsState != .loading {
             diagnosticsState = .unsupported
@@ -954,6 +1099,15 @@ public final class HostSettingsStore {
             handleProviderUpdateProgress(raw)
         case "provider.installation.update.cleared":
             handleProviderUpdateCleared(raw)
+        case "daemon.update.progress":
+            guard
+                case .updating = daemonUpdate,
+                let progress = try? JSONDecoder().decode(
+                    SessionPayloadEnvelope<DaemonUpdateProgress>.self, from: raw
+                ).payload,
+                progress.requestId == activeUpdateRequestId
+            else { return }
+            daemonUpdate = .updating(progress.phase)
         default:
             return
         }

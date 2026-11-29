@@ -182,6 +182,9 @@ public struct ServerInfo: Decodable, Sendable, Hashable {
     public var machineKind: String?
     public var version: String?
     public var protocolVersion: Int?
+    /// A daemon bundled with Paseo Desktop. It advertises self-update but refuses to run it;
+    /// the Desktop app updates it instead (`messages.ts:4064-4065`).
+    public var desktopManaged: Bool?
     public var permissions: [String]?
     public var features: [String: JSONValue]?
     /// Daemon readiness per capability (`capabilities.voice`, absent on old daemons).
