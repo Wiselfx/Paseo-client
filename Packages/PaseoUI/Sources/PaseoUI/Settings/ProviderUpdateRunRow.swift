@@ -30,7 +30,10 @@ struct ProviderUpdateRunRow: View {
     }
 
     private var title: String? {
-        if isUpdating || startError != nil { return nil }
+        if isUpdating { return nil }
+        // A refused start is a failed update, not a heading-less error: upstream still shows
+        // "Update failed" above the host's reason.
+        if startError != nil { return "Update failed" }
         guard let update else { return nil }
         return update.operation.isSucceeded ? "Updated" : "Update failed"
     }

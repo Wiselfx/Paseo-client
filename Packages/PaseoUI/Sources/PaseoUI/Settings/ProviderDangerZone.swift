@@ -1,12 +1,16 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// Provider detail: the config-owned provider's removal. The page owns the confirmation dialog
-/// and the request, so this row only reports its in-flight state and error.
+/// Provider detail: the config-owned provider's removal. This row owns the confirmation dialog,
+/// attached to the Remove button so it presents from its source; the page owns the request and
+/// passes its outcome back as the in-flight state and error.
 struct ProviderDangerZone: View {
+    let providerLabel: String
     let isRemoving: Bool
     let error: String?
     let onRemove: () -> Void
+
+    @State private var confirmRemove = false
 
     var body: some View {
         SettingsSectionLabel(title: "Danger zone")
@@ -22,7 +26,9 @@ struct ProviderDangerZone: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: Space.sm)
-                Button(action: onRemove) {
+                Button {
+                    confirmRemove = true
+                } label: {
                     Group {
                         if isRemoving {
                             HStack(spacing: Space.sm) {
@@ -46,6 +52,16 @@ struct ProviderDangerZone: View {
                 .disabled(isRemoving)
                 .accessibilityLabel(isRemoving ? "Removing provider" : "Remove provider")
                 .accessibilityIdentifier("settings.providers.remove")
+                .confirmationDialog(
+                    "Remove \(providerLabel)?",
+                    isPresented: $confirmRemove,
+                    titleVisibility: .visible
+                ) {
+                    Button("Remove", role: .destructive) { onRemove() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This deletes the provider entry from config.json. It cannot be undone.")
+                }
             }
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)

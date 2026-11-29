@@ -59,9 +59,9 @@ struct ProviderInstallationSection: View {
                     SettingsSectionLabel(title: "Installation")
                     RowGroup {
                         installationRow
-                        if isInstalled || isUpdating {
+                        if showsUpdatesRow {
                             RowDivider()
-                            updatesRow
+                            updatesRow()
                         }
                         if showsUpdateRun {
                             RowDivider()
@@ -201,6 +201,18 @@ struct ProviderInstallationSection: View {
     }
 
     // MARK: Updates
+
+    /// Upstream shows the Updates row only when it has something to say: an update to offer, a
+    /// check that answered, or a check that failed. A provider that offers no update and is still
+    /// checking (or cannot check) keeps the version row alone.
+    private var showsUpdatesRow: Bool {
+        guard isInstalled || isUpdating else { return false }
+        if case .failed = updates { return true }
+        if case .ready(.some) = updates { return true }
+        return isUpdating
+            || installation?.canUpdate == true
+            || url(installation?.updateUrl) != nil
+    }
 
     private func updatesRow() -> some View {
         HStack(alignment: .center, spacing: Space.md) {

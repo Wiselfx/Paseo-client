@@ -11,7 +11,6 @@ struct ProviderDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var confirmRemove = false
     @State private var removing = false
     @State private var removeError: String?
 
@@ -48,9 +47,10 @@ struct ProviderDetailSheet: View {
                 CustomModelsSection(session: session, providerID: providerID)
                 if canRemove || removing {
                     ProviderDangerZone(
+                        providerLabel: entry?.label ?? providerID,
                         isRemoving: removing,
                         error: removeError,
-                        onRemove: { confirmRemove = true }
+                        onRemove: { removeProvider() }
                     )
                 }
             }
@@ -76,16 +76,6 @@ struct ProviderDetailSheet: View {
             if session.agentControl.phase == .idle {
                 await session.agentControl.loadCatalog()
             }
-        }
-        .confirmationDialog(
-            "Remove \(entry?.label ?? providerID)?",
-            isPresented: $confirmRemove,
-            titleVisibility: .visible
-        ) {
-            Button("Remove", role: .destructive) { removeProvider() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This deletes the provider entry from config.json. It cannot be undone.")
         }
     }
 
