@@ -64,6 +64,15 @@ struct ComposerView: View {
     private var draftDictation: DictationController { draftDictationHolder.controller }
     @State private var showDraftControls = false
     @State private var showDraftFullScreen = false
+    /// A voice control chosen in the full-screen editor. The start waits for the cover's
+    /// `onDismiss` so the dictation overlay or voice bar underneath is on screen first, matching
+    /// upstream's `exitFullscreen()` before either start.
+    @State private var fullScreenVoiceRequest: FullScreenVoiceRequest?
+
+    private enum FullScreenVoiceRequest {
+        case dictation
+        case voice
+    }
 
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var showCameraPicker = false
@@ -414,10 +423,14 @@ struct ComposerView: View {
                 DraftControlsSheet(session: session, draft: draft)
             }
         }
-        .fullScreenCover(isPresented: fullScreenComposerBinding) {
+        .fullScreenCover(
+            isPresented: fullScreenComposerBinding,
+            onDismiss: startRequestedFullScreenVoice
+        ) {
             FullScreenComposer(
                 draft: textBinding,
-                isRunning: store?.isRunning ?? false
+                isRunning: store?.isRunning ?? false,
+                voiceControls: fullScreenVoiceControls
             ) { send() }
         }
         .modifier(ComposerSheets(
@@ -464,6 +477,39 @@ struct ComposerView: View {
                     showDraftFullScreen = value
                 }
             })
+    }
+
+    /// CP41 (absorbs DV14): the full-screen editor gets the same dictation and voice entries the
+    /// inline card has, and reports a start back here. Conditions mirror `dictateButton` and
+    /// `primaryState`: no mic while voice owns the lane (or is starting), and the voice entry only
+    /// where the inline primary would be `.voice` — the host offers it, nothing is typed or
+    /// attached, and no turn is running.
+    private var fullScreenVoiceControls: FullScreenComposer.VoiceControls {
+        let dictation = activeDictation
+        let voiceStarting = voice?.phase == .starting
+        let voiceLive = voiceActiveForAgent
+        return FullScreenComposer.VoiceControls(
+            showsMic: !voiceLive && !voiceStarting && dictation != nil,
+            isDictating: dictation?.isListening == true,
+            onStopDictation: { dictation?.stop(keepingDraft: true) },
+            onRequestDictation: { fullScreenVoiceRequest = .dictation },
+            showsVoiceEntry:
+                !isDraft && !voiceLive && !voiceStarting && store?.isRunning != true
+                && !hasUploadingAttachment && draftIsBlank && readyAttachments.isEmpty
+                && voiceCanStart && voice?.isVoiceSwitching != true
+                && dictation?.isListening != true,
+            onRequestVoice: { fullScreenVoiceRequest = .voice })
+    }
+
+    /// Runs the control chosen in the full-screen editor once the cover is gone. Both entries
+    /// leave full screen before starting, as upstream does, so their controls are visible.
+    private func startRequestedFullScreenVoice() {
+        guard let request = fullScreenVoiceRequest else { return }
+        fullScreenVoiceRequest = nil
+        switch request {
+        case .dictation: activeDictation?.toggle(currentDraft: text)
+        case .voice: toggleVoiceMode()
+        }
     }
 
     /// The draft overlays its add button on the field's leading edge at rest, so the field keeps
