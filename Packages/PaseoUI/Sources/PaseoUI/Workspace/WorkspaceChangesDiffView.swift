@@ -237,8 +237,13 @@ struct WorkspaceChangesDiffView: View {
     /// The mono advance width, measured once on the main actor (UIKit fonts never cross into the
     /// off-main build).
     private static func characterWidth() -> CGFloat {
-        let size = TextRole.code.size
-        let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        // The measured advance must match the face `.paseo(.code)` draws with: Interface size
+        // scales the role and Code font can replace the system mono family.
+        let size = TextRole.code.size * ClaudeInterfaceSize.scale()
+        let family = ClaudeCodeFont.current()
+        let custom: UIFont? = family.isEmpty ? nil : UIFont(name: family, size: size)
+        let font =
+            custom ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
         return ("M" as NSString).size(withAttributes: [.font: font]).width
     }
 

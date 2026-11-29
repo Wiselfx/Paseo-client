@@ -9,7 +9,7 @@ struct GeneralPage: View {
     var body: some View {
         PageList {
             GeneralAppearanceSection()
-            GeneralFontsSection()
+            FontSettingsSection()
             GeneralYouSection()
             GeneralFeedbackSection()
             GeneralNotificationsSection()

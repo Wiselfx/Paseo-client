@@ -14,6 +14,8 @@ enum ProseFonts {
         let relativeTo: Font.TextStyle
         let weight: Font.Weight
         let italic: Bool
+        /// Included so changing the Code font setting builds the new family, not the old face.
+        let family: String
     }
 
     private static let fonts = Mutex<[Key: Font]>([:])
@@ -41,11 +43,21 @@ enum ProseFonts {
         _ face: TextRole.Face, size: CGFloat, relativeTo style: Font.TextStyle, weight: Font.Weight,
         italic: Bool = false
     ) -> Font {
-        let key = Key(face: face, size: size, relativeTo: style, weight: weight, italic: italic)
+        // A user-chosen code family replaces the system mono face everywhere code is drawn (code
+        // blocks, diffs, terminal output). An unresolvable family falls back to the system face.
+        let family = face == .mono ? ClaudeCodeFont.current() : ""
+        let key = Key(
+            face: face, size: size, relativeTo: style, weight: weight, italic: italic,
+            family: family)
         return fonts.withLock { cache in
             if let hit = cache[key] { return hit }
             let font: Font
-            if Typography.baseName(face) != nil {
+            if !family.isEmpty {
+                var built = Font.custom(family, size: size, relativeTo: style)
+                if weight != .regular { built = built.weight(weight) }
+                if italic { built = built.italic() }
+                font = built
+            } else if Typography.baseName(face) != nil {
                 // A real face gets no `.weight()`/`.italic()`: the file declares the instance, and
                 // the modifier was the bug. A named instance CoreText does not expose falls back
                 // to the family's regular roman, which keeps the modifiers it had before.

@@ -56,24 +56,29 @@ enum Typography {
     private struct Key: Hashable {
         let role: TextRole
         let weight: Font.Weight?
+        /// Included so changing Interface size builds a new face instead of serving the old one.
+        let scale: CGFloat
     }
 
     private static let fonts = Mutex<[Key: Font]>([:])
 
     static func font(_ role: TextRole, weight: Font.Weight?) -> Font {
-        let key = Key(role: role, weight: weight)
+        let scale = ClaudeInterfaceSize.scale()
+        let key = Key(role: role, weight: weight, scale: scale)
         return fonts.withLock { cache in
             if let hit = cache[key] { return hit }
-            let font = make(role: role, weight: weight ?? .regular)
+            let font = make(role: role, weight: weight ?? .regular, scale: scale)
             cache[key] = font
             return font
         }
     }
 
-    /// A role's font: the family's real face at the role's size, from the one builder prose uses.
-    private static func make(role: TextRole, weight: Font.Weight) -> Font {
+    /// A role's font: the family's real face at the role's size scaled by Interface size, from the
+    /// one builder prose uses.
+    private static func make(role: TextRole, weight: Font.Weight, scale: CGFloat) -> Font {
         ProseFonts.font(
-            role.face, size: role.size, relativeTo: role.relativeTo, weight: weight, italic: false)
+            role.face, size: role.size * scale, relativeTo: role.relativeTo, weight: weight,
+            italic: false)
     }
 
     private struct GlyphKey: Hashable {
@@ -129,15 +134,16 @@ enum Typography {
     /// for the role's text style, so `adjustsFontForContentSizeCategory` keeps working.
     static func uiFont(_ role: TextRole, weight: Font.Weight = .regular) -> UIFont {
         let resolvedWeight = role.bakedWeight ?? weight
-        let system = UIFont.systemFont(ofSize: role.size, weight: resolvedWeight.uiWeight)
+        let size = role.size * ClaudeInterfaceSize.scale()
+        let system = UIFont.systemFont(ofSize: size, weight: resolvedWeight.uiWeight)
         let base: UIFont
         switch role.face {
         case .sans:
             base = system
         case .serif:
-            base = system.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: role.size) } ?? system
+            base = system.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: size) } ?? system
         case .mono:
-            base = UIFont.monospacedSystemFont(ofSize: role.size, weight: resolvedWeight.uiWeight)
+            base = UIFont.monospacedSystemFont(ofSize: size, weight: resolvedWeight.uiWeight)
         }
         return UIFontMetrics(forTextStyle: role.relativeTo.uiTextStyle).scaledFont(for: base)
     }
