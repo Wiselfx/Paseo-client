@@ -22,6 +22,8 @@ struct MarkdownBlockView: View {
                 imageContent(image)
             } else {
                 MarkdownInlineText(content: content, theme: theme)
+                    .markdownLinkMenu(
+                        content.linkMenuTargets, onOpen: { context.onAction(.openLink($0)) })
             }
         case .heading(let level, let content):
             MarkdownInlineText(
@@ -29,7 +31,10 @@ struct MarkdownBlockView: View {
                 font: (theme.headingFonts.isEmpty
                     ? ProseFonts.serif(size: theme.bodySize, relativeTo: .headline, weight: .semibold)
                     : theme.headingFonts[min(max(level - 1, 0), theme.headingFonts.count - 1)])
-            ).accessibilityAddTraits(.isHeader)
+            )
+            .accessibilityAddTraits(.isHeader)
+            .markdownLinkMenu(
+                content.linkMenuTargets, onOpen: { context.onAction(.openLink($0)) })
         case .rule:
             Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule")
         case .quote(let children):

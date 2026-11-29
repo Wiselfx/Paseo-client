@@ -129,6 +129,18 @@ import Testing
     #expect(
         doc.blocks == [.quote([.paragraph([.text("Hello [!NOTE]")])])])
 }
+@Test func markdownLinkMenuTargetsAreTheWebLinksInReadingOrder() {
+    let doc = MarkdownDocumentModel(
+        source:
+            "[A](https://a.test) **and [B](https://b.test)**, `[C](https://c.test)` and [file](paseo-file://x)"
+    )
+    guard case .paragraph(let parts) = doc.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(parts.linkMenuTargets.map(\.destination) == ["https://a.test", "https://b.test"])
+    #expect(parts.linkMenuTargets.map(\.label) == ["A", "B"])
+}
 @Test func markdownEmptyAndEscapedMarkersRemainLiteral() {
     #expect(MarkdownDocumentModel(source: " \n ").blocks.isEmpty)
     #expect(
