@@ -20,6 +20,9 @@ public struct ConnectView: View {
     /// Every saved daemon, most recent first. Provided by the app.
     var hosts: [HostSwitchEntry]
     var onConnect: () -> Void
+    /// The Advanced field holds a pairing link (`relay://…` or `…#connect=…`): hand it to the
+    /// pairing flow, which owns confirmation and the password prompt.
+    var onRelayLink: (String) -> Void
     var onConnectSaved: (UUID) -> Void
     var onForgetSaved: (UUID) -> Void
     var onRenameSaved: (UUID, String) -> Void
@@ -37,6 +40,7 @@ public struct ConnectView: View {
         host: Binding<String>, port: Binding<String>, password: Binding<String>,
         useTLS: Binding<Bool>, connectionURI: Binding<String>, status: Status,
         hosts: [HostSwitchEntry], onConnect: @escaping () -> Void,
+        onRelayLink: @escaping (String) -> Void,
         onConnectSaved: @escaping (UUID) -> Void,
         onForgetSaved: @escaping (UUID) -> Void,
         onRenameSaved: @escaping (UUID, String) -> Void
@@ -49,6 +53,7 @@ public struct ConnectView: View {
         self.status = status
         self.hosts = hosts
         self.onConnect = onConnect
+        self.onRelayLink = onRelayLink
         self.onConnectSaved = onConnectSaved
         self.onForgetSaved = onForgetSaved
         self.onRenameSaved = onRenameSaved
@@ -78,7 +83,7 @@ public struct ConnectView: View {
     private var canConnect: Bool {
         guard !connecting else { return false }
         switch uriState {
-        case .valid: return true
+        case .valid, .relay: return true
         case .invalid: return false
         case .empty:
             return !trimmedHost.isEmpty && hostError == nil && portNumber != nil
@@ -107,7 +112,7 @@ public struct ConnectView: View {
                                     showsBackButton: !hosts.isEmpty,
                                     portError: portError, hostError: hostError, uriError: uriError,
                                     canConnect: canConnect,
-                                    onBack: { showAddForm = false }, onConnect: onConnect)
+                                    onBack: { showAddForm = false }, onConnect: submit)
                             } else {
                                 SavedHostsCard(
                                     hosts: hosts, connecting: connecting,
@@ -130,7 +135,7 @@ public struct ConnectView: View {
                         }
                         if showAddForm || hosts.isEmpty {
                             ConnectSubmitButton(
-                                status: status, canConnect: canConnect, action: onConnect)
+                                status: status, canConnect: canConnect, action: submit)
                         }
                         Spacer(minLength: 24)
                         Text(
@@ -180,6 +185,16 @@ public struct ConnectView: View {
             Button("Cancel", role: .cancel) { forgetTarget = nil }
         } message: { _ in
             Text("The password stored on this device for this host is removed too. The host itself isn't changed.")
+        }
+    }
+
+    /// Connect, unless the Advanced field holds a pairing link: that one goes to the pairing
+    /// sheet (confirmation, password prompt), never to the direct dialer.
+    private func submit() {
+        if case .relay = uriState {
+            onRelayLink(connectionURI.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            onConnect()
         }
     }
 

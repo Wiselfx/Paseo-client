@@ -82,6 +82,7 @@ struct RootView: View {
             useTLS: $model.useTLS, connectionURI: $model.connectionURI,
             status: status, hosts: model.savedHostsSnapshot,
             onConnect: { Task { await model.connect() } },
+            onRelayLink: { payload in stagePairing(payload) },
             onConnectSaved: { id in Task { await model.connectToSaved(id) } },
             onForgetSaved: { id in model.forgetSavedHost(id) },
             onRenameSaved: { id, label in model.renameSavedHost(id, label: label) })
