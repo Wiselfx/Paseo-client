@@ -355,19 +355,27 @@ extension PaseoSidebar {
                 if l == r { return left.workspace.id > right.workspace.id }
                 return l > r
             }
-            .map { $0.workspace }
+            .map(\.id)
         let stored = preferences.workspaceOrder(projectId: manualOrderScope(projectId))
-        let visibleIds = Set(baseline.map(\.id))
+        let byId = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
+        return Self.manualOrderIds(baseline: baseline, stored: stored).compactMap { byId[$0] }
+    }
+
+    /// Upstream `prependMissingOrderKeys` then the stored permutation: workspaces the stored
+    /// order has not seen yet join the head in baseline (creation) order, the stored order
+    /// arranges the visible ones, and anything the baseline still holds closes the list. Pure so
+    /// the semantics are unit-testable without a live sidebar.
+    nonisolated static func manualOrderIds(baseline: [String], stored: [String]) -> [String] {
+        let baselineIds = Set(baseline)
         let storedSet = Set(stored)
-        let storedVisible = stored.filter { visibleIds.contains($0) }
-        let missing = baseline.map(\.id).filter { !storedSet.contains($0) }
+        let storedVisible = stored.filter { baselineIds.contains($0) }
+        let missing = baseline.filter { !storedSet.contains($0) }
         var seen: Set<String> = []
         var order = (missing + storedVisible).filter { seen.insert($0).inserted }
-        for workspace in baseline where !seen.contains(workspace.id) {
-            order.append(workspace.id)
+        for id in baseline where !seen.contains(id) {
+            order.append(id)
         }
-        let byId = Dictionary(uniqueKeysWithValues: workspaces.map { ($0.id, $0) })
-        return order.compactMap { byId[$0] }
+        return order
     }
 
     /// Applies a drag inside a project: the visible order becomes `draggedId` moved before or
@@ -377,22 +385,47 @@ extension PaseoSidebar {
         projectId: String, visibleIds: [String], draggedId: String, targetId: String,
         insertAfter: Bool
     ) {
+        guard
+            let reordered = Self.movedVisibleIds(
+                visibleIds: visibleIds, draggedId: draggedId, targetId: targetId,
+                insertAfter: insertAfter)
+        else { return }
+        let scope = manualOrderScope(projectId)
+        let stored = preferences.workspaceOrder(projectId: scope)
+        guard
+            let next = Self.mergedManualOrder(
+                stored: stored, visibleIds: visibleIds, reorderedVisibleIds: reordered),
+            next != stored
+        else { return }
+        Haptics.selection()
+        preferences.setWorkspaceOrder(projectId: scope, order: next)
+    }
+
+    /// The visible list with `draggedId` moved before or after `targetId`, or nil when the drop
+    /// is not a move this list can make. Pure so the reorder can be tested headlessly.
+    nonisolated static func movedVisibleIds(
+        visibleIds: [String], draggedId: String, targetId: String, insertAfter: Bool
+    ) -> [String]? {
         guard draggedId != targetId, let source = visibleIds.firstIndex(of: draggedId) else {
-            return
+            return nil
         }
         var reordered = visibleIds
         reordered.remove(at: source)
-        guard let target = reordered.firstIndex(of: targetId) else { return }
+        guard let target = reordered.firstIndex(of: targetId) else { return nil }
         reordered.insert(draggedId, at: insertAfter ? target + 1 : target)
+        return reordered
+    }
+
+    /// Upstream's `mergeWithRemainder` behind its `hasVisibleOrderChanged` guard: a drop that
+    /// leaves the on-screen order unchanged writes nothing, so keys for hidden or filtered rows
+    /// keep their stored place and no haptic fires on a no-op drop.
+    nonisolated static func mergedManualOrder(
+        stored: [String], visibleIds: [String], reorderedVisibleIds: [String]
+    ) -> [String]? {
+        guard reorderedVisibleIds != visibleIds else { return nil }
         let visibleSet = Set(visibleIds)
-        let scope = manualOrderScope(projectId)
-        let remainder = preferences.workspaceOrder(projectId: scope).filter {
-            !visibleSet.contains($0)
-        }
-        let next = reordered + remainder
-        guard next != preferences.workspaceOrder(projectId: scope) else { return }
-        Haptics.selection()
-        preferences.setWorkspaceOrder(projectId: scope, order: next)
+        let remainder = stored.filter { !visibleSet.contains($0) }
+        return reorderedVisibleIds + remainder
     }
 
     /// Manual order is per host and project: the same repo path can exist on two hosts, and a

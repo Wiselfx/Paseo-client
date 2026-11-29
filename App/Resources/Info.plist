@@ -48,6 +48,19 @@
 	<string>Paseo saves images you choose to your photo library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Paseo uses on-device speech recognition to dictate into the composer.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.paseo.sidebar-workspace-order</string>
+			<key>UTTypeDescription</key>
+			<string>Paseo sidebar workspace order</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

@@ -7,8 +7,8 @@ import SwiftUI
 struct SidebarReorderableWorkspaceRow: View {
     let model: SidebarRowModel
     let actions: SidebarRowActions
-    /// The visible order, which is the drag payload's allowlist: a drop carrying any other
-    /// string (sandboxed text, say) is ignored.
+    /// The visible order, which is the drag payload's allowlist: a drop carrying a workspace
+    /// outside this project's rows is ignored.
     let visibleIds: [String]
     let onMove: (_ draggedId: String, _ targetId: String, _ insertAfter: Bool) -> Void
 
@@ -30,8 +30,9 @@ struct SidebarReorderableWorkspaceRow: View {
         } action: { height in
             rowHeight = height
         }
-        .dropDestination(for: String.self) { items, location in
-            guard let draggedId = items.first, draggedId != model.workspace.id,
+        .dropDestination(for: SidebarWorkspaceDragPayload.self) { items, location in
+            guard let draggedId = items.first?.workspaceId,
+                draggedId != model.workspace.id,
                 visibleIds.contains(draggedId)
             else { return false }
             onMove(draggedId, model.workspace.id, location.y > rowHeight / 2)
@@ -47,9 +48,20 @@ struct SidebarReorderableWorkspaceRow: View {
             .foregroundStyle(Palette.tertiaryInk)
             .frame(width: 30, height: 44)
             .contentShape(.rect)
-            .draggable(model.workspace.id)
+            .draggable(SidebarWorkspaceDragPayload(workspaceId: model.workspace.id))
             .accessibilityLabel("Reorder \(model.title)")
             .accessibilityHint("Drag to change the workspace order")
+            // VoiceOver cannot drag; these call the same move the drop does, so touch and
+            // assistive input cannot disagree about the resulting order.
+            .accessibilityAction(named: "Move up") { move(by: -1) }
+            .accessibilityAction(named: "Move down") { move(by: 1) }
+    }
+
+    private func move(by offset: Int) {
+        guard let index = visibleIds.firstIndex(of: model.workspace.id),
+            visibleIds.indices.contains(index + offset)
+        else { return }
+        onMove(model.workspace.id, visibleIds[index + offset], offset > 0)
     }
 }
 #endif

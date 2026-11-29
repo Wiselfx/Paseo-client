@@ -41,6 +41,8 @@ extension PaseoSidebar {
                 }
             }
             .accessibilityAddTraits(isLabelFilterSelected(label.name) ? .isSelected : [])
+            // A filter is multi-select, so the menu must stay open while keys are toggled.
+            .menuActionDismissBehavior(.disabled)
         }
         Button {
             Haptics.selection()
@@ -59,12 +61,14 @@ extension PaseoSidebar {
             }
         }
         .accessibilityAddTraits(isUnlabelledFilterSelected ? .isSelected : [])
+        .menuActionDismissBehavior(.disabled)
         if isLabelFilterActive {
             Divider()
             Button("Clear filter") {
                 Haptics.selection()
                 clearLabelFilter()
             }
+            .menuActionDismissBehavior(.disabled)
         }
         Divider()
         Button("Manage labels…", systemImage: "slider.horizontal.3") {
@@ -94,6 +98,7 @@ extension PaseoSidebar {
         }
         .accessibilityLabel("All projects")
         .accessibilityAddTraits(selected.isEmpty ? .isSelected : [])
+        .menuActionDismissBehavior(.disabled)
         ForEach(session.workspaceDirectory.projects) { project in
             Button {
                 Haptics.selection()
@@ -111,6 +116,8 @@ extension PaseoSidebar {
             .accessibilityLabel(projectTitle(project))
             .accessibilityAddTraits(
                 selected.contains(project.projectId) ? .isSelected : [])
+            // A filter is multi-select, so the menu must stay open while keys are toggled.
+            .menuActionDismissBehavior(.disabled)
         }
         if !selected.isEmpty {
             Divider()
@@ -118,6 +125,7 @@ extension PaseoSidebar {
                 Haptics.selection()
                 clearProjectFilter()
             }
+            .menuActionDismissBehavior(.disabled)
         }
     }
 
@@ -132,7 +140,13 @@ extension PaseoSidebar {
                     "Sort",
                     selection: $sidebarSort
                 ) {
-                    ForEach(SidebarSort.allCases) { sort in
+                    // Manual order is the drag arrangement, and the drag lives inside project
+                    // sections; in the other groupings it would silently read as Created.
+                    ForEach(
+                        SidebarSort.allCases.filter {
+                            $0 != .manual || sidebarGrouping == .project
+                        }
+                    ) { sort in
                         Text(sort.title).tag(sort)
                     }
                 }
@@ -150,19 +164,30 @@ extension PaseoSidebar {
                 }
             }
             // Manual order is the user's arrangement; floating running rows would override it.
-            if sidebarGrouping != .status && sidebarSort != .manual {
+            // Manual is only offered in project grouping, where the drag arranges the rows.
+            if sidebarGrouping != .status
+                && !(sidebarGrouping == .project && sidebarSort == .manual)
+            {
                 Toggle("Active first", isOn: $activeFirst).tint(Palette.toggleTint)
             }
             if showsProjectFilter || showsLabelFilter {
                 Divider()
                 if showsProjectFilter {
-                    Menu("Project", systemImage: "folder") {
+                    Menu {
                         projectFilterContent
+                    } label: {
+                        SidebarFilterMenuLabel(
+                            title: "Project", systemImage: "folder",
+                            isActive: !projectFilterIds.isEmpty)
                     }
                 }
                 if showsLabelFilter {
-                    Menu("Labels", systemImage: "tag") {
+                    Menu {
                         labelsFilterContent
+                    } label: {
+                        SidebarFilterMenuLabel(
+                            title: "Labels", systemImage: "tag",
+                            isActive: isLabelFilterActive)
                     }
                 }
             }
@@ -172,6 +197,14 @@ extension PaseoSidebar {
                 .font(.glyph(.large, weight: .light))
                 .foregroundStyle(Palette.tertiaryInk)
                 .frame(width: 44, height: 44)
+        }
+        .onChange(of: sidebarGrouping, initial: true) { _, grouping in
+            // Leaving project grouping takes Manual's drag with it; fall back to Created rather
+            // than leave a sort that cannot arrange anything selected. `initial` also repairs a
+            // stored Manual left by an earlier build while another grouping is active.
+            if grouping != .project && sidebarSort == .manual {
+                sidebarSort = .created
+            }
         }
     }
 
@@ -197,12 +230,11 @@ extension PaseoSidebar {
             available: Set(session.workspaceDirectory.projects.map(\.projectId)))
     }
 
-    func isProjectFilterSelected(_ projectId: String) -> Bool {
-        projectFilterIds.contains(projectId)
-    }
-
     func toggleProjectFilter(_ projectId: String) {
-        var ids = projectFilterIds
+        // Toggle the stored list, not the resolved one: a key naming a project on an away host
+        // must survive (upstream `toggleFilterEntry(state.projectFilters, viewKey)`), so the
+        // filter is still there when that host returns.
+        var ids = Self.decodeProjectFilterIds(projectFilter)
         if ids.contains(projectId) {
             ids.remove(projectId)
         } else {
