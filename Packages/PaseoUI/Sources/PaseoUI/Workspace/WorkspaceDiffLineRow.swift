@@ -93,16 +93,7 @@ struct WorkspaceDiffLineRow: View, Equatable {
     /// The host's token runs, or the plain line when it sent none or when the runs do not cover
     /// the content exactly (colouring a partial line would drop characters).
     private var content: Text {
-        guard let tokens = row.tokens, !tokens.isEmpty,
-            tokens.map({ $0.text }).joined() == row.text
-        else { return Text(row.text.isEmpty ? " " : row.text) }
-        var out = AttributedString()
-        for token in tokens {
-            var part = AttributedString(token.text)
-            part.foregroundColor = DiffSyntaxTint.color(for: token.style, scheme: colorScheme)
-            out += part
-        }
-        return out.characters.isEmpty ? Text(" ") : Text(out)
+        DiffLineContent.text(row.text, tokens: row.tokens, scheme: colorScheme)
     }
 
     private var accessibilityLabel: String {

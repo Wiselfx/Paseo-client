@@ -4,9 +4,9 @@ import SwiftUI
 import UIKit
 import PaseoStore
 
-/// The unified diff for one changed file: pinned hunk headers, old/new line numbers, monospaced
-/// lines on a horizontal scroll view (long lines are never wrapped), and added/removed rows
-/// tinted with the shared diff palette.
+/// One changed file's diff: pinned hunk headers, line numbers, monospaced lines, and added and
+/// removed rows tinted with the shared diff palette. It renders the unified layout or, when the
+/// side-by-side preference is on, paired old/new columns (upstream's `workspace.git.diff.split`).
 ///
 /// The model is built once per `DiffKey` in `@State`; rows are values (they never re-read the
 /// model), so rendering is linear even for a large diff.
@@ -31,6 +31,7 @@ struct WorkspaceChangesDiffView: View {
     @AppStorage(PaseoSettingsKeys.diffHideWhitespace) private var hideWhitespace = false
     @AppStorage(PaseoSettingsKeys.diffWrapLongLines) private var wrapLongLines = false
     @AppStorage(PaseoSettingsKeys.diffCollapseAllHunks) private var collapseAllHunks = false
+    @AppStorage(PaseoSettingsKeys.diffSplitLayout) private var splitLayout = false
     @State private var expandedHunks: Set<Int> = []
     @State private var collapsedHunks: Set<Int> = []
     /// Hunks over 400 lines start collapsed to 40; these are the ones the reader expanded.
@@ -86,8 +87,18 @@ struct WorkspaceChangesDiffView: View {
     /// The snippet shown in the comment sheet: the target line's text, truncated.
     private func snippet(for anchor: LineAnchor) -> String? {
         guard let render else { return nil }
-        for section in render.sections {
-            if let row = section.rows.first(where: { $0.anchor == anchor }) { return row.text }
+        switch render.layout {
+        case .unified:
+            for section in render.sections {
+                if let row = section.rows.first(where: { $0.anchor == anchor }) { return row.text }
+            }
+        case .split:
+            for section in render.splitSections {
+                for row in section.rows {
+                    if row.left?.anchor == anchor { return row.left?.text }
+                    if row.right?.anchor == anchor { return row.right?.text }
+                }
+            }
         }
         return nil
     }
@@ -175,6 +186,16 @@ struct WorkspaceChangesDiffView: View {
         .navigationTitle((file.path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // Upstream's layout toggle (`changes-toggle-layout`): the columns icon while
+                // unified, the justify icon while split.
+                let label: String =
+                    splitLayout ? "Switch to unified diff" : "Switch to side-by-side diff"
+                let icon = splitLayout ? "text.justify" : "rectangle.split.2x1"
+                Button(label, systemImage: icon) {
+                    splitLayout.toggle()
+                }
+            }
             if allowsDiscard, extras.capabilities.supportsDiscardChanges {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(
@@ -199,6 +220,7 @@ struct WorkspaceChangesDiffView: View {
             }
         }
         .paseoFeedback(.selection, trigger: selectionAnchor) { _, new in new != nil }
+        .paseoFeedback(.selection, trigger: splitLayout)
         .paseoFeedback(.selection, trigger: expandedLongHunks)
         .paseoFeedback(.selection, trigger: collapsedHunks)
         .paseoFeedback(.selection, trigger: expandedHunks)
@@ -215,7 +237,8 @@ struct WorkspaceChangesDiffView: View {
         return DiffKey(
             path: file.path,
             signature: "\(file.additions)/\(file.deletions)/\(signature)",
-            hideWhitespace: hideWhitespace)
+            hideWhitespace: hideWhitespace,
+            layout: splitLayout ? .split : .unified)
     }
 
     private func build(_ key: DiffKey) async {
@@ -226,9 +249,10 @@ struct WorkspaceChangesDiffView: View {
         let built: DiffRender
         if lineCount > 500 {
             built = await DiffModel.renderOffMain(
-                file: file, hideWhitespace: hide, unitWidth: unitWidth)
+                file: file, hideWhitespace: hide, unitWidth: unitWidth, layout: key.layout)
         } else {
-            built = DiffModel.render(file: file, hideWhitespace: hide, unitWidth: unitWidth)
+            built = DiffModel.render(
+                file: file, hideWhitespace: hide, unitWidth: unitWidth, layout: key.layout)
         }
         guard !Task.isCancelled, diffKey == key else { return }
         render = built
@@ -329,7 +353,7 @@ struct WorkspaceChangesDiffView: View {
                 message: "The diff for this file was omitted by the host.")
         default:
             if let render {
-                if render.sections.isEmpty {
+                if render.isEmpty {
                     EmptyState(
                         systemImage: "checkmark.circle",
                         title: "No textual changes",
@@ -360,19 +384,42 @@ struct WorkspaceChangesDiffView: View {
     }
 
     /// Hunks over 400 lines start at their first 40.
-    private func isLongCollapsed(_ section: DiffSection) -> Bool {
-        section.rows.count > 400 && !expandedLongHunks.contains(section.hunk)
+    private func isLongCollapsed(hunk: Int, rowCount: Int) -> Bool {
+        rowCount > 400 && !expandedLongHunks.contains(hunk)
     }
 
     private func visibleRows(_ section: DiffSection) -> [DiffModel.Row] {
         if isCollapsed(section.hunk) { return [] }
-        if isLongCollapsed(section) { return Array(section.rows.prefix(40)) }
+        if isLongCollapsed(hunk: section.hunk, rowCount: section.rows.count) {
+            return Array(section.rows.prefix(40))
+        }
+        return section.rows
+    }
+
+    private func visibleSplitRows(_ section: DiffSplitSection) -> [DiffSplitRow] {
+        if isCollapsed(section.hunk) { return [] }
+        // Split rows are pairs; the long-hunk threshold and the "Show N more lines" label count
+        // source lines, so a replacement pair contributes two, exactly like the unified layout.
+        if isLongCollapsed(hunk: section.hunk, rowCount: section.sourceLineCount) {
+            return section.prefix(sourceLines: 40)
+        }
         return section.rows
     }
 
     // MARK: Scroll
 
     @ViewBuilder private func diffScroll(
+        render: DiffRender, drafts: [LineAnchor: [WorkspaceReviewDraftComment]]
+    ) -> some View {
+        switch render.layout {
+        case .unified:
+            unifiedScroll(render: render, drafts: drafts)
+        case .split:
+            splitScroll(render: render, drafts: drafts)
+        }
+    }
+
+    @ViewBuilder private func unifiedScroll(
         render: DiffRender, drafts: [LineAnchor: [WorkspaceReviewDraftComment]]
     ) -> some View {
         if wrapLongLines {
@@ -389,6 +436,28 @@ struct WorkspaceChangesDiffView: View {
             // row shares the same horizontal offset. `totalWidth` is set once on the stack.
             ScrollView([.vertical, .horizontal]) {
                 stack(render: render, drafts: drafts)
+                    .frame(width: render.totalWidth, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .background(Palette.codeSurface)
+            .codeTypeScale()
+        }
+    }
+
+    @ViewBuilder private func splitScroll(
+        render: DiffRender, drafts: [LineAnchor: [WorkspaceReviewDraftComment]]
+    ) -> some View {
+        if wrapLongLines {
+            ScrollView(.vertical) {
+                splitStack(render: render, drafts: drafts)
+            }
+            .background(Palette.codeSurface)
+            .codeTypeScale()
+        } else {
+            // Same single two-axis ScrollView as unified: the two columns share one horizontal
+            // offset, so a long line on either side scrolls both columns together.
+            ScrollView([.vertical, .horizontal]) {
+                splitStack(render: render, drafts: drafts)
                     .frame(width: render.totalWidth, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -426,7 +495,7 @@ struct WorkspaceChangesDiffView: View {
                             }
                         }
                     }
-                    if isLongCollapsed(section) {
+                    if isLongCollapsed(hunk: section.hunk, rowCount: section.rows.count) {
                         DiffShowMoreRow(remaining: max(0, section.rows.count - 40)) {
                             expandedLongHunks.insert(section.hunk)
                         }
@@ -442,6 +511,75 @@ struct WorkspaceChangesDiffView: View {
             }
         }
         .padding(.vertical, Space.sm)
+    }
+
+    private func splitStack(
+        render: DiffRender, drafts: [LineAnchor: [WorkspaceReviewDraftComment]]
+    ) -> some View {
+        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+            ForEach(render.splitSections) { section in
+                Section {
+                    let rows = visibleSplitRows(section)
+                    ForEach(rows) { row in
+                        // One shape per row: a pair and its (possibly empty) draft comments.
+                        VStack(spacing: 0) {
+                            WorkspaceDiffSplitRow(
+                                row: row, gutterWidth: render.gutterWidth,
+                                leftWidth: wrapLongLines ? nil : render.splitLeftWidth,
+                                rightWidth: wrapLongLines ? nil : render.splitRightWidth,
+                                wrap: wrapLongLines,
+                                leftSelected: (row.left?.anchor).map(isInSelectedRange) ?? false,
+                                rightSelected: (row.right?.anchor).map(isInSelectedRange) ?? false,
+                                reviewEnabled: reviewEnabled,
+                                selectionActive: selectionAnchor != nil
+                            ) { action, anchor in
+                                handle(action, at: anchor)
+                            }
+                            ForEach(splitDrafts(row, drafts)) { draft in
+                                DiffDraftCard(draft: draft) {
+                                    commentTarget = .edit(draft)
+                                } onDelete: {
+                                    WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
+                                    Haptics.light()
+                                }
+                            }
+                        }
+                    }
+                    if isLongCollapsed(hunk: section.hunk, rowCount: section.sourceLineCount) {
+                        let shownLines = section.prefix(sourceLines: 40)
+                            .reduce(0) { $0 + $1.sourceLineCount }
+                        DiffShowMoreRow(
+                            remaining: max(0, section.sourceLineCount - shownLines)
+                        ) {
+                            expandedLongHunks.insert(section.hunk)
+                        }
+                    }
+                } header: {
+                    DiffHunkHeader(
+                        text: section.header, hunk: section.hunk,
+                        isCollapsed: isCollapsed(section.hunk)
+                    ) {
+                        toggleHunk(section.hunk)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, Space.sm)
+    }
+
+    /// The drafts anchored to either side of a split pair, oldest first. A context line has one
+    /// anchor per side, so both are included.
+    private func splitDrafts(
+        _ row: DiffSplitRow, _ drafts: [LineAnchor: [WorkspaceReviewDraftComment]]
+    ) -> [WorkspaceReviewDraftComment] {
+        var result: [WorkspaceReviewDraftComment] = []
+        if let anchor = row.left?.anchor {
+            result += drafts[anchor] ?? []
+        }
+        if let anchor = row.right?.anchor, anchor != row.left?.anchor {
+            result += drafts[anchor] ?? []
+        }
+        return result
     }
 
     private func performDiscard() {

@@ -17,6 +17,8 @@ public enum PaseoSettingsKeys {
     public static let diffHideWhitespace = "paseo.diff.hideWhitespace"
     public static let diffWrapLongLines = "paseo.diff.wrapLongLines"
     public static let diffCollapseAllHunks = "paseo.diff.collapseAllHunks"
+    /// The workspace Changes page's side-by-side diff layout (GT4).
+    public static let diffSplitLayout = "paseo.diff.splitLayout"
     /// Set once the composer has taught the touch-and-hold queue gesture (a one-time tip).
     public static let queueHintSeen = "paseo.composer.queueHintSeen"
 }
