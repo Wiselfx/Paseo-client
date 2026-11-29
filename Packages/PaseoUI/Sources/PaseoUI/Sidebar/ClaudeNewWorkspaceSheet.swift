@@ -145,6 +145,16 @@ struct ClaudeNewWorkspaceSheet: View {
         projects.first { $0.projectId == selectedProjectId }
     }
 
+    private var isGitProject: Bool { selectedProject?.projectKind == .git }
+
+    /// Worktree isolation needs both a git checkout and a host that can create worktrees;
+    /// upstream uses the same `supportsMultiplicity && worktreeSupport != "unsupported"` pair.
+    /// A non-git directory hides the Isolation control; a git project on a host without
+    /// multiplicity shows Local with the worktree option disabled.
+    private var canCreateWorktree: Bool { isGitProject && directory.supportsWorkspaceCreate }
+
+    private var defaultIsolation: Isolation { canCreateWorktree ? .worktree : .local }
+
     /// The branch a worktree forks from: the project's local (non-worktree) checkout branch,
     /// else any branch the directory carries, else "main". Used to prefill the base-branch field.
     private var currentBranch: String {
@@ -234,7 +244,7 @@ struct ClaudeNewWorkspaceSheet: View {
     /// Any field the user touched: the sheet asks before discarding.
     private var isDirty: Bool {
         !trimmedName.isEmpty || !trimmedPrompt.isEmpty || !trimmedCommand.isEmpty
-            || launch != .chat || isolation != .worktree
+            || launch != .chat || isolation != defaultIsolation
             || worktreeAction != .branchOff || projectId != nil
             || baseBranchText != currentBranch || startRef != .branch
             || selectedChangeRequest != nil
@@ -248,7 +258,7 @@ struct ClaudeNewWorkspaceSheet: View {
         case .existingWorktree:
             return selectedWorktree != nil
         case .worktree:
-            guard directory.supportsWorkspaceCreate else { return false }
+            guard canCreateWorktree else { return false }
             if startRef == .changeRequest {
                 return selectedChangeRequest?.number != nil
             }
@@ -308,8 +318,13 @@ struct ClaudeNewWorkspaceSheet: View {
                         .padding(.horizontal, 16)
                         .frame(minHeight: 52)
                     }
-                    isolationSection
-                    if isolation == .worktree {
+                    // A non-git directory has no worktree to make, so the Isolation control is
+                    // hidden entirely. A git project on a host without multiplicity still shows
+                    // it with the worktree option disabled and the reason below.
+                    if isGitProject {
+                        isolationSection
+                    }
+                    if isolation == .worktree && canCreateWorktree {
                         baseBranchSection
                     }
                     if isolation == .existingWorktree {
@@ -334,10 +349,11 @@ struct ClaudeNewWorkspaceSheet: View {
         }
         .onAppear {
             baseBranchText = currentBranch
-            if !directory.supportsWorkspaceCreate { isolation = .local }
+            if !canCreateWorktree { isolation = .local }
         }
         .onChange(of: selectedProjectId) { _, _ in
             baseBranchText = currentBranch
+            if !canCreateWorktree { isolation = .local }
             selectedWorktreePath = nil
             selectedChangeRequest = nil
         }
@@ -691,6 +707,10 @@ struct ClaudeNewWorkspaceSheet: View {
             guard let worktree = selectedWorktree else { return }
             // An existing worktree is a local workspace at its path, not a wire isolation.
             source = .directory(path: worktree.path)
+        case .worktree where !canCreateWorktree:
+            // A non-git or worktree-incapable host falls back to local (the Create button is
+            // disabled in this state) rather than sending a `.branchOff` the daemon rejects.
+            source = .local
         case .worktree:
             if startRef == .changeRequest {
                 // A picked PR/MR is checked out (upstream's default action for a change request).

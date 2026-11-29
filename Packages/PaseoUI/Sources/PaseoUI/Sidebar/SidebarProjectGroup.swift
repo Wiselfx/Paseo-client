@@ -5,10 +5,16 @@ import UIKit
 
 extension PaseoSidebar {
     func projectRow(_ group: WorkspaceGroup) -> some View {
-        SidebarProjectHeader(
+        let directory = session.workspaceDirectory
+        return SidebarProjectHeader(
             title: projectTitle(group.project),
             collapsed: isCollapsed(group.id),
-            supportsRemove: session.workspaceDirectory.supportsProjectRemove
+            supportsRemove: directory.supportsProjectRemove,
+            // A git checkout can always branch off; a non-git directory needs the host's
+            // workspaceMultiplicity to gain an independent workspace (upstream's
+            // `resolveNewWorkspaceTarget` gate).
+            showsNewWorkspace: group.project.projectKind == .git
+                || directory.supportsWorkspaceCreate
         ) { action in
             handleProjectAction(action, group: group)
         }
@@ -18,8 +24,10 @@ extension PaseoSidebar {
         switch action {
         case .toggleCollapsed:
             toggleCollapsed(group.id)
-        case .newSession:
-            newSession(in: group)
+        case .newWorkspace:
+            // The header's "+" preselects this project in the New workspace sheet, the same
+            // destination the global row opens with no project chosen.
+            sheet = .newWorkspace(projectId: group.project.projectId)
         case .rename:
             renameText = group.project.projectCustomName ?? ""
             renamingProject = group.project
@@ -35,16 +43,6 @@ extension PaseoSidebar {
 
     func projectTitle(_ project: WorkspaceProjectDescriptor) -> String {
         project.projectCustomName ?? project.projectDisplayName
-    }
-
-    /// The group's workspaces are already ordered by activity, so the head is the most recent one.
-    func newSession(in group: WorkspaceGroup) {
-        guard let workspace = group.workspaces.first else {
-            showToast("No workspaces in this project yet. Create one first.")
-            return
-        }
-        // The shell settles the drawer and plays the one haptic (PLAN §RH).
-        onNewSession(workspace.id)
     }
 
     // MARK: Collapse state

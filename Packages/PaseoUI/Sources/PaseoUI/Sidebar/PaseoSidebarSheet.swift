@@ -8,7 +8,9 @@ enum PaseoSidebarSheet: Identifiable {
     case schedules
     case history
     case search
-    case newWorkspace
+    /// `projectId` preselects a project; nil leaves the sheet's own default (the selected
+    /// workspace's project) in charge.
+    case newWorkspace(projectId: String?)
     case addProject
     case importSession
     case usage
@@ -22,7 +24,9 @@ enum PaseoSidebarSheet: Identifiable {
         case .schedules: "schedules"
         case .history: "history"
         case .search: "search"
-        case .newWorkspace: "newWorkspace"
+        // The project rides the identity so a second project's "+" builds a fresh sheet with
+        // its own default instead of reusing the previous selection.
+        case .newWorkspace(let projectId): "newWorkspace:\(projectId ?? "")"
         case .addProject: "addProject"
         case .importSession: "importSession"
         case .usage: "usage"

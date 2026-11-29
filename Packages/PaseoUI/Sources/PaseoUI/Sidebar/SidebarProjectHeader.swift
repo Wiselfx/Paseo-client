@@ -4,19 +4,23 @@ import SwiftUI
 /// What a project header asks the sidebar to do.
 enum SidebarProjectHeaderAction {
     case toggleCollapsed
-    case newSession
+    case newWorkspace
     case rename
     case openSettings
     case copyPath
     case remove
 }
 
-/// A project's collapsible header: chevron and title, a "+" for a new session, and the project
-/// context menu.
+/// A project's collapsible header: chevron and title, a "+" that starts a new workspace for the
+/// project, and the project context menu.
 struct SidebarProjectHeader: View {
     let title: String
     let collapsed: Bool
     let supportsRemove: Bool
+    /// Whether this host can start a new workspace for the project: a git checkout, or a
+    /// directory on a host with `workspaceMultiplicity`. Mirrors upstream's
+    /// `worktreeSupport != "unsupported" || supportsMultiplicity` gate.
+    let showsNewWorkspace: Bool
     let onAction: (SidebarProjectHeaderAction) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,18 +47,20 @@ struct SidebarProjectHeader: View {
             .buttonStyle(.plain)
             .accessibilityLabel(title)
             .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
-            Button {
-                onAction(.newSession)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.glyph(.small, weight: .semibold))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: 30, height: 30)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+            if showsNewWorkspace {
+                Button {
+                    onAction(.newWorkspace)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.glyph(.small, weight: .semibold))
+                        .foregroundStyle(Palette.secondaryInk)
+                        .frame(width: 30, height: 30)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Create a new workspace for \(title)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("New session in \(title)")
         }
         // A collapsed group is a 44 pt hit row at the sidebar's action-row pitch: 8 pt above,
         // nothing below (E2b §11). The workspace rows carry their own vertical padding, so the
@@ -63,7 +69,10 @@ struct SidebarProjectHeader: View {
         .paseoFeedback(.selection, trigger: collapsed)
         .contextMenu {
             // PLAN §RH order: open-variants, edit verbs, copy, then the destructive verb.
-            Button("New session", systemImage: "plus") { onAction(.newSession) }
+            // Gated like the "+" so the menu cannot offer a workspace the host can't create.
+            if showsNewWorkspace {
+                Button("New workspace", systemImage: "plus") { onAction(.newWorkspace) }
+            }
             Button("Rename…", systemImage: "pencil") { onAction(.rename) }
             Button("Project settings…", systemImage: "gearshape") { onAction(.openSettings) }
             Button("Copy path", systemImage: "doc.on.doc") { onAction(.copyPath) }
