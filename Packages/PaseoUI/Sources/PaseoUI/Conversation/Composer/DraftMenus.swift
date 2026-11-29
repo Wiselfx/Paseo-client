@@ -64,7 +64,9 @@ final class DraftMenus {
     /// Loads the commands this draft would have. An incomplete draft lists none and says which
     /// pick is missing; a complete one asks the daemon by draft config, not by a draft key.
     func loadCommands(target: DraftCommandTarget, session: HostSession, draftId: String) {
-        guard target != loadedTarget else { return }
+        // A failed load keeps the menu on its error row. Reopening asks again instead of leaving
+        // the same config permanently broken (upstream retries and offers a Retry action).
+        guard target != loadedTarget || commandError != nil else { return }
         loadedTarget = target
         guard case .ready(let config) = target else {
             commands = []
@@ -91,6 +93,14 @@ final class DraftMenus {
     /// ranking as the conversation's (`ChatController.handleMentionQuery`).
     func handleMentionQuery(_ query: String?, session: HostSession, workspaceId: String?) {
         mentionDebounce?.cancel()
+        // A draft can move to another workspace while its composer lives on, and the index holds
+        // the old workspace's paths. Reset before the query guard so even an empty query drops
+        // them, and so the next query rebuilds instead of filtering stale rows.
+        if indexedWorkspaceId != workspaceId {
+            indexedWorkspaceId = workspaceId
+            mentionIndex = MentionIndex()
+            mentionMatches = []
+        }
         guard let query, !query.isEmpty else {
             mentionMatches = []
             return
@@ -110,11 +120,9 @@ final class DraftMenus {
     /// panel never moves (`MentionIndex.build`).
     private func buildIndex(session: HostSession, workspaceId: String?) async {
         guard let workspaceId else { return }
-        if indexedWorkspaceId != workspaceId {
-            indexedWorkspaceId = workspaceId
-            mentionIndex = MentionIndex()
-            mentionMatches = []
-        }
+        // A task scheduled before a workspace change can start after the reset in
+        // `handleMentionQuery`; it must not build the old workspace into the new index.
+        guard indexedWorkspaceId == workspaceId else { return }
         guard mentionIndex.rows.isEmpty else { return }
         guard let workspace = session.workspaceDirectory.workspace(id: workspaceId) else { return }
         await mentionIndex.build(using: session.checkout(for: workspace).files)

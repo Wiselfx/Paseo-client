@@ -234,6 +234,11 @@ public final class HostSettingsStore {
     /// Loads the slash-command menu for one agent. With `draft` it asks for the commands a draft
     /// would have instead of the live agent's.
     ///
+    /// A draft's caller passes its `draftId` as `agentId`, so the cache slot is shared by every
+    /// config that draft tries. A failed draft load therefore returns no commands (the menu shows
+    /// the error) rather than serving the previous config's list from that slot; upstream keys the
+    /// draft query by config, so a new config has no data until it answers.
+    ///
     /// Duplicate names are dropped first-wins before the menu sees them: an older daemon can emit
     /// a provider's built-in command and the same-named skill twice, and both composers key their
     /// rows by name. `COMPAT(dedupeListCommands)`: upstream added the same app-side guard in
@@ -245,7 +250,7 @@ public final class HostSettingsStore {
                 ListCommandsRequest(agentId: agentId, draftConfig: draft))
             if let error = response.error {
                 commandErrorsByAgent[agentId] = error
-                return commandsByAgent[agentId] ?? []
+                return draft == nil ? (commandsByAgent[agentId] ?? []) : []
             }
             commandErrorsByAgent[agentId] = nil
             var seen = Set<String>()
@@ -254,7 +259,7 @@ public final class HostSettingsStore {
             return commands
         } catch {
             commandErrorsByAgent[agentId] = hostSettingsErrorText(error)
-            return commandsByAgent[agentId] ?? []
+            return draft == nil ? (commandsByAgent[agentId] ?? []) : []
         }
     }
 
@@ -280,8 +285,9 @@ public final class HostSettingsStore {
     /// field (status, enabled, source, models, modes, defaultModeId), and on an explicit
     /// provider refresh (all catalogs). Session commands are keyed by agent id only, so a
     /// model/mode change on a live agent does not itself refetch; draft commands are keyed
-    /// by provider/cwd/mode/model/thinking, so a new draft config is a new fetch (which
-    /// `loadCommands(draft:)` already does, uncached by config). `daemon_config_changed`
+    /// by provider/cwd/mode/model/thinking, so a new draft config asks again (`loadCommands(draft:)`
+    /// refetches per config and never serves another config's list from the draft's slot).
+    /// `daemon_config_changed`
     /// does not invalidate commands upstream. This store has no agent→provider map, so a
     /// relevant provider change drops all agents' lists — a superset of upstream's
     /// provider-scoped predicate, never a stale subset.

@@ -72,6 +72,11 @@ struct DraftComposerMenus: View {
         .onChange(of: mention, initial: true) { _, query in
             menus.handleMentionQuery(query, session: session, workspaceId: draft.workspaceId)
         }
+        // Moving a draft to another workspace keeps this composer alive; the file index must
+        // switch with it, including when the popover is open at the moment of the move.
+        .onChange(of: draft.workspaceId) { _, _ in
+            menus.handleMentionQuery(mention, session: session, workspaceId: draft.workspaceId)
+        }
     }
 }
 #endif
