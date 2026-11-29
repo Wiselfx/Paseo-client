@@ -85,7 +85,7 @@ extension SidebarNavSection {
         case .header:
             "Choose which items appear at the top of the sidebar and in what order. Applies immediately."
         case .footer:
-            "Choose which rows appear at the bottom of the sidebar and in what order. Applies immediately."
+            "Choose which rows appear at the bottom of the sidebar and in what order. Applies immediately. Usage draws the windows pinned in Settings → Host → Usage."
         }
     }
 }

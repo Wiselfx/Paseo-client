@@ -134,6 +134,9 @@ struct SettingsRoot: View {
                             .workspaces, value: workspacesSummary(activeSession),
                             identifier: "settings.route.workspaces")
                         routeRow(
+                            .usage, value: usageSummary(activeSession),
+                            identifier: "settings.route.usage")
+                        routeRow(
                             .projects, value: projectCountLine(activeSession),
                             identifier: "settings.route.projects")
                         routeRow(
@@ -335,6 +338,7 @@ struct SettingsRoot: View {
         case .metadataModel: MetadataModelPage(session: session)
         case .voice: VoicePage(session: session)
         case .workspaces: WorkspacesPage(session: session)
+        case .usage: UsagePage(session: session)
         case .projects: ProjectsPage(session: session)
         case .project(let id): ProjectPage(session: session, projectID: id)
         case .providers: ProvidersPage(session: session)
@@ -427,6 +431,13 @@ struct SettingsRoot: View {
     private func workspacesSummary(_ session: HostSession) -> String? {
         hostDetail(session) {
             $0.config?.autoArchiveAfterMerge == true ? "Auto-archive" : "Manual"
+        }
+    }
+
+    /// The daemon's usage policy, the one fact the host settings know before the reports load.
+    private func usageSummary(_ session: HostSession) -> String? {
+        hostDetail(session) { settings in
+            settings.config?.usage?.enabled == false ? "Off" : "On"
         }
     }
 
