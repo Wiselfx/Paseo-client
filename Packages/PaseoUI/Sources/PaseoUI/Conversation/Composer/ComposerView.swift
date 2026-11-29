@@ -77,6 +77,11 @@ struct ComposerView: View {
     /// and `expandHideLines` (H3 §2), so a word wrapping at the threshold cannot flicker the
     /// control and re-flow the text on consecutive keystrokes.
     @State private var expandVisible = false
+    /// Up/Down recall of the messages already sent to this agent (CP21). A reference held in
+    /// `@State` so the field's key handler and the menus' suppression share one recall position
+    /// without the composer body depending on it: a key press already re-renders through the
+    /// draft, which is what `isShowing` is read against.
+    @State private var recall = ComposerRecall()
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     @Environment(\.shellDrawer) private var drawer
@@ -124,7 +129,8 @@ struct ComposerView: View {
         VStack(alignment: .leading, spacing: 0) {
             if !isDraft, let store, let controller {
                 // The only part of the composer that reads the text on every keystroke.
-                ComposerMenus(store: store, controller: controller, focused: $focused)
+                ComposerMenus(
+                    store: store, controller: controller, recall: recall, focused: $focused)
                 if controller.isQueueNonEmpty {
                     ComposerQueueStack(controller: controller, focused: $focused)
                         .transition(
@@ -495,7 +501,13 @@ struct ComposerView: View {
             reservesCornerControl: expandControlShown,
             onToggleModel: { toggleModelPicker() },
             onCycleEffort: { cycleEffort() },
-            onCycleMode: { cycleMode() }
+            onCycleMode: { cycleMode() },
+            onRecallKeyPress: { press in
+                guard let store else { return nil }
+                return recall.handleKeyPress(press) {
+                    ComposerRecall.sentMessages(in: store.timeline.rows)
+                }
+            }
         ) { images in
             attachPastedImages(images)
         }

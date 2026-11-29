@@ -21,6 +21,10 @@ final class ComposerUITextView: UITextView {
     var onToggleModel: (() -> Void)?
     var onCycleEffort: (() -> Void)?
     var onCycleMode: (() -> Void)?
+    /// Up/Down recall of the messages already sent to this agent (CP21). The composer decides
+    /// whether the arrow recalls — empty composer, unedited recalled text, caret on the
+    /// message's first/last line — and returns the text to show; nil leaves the key to the caret.
+    var onRecallKeyPress: ((ComposerRecall.KeyPress) -> String?)?
     /// While true, the card's corner expand control is drawn over the field, so the text column
     /// stops short of it (H3 §2).
     var reservesCornerControl = false {
@@ -240,6 +244,38 @@ final class ComposerUITextView: UITextView {
 
     @objc private func cycleModeCommand() {
         onCycleMode?()
+    }
+
+    /// A hardware Up/Down first offers the press to history recall (CP21, upstream
+    /// `composer/index.tsx` `handleCommandKeyPress`), then lets the text view move the caret.
+    /// Only an unmodified arrow with a collapsed selection is offered: Shift+Down still extends
+    /// the selection and ⌘↑ still jumps to the top, because recall declines modified arrows.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        for press in presses {
+            guard let key = press.key, selectedRange.length == 0 else { continue }
+            let recallKey: ComposerRecall.KeyPress.Key
+            switch key.keyCode {
+            case .keyboardUpArrow: recallKey = .up
+            case .keyboardDownArrow: recallKey = .down
+            default: continue
+            }
+            let modifiers = key.modifierFlags.intersection([
+                .shift, .alternate, .control, .command,
+            ])
+            let recallPress = ComposerRecall.KeyPress(
+                key: recallKey, text: text ?? "", caret: selectedRange.location,
+                hasModifier: !modifiers.isEmpty)
+            guard let recalled = onRecallKeyPress?(recallPress) else { continue }
+            // Show it here as well as through the binding: a held arrow repeats faster than
+            // SwiftUI re-renders, and the next press must already see the recalled text.
+            text = recalled
+            selectedRange = NSRange(location: (recalled as NSString).length, length: 0)
+            updatePlaceholder(visible: recalled.isEmpty)
+            delegate?.textViewDidChange?(self)
+            setNeedsLayout()
+            return
+        }
+        super.pressesBegan(presses, with: event)
     }
 
     // MARK: Paste
