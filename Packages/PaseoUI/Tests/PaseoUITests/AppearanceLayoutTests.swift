@@ -31,11 +31,30 @@ import Testing
 }
 
 /// Code font: trimmed, empty means system default, over-long and control-character values are
-/// rejected at the boundary (upstream restores the committed value when a field is rejected).
+/// rejected at the boundary, as are the punctuation and unmatched-quote/escape forms upstream
+/// rejects (a field restores the committed value, and a persisted bad value reads as default).
 @Test func codeFontSanitizesAtTheBoundary() {
     #expect(ClaudeCodeFont.sanitized("  Menlo  ") == "Menlo")
     #expect(ClaudeCodeFont.sanitized("   ") == "")
     #expect(ClaudeCodeFont.sanitized(String(repeating: "a", count: 201)) == nil)
     #expect(ClaudeCodeFont.sanitized("Bad\u{0007}Name") == nil)
+    // Upstream `sanitizeFontFamily`: stylesheet punctuation and unfinished strings/escapes.
+    #expect(ClaudeCodeFont.sanitized("Foo;bar") == nil)
+    #expect(ClaudeCodeFont.sanitized("Foo{bar}") == nil)
+    #expect(ClaudeCodeFont.sanitized("foo(") == nil)
+    #expect(ClaudeCodeFont.sanitized("foo/bar") == nil)
+    #expect(ClaudeCodeFont.sanitized("'Foo") == nil)
+    #expect(ClaudeCodeFont.sanitized("Foo\\") == nil)
+    #expect(ClaudeCodeFont.sanitized("\"Foo Bar\"") == "\"Foo Bar\"")
+}
+
+/// A persisted malformed family is recovered through the default path (upstream's sanitizer).
+@Test func codeFontCurrentTreatsMalformedStorageAsDefault() {
+    let suite = UserDefaults(suiteName: "paseo.tests.codeFont")!
+    suite.removePersistentDomain(forName: "paseo.tests.codeFont")
+    suite.set("'Foo", forKey: ClaudeCodeFont.storageKey)
+    #expect(ClaudeCodeFont.current(suite) == "")
+    suite.set("  Menlo  ", forKey: ClaudeCodeFont.storageKey)
+    #expect(ClaudeCodeFont.current(suite) == "Menlo")
 }
 #endif

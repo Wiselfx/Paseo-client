@@ -9,7 +9,9 @@ import SwiftUI
 /// family row is `!isNative`, so a phone does not show it. Content and code size already exist
 /// here as `ClaudeTextScale` steps; this adds the native-relevant interface size and code font.
 ///
-/// Each row owns only the keys it reads, so changing one setting re-evaluates one row.
+/// Each row owns only the keys it reads, so changing one setting re-evaluates one row. Interface
+/// size and Code font also publish through `AppearanceSettingsStore`, which is how mounted views
+/// that draw a `.paseo` font observe the change.
 struct FontSettingsSection: View {
     @AppStorage(ClaudeTextScale.contentStorageKey) private var contentTextSize =
         ClaudeTextScale.Content.medium.rawValue
@@ -73,6 +75,7 @@ struct FontSettingsSection: View {
         }
         .onChange(of: interfaceSize) { _, size in
             interfaceSizeDraft = size
+            AppearanceSettingsStore.refreshInterfaceScaleFromDefaults()
         }
     }
 
@@ -117,7 +120,8 @@ struct FontSettingsSection: View {
             if !focused { commitCodeFont() }
         }
         .onChange(of: codeFontFamily) { _, family in
-            codeFontDraft = family
+            codeFontDraft = ClaudeCodeFont.sanitized(family) ?? ""
+            AppearanceSettingsStore.refreshCodeFontFamilyFromDefaults()
         }
     }
 
@@ -152,15 +156,20 @@ struct FontSettingsSection: View {
         let clamped = ClaudeInterfaceSize.clamp(interfaceSizeDraft)
         interfaceSizeDraft = clamped
         if clamped != interfaceSize { interfaceSize = clamped }
+        // Also refresh when the value did not change: the store may not have seen an edit that
+        // ended on the committed value.
+        AppearanceSettingsStore.refreshInterfaceScaleFromDefaults()
     }
 
     private func commitCodeFont() {
         guard let sanitized = ClaudeCodeFont.sanitized(codeFontDraft) else {
-            codeFontDraft = codeFontFamily
+            // Rejected at the boundary: the field restores the committed value (upstream).
+            codeFontDraft = ClaudeCodeFont.current()
             return
         }
         codeFontDraft = sanitized
         if sanitized != codeFontFamily { codeFontFamily = sanitized }
+        AppearanceSettingsStore.refreshCodeFontFamilyFromDefaults()
     }
 }
 #endif

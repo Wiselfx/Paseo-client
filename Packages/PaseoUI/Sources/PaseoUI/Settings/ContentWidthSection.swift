@@ -29,6 +29,17 @@ struct ContentWidthSection: View {
 
     // MARK: Rows
 
+    /// The preset control's selection: a preset's raw value, or nil with a custom numeric width.
+    /// Only a preset tap writes; the custom field owns numeric values.
+    private var presetSelection: Binding<String?> {
+        Binding(
+            get: { ClaudeContentWidth.Preset(rawValue: contentWidthRaw)?.rawValue },
+            set: { newValue in
+                guard let newValue else { return }
+                contentWidthRaw = newValue
+            })
+    }
+
     private var presetRow: some View {
         HStack(spacing: Space.md) {
             VStack(alignment: .leading, spacing: 2) {
@@ -41,9 +52,11 @@ struct ContentWidthSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Space.sm)
-            Picker("Content width", selection: $contentWidthRaw) {
+            // Optional selection: with a numeric custom width no preset matches, so the control
+            // shows no selection instead of logging an invalid one (upstream passes `null`).
+            Picker("Content width", selection: presetSelection) {
                 ForEach(ClaudeContentWidth.Preset.allCases, id: \.rawValue) { preset in
-                    Text(preset.label).tag(preset.rawValue)
+                    Text(preset.label).tag(Optional(preset.rawValue))
                 }
             }
             .pickerStyle(.segmented)

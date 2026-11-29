@@ -31,6 +31,8 @@ struct WorkspaceChangesDiffView: View {
     @AppStorage(PaseoSettingsKeys.diffHideWhitespace) private var hideWhitespace = false
     @AppStorage(PaseoSettingsKeys.diffWrapLongLines) private var wrapLongLines = false
     @AppStorage(PaseoSettingsKeys.diffCollapseAllHunks) private var collapseAllHunks = false
+    /// Settings → General → Fonts → Code font: the build measures this face's advance width.
+    @AppStorage(ClaudeCodeFont.storageKey) private var storedCodeFont = ""
     @State private var expandedHunks: Set<Int> = []
     @State private var collapsedHunks: Set<Int> = []
     /// Hunks over 400 lines start collapsed to 40; these are the ones the reader expanded.
@@ -215,7 +217,8 @@ struct WorkspaceChangesDiffView: View {
         return DiffKey(
             path: file.path,
             signature: "\(file.additions)/\(file.deletions)/\(signature)",
-            hideWhitespace: hideWhitespace)
+            hideWhitespace: hideWhitespace,
+            codeFontFamily: ClaudeCodeFont.sanitized(storedCodeFont) ?? "")
     }
 
     private func build(_ key: DiffKey) async {
@@ -237,9 +240,10 @@ struct WorkspaceChangesDiffView: View {
     /// The mono advance width, measured once on the main actor (UIKit fonts never cross into the
     /// off-main build).
     private static func characterWidth() -> CGFloat {
-        // The measured advance must match the face `.paseo(.code)` draws with: Interface size
-        // scales the role and Code font can replace the system mono family.
-        let size = TextRole.code.size * ClaudeInterfaceSize.scale()
+        // The measured advance must match the face the code roles draw with. Code text is
+        // absolute: Interface size scales only the interface ramp, Code size shifts it through
+        // `.codeTypeScale()`, and Code font can replace the system mono family.
+        let size = TextRole.code.size
         let family = ClaudeCodeFont.current()
         let custom: UIFont? = family.isEmpty ? nil : UIFont(name: family, size: size)
         let font =

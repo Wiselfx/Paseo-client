@@ -53,7 +53,9 @@ struct TranscriptView: View {
         GeometryReader { proxy in
             TranscriptCollectionHost(
                 engine: engine, store: store, controller: controller, model: model,
-                environment: cellEnvironment(width: proxy.size.width, height: proxy.size.height),
+                environment: cellEnvironment(
+                    width: proxy.size.width, height: proxy.size.height,
+                    insets: proxy.safeAreaInsets),
                 insets: proxy.safeAreaInsets
             )
             .ignoresSafeArea()
@@ -150,8 +152,14 @@ struct TranscriptView: View {
         return model
     }
 
-    private func cellEnvironment(width: CGFloat, height: CGFloat) -> TranscriptCellEnvironment {
-        TranscriptCellEnvironment(
+    private func cellEnvironment(
+        width: CGFloat, height: CGFloat, insets: EdgeInsets
+    ) -> TranscriptCellEnvironment {
+        // The layout sizes cells from the collection view's full width less its horizontal safe
+        // area; use the same `available` here or `richProseWidth`/reconfiguration disagree with
+        // the frames whenever the insets are non-zero (landscape).
+        let available = max(width - insets.leading - insets.trailing, 1)
+        return TranscriptCellEnvironment(
             store: store,
             controller: controller,
             history: engine.history,
@@ -159,7 +167,7 @@ struct TranscriptView: View {
             ui: engine.ui,
             rowFrames: engine.rowFrames,
             openURL: engine.openURL(for: controller),
-            column: max(width - 2 * sideInset(for: width), 0),
+            column: max(available - 2 * sideInset(for: available), 0),
             viewport: stableViewportHeight > 0 ? stableViewportHeight : height,
             toast: toast,
             shellDrawer: shellDrawer,

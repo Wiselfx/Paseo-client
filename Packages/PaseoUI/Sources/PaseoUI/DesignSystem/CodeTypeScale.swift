@@ -6,15 +6,13 @@ import UIKit
 struct CodeTypeScale: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.codeSizeStep) private var codeSizeStep
-    /// Code font is a static face chosen at build time, not an environment value: rebuild code
-    /// containers when the family changes so they ask `ProseFonts` for the new face. Equal-value
-    /// writes do not change the id.
-    @AppStorage(ClaudeCodeFont.storageKey) private var codeFontFamily = ""
 
     func body(content: Content) -> some View {
-        content
-            .dynamicTypeSize(dynamicTypeSize.shifted(by: codeSizeStep))
-            .id(codeFontFamily)
+        // The code family is not rewritten as an `.id` here: changing a view's id does not re-run
+        // the parent body that resolved the font, and it resets expanded/copied code state. Views
+        // that draw code read the family through `ProseFonts`, so `AppearanceSettingsStore`
+        // invalidates them directly; the parse-cache consumers key on the family instead.
+        content.dynamicTypeSize(dynamicTypeSize.shifted(by: codeSizeStep))
     }
 }
 #endif

@@ -34,9 +34,10 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         var pureBlack: Bool
     }
     var appliedBackground: BackgroundKey?
-    /// The font size the view was last configured with — live re-application on a Code size
-    /// change, without touching the emulator buffer (scrollback survives).
+    /// The font size and family the view was last configured with — live re-application on a Code
+    /// size or Code font change, without touching the emulator buffer (scrollback survives).
     var appliedFontSize = PaseoTerminalFont.baseSize
+    var appliedFontFamily = ""
 
     private var terminalId: String?
     private var isVisible = true
@@ -70,7 +71,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     private weak var keyBar: PaseoTerminalKeyBar?
 
     func configure(
-        store: TerminalsStore, onOutput: @escaping () -> Void,
+        store: TerminalsStore, codeFontFamily: String, onOutput: @escaping () -> Void,
         onOpenLink: @escaping (TerminalLinkTarget) -> Void, onExit: @escaping (String?) -> Void,
         onAttach: (() -> Void)?, onCancelUpload: (() -> Void)?
     ) {
@@ -88,8 +89,10 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         // SwiftTerm's `font` setter re-derives the bold/italic set and relayouts the cells;
         // the terminal buffer is untouched, so scrollback and live output survive a resize.
         let fontSize = PaseoTerminalFont.size()
-        if fontSize != appliedFontSize {
+        let fontFamily = ClaudeCodeFont.sanitized(codeFontFamily) ?? ""
+        if fontSize != appliedFontSize || fontFamily != appliedFontFamily {
             appliedFontSize = fontSize
+            appliedFontFamily = fontFamily
             view?.font = PaseoTerminalFont.current()
         }
         applyToKeyBar()

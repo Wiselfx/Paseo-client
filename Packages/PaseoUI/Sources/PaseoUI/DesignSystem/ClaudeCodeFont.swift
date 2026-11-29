@@ -18,9 +18,11 @@ public enum ClaudeCodeFont {
         sanitized(defaults.string(forKey: storageKey) ?? "") ?? ""
     }
 
-    /// Trims; an explicit empty string means "system default". Rejects an over-long name and
-    /// control characters (which no font name can contain and which would corrupt the string).
-    /// Returns `nil` when the value must be rejected, so the field can restore the committed one.
+    /// Trims; an explicit empty string means "system default". Rejects an over-long name, control
+    /// characters, the punctuation upstream rejects (`;{}<>` anywhere, `()[]/*` outside quotes) and
+    /// an unmatched quote or trailing escape. Returns `nil` when the value must be rejected, so the
+    /// field can restore the committed one, and `current()` then treats a persisted bad value as
+    /// empty (upstream `sanitizeFontFamily`).
     public static func sanitized(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "" }
@@ -28,6 +30,24 @@ public enum ClaudeCodeFont {
         if trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             return nil
         }
+        if trimmed.contains(where: { ";{}<>".contains($0) }) { return nil }
+        let rejected: Set<Character> = ["(", ")", "[", "]", "/", "*"]
+        var quote: Character?
+        var escaped = false
+        for character in trimmed {
+            if escaped {
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if let current = quote {
+                if character == current { quote = nil }
+            } else if character == "'" || character == "\"" {
+                quote = character
+            } else if rejected.contains(character) {
+                return nil
+            }
+        }
+        guard quote == nil, !escaped else { return nil }
         return trimmed
     }
 }

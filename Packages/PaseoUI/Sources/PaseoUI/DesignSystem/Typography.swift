@@ -63,7 +63,10 @@ enum Typography {
     private static let fonts = Mutex<[Key: Font]>([:])
 
     static func font(_ role: TextRole, weight: Font.Weight?) -> Font {
-        let scale = ClaudeInterfaceSize.scale()
+        // Interface size scales the interface ramp only: code text stays absolute (upstream
+        // `scaleFontSize` skips `code`, which Code size owns). Reading the setting here — before
+        // the cache lookup, so a cache hit still subscribes — makes the calling view observe it.
+        let scale = role.face == .mono ? 1 : AppearanceSettingsStore.currentInterfaceScale()
         let key = Key(role: role, weight: weight, scale: scale)
         return fonts.withLock { cache in
             if let hit = cache[key] { return hit }
@@ -134,7 +137,9 @@ enum Typography {
     /// for the role's text style, so `adjustsFontForContentSizeCategory` keeps working.
     static func uiFont(_ role: TextRole, weight: Font.Weight = .regular) -> UIFont {
         let resolvedWeight = role.bakedWeight ?? weight
-        let size = role.size * ClaudeInterfaceSize.scale()
+        // Code roles stay absolute, like `font(_:weight:)`.
+        let scale = role.face == .mono ? 1 : AppearanceSettingsStore.currentInterfaceScale()
+        let size = role.size * scale
         let system = UIFont.systemFont(ofSize: size, weight: resolvedWeight.uiWeight)
         let base: UIFont
         switch role.face {

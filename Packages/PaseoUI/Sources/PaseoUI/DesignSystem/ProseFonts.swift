@@ -45,7 +45,9 @@ enum ProseFonts {
     ) -> Font {
         // A user-chosen code family replaces the system mono face everywhere code is drawn (code
         // blocks, diffs, terminal output). An unresolvable family falls back to the system face.
-        let family = face == .mono ? ClaudeCodeFont.current() : ""
+        // Read before the cache lookup so a cache hit still subscribes the calling view to the
+        // setting (see `AppearanceSettingsStore`).
+        let family = face == .mono ? AppearanceSettingsStore.currentCodeFontFamily() : ""
         let key = Key(
             face: face, size: size, relativeTo: style, weight: weight, italic: italic,
             family: family)
