@@ -23,8 +23,10 @@ struct HistoryRow: View {
         .panelRow()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.archived ? "Archived agent, \(row.title)" : row.title)
-        // The subtitle and age are on screen for every row, so VoiceOver hears them too.
-        .accessibilityValue([row.subtitle, row.date.map(PaseoFormat.relative)].compactMap { $0 }.formatted())
+        // The pending flag, subtitle and age are on screen for every row, so VoiceOver hears them.
+        .accessibilityValue(
+            [pendingLabel, row.subtitle, row.date.map(PaseoFormat.relative)]
+                .compactMap { $0 }.formatted())
         .contextMenu { menu }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if row.archived {
@@ -53,6 +55,15 @@ struct HistoryRow: View {
                         .padding(.vertical, 2)
                         .background(Palette.chip, in: .capsule)
                 }
+                // Upstream `agentList.badges.pending`: requests waiting on the user.
+                if let pendingLabel = pendingLabel {
+                    Text(verbatim: pendingLabel)
+                        .font(.paseo(.caption2, weight: .semibold))
+                        .foregroundStyle(Palette.warning)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, 2)
+                        .background(Palette.warning.opacity(0.14), in: .capsule)
+                }
                 // `2m ago`, `yesterday`: `PaseoFormat` owns the wording (UX-SPEC §0.2).
                 Text(row.date.map(PaseoFormat.relative) ?? "")
                     .font(.paseo(.codeCaption))
@@ -60,6 +71,14 @@ struct HistoryRow: View {
             }
             .padding(.trailing, Space.lg)
         }
+    }
+
+    /// "N pending" while permission requests wait on the user. The daemon already flags the agent
+    /// for attention; this says how much is waiting, as upstream's History row badges do.
+    private var pendingLabel: String? {
+        let count = row.agent.pendingPermissions.count
+        guard count > 0 else { return nil }
+        return "\(count) pending"
     }
 
     @ViewBuilder private var menu: some View {

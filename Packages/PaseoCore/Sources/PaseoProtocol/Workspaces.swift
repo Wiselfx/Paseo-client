@@ -133,6 +133,9 @@ public struct WorkspaceGitHubRuntime: Sendable, Hashable, Decodable {
         public var isMerged: Bool
         public var isDraft: Bool?
         public var mergeable: String?
+        /// Individual checks, when the daemon reports them; the sidebar's CI summary counts these.
+        /// Optional so a forge that only reports `checksStatus` still parses.
+        public var checks: [CheckoutPrCheck]?
         public var checksStatus: String?
         public var reviewDecision: String?
         public var repoOwner: String?

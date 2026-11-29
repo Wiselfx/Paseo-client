@@ -54,8 +54,24 @@ struct SidebarRowMetaLine: View {
                     .layoutPriority(1)
                     .foregroundStyle(Palette.secondaryInk)
             }
-            if !model.labelDefinitions.isEmpty {
+            if let summary = model.checkSummary {
                 if hasBranchOrProject || hasVisibleDiffStat || model.ageText != nil {
+                    Text("·").foregroundStyle(Palette.captionInk)
+                }
+                SidebarCheckBadge(summary: summary, showsLabel: model.showCheckLabel)
+            }
+            if let service = model.serviceSummary {
+                if hasBranchOrProject || hasVisibleDiffStat || model.ageText != nil
+                    || model.checkSummary != nil
+                {
+                    Text("·").foregroundStyle(Palette.captionInk)
+                }
+                SidebarServiceBadge(summary: service)
+            }
+            if !model.labelDefinitions.isEmpty {
+                if hasBranchOrProject || hasVisibleDiffStat || model.ageText != nil
+                    || model.checkSummary != nil || model.serviceSummary != nil
+                {
                     Text("·").foregroundStyle(Palette.captionInk)
                 }
                 WorkspaceLabelChips(definitions: model.labelDefinitions)

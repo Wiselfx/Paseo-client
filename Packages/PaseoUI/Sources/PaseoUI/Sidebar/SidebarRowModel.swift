@@ -24,6 +24,12 @@ struct SidebarRowModel: Equatable {
     let showBranch: Bool
     let showDiffStats: Bool
     let showPRBadge: Bool
+    /// The change request's CI, nil when hidden or unknown.
+    let checkSummary: SidebarCheckSummary?
+    /// Whether the checks item draws its outcome word beside the glyph.
+    let showCheckLabel: Bool
+    /// The one running service to name, nil when none is running or the item is hidden.
+    let serviceSummary: SidebarServiceSummary?
     let labelDefinitions: [WorkspaceLabelDefinition]
     let scriptDots: [SidebarScriptDot]
     let scriptDotsLabel: String

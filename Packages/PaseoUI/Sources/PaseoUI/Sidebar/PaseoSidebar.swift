@@ -58,9 +58,15 @@ struct PaseoSidebar: View {
     var statusActivity: SidebarStatusActivityCache { state.statusActivity }
     @AppStorage(PaseoSettingsKeys.yourName) private var name = ""
     @AppStorage("paseo.sidebar.sort") var sidebarSort: SidebarSort = .activity
+    /// Whether a row's title is the workspace title or its branch (SA6). Default: the title.
+    @AppStorage("paseo.sidebar.titleSource") var sidebarTitleSource: SidebarTitleSource = .title
     @AppStorage("paseo.sidebar.showBranch") var showBranch = true
     @AppStorage("paseo.sidebar.showDiffStats") var showDiffStats = true
     @AppStorage("paseo.sidebar.showPRBadge") var showPRBadge = true
+    /// Whether a row draws the change request's CI: icon and word, icon only, or nothing (SA8).
+    @AppStorage("paseo.sidebar.checksDisplay") var sidebarChecksDisplay: SidebarChecksDisplay = .iconAndText
+    /// Whether a row names the one running service (SA8). Default: on.
+    @AppStorage("paseo.sidebar.showServices") var showServices = true
     /// Unknown stored values fall back to project.
     @AppStorage("paseo.sidebar.groupBy") var sidebarGrouping: SidebarGrouping = .project
     /// Running workspaces float to the top of their group. Default on.

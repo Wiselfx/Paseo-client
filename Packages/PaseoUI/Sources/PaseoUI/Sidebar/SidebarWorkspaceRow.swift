@@ -85,7 +85,9 @@ struct SidebarWorkspaceRow: View, Equatable {
             model.manuallyUnread
             ? String(localized: "Manually marked unread", bundle: #bundle)
             : (model.attention ? String(localized: "Needs attention", bundle: #bundle) : nil)
-        return [statusSpokenName, flag, pullRequestSpokenState].compactMap { $0 }.formatted()
+        return [
+            statusSpokenName, flag, pullRequestSpokenState, checkSpokenState, serviceSpokenState,
+        ].compactMap { $0 }.formatted()
     }
 
     private var statusSpokenName: String? {
@@ -96,6 +98,24 @@ struct SidebarWorkspaceRow: View, Equatable {
         case .unread: String(localized: "Unread", bundle: #bundle)
         case .idle: nil
         }
+    }
+
+    /// The CI state the meta line now shows, so the row's single VoiceOver value stays complete.
+    private var checkSpokenState: String? {
+        guard let state = model.checkSummary?.state else { return nil }
+        switch state {
+        case .passed: return String(localized: "Checks passed", bundle: #bundle)
+        case .failed: return String(localized: "Checks failed", bundle: #bundle)
+        case .running: return String(localized: "Checks running", bundle: #bundle)
+        }
+    }
+
+    /// The named service on the meta line, matching `SidebarServiceBadge`'s accessible name.
+    private var serviceSpokenState: String? {
+        guard let service = model.serviceSummary else { return nil }
+        return service.unhealthy
+            ? String(localized: "Service \(service.name) unhealthy", bundle: #bundle)
+            : String(localized: "Service \(service.name) running", bundle: #bundle)
     }
 
     /// Mirrors `SidebarRowMetaLine.pullRequestTint`, which is the badge's only state cue; nil when the badge is off.
@@ -133,7 +153,7 @@ extension PaseoSidebar {
         let dots = scriptDots(workspace)
         return SidebarRowModel(
             workspace: workspace,
-            title: workspaceTitle(workspace),
+            title: sidebarPrimaryTitle(workspace),
             statusKind: workspaceStatusKind(workspace, agents: rowAgents),
             selected: rowAgents.contains { $0.id == selectedAgentId },
             attention: rowAgents.contains { $0.requiresAttention == true } || manuallyUnread,
@@ -148,6 +168,13 @@ extension PaseoSidebar {
             showBranch: showBranch,
             showDiffStats: showDiffStats,
             showPRBadge: showPRBadge,
+            checkSummary: sidebarChecksDisplay == .hidden
+                ? nil
+                : SidebarCheckSummary.select(workspace.githubRuntime?.pullRequest),
+            showCheckLabel: sidebarChecksDisplay == .iconAndText,
+            serviceSummary: showServices
+                ? SidebarServiceSummary.select(metaScripts(workspace))
+                : nil,
             labelDefinitions: labelDefinitions(for: workspace, catalog: derivations.labelCatalog),
             scriptDots: dots,
             scriptDotsLabel: dots.isEmpty ? "" : scriptDotsLabel(workspace, count: dots.count),
@@ -156,11 +183,16 @@ extension PaseoSidebar {
             labelCatalog: derivations.labelCatalog)
     }
 
-    /// One dot per script in trouble: green running, red when it exited non-zero. Live state from
-    /// the terminals store when it has it, else the pushed descriptor payload.
-    func scriptDots(_ workspace: WorkspaceDescriptor) -> [SidebarScriptDot] {
+    /// The workspace's scripts from the live terminals store when it has them, else the pushed
+    /// descriptor payload (the store is empty until its snapshot arrives).
+    func metaScripts(_ workspace: WorkspaceDescriptor) -> [WorkspaceScript] {
         let storeScripts = session.terminals.scripts(in: workspace.id)
-        let scripts = storeScripts.isEmpty ? workspace.scripts : storeScripts
+        return storeScripts.isEmpty ? workspace.scripts : storeScripts
+    }
+
+    /// One dot per script in trouble: green running, red when it exited non-zero.
+    func scriptDots(_ workspace: WorkspaceDescriptor) -> [SidebarScriptDot] {
+        let scripts = metaScripts(workspace)
         var dots: [SidebarScriptDot] = []
         for script in scripts {
             if script.lifecycle == .running {
@@ -173,8 +205,7 @@ extension PaseoSidebar {
     }
 
     func scriptDotsLabel(_ workspace: WorkspaceDescriptor, count: Int) -> String {
-        let storeScripts = session.terminals.scripts(in: workspace.id)
-        let scripts = storeScripts.isEmpty ? workspace.scripts : storeScripts
+        let scripts = metaScripts(workspace)
         let running = scripts.count(where: { $0.lifecycle == .running })
         let crashed = scripts.count(where: { $0.lifecycle != .running && ($0.exitCode ?? 0) != 0 })
         var parts: [String] = []
@@ -189,7 +220,29 @@ extension PaseoSidebar {
         derivations.agentsByWorkspace[workspace.id] ?? []
     }
 
-    /// One line: the workspace title, or the branch when there is no title.
+    /// The row's primary label per the title-source preference (SA6), mirroring upstream
+    /// `resolveSidebarWorkspacePrimaryLabel`: the workspace title/name in title mode, the branch
+    /// (falling back to the name) in branch mode. The workspace's `name` already carries any
+    /// title override, so a nil `title` is not a reason to fall back to the branch here.
+    func sidebarPrimaryTitle(_ workspace: WorkspaceDescriptor) -> String {
+        let name = workspace.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch sidebarTitleSource {
+        case .title:
+            if let title = workspace.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !title.isEmpty
+            {
+                return title
+            }
+            return name.isEmpty ? workspaceTitle(workspace) : workspace.name
+        case .branch:
+            if let branch = workspace.branch, !branch.isEmpty { return branch }
+            return name.isEmpty ? workspaceTitle(workspace) : workspace.name
+        }
+    }
+
+    /// One line: the workspace title, or the branch when there is no title. Kept for the
+    /// name-defined sorts and status grouping, which order by the workspace's own name rather
+    /// than by what the title-source preference currently draws.
     func workspaceTitle(_ workspace: WorkspaceDescriptor) -> String {
         if let title = workspace.title,
             !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -212,13 +265,21 @@ extension PaseoSidebar {
         return "\(days / 30)mo"
     }
 
-    /// Leading dot aggregated from the workspace's agents: permission → needs input, error →
-    /// failed, running → working, finished-but-unseen → unread. Falls back to the workspace's own
-    /// status bucket when no agent outranks it.
+    /// Leading dot aggregated from the workspace's agents: a pending permission → needs input,
+    /// unread error → failed, running → working, finished-but-unseen → unread. Falls back to the
+    /// workspace's own status bucket when no agent outranks it.
+    ///
+    /// Pending requests count even when the daemon has not (or no longer) flagged the agent as
+    /// unread: upstream `deriveAgentStateBucket` reads `pendingPermissionCount > 0` or the raw
+    /// `attentionReason === "permission"` before anything else.
     func workspaceStatusKind(
         _ workspace: WorkspaceDescriptor, agents: [AgentSnapshot]
     ) -> StatusDot.State {
-        if agents.contains(where: { $0.attention == .permission }) { return .attention }
+        if agents.contains(where: {
+            !$0.pendingPermissions.isEmpty || $0.attentionReason == "permission"
+        }) {
+            return .attention
+        }
         if agents.contains(where: { $0.attention == .error || $0.status == .error }) { return .failed }
         if agents.contains(where: { $0.status == .running }) { return .running }
         if agents.contains(where: { $0.attention == .finished }) { return .unread }

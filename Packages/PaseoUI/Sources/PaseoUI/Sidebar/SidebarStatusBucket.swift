@@ -74,7 +74,7 @@ enum SidebarStatusBucket: String, CaseIterable, Identifiable, Hashable {
     /// agents' timestamps can date it.
     func carries(_ agent: AgentSnapshot) -> Bool {
         switch self {
-        case .needsInput: agent.attention == .permission
+        case .needsInput: !agent.pendingPermissions.isEmpty || agent.attentionReason == "permission"
         case .failed: agent.attention == .error || agent.status == .error
         case .readyToReview: agent.attention == .finished
         case .working: agent.status == .running
