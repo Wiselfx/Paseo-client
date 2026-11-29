@@ -5,10 +5,16 @@ import UIKit
 
 extension PaseoSidebar {
     func projectRow(_ group: WorkspaceGroup) -> some View {
-        SidebarProjectHeader(
+        let directory = session.workspaceDirectory
+        return SidebarProjectHeader(
             title: projectTitle(group.project),
             collapsed: isCollapsed(group.id),
-            supportsRemove: session.workspaceDirectory.supportsProjectRemove
+            supportsRemove: directory.supportsProjectRemove,
+            // A git checkout can always branch off; a non-git directory needs the host's
+            // workspaceMultiplicity to gain an independent workspace (upstream's
+            // `resolveNewWorkspaceTarget` gate).
+            showsNewWorkspace: group.project.projectKind == .git
+                || directory.supportsWorkspaceCreate
         ) { action in
             handleProjectAction(action, group: group)
         }

@@ -60,6 +60,16 @@ struct ClaudeNewWorkspaceSheet: View {
         projects.first { $0.projectId == selectedProjectId }
     }
 
+    private var isGitProject: Bool { selectedProject?.projectKind == .git }
+
+    /// Worktree isolation needs both a git checkout and a host that can create worktrees;
+    /// upstream uses the same `supportsMultiplicity && worktreeSupport != "unsupported"` pair.
+    /// A non-git directory hides the Isolation control; a git project on a host without
+    /// multiplicity shows Local with the worktree option disabled.
+    private var canCreateWorktree: Bool { isGitProject && directory.supportsWorkspaceCreate }
+
+    private var defaultIsolation: Isolation { canCreateWorktree ? .worktree : .local }
+
     /// The branch a worktree forks from: the project's local (non-worktree) checkout branch,
     /// else any branch the directory carries, else "main". Used to prefill the base-branch field.
     private var currentBranch: String {
@@ -83,13 +93,13 @@ struct ClaudeNewWorkspaceSheet: View {
 
     /// Any field the user touched: the sheet asks before discarding.
     private var isDirty: Bool {
-        !trimmedName.isEmpty || !trimmedPrompt.isEmpty || isolation != .worktree
+        !trimmedName.isEmpty || !trimmedPrompt.isEmpty || isolation != defaultIsolation
             || projectId != nil || baseBranchText != currentBranch
     }
 
     private var canCreate: Bool {
         guard busyStep == nil, selectedProject != nil else { return false }
-        if isolation == .worktree { return directory.supportsWorkspaceCreate }
+        if isolation == .worktree { return canCreateWorktree }
         return true
     }
 
@@ -144,8 +154,13 @@ struct ClaudeNewWorkspaceSheet: View {
                         .padding(.horizontal, 16)
                         .frame(minHeight: 52)
                     }
-                    isolationSection
-                    if isolation == .worktree {
+                    // A non-git directory has no worktree to make, so the Isolation control is
+                    // hidden entirely. A git project on a host without multiplicity still shows
+                    // it with the worktree option disabled and the reason below.
+                    if isGitProject {
+                        isolationSection
+                    }
+                    if isolation == .worktree && canCreateWorktree {
                         baseBranchSection
                     }
                     promptSection
@@ -163,10 +178,11 @@ struct ClaudeNewWorkspaceSheet: View {
         }
         .onAppear {
             baseBranchText = currentBranch
-            if !directory.supportsWorkspaceCreate { isolation = .local }
+            if !canCreateWorktree { isolation = .local }
         }
         .onChange(of: selectedProjectId) { _, _ in
             baseBranchText = currentBranch
+            if !canCreateWorktree { isolation = .local }
         }
     }
 
@@ -275,15 +291,17 @@ struct ClaudeNewWorkspaceSheet: View {
         let title = trimmedName.isEmpty ? nil : trimmedName
         let prompt = trimmedPrompt
         let source: NewWorkspaceSource
-        switch isolation {
-        case .local:
-            source = .local
-        case .worktree:
+        // Only a git project on a worktree-capable host may branch off; anything else (the
+        // Create button is disabled in that state) falls back to a local workspace rather than
+        // sending a `.branchOff` the daemon would reject.
+        if isolation == .worktree && canCreateWorktree {
             let typed = baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
             let base = typed.isEmpty ? currentBranch : typed
             let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
             let branchName = branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
             source = .branchOff(baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
+        } else {
+            source = .local
         }
         busyStep = .workspace
         Task {
