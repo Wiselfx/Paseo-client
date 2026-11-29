@@ -11,6 +11,209 @@ import Foundation
 // Forward compatibility: every union has an `.unknown` case, every field a newer daemon might add
 // is optional, and no decoder throws over extra fields.
 
+// MARK: - Terminal profiles
+
+// Source: packages/protocol/src/terminal-profile.ts `TerminalProfileSchema`.
+/// One saved terminal launch command. `command` and `args` may carry
+/// `TerminalProfiles.promptSentinel` where a typed prompt goes; substitution happens client-side
+/// before `create_terminal_request`, so the sentinel never reaches a spawned process.
+public struct TerminalProfile: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var command: String
+    public var args: [String]?
+    /// A key into the client's icon registry, not a glyph.
+    public var icon: String?
+
+    public init(
+        id: String, name: String, command: String, args: [String]? = nil, icon: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.command = command
+        self.args = args
+        self.icon = icon
+    }
+}
+
+/// What to spawn for a profile, with every sentinel already substituted.
+public struct TerminalProfileLaunch: Sendable, Hashable {
+    public var name: String
+    public var command: String
+    public var args: [String]
+
+    public init(name: String, command: String, args: [String]) {
+        self.name = name
+        self.command = command
+        self.args = args
+    }
+}
+
+private let terminalPromptSentinel = "{{{prompt}}}"
+
+/// Profile-format vocabulary: the prompt sentinel, the shipped defaults, prompt substitution and
+/// the read-time adoption of profiles that predate the sentinel.
+///
+/// Source: packages/protocol/src/terminal-profiles.ts (`PROMPT_SENTINEL`,
+/// `DEFAULT_TERMINAL_PROFILES`, `substitutePrompt`, `resolveTerminalProfileLaunch`,
+/// `resolveTerminalProfiles`).
+public enum TerminalProfiles {
+    /// Marks where a typed prompt goes inside a profile's `command` or `args`.
+    public static let promptSentinel = terminalPromptSentinel
+
+    // Prompt forms are taken from each CLI's own `--help`. claude, codex and pi take the prompt
+    // as a trailing positional. opencode's positional is the project directory, so its prompt
+    // goes through `--prompt`, in `--flag=value` form so it can be dropped whole when empty.
+    public static let defaults: [TerminalProfile] = [
+        TerminalProfile(
+            id: "claude", name: "Claude Code", command: "claude", args: [terminalPromptSentinel],
+            icon: "claude"),
+        TerminalProfile(
+            id: "codex", name: "Codex", command: "codex", args: [terminalPromptSentinel],
+            icon: "codex"),
+        TerminalProfile(
+            id: "opencode", name: "OpenCode", command: "opencode",
+            args: ["--prompt=\(terminalPromptSentinel)"], icon: "opencode"),
+        TerminalProfile(
+            id: "pi", name: "Pi", command: "pi", args: [terminalPromptSentinel], icon: "pi"),
+    ]
+
+    /// True when the sentinel appears anywhere in `command` or an `args` entry.
+    public static func takesPrompt(_ profile: TerminalProfile) -> Bool {
+        profile.command.contains(promptSentinel)
+            || (profile.args ?? []).contains { $0.contains(promptSentinel) }
+    }
+
+    /// Replaces every sentinel occurrence with `prompt`, dropping prompt-only args when there is
+    /// none. An empty positional and a valueless `--prompt=` are not the same as omitting them.
+    public static func resolveLaunch(
+        _ profile: TerminalProfile, prompt: String
+    ) -> TerminalProfileLaunch {
+        TerminalProfileLaunch(
+            name: profile.name,
+            command: replaceSentinel(profile.command, prompt: prompt),
+            args: (profile.args ?? []).compactMap { arg -> String? in
+                if prompt.isEmpty, isPromptOnlyArg(arg) { return nil }
+                return replaceSentinel(arg, prompt: prompt)
+            })
+    }
+
+    /// Human-readable preview of the resolved command, for read-only display.
+    public static func formatCommand(_ launch: TerminalProfileLaunch) -> String {
+        ([launch.command] + launch.args).joined(separator: " ")
+    }
+
+    /// The profile list to launch from. Absent config means the shipped defaults; an explicit
+    /// empty list stays empty. Profiles persisted before the sentinel existed adopt it on read
+    /// (keyed on the command's base name, never the generated profile id), and nothing is
+    /// written back.
+    public static func resolve(_ profiles: [TerminalProfile]?) -> [TerminalProfile] {
+        guard let profiles else { return defaults }
+        return profiles.map(adoptPromptSentinel)
+    }
+
+    // MARK: Internals
+
+    private static func replaceSentinel(_ value: String, prompt: String) -> String {
+        value.replacing(promptSentinel, with: prompt)
+    }
+
+    /// An arg that exists only to carry a prompt: the sentinel alone, or as the whole value of an
+    /// option assignment. Both are dropped when there is no prompt.
+    private static func isPromptOnlyArg(_ arg: String) -> Bool {
+        if arg == promptSentinel { return true }
+        guard let separator = arg.firstIndex(of: "="), separator != arg.startIndex else {
+            return false
+        }
+        return String(arg[arg.index(after: separator)...]) == promptSentinel
+    }
+
+    private static func adoptPromptSentinel(_ profile: TerminalProfile) -> TerminalProfile {
+        let command = commandBaseName(profile.command)
+        guard let promptArgs = promptArgsByCommand[command], !promptArgs.isEmpty else {
+            return profile
+        }
+        let args = profile.args ?? []
+        if takesPrompt(profile) || hasPositionalArg(command: command, args: args) {
+            return profile
+        }
+        var adopted = profile
+        adopted.args = args + promptArgs
+        return adopted
+    }
+
+    // Base command name to the sentinel-bearing args that command wants, derived from the shipped
+    // defaults rather than written out again, so the adoption can never use the wrong prompt form.
+    private static let promptArgsByCommand: [String: [String]] = Dictionary(
+        uniqueKeysWithValues: TerminalProfiles.defaults.map { profile in
+            (
+                TerminalProfiles.commandBaseName(profile.command),
+                (profile.args ?? []).filter { $0.contains(terminalPromptSentinel) }
+            )
+        })
+
+    private static func commandBaseName(_ command: String) -> String {
+        let base =
+            command.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
+            ?? command
+        let lowered = base.lowercased()
+        guard let dot = lowered.firstIndex(of: "."), dot != lowered.startIndex else {
+            return lowered
+        }
+        return String(lowered[..<dot])
+    }
+
+    // Global options whose values would otherwise look positional while walking argv. Unknown
+    // options stay conservative: a following bare arg blocks adoption rather than risking a
+    // second prompt or changing a subcommand.
+    private static let globalOptionsWithValues: [String: Set<String>] = [
+        "claude": [
+            "--add-dir", "--agent", "--agents", "--allowed-tools", "--allowedTools",
+            "--append-system-prompt", "--betas", "--debug-file", "--disallowed-tools",
+            "--disallowedTools", "--effort", "--fallback-model", "--file", "--input-format",
+            "--json-schema", "--max-budget-usd", "--mcp-config", "--model", "--name",
+            "--output-format", "--permission-mode", "--plugin-dir", "--plugin-url",
+            "--remote-control-session-name-prefix", "--settings", "--system-prompt",
+            "--system-prompt-file", "--tools", "-n",
+        ],
+        "codex": [
+            "--add-dir", "--ask-for-approval", "--cd", "--config", "--disable", "--enable",
+            "--image", "--local-provider", "--model", "--profile", "--remote",
+            "--remote-auth-token-env", "--sandbox", "-C", "-a", "-c", "-i", "-m", "-p", "-s",
+        ],
+        "opencode": [
+            "--agent", "--cors", "--hostname", "--log-level", "--mdns-domain", "--model",
+            "--port", "--prompt", "--replay-limit", "--session", "-m", "-s",
+        ],
+        "pi": [
+            "--api-key", "--append-system-prompt", "--exclude-tools", "--export", "--extension",
+            "--fork", "--mode", "--model", "--models", "--name", "--prompt-template",
+            "--provider", "--session", "--session-dir", "--session-id", "--skill",
+            "--system-prompt", "--theme", "--thinking", "--tools", "-e", "-n", "-t", "-xt",
+        ],
+    ]
+
+    private static func hasPositionalArg(command: String, args: [String]) -> Bool {
+        let optionsWithValues = globalOptionsWithValues[command] ?? []
+        var expectsOptionValue = false
+        for arg in args {
+            if expectsOptionValue {
+                expectsOptionValue = false
+                continue
+            }
+            if arg == "--" { return true }
+            if !arg.hasPrefix("-") { return true }
+
+            if arg.contains("=") {
+                expectsOptionValue = false
+            } else {
+                expectsOptionValue = optionsWithValues.contains(arg)
+            }
+        }
+        return false
+    }
+}
+
 /// A grid size in terminal cells. Used by `create_terminal_request`, `restore.size` and resize.
 public struct TerminalSize: Sendable, Hashable, Codable {
     public var rows: Int

@@ -434,6 +434,24 @@ public final class HostSettingsStore {
         return await save(patch)
     }
 
+    /// Saved terminal launch commands. Until the user saves the list for the first time the
+    /// shipped defaults stand in, exactly like upstream's
+    /// `config.terminalProfiles ?? DEFAULT_TERMINAL_PROFILES` in settings. This is the persisted
+    /// view, not the read-time adopted one (`TerminalProfiles.resolve`), so opening settings and
+    /// reordering must not bake prompt adoption into the user's config.
+    public var terminalProfiles: [TerminalProfile] {
+        config?.terminalProfiles ?? TerminalProfiles.defaults
+    }
+
+    /// Persists the whole terminal profile list; there is no per-profile RPC. Upstream writes the
+    /// whole list back through `patchConfig({ terminalProfiles: next })`.
+    @discardableResult
+    public func saveTerminalProfiles(_ next: [TerminalProfile]) async -> Bool {
+        var patch = DaemonConfigPatch()
+        patch.terminalProfiles = next
+        return await save(patch)
+    }
+
     /// Re-runs the daemon's probe for one provider and stores the result. Failures are stored as
     /// `.failed(message)`, never thrown; the daemon's probe can take a while, so this uses a
     /// longer timeout than ordinary requests.

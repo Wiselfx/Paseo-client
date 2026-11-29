@@ -311,7 +311,7 @@ struct SettingsRoot: View {
         switch route {
         case .general: GeneralPage()
         case .sidebar: SidebarPage()
-        case .terminal: TerminalPage()
+        case .terminal: TerminalPage(session: session)
         case .hosts: HostsPage(session: session)
         case .hostDetail(let id): HostDetailPage(hostID: id)
         default:
