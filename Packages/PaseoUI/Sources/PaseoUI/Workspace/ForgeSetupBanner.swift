@@ -8,20 +8,25 @@ struct ForgeSetupBanner: View {
 
     @State private var copiedCommand: String?
 
+    /// Empty for a forge whose installer is unknown; the title alone names the CLI then.
+    private var commands: [String] { issue.commands(remoteHost: remoteHost) }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "terminal")
                 .font(.glyph(.regular, weight: .medium))
                 .foregroundStyle(Palette.warning)
             VStack(alignment: .leading, spacing: 6) {
-                Text(issue.title)
+                Text(issue.title(remoteHost: remoteHost))
                     .font(.paseo(.caption, weight: .medium))
                     .foregroundStyle(Palette.ink)
-                Text("Run this on the host, then refresh:")
-                    .font(.paseo(.caption))
-                    .foregroundStyle(Palette.secondaryInk)
-                ForEach(issue.commands(remoteHost: remoteHost), id: \.self) { command in
-                    copyChip(command)
+                if !commands.isEmpty {
+                    Text("Run this on the host, then refresh:")
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.secondaryInk)
+                    ForEach(commands, id: \.self) { command in
+                        copyChip(command)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
