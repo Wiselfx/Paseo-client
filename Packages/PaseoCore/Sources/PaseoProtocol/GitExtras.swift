@@ -1060,7 +1060,7 @@ public struct CheckoutDiscardChangesRequest: PaseoRequest {
 }
 
 /// Source: messages.ts `BranchSuggestionsResponseSchema.branchDetails`.
-public struct BranchSuggestion: Sendable, Hashable, Decodable {
+public struct BranchSuggestion: Sendable, Hashable, Decodable, Identifiable {
     public var name: String
     /// Unix seconds, as the daemon sends it.
     public var committerDate: Double
@@ -1068,6 +1068,9 @@ public struct BranchSuggestion: Sendable, Hashable, Decodable {
     public var hasRemote: Bool?
     public var localAhead: Int?
     public var localBehind: Int?
+
+    /// A branch name is unique within one suggestion list (local and remote rows are merged).
+    public var id: String { name }
 
     public init(
         name: String, committerDate: Double = 0, hasLocal: Bool? = nil, hasRemote: Bool? = nil,

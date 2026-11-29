@@ -248,6 +248,41 @@ struct WorkspaceDirectoryTests {
         #expect(client.requests(CheckoutWorktreesListRequest.self).count == 1)
     }
 
+    @Test func failedWorktreeAndBranchReadsStayOffTheActionBanner() async throws {
+        let (directory, client) = try makeDirectory(features: false)
+        let project = try #require(try Load.projectList().projects.first)
+        let info = try JSONDecoder().decode(
+            ServerInfo.self,
+            from: Data(
+                """
+                {"serverId":"srv_FIXTURE","version":"0.17.0","features":{
+                  "workspaceMultiplicity":true,"checkoutWorktreeList":true,
+                  "worktreeRefActions":true
+                }}
+                """.utf8))
+        directory.update(serverInfo: info)
+
+        // A non-git project answers both reads with an error; neither is a mutation.
+        client.on(CheckoutWorktreesListRequest.self) { request in
+            CheckoutWorktreesListRequest.Response(
+                cwd: request.cwd, worktrees: [],
+                error: CheckoutError(code: .notGitRepo, message: "Not a git repository"),
+                requestId: request.requestId)
+        }
+        client.on(BranchSuggestionsRequest.self) { request in
+            BranchSuggestionsRequest.Response(
+                requestId: request.requestId, branches: [], branchDetails: nil,
+                error: "Not a git repository")
+        }
+
+        let worktrees = await directory.worktrees(in: project)
+        let branches = await directory.branchSuggestions(in: project)
+        #expect(worktrees.isEmpty)
+        #expect(branches.isEmpty)
+        // The New-workspace sheet renders `actionError` as a failure banner on every screen.
+        #expect(directory.actionError == nil)
+    }
+
     @Test func renameAndArchiveMutateTheRows() async throws {
         let (directory, client) = try makeDirectory()
         let workspace = try Load.sandboxWorkspace()

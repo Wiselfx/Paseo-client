@@ -143,7 +143,7 @@ struct ClaudeNewWorkspaceSheet: View {
     }
 
     private var branchListKey: String {
-        "\(selectedProjectId)|\(directory.supportsWorktreeRefActions)|\(isolation.rawValue)"
+        "\(selectedProjectId)|\(isolation.rawValue)"
     }
 
     private var trimmedName: String {
@@ -275,9 +275,6 @@ struct ClaudeNewWorkspaceSheet: View {
         .onChange(of: worktreeAction) { _, _ in
             checkoutConflict = nil
         }
-        .onChange(of: worktrees) { _, _ in
-            applyBranchHolderIfNeeded()
-        }
     }
 
     private var isolationSection: some View {
@@ -347,9 +344,9 @@ struct ClaudeNewWorkspaceSheet: View {
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                    if directory.supportsWorktreeRefActions, !branchOptions.isEmpty {
+                    if !branchOptions.isEmpty {
                         Menu("Choose a branch", systemImage: "chevron.up.chevron.down") {
-                            ForEach(branchOptions, id: \.name) { branch in
+                            ForEach(branchOptions) { branch in
                                 Button(branch.name) { chooseBranch(branch.name) }
                             }
                         }
@@ -468,9 +465,11 @@ struct ClaudeNewWorkspaceSheet: View {
                         "\(checkedOutBranchName) is already checked out in the project directory. "
                         + "Pick another branch, or use Project directory."
                 } else {
+                    // Upstream `BranchInWorktreeError` names the worktree's path; the branch is
+                    // already the subject of the sentence.
                     checkoutConflict =
                         "\(checkedOutBranchName) is already checked out in "
-                        + "\(holder.displayName). Pick another branch, or use Existing worktree."
+                        + "\(holder.path). Pick another branch, or use Existing worktree."
                 }
                 return
             }
@@ -513,9 +512,11 @@ struct ClaudeNewWorkspaceSheet: View {
     // MARK: Worktree and branch lists
 
     /// Loads the project's git worktrees for the Existing worktree choice. Omitted on hosts
-    /// without `features.checkoutWorktreeList`.
+    /// without `features.checkoutWorktreeList`, and on a project that is not a git checkout.
     private func loadWorktrees() async {
-        guard directory.supportsCheckoutWorktreeList, let project = selectedProject else {
+        guard directory.supportsCheckoutWorktreeList, let project = selectedProject,
+            project.projectKind == .git
+        else {
             isLoadingWorktrees = false
             worktrees = []
             selectedWorktreePath = nil
@@ -532,14 +533,14 @@ struct ClaudeNewWorkspaceSheet: View {
         if isolation == .existingWorktree, existingWorktrees.isEmpty {
             isolation = .worktree
         }
-        applyBranchHolderIfNeeded()
     }
 
-    /// Loads branch names for the ref menu. Newer hosts answer `branch_suggestions_request` with
-    /// details; older ones are not asked, since they also have no action to switch.
+    /// Loads branch names for the ref menu. `branch_suggestions_request` predates the worktree
+    /// ref actions, so the plain branch-off flow gets suggestions on older hosts too; a project
+    /// that is not a git checkout has none to offer.
     private func loadBranches() async {
-        guard directory.supportsWorktreeRefActions, isolation == .worktree,
-            let project = selectedProject
+        guard isolation == .worktree, let project = selectedProject,
+            project.projectKind == .git
         else {
             branchOptions = []
             return

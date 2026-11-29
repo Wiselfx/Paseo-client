@@ -211,38 +211,30 @@ public final class WorkspaceDirectory {
     ///
     /// The New-workspace sheet lists these for its Existing worktree choice. The project
     /// directory's own worktree is included with `containsCwd`; the sheet leaves it out.
+    ///
+    /// This is a read: a failure returns empty and stays quiet. It never writes `actionError`,
+    /// which other screens render as a mutation failure, and upstream's query errors are silent.
     public func worktrees(in project: WorkspaceProjectDescriptor) async -> [CheckoutWorktree] {
         guard supportsCheckoutWorktreeList else { return [] }
         do {
             let response = try await client.send(
                 CheckoutWorktreesListRequest(cwd: project.projectRootPath))
-            if let error = response.error {
-                actionError = error.message
-                return []
-            }
-            // A read that succeeds keeps a mutation's banner: it did not fix that failure.
             return response.worktrees
         } catch {
-            actionError = paseoStoreErrorText(error)
             return []
         }
     }
 
-    /// The branches the host can start a worktree from, for the New-workspace ref field.
+    /// The branches the host can start a worktree from, for the New-workspace ref field. A read
+    /// like `worktrees(in:)`: failures return empty without touching `actionError`.
     public func branchSuggestions(
         in project: WorkspaceProjectDescriptor, limit: Int = 100
     ) async -> [BranchSuggestion] {
         do {
             let response = try await client.send(
                 BranchSuggestionsRequest(cwd: project.projectRootPath, limit: limit))
-            if let error = response.error {
-                actionError = error
-                return []
-            }
-            // As with the worktree list, a successful read leaves a mutation error alone.
             return response.suggestions
         } catch {
-            actionError = paseoStoreErrorText(error)
             return []
         }
     }
