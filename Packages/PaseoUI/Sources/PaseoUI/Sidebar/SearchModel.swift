@@ -360,8 +360,8 @@ import UIKit
         return Result(
             id: "action.toggleGrouping", kind: .grouping, title: title, subtitle: nil,
             symbol: target == .project ? "square.grid.2x2" : "calendar",
-            dot: nil, archived: false, agent: nil, workspace: nil, fileRow: nil,
-            action: nil, hostEntry: nil, groupingTarget: target)
+            dot: nil, archived: false, agent: nil, workspace: nil, archivedWorkspace: nil,
+            fileRow: nil, action: nil, hostEntry: nil, groupingTarget: target)
     }
 
     /// The open agent's model, thinking and mode choices as query-only sections. An empty query
@@ -379,8 +379,8 @@ import UIKit
                 return Result(
                     id: choice.id, kind: .choice, title: choice.title,
                     subtitle: choice.subtitle, symbol: choice.symbol, dot: nil,
-                    archived: false, agent: nil, workspace: nil, fileRow: nil,
-                    action: nil, hostEntry: nil, choice: choice.action,
+                    archived: false, agent: nil, workspace: nil, archivedWorkspace: nil,
+                    fileRow: nil, action: nil, hostEntry: nil, choice: choice.action,
                     choiceSelected: choice.selected)
             }
             return rows.isEmpty ? nil : Section(header: group.header, rows: rows)
