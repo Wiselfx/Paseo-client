@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import Foundation
 import Observation
+import PaseoStore
 import SwiftUI
 
 /// The saved daemons and what to do with them, injected by the app so the sidebar footer and
@@ -13,6 +14,11 @@ public final class HostSwitchContext {
     public var addHost: () -> Void = {}
     public var forgetHost: (UUID) -> Void = { _ in }
     public var renameHost: (UUID, String) -> Void = { _, _ in }
+    /// Settings-only session for a saved host (ST13): Settings must be able to read and edit a
+    /// host's config without switching the workspace's connection. The app opens an auxiliary
+    /// connection for the host and returns its session; nil when the host is gone or unreachable.
+    /// Never switches the live session.
+    public var settingsSession: (UUID) async -> HostSession? = { _ in nil }
 
     public init() {}
 

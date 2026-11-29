@@ -4,6 +4,11 @@ import SwiftUI
 
 /// The Settings sheet: SheetScaffold provides the header and the `NavigationStack`; every page
 /// pushes onto it, so back and swipe-back reach the parent (audit C #10).
+///
+/// The Host section scopes to one saved host. Picking another host there opens a settings-only
+/// connection for it (ST13) instead of switching the workspace's live host, matching upstream's
+/// `HostPicker` + `handleSelectHost` (`settings-screen.tsx:844-1000`, `:1346`): the choice only
+/// swaps the host segment, and it survives section navigation and Back for the Settings visit.
 struct SettingsRoot: View {
     let session: HostSession
     var onDisconnect: () -> Void
@@ -14,8 +19,53 @@ struct SettingsRoot: View {
     @AppStorage("paseo.terminal.scrollback") private var terminalScrollback = 2_000
 
     @State private var confirmDisconnect = false
+    /// The host chosen in the Settings picker. Nil follows the connected host, which is what a
+    /// new visit seeds from (upstream's workspace-host default). Kept for the whole view, so
+    /// pushing a section and coming back does not reset an explicit choice.
+    @State private var selectedSettingsHostID: UUID?
+    /// The settings-only session for a host that is not the connected one. Loaded on demand and
+    /// never becomes the app's live session.
+    @State private var remoteSession: HostSession?
+    @State private var remoteSessionHostID: UUID?
+    @State private var scopeFailed = false
 
-    private var hostSettings: HostSettingsStore { session.hostSettings }
+    // MARK: Host scope
+
+    private var hosts: [HostSwitchEntry] { hostSwitch?.hosts ?? [] }
+
+    private var currentHostID: UUID? { hostSwitch?.currentEntry?.id }
+
+    /// The usable picker choice. A saved host can disappear between the pick and the next body
+    /// pass; an id that no longer names a saved host falls back to the connected host instead of
+    /// resolving to "host not found" (upstream `resolveActiveHostServerId`, host-connection.ts:125).
+    private var selection: UUID? {
+        guard let selectedSettingsHostID, hosts.contains(where: { $0.id == selectedSettingsHostID })
+        else { return nil }
+        return selectedSettingsHostID
+    }
+
+    private var scopedHostID: UUID? { selection ?? currentHostID }
+
+    private var isScopedToRemote: Bool {
+        guard let scopedHostID, let currentHostID else { return false }
+        return scopedHostID != currentHostID
+    }
+
+    /// The session every host-scoped row and page reads. The connected host reuses the live
+    /// session; another host waits for its settings-only session.
+    private var activeSession: HostSession? {
+        guard isScopedToRemote else { return session }
+        return remoteSessionHostID == scopedHostID ? remoteSession : nil
+    }
+
+    private var scopedHost: HostSwitchEntry? {
+        guard let scopedHostID else { return nil }
+        return hosts.first { $0.id == scopedHostID }
+    }
+
+    private var scopedHostLabel: String {
+        scopedHost?.label ?? session.serverInfo?.hostname ?? "Paseo host"
+    }
 
     var body: some View {
         SheetScaffold("Settings", detents: .large) {
@@ -32,31 +82,60 @@ struct SettingsRoot: View {
                     PageSectionHeader("App")
                 }
                 Section {
-                    if case .failed = hostSettings.phase {
+                    if !hosts.isEmpty {
+                        hostScopeRow
+                    }
+                    if let activeSession {
+                        if case .failed = activeSession.hostSettings.phase {
+                            InlineBanner(
+                                .failure, title: "Couldn't load host settings",
+                                action: ("Try again", { retryHostSettings(activeSession) })
+                            )
+                            .panelRow()
+                        }
+                        routeRow(
+                            .overview, value: activeSession.serverInfo?.hostname ?? "Paseo host",
+                            identifier: "settings.route.overview")
+                        routeRow(.hosts, value: hostsSummary, identifier: "settings.route.hosts")
+                        if activeSession.hostSettings.supportsPairingOffer {
+                            routeRow(.pairDevice, identifier: "settings.route.pairDevice")
+                        }
+                        routeRow(
+                            .agents, value: agentsSummary(activeSession),
+                            identifier: "settings.route.agents")
+                        routeRow(
+                            .metadata, value: metadataSummary(activeSession),
+                            identifier: "settings.route.metadata")
+                        routeRow(
+                            .voice, value: voiceSummary(activeSession),
+                            identifier: "settings.route.voice")
+                        routeRow(
+                            .workspaces, value: workspacesSummary(activeSession),
+                            identifier: "settings.route.workspaces")
+                        routeRow(
+                            .projects, value: projectCountLine(activeSession),
+                            identifier: "settings.route.projects")
+                        routeRow(
+                            .providers, value: providersSummary(activeSession),
+                            identifier: "settings.route.providers")
+                    } else if scopeFailed {
                         InlineBanner(
-                            .failure, title: "Couldn't load host settings",
-                            action: ("Try again", retryHostSettings)
+                            .failure, title: "Couldn't connect to this host",
+                            action: ("Try again", retryScope)
                         )
                         .panelRow()
+                    } else {
+                        ListRow(title: "Connecting to host…", accessory: .progress)
+                            .panelRow()
                     }
-                    routeRow(
-                        .overview, value: session.serverInfo?.hostname ?? "Paseo host",
-                        identifier: "settings.route.overview")
-                    routeRow(.hosts, value: hostsSummary, identifier: "settings.route.hosts")
-                    if hostSettings.supportsPairingOffer {
-                        routeRow(.pairDevice, identifier: "settings.route.pairDevice")
-                    }
-                    routeRow(.agents, value: agentsSummary, identifier: "settings.route.agents")
-                    routeRow(.metadata, value: metadataSummary, identifier: "settings.route.metadata")
-                    routeRow(.voice, value: voiceSummary, identifier: "settings.route.voice")
-                    routeRow(
-                        .workspaces, value: workspacesSummary,
-                        identifier: "settings.route.workspaces")
-                    routeRow(.projects, value: projectCountLine, identifier: "settings.route.projects")
-                    routeRow(
-                        .providers, value: providersSummary, identifier: "settings.route.providers")
                 } header: {
                     PageSectionHeader("Host")
+                } footer: {
+                    if isScopedToRemote {
+                        Text(
+                            "Showing settings for \(scopedHostLabel). Your workspace stays connected to its own host."
+                        )
+                    }
                 }
                 Section {
                     routeRow(.about, value: versionLine, identifier: "settings.route.about")
@@ -96,26 +175,125 @@ struct SettingsRoot: View {
                 destination(route)
             }
         }
-        .task {
-            if hostSettings.config == nil, hostSettings.phase != .loading {
-                await hostSettings.load()
-            }
-            if session.agentControl.phase == .idle {
-                await session.agentControl.loadCatalog()
-            }
+        // Re-runs when the picker changes, so the host section swaps to the chosen host's session.
+        // Follows the same visit-scoped choice as upstream's settings selection store.
+        .task(id: selectedSettingsHostID) {
+            await prepareScope()
         }
+    }
+
+    // MARK: Host picker
+
+    /// The picker trigger, upstream's `settings-host-picker`: a quiet row that opens the saved
+    /// hosts. Selecting a row only rescopes Settings; it never calls `switchTo`.
+    private var hostScopeRow: some View {
+        Menu {
+            ForEach(hosts) { host in
+                Button {
+                    selectHost(host.id)
+                } label: {
+                    if host.id == scopedHostID {
+                        Label(host.label, systemImage: "checkmark")
+                    } else {
+                        Text(host.label)
+                    }
+                }
+            }
+        } label: {
+            ListRow(
+                title: "Configure host",
+                subtitle: scopedHostLabel,
+                systemImage: "server.rack",
+                accessory: .disclosure(isScopedToRemote ? "Settings only" : nil)
+            )
+            .contentShape(.rect)
+        }
+        .panelRow()
+        .accessibilityLabel("Configure host, \(scopedHostLabel)")
+        .accessibilityIdentifier("settings.host.scope")
+    }
+
+    private func selectHost(_ id: UUID) {
+        selectedSettingsHostID = id == currentHostID ? nil : id
+        scopeFailed = false
+    }
+
+    // MARK: Scope loading
+
+    /// Loads the session the Host section reads. The connected host is already live; another
+    /// saved host gets a settings-only session from the app. Mirrors upstream's per-host runtime
+    /// client, kept lazily here because iOS holds one live connection.
+    private func prepareScope() async {
+        guard isScopedToRemote, let scopedHostID else {
+            await prepare(session)
+            return
+        }
+        if remoteSessionHostID != scopedHostID || remoteSession == nil {
+            remoteSessionHostID = nil
+            remoteSession = nil
+            scopeFailed = false
+            let loaded = await hostSwitch?.settingsSession(scopedHostID)
+            guard !Task.isCancelled else { return }
+            guard let loaded else {
+                scopeFailed = true
+                return
+            }
+            remoteSession = loaded
+            remoteSessionHostID = scopedHostID
+        }
+        if let remoteSession {
+            await prepare(remoteSession)
+        }
+    }
+
+    /// What a host section needs before it can render: config, the provider catalogue (Providers
+    /// page) and the project directory (Projects page). The live session already has these; an
+    /// auxiliary one does not.
+    private func prepare(_ session: HostSession) async {
+        let settings = session.hostSettings
+        if settings.config == nil, settings.phase != .loading {
+            await settings.load()
+        }
+        if session.agentControl.phase == .idle {
+            await session.agentControl.loadCatalog()
+        }
+        if !session.workspaceDirectory.hasLoaded {
+            await session.workspaceDirectory.start()
+        }
+    }
+
+    private func retryScope() {
+        remoteSession = nil
+        remoteSessionHostID = nil
+        scopeFailed = false
+        Task { await prepareScope() }
     }
 
     // MARK: Destinations
 
     @ViewBuilder private func destination(_ route: SettingsRoute) -> some View {
+        // App-level pages and the saved-hosts list stay on the live session: HostsPage's switch
+        // confirms against the running agents of the host the workspace is actually on.
         switch route {
         case .general: GeneralPage()
         case .sidebar: SidebarPage()
         case .terminal: TerminalPage()
-        case .overview: OverviewPage(session: session)
         case .hosts: HostsPage(session: session)
         case .hostDetail(let id): HostDetailPage(hostID: id)
+        default:
+            if let activeSession {
+                hostDestination(route, session: activeSession)
+            } else {
+                scopeUnavailablePage
+            }
+        }
+    }
+
+    @ViewBuilder private func hostDestination(
+        _ route: SettingsRoute, session: HostSession
+    ) -> some View {
+        switch route {
+        case .overview: OverviewPage(session: session)
         case .pairDevice: PairDevicePage(session: session)
         case .agents: AgentsPage(session: session)
         case .metadata: MetadataPage(session: session)
@@ -129,6 +307,24 @@ struct SettingsRoot: View {
         case .about: AboutPage(session: session)
         case .diagnostics: DiagnosticsPage(session: session)
         case .help: HelpPage(session: session)
+        default: EmptyView()
+        }
+    }
+
+    /// A host route pushed before its settings-only session arrived (or after it failed).
+    @ViewBuilder private var scopeUnavailablePage: some View {
+        PageList {
+            if scopeFailed {
+                InlineBanner(
+                    .failure, title: "Couldn't connect to this host",
+                    action: ("Try again", retryScope)
+                )
+                .panelRow()
+            } else {
+                LoadingState("Connecting to host…")
+                    .frame(minHeight: 180)
+                    .panelRow()
+            }
         }
     }
 
@@ -163,52 +359,54 @@ struct SettingsRoot: View {
     /// A host-config summary's detail: the value once the config is in, "Loading…" while it
     /// loads, "Couldn't load" when it failed (the section's banner offers Try again), and
     /// nothing when the value is genuinely absent. A bare dash told those four apart by nothing.
-    private func hostDetail(_ value: () -> String?) -> String? {
-        if hostSettings.config != nil { return value() }
-        switch hostSettings.phase {
+    private func hostDetail(
+        _ session: HostSession, _ value: (HostSettingsStore) -> String?
+    ) -> String? {
+        let settings = session.hostSettings
+        if settings.config != nil { return value(settings) }
+        switch settings.phase {
         case .idle, .loading: return "Loading…"
         case .failed: return "Couldn't load"
         case .ready: return nil
         }
     }
 
-    private func retryHostSettings() {
-        Task { await hostSettings.load() }
+    private func retryHostSettings(_ session: HostSession) {
+        Task { await session.hostSettings.load() }
     }
 
-    private var agentsSummary: String? {
-        hostDetail {
-            (hostSettings.config?.mcp?.injectIntoAgents ?? true) ? "Tools on" : "Tools off"
+    private func agentsSummary(_ session: HostSession) -> String? {
+        hostDetail(session) {
+            ($0.config?.mcp?.injectIntoAgents ?? true) ? "Tools on" : "Tools off"
         }
     }
 
-    private var metadataSummary: String? {
-        hostDetail {
-            let automatic = hostSettings.config?.metadataGeneration?.providers.isEmpty ?? true
-            return automatic ? "Automatic" : "Manual"
+    private func metadataSummary(_ session: HostSession) -> String? {
+        hostDetail(session) {
+            ($0.config?.metadataGeneration?.providers.isEmpty ?? true) ? "Automatic" : "Manual"
         }
     }
 
-    private var workspacesSummary: String? {
-        hostDetail {
-            hostSettings.config?.autoArchiveAfterMerge == true ? "Auto-archive" : "Manual"
+    private func workspacesSummary(_ session: HostSession) -> String? {
+        hostDetail(session) {
+            $0.config?.autoArchiveAfterMerge == true ? "Auto-archive" : "Manual"
         }
     }
 
-    private var projectCountLine: String {
+    private func projectCountLine(_ session: HostSession) -> String {
         let count = session.workspaceDirectory.projects.count
         return String(
             AttributedString(localized: "^[\(count) project](inflect: true)", bundle: #bundle).characters)
     }
 
-    private var providersSummary: String {
+    private func providersSummary(_ session: HostSession) -> String {
         let count = session.agentControl.providers.count
         return String(
             AttributedString(localized: "^[\(count) provider](inflect: true)", bundle: #bundle).characters)
     }
 
-    private var voiceSummary: String? {
-        hostDetail {
+    private func voiceSummary(_ session: HostSession) -> String? {
+        hostDetail(session) { _ in
             guard let speech = session.voiceSettings.speechSettings else { return nil }
             let dictation = speech.dictationEnabled ? "Dictation on" : "Dictation off"
             let voiceMode = speech.voiceModeEnabled ? "Voice on" : "Voice off"

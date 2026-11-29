@@ -57,6 +57,13 @@ final class AppModel {
     /// succeeds).
     private var currentHostID: UUID?
 
+    /// Settings-only sessions for saved hosts that are not the connected one (ST13). Settings
+    /// must be able to read and edit any saved host's config without switching the workspace's
+    /// connection, so each such host gets an auxiliary connection that lives only for those
+    /// pages. Keyed by saved-host id; closed when the host is forgotten, becomes the live host,
+    /// or the app disconnects.
+    private var settingsSessions: [UUID: (connection: DaemonConnection, session: HostSession)] = [:]
+
     private enum Keys {
         static let host = "daemon.host"
         static let port = "daemon.port"
@@ -311,6 +318,7 @@ final class AppModel {
 
     func disconnect() {
         directoryWatch?.cancel()
+        closeAllSettingsSessions()
         connection?.disconnect()
         connection = nil
         currentHostID = nil
@@ -328,10 +336,76 @@ final class AppModel {
     /// RootView shows the add-host methods sheet while true.
     var addHostRequested = false
 
-    /// Switch host: close the current session cleanly, open the other. One host at a time.
+    /// Switch host: close the current session cleanly, open the other. One live host at a time.
     func switchToHost(_ id: UUID) {
         guard id != currentHostID else { return }
+        // The host is becoming the live one; its settings-only session would duplicate it.
+        closeSettingsSession(for: id)
         Task { await connectToSaved(id) }
+    }
+
+    /// The session Settings should read and write for a saved host (ST13). The connected host
+    /// reuses the live session — selecting it in Settings is not a switch — and any other saved
+    /// host gets an auxiliary connection opened on demand and cached for the Settings visit.
+    ///
+    /// Upstream keeps a runtime client per connected host (`useHostRuntimeClient`,
+    /// `host-page.tsx:422`); iOS holds one live connection, so the settings-only session is the
+    /// equivalent scoped to the pages that need it. It never touches `phase` or `currentHostID`,
+    /// so the workspace's host does not change.
+    func settingsSession(for id: UUID) async -> HostSession? {
+        // A saved host can have more than one row for one daemon (two direct routes, two relay
+        // routes). That row is the same daemon as the live session: reuse it rather than opening
+        // a second socket with this client id.
+        let liveServerID = currentHostID.flatMap { savedHosts.host($0)?.serverID }
+        let sameDaemon = liveServerID != nil && savedHosts.host(id)?.serverID == liveServerID
+        if id == currentHostID || sameDaemon {
+            // The live host is never opened twice: reuse its session, or report unavailable
+            // while the socket is down.
+            if case .connected(let session) = phase { return session }
+            return nil
+        }
+        if let cached = settingsSessions[id] {
+            return cached.session
+        }
+        guard let saved = savedHosts.host(id) else { return nil }
+        let endpoint: DaemonEndpoint
+        if saved.isRelay {
+            guard let offer = Self.relayOffer(for: saved),
+                let built = try? offer.makeEndpoint(secrets: relaySecrets, pins: pins)
+            else { return nil }
+            endpoint = built
+        } else {
+            guard case .valid(let parsed) = ConnectionURI.parse(saved.url) else { return nil }
+            let savedPassword = SavedHosts.readPassword(id)
+            endpoint = DaemonEndpoint(
+                url: parsed.url,
+                credential: savedPassword.isEmpty ? nil : Credential.password(savedPassword))
+        }
+        let connection = DaemonConnection(
+            endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion)
+        do {
+            _ = try await connection.connect()
+        } catch {
+            connection.disconnect()
+            return nil
+        }
+        let session = HostSession(client: connection)
+        settingsSessions[id] = (connection: connection, session: session)
+        await session.start()
+        return session
+    }
+
+    /// Tears down one host's settings-only session. Safe to call for the live host.
+    private func closeSettingsSession(for id: UUID) {
+        settingsSessions.removeValue(forKey: id)?.connection.disconnect()
+    }
+
+    /// Closes every settings-only session (app disconnect, connect-form flow).
+    private func closeAllSettingsSessions() {
+        for entry in settingsSessions.values {
+            entry.connection.disconnect()
+        }
+        settingsSessions.removeAll()
     }
 
     /// The saved-host id this session is connected to (nil before the first successful
@@ -341,6 +415,7 @@ final class AppModel {
     // MARK: Saved hosts
 
     func forgetSavedHost(_ id: UUID) {
+        closeSettingsSession(for: id)
         savedHosts.forget(id)
         SavedHosts.savePassword("", for: id)
         if currentHostID == id { currentHostID = nil }
@@ -374,6 +449,9 @@ final class AppModel {
         hostContext.addHost = { [weak self] in self?.addHost() }
         hostContext.forgetHost = { [weak self] id in self?.removeHost(id) }
         hostContext.renameHost = { [weak self] id, label in self?.renameSavedHost(id, label: label) }
+        hostContext.settingsSession = { [weak self] id in
+            await self?.settingsSession(for: id)
+        }
     }
 
     private func refreshHostContext() {
