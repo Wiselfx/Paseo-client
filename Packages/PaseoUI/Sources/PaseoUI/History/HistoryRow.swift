@@ -29,6 +29,7 @@ struct HistoryRow: View {
         .accessibilityValue(
             [pendingLabel, row.subtitle, row.date.map(PaseoFormat.relative)]
                 .compactMap { $0 }.formatted())
+        .accessibilityIdentifier("history.row.\(row.id)")
         .contextMenu { menu }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if row.archived {

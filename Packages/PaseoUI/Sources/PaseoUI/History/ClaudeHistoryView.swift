@@ -4,100 +4,99 @@ import Observation
 import PaseoStore
 import SwiftUI
 
-/// The History screen: every agent on this host — live and archived — grouped by day, with a
-/// debounced title filter. Row verbs follow PLAN §RH: Open, Rename…, Copy agent id, then the
-/// destructive verb.
+/// The History screen: every agent on the connected hosts — live and archived — grouped by day,
+/// with a debounced title filter. With more than one host it adds the upstream host filter and a
+/// per-host failure banner, so a list that loses one daemon never reads as a complete answer.
+/// Row verbs follow PLAN §RH: Open, Rename…, Copy agent id, then the destructive verb.
 struct ClaudeHistoryView: View {
-    let session: HostSession
+    let hosts: [HistoryHost]
     let onClose: () -> Void
-    /// Tap row → the sidebar dismisses this sheet and selects the agent.
-    let onOpenAgent: (String) -> Void
+    /// Tap row → the sidebar dismisses this sheet and selects the agent on its own host.
+    let onOpenAgent: (_ hostID: String, _ agentID: String) -> Void
     /// Tap row whose workspace is archived or gone → the shell inspects workspace recovery
-    /// instead of opening a conversation the missing workspace cannot show.
+    /// instead of opening a conversation the missing workspace cannot show. The app connects one
+    /// host at a time, so the callback carries the workspace id and the shell recovers on it.
     let onRecoverWorkspace: (String) -> Void
 
     @Environment(\.toast) private var toast
 
     @State private var model = HistoryModel()
     @State private var searchText = ""
-    @State private var renamingAgent: AgentSnapshot?
+    /// `nil` is "All hosts"; the filter is hidden when only one host is connected.
+    @State private var selectedHostID: String?
+    @State private var renaming: Target?
     @State private var renameText = ""
-    @State private var agentPendingArchive: AgentSnapshot?
-    @State private var agentPendingDelete: AgentSnapshot?
-    @State private var unarchivingAgentID: String?
+    @State private var archiveTarget: Target?
+    @State private var deleteTarget: Target?
+    @State private var unarchivingRowID: String?
 
-    private var lifecycle: AgentLifecycleStore { session.agentLifecycle }
+    init(
+        hosts: [HistoryHost],
+        onClose: @escaping () -> Void,
+        onOpenAgent: @escaping (_ hostID: String, _ agentID: String) -> Void,
+        onRecoverWorkspace: @escaping (String) -> Void = { _ in }
+    ) {
+        self.hosts = hosts
+        self.onClose = onClose
+        self.onOpenAgent = onOpenAgent
+        self.onRecoverWorkspace = onRecoverWorkspace
+    }
+
+    /// The single-host screen the app uses today: no filter and no host label, exactly as before.
+    init(
+        session: HostSession,
+        onClose: @escaping () -> Void,
+        onOpenAgent: @escaping (String) -> Void,
+        onRecoverWorkspace: @escaping (String) -> Void
+    ) {
+        self.init(
+            hosts: [HistoryHost(session: session)], onClose: onClose,
+            onOpenAgent: { _, agentID in onOpenAgent(agentID) },
+            onRecoverWorkspace: onRecoverWorkspace)
+    }
+
+    /// An agent and the host that owns it. Mutation alerts need both, and the id must be
+    /// host-qualified for `.alert(item:)` because agent ids can repeat across daemons.
+    private struct Target: Identifiable, Sendable {
+        let hostID: String
+        let agent: AgentSnapshot
+        var id: String { "\(hostID):\(agent.id)" }
+    }
 
     var body: some View {
         SheetScaffold("History", detents: .large, onClose: onClose) {
             VStack(spacing: 0) {
                 HistorySearchField(text: $searchText)
-                switch lifecycle.phase {
-                case .idle, .loading:
-                    LoadingState("Loading history…")
-                case .failed(let message):
-                    EmptyState(
-                        systemImage: "exclamationmark.circle",
-                        title: "Couldn't load agent history",
-                        message: message,
-                        action: (title: "Try again", run: { Task { await lifecycle.load(); rebuild() } })
-                    )
-                case .ready:
-                    if model.isEmpty {
-                        EmptyState(
-                            systemImage: "clock.arrow.2.circlepath",
-                            title: "No sessions yet",
-                            message: "Start one from the sidebar."
-                        )
-                    } else if model.groups.isEmpty {
-                        EmptyState(
-                            systemImage: "clock.arrow.2.circlepath",
-                            title: "No sessions match",
-                            message: "Try a different title."
-                        )
-                    } else {
-                        PageList {
-                            ForEach(model.groups) { group in
-                                Section {
-                                    ForEach(group.rows) { row in
-                                        HistoryRow(
-                                            row: row,
-                                            isUnarchiving: unarchivingAgentID == row.id,
-                                            onOpen: { requestOpen(row) },
-                                            onRename: { beginRename(row.agent) },
-                                            onCopyResume: { copyResumeCommand(row.agent) },
-                                            onCopyID: { copyID(row.agent) },
-                                            onArchive: { requestArchive(row.agent) },
-                                            onDelete: { agentPendingDelete = row.agent }
-                                        )
-                                    }
-                                } header: {
-                                    Text(group.label)
-                                }
-                            }
-                            if lifecycle.hasMore {
-                                HistoryLoadMoreRow(
-                                    isLoading: lifecycle.isLoadingMore, action: loadMore)
-                            }
-                        }
-                        .refreshable {
-                            await lifecycle.load()
-                            rebuild()
-                        }
-                    }
+                if hosts.count > 1 {
+                    HistoryHostFilter(hosts: hosts, selection: $selectedHostID)
+                        .padding(.horizontal, Space.lg)
+                        .padding(.bottom, Space.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // A failed host is reported even while the others render, and even when the
+                // query returns no rows. When every host the list answers for failed and none
+                // has a row, the full error state below is the whole answer, so the banner would
+                // only repeat it (upstream returns no `hostErrors` when no page survived).
+                if !failedHosts.isEmpty && !showsFullErrorState {
+                    HistoryHostErrorsBanner(hosts: failedHosts)
+                }
+                content
             }
         }
-        .task {
+        // Hosts can arrive after the sheet opens (a background connection settling), and a
+        // reconnect can replace a host's session while keeping its id, so key on both: load
+        // every host that has not loaded yet whenever the set of sessions changes.
+        .task(id: hosts.map { "\($0.id)#\(ObjectIdentifier($0.session))" }) {
+            resetMissingHostFilter()
             rebuild()
-            if lifecycle.phase == .idle {
-                await lifecycle.load()
-                rebuild()
-            }
+            await loadIdleHosts()
         }
         // Rename and archive patch an entry in place, so the count and last id stay the same:
-        // watch the entries themselves.
-        .onChange(of: lifecycle.entries) { rebuild() }
+        // watch the entries themselves on every host.
+        .onChange(of: hosts.map { $0.session.agentLifecycle.entries }) { rebuild() }
+        .onChange(of: selectedHostID) { _, hostID in
+            model.setHostFilter(hostID)
+        }
         .task(id: searchText) {
             // 120 ms debounce: the filter runs on the precomputed keys only.
             try? await Task.sleep(for: .milliseconds(120))
@@ -106,47 +105,170 @@ struct ClaudeHistoryView: View {
         }
         .alert(
             "Rename agent",
-            item: $renamingAgent
-        ) { _ in
+            item: $renaming
+        ) { target in
             TextField("Name", text: $renameText)
-            Button("Cancel", role: .cancel) { renamingAgent = nil }
+            Button("Cancel", role: .cancel) { renaming = nil }
             Button("Rename") {
-                guard let agent = renamingAgent else { return }
                 let next = renameText
-                renamingAgent = nil
-                Task { await rename(agent, to: next) }
+                renaming = nil
+                Task { await rename(target, to: next) }
             }
         } message: { _ in
             Text("Choose a short name for this agent.")
         }
         .confirmationDialog(
             "Archive agent?",
-            item: $agentPendingArchive,
+            item: $archiveTarget,
             titleVisibility: .visible
-        ) { _ in
+        ) { target in
             Button("Archive", role: .destructive) {
-                guard let agent = agentPendingArchive else { return }
-                agentPendingArchive = nil
-                Task { await archive(agent) }
+                archiveTarget = nil
+                Task { await archive(target) }
             }
-            Button("Cancel", role: .cancel) { agentPendingArchive = nil }
+            Button("Cancel", role: .cancel) { archiveTarget = nil }
         } message: { _ in
             Text("This agent is still running. Archiving it will stop the agent.")
         }
         .confirmationDialog(
             "Delete agent?",
-            item: $agentPendingDelete,
+            item: $deleteTarget,
             titleVisibility: .visible
-        ) { _ in
+        ) { target in
             Button("Delete permanently", role: .destructive) {
-                guard let agent = agentPendingDelete else { return }
-                agentPendingDelete = nil
-                Task { await delete(agent) }
+                deleteTarget = nil
+                Task { await delete(target) }
             }
-            Button("Cancel", role: .cancel) { agentPendingDelete = nil }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
         } message: { _ in
             Text("This removes its history for good.")
         }
+    }
+
+    // MARK: Host state
+
+    /// The hosts the current filter answers for. With one host selected, a failure on it is the
+    /// whole answer, exactly as upstream scopes its query to `serverId`.
+    private var visibleHosts: [HistoryHost] {
+        guard let selectedHostID else { return hosts }
+        return hosts.filter { $0.id == selectedHostID }
+    }
+
+    /// A host counts as failed when its first page failed, or when a later page failed while the
+    /// store stayed `.ready` (`AgentLifecycleStore.loadMore` records the error without changing
+    /// the phase). Without the second case a failed next page silently shrinks the list.
+    private func didFail(_ host: HistoryHost) -> Bool {
+        switch host.session.agentLifecycle.phase {
+        case .failed:
+            return true
+        case .ready:
+            return host.session.agentLifecycle.error?.isEmpty == false
+        case .idle, .loading:
+            return false
+        }
+    }
+
+    private var failedHosts: [HistoryHost] {
+        visibleHosts.filter { didFail($0) }
+    }
+
+    private var anyHostLoading: Bool {
+        visibleHosts.contains { host in
+            switch host.session.agentLifecycle.phase {
+            case .idle, .loading: return true
+            case .ready, .failed: return false
+            }
+        }
+    }
+
+    private var allHostsFailed: Bool {
+        !visibleHosts.isEmpty && visibleHosts.allSatisfy { didFail($0) }
+    }
+
+    /// True when the full "Couldn't load agent history" state is on screen: every visible host
+    /// failed and none has a row. The per-host banner is redundant then, and showing both was
+    /// the one-host regression.
+    private var showsFullErrorState: Bool {
+        allHostsFailed && !model.hasRows(hostID: selectedHostID)
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var emptyTitle: String {
+        if isSearching { return "No sessions match" }
+        if selectedHostID != nil { return "No sessions for this host" }
+        return "No sessions yet"
+    }
+
+    private var emptyMessage: String {
+        isSearching ? "Try a different title." : "Start one from the sidebar."
+    }
+
+    private var loadFailureMessage: String {
+        if visibleHosts.count == 1,
+            let message = failedHosts.first?.session.agentLifecycle.error,
+            !message.isEmpty
+        {
+            return message
+        }
+        return "No connected hosts could load agent history"
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private var content: some View {
+        // Scope the loading and failure states to the host the list answers for: rows from a
+        // filtered-out host must not hide the selected host's failure behind an empty state.
+        let hasRows = model.hasRows(hostID: selectedHostID)
+        if !hasRows && anyHostLoading {
+            LoadingState("Loading history…")
+        } else if !hasRows && allHostsFailed {
+            EmptyState(
+                systemImage: "exclamationmark.circle",
+                title: "Couldn't load agent history",
+                message: loadFailureMessage,
+                action: (title: "Try again", run: { Task { await reloadAll() } })
+            )
+        } else if model.isEmpty || model.groups.isEmpty {
+            EmptyState(
+                systemImage: "clock.arrow.2.circlepath",
+                title: emptyTitle,
+                message: emptyMessage
+            )
+        } else {
+            historyList
+        }
+    }
+
+    private var historyList: some View {
+        PageList {
+            ForEach(model.groups) { group in
+                Section {
+                    ForEach(group.rows) { row in
+                        HistoryRow(
+                            row: row,
+                            isUnarchiving: unarchivingRowID == row.id,
+                            onOpen: { requestOpen(row) },
+                            onRename: { beginRename(row) },
+                            onCopyResume: { copyResumeCommand(row.agent) },
+                            onCopyID: { copyID(row.agent) },
+                            onArchive: { requestArchive(row) },
+                            onDelete: { deleteTarget = Target(hostID: row.hostID, agent: row.agent) }
+                        )
+                    }
+                } header: {
+                    Text(group.label)
+                }
+            }
+            if visibleHosts.contains(where: { $0.session.agentLifecycle.hasMore }) {
+                HistoryLoadMoreRow(
+                    isLoading: visibleHosts.contains { $0.session.agentLifecycle.isLoadingMore },
+                    action: loadMore)
+            }
+        }
+        .refreshable { await reloadAll() }
     }
 
     // MARK: Actions
@@ -157,74 +279,78 @@ struct ClaudeHistoryView: View {
     /// separate lifecycles, so a dead-end open must not clear the agent's archived state, and
     /// workspace recovery deliberately leaves agents archived until each is unarchived explicitly.
     private func requestOpen(_ row: HistoryModel.Row) {
-        if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId) {
+        guard let targetHost = host(withID: row.hostID) else { return }
+        if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId, on: targetHost) {
             onRecoverWorkspace(workspaceId)
             return
         }
         guard row.archived else {
-            onOpenAgent(row.id)
+            onOpenAgent(targetHost.id, row.agent.id)
             return
         }
-        unarchivingAgentID = row.id
+        unarchivingRowID = row.id
         Task {
-            if await lifecycle.unarchive(agentId: row.id) {
-                await session.refreshAgents()
-                unarchivingAgentID = nil
+            if await targetHost.session.agentLifecycle.unarchive(agentId: row.agent.id) {
+                await targetHost.session.refreshAgents()
+                unarchivingRowID = nil
                 // Check again: the directory may not have been hydrated when the row was
                 // tapped, so only now can "missing" mean archived rather than not loaded yet.
-                if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId) {
+                if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId, on: targetHost) {
                     onRecoverWorkspace(workspaceId)
                 } else {
-                    onOpenAgent(row.id)
+                    onOpenAgent(targetHost.id, row.agent.id)
                 }
             } else {
-                unarchivingAgentID = nil
-                toast?.show(lifecycle.actionError ?? "Couldn't open the agent.")
+                unarchivingRowID = nil
+                toast?.show(targetHost.session.agentLifecycle.actionError ?? "Couldn't open the agent.")
             }
         }
     }
 
-    /// The workspace id to inspect recovery for, when the hydrated directory no longer lists the
-    /// agent's workspace (archived or gone). Nil while the directory is still loading or the
-    /// workspace is present, so ordinary row opening is unchanged.
-    private func recoverableWorkspaceId(_ workspaceId: String?) -> String? {
-        guard let workspaceId, session.workspaceDirectory.hasLoaded,
-            session.workspaceDirectory.workspace(id: workspaceId) == nil
+    /// The workspace id to inspect recovery for, when the host's hydrated directory no longer
+    /// lists the agent's workspace (archived or gone). Nil while the directory is still loading
+    /// or the workspace is present, so ordinary row opening is unchanged.
+    private func recoverableWorkspaceId(_ workspaceId: String?, on host: HistoryHost) -> String? {
+        guard let workspaceId, host.session.workspaceDirectory.hasLoaded,
+            host.session.workspaceDirectory.workspace(id: workspaceId) == nil
         else { return nil }
         return workspaceId
     }
 
     /// R6: confirm only while running; otherwise archive at once and offer Undo.
-    private func requestArchive(_ agent: AgentSnapshot) {
-        if agent.status == .running {
-            agentPendingArchive = agent
+    private func requestArchive(_ row: HistoryModel.Row) {
+        let target = Target(hostID: row.hostID, agent: row.agent)
+        if row.agent.status == .running {
+            archiveTarget = target
             return
         }
-        Task { await archive(agent) }
+        Task { await archive(target) }
     }
 
-    private func archive(_ agent: AgentSnapshot) async {
-        guard await lifecycle.archive(agentId: agent.id) else {
-            toast?.show(lifecycle.actionError ?? "Couldn't archive the agent.")
+    private func archive(_ target: Target) async {
+        guard let targetHost = host(withID: target.hostID) else { return }
+        guard await targetHost.session.agentLifecycle.archive(agentId: target.agent.id) else {
+            toast?.show(targetHost.session.agentLifecycle.actionError ?? "Couldn't archive the agent.")
             return
         }
-        await session.refreshAgents()
+        await targetHost.session.refreshAgents()
         Haptics.light()
-        toast?.show("Archived \(HistoryModel.title(for: agent))", undo: {
+        toast?.show("Archived \(HistoryModel.title(for: target.agent))", undo: {
             Task {
-                if await lifecycle.unarchive(agentId: agent.id) {
-                    await session.refreshAgents()
+                if await targetHost.session.agentLifecycle.unarchive(agentId: target.agent.id) {
+                    await targetHost.session.refreshAgents()
                 }
             }
         })
     }
 
-    private func delete(_ agent: AgentSnapshot) async {
-        guard await lifecycle.delete(agentId: agent.id) else {
-            toast?.show(lifecycle.actionError ?? "Couldn't delete the agent.")
+    private func delete(_ target: Target) async {
+        guard let targetHost = host(withID: target.hostID) else { return }
+        guard await targetHost.session.agentLifecycle.delete(agentId: target.agent.id) else {
+            toast?.show(targetHost.session.agentLifecycle.actionError ?? "Couldn't delete the agent.")
             return
         }
-        await session.refreshAgents()
+        await targetHost.session.refreshAgents()
     }
 
     private func copyID(_ agent: AgentSnapshot) {
@@ -239,48 +365,98 @@ struct ClaudeHistoryView: View {
     }
 
     private func loadMore() {
+        // Pages overlap the same way first pages do, so one slow host does not hold the others'
+        // next page back.
+        let lifecycles = visibleHosts.map { $0.session.agentLifecycle }.filter { $0.hasMore }
         Task {
-            await lifecycle.loadMore()
+            let tasks = lifecycles.map { lifecycle in
+                Task { @MainActor in await lifecycle.loadMore() }
+            }
+            for task in tasks {
+                await task.value
+            }
             rebuild()
         }
     }
 
     /// A failed rename (empty name, network) says so, like archive and delete do.
-    private func rename(_ agent: AgentSnapshot, to name: String) async {
-        guard await lifecycle.rename(agentId: agent.id, to: name) else {
-            toast?.show(lifecycle.actionError ?? "Couldn't rename the agent.")
+    private func rename(_ target: Target, to name: String) async {
+        guard let targetHost = host(withID: target.hostID) else { return }
+        guard await targetHost.session.agentLifecycle.rename(agentId: target.agent.id, to: name) else {
+            toast?.show(targetHost.session.agentLifecycle.actionError ?? "Couldn't rename the agent.")
             return
         }
     }
 
-    private func beginRename(_ agent: AgentSnapshot) {
-        renameText = HistoryModel.title(for: agent)
-        renamingAgent = agent
+    private func beginRename(_ row: HistoryModel.Row) {
+        renameText = row.title
+        renaming = Target(hostID: row.hostID, agent: row.agent)
+    }
+
+    // MARK: Loading
+
+    private func host(withID id: String) -> HistoryHost? {
+        hosts.first { $0.id == id }
+    }
+
+    /// A selection that no longer names a connected host falls back to All hosts.
+    private func resetMissingHostFilter() {
+        guard let selectedHostID, !hosts.contains(where: { $0.id == selectedHostID }) else { return }
+        self.selectedHostID = nil
+        model.setHostFilter(nil)
+    }
+
+    private func loadIdleHosts() async {
+        let lifecycles = hosts.map { $0.session.agentLifecycle }.filter { $0.phase == .idle }
+        await loadInParallel(lifecycles)
+        rebuild()
+    }
+
+    private func reloadAll() async {
+        // One slow or offline host must not hold the others' first page back.
+        await loadInParallel(hosts.map { $0.session.agentLifecycle })
+        rebuild()
+    }
+
+    private func loadInParallel(_ lifecycles: [AgentLifecycleStore]) async {
+        // MainActor-isolated tasks: the history stores stay on the main actor, while the
+        // requests themselves overlap so one slow host does not delay the rest.
+        let tasks = lifecycles.map { lifecycle in
+            Task { @MainActor in await lifecycle.load() }
+        }
+        for task in tasks {
+            await task.value
+        }
     }
 
     // MARK: Rebuild
 
     /// Feeds the model the values it needs; it does the parsing and grouping once.
     private func rebuild() {
-        var workspaceTitles: [String: String] = [:]
-        for workspace in session.workspaceDirectory.workspaces {
-            let title = workspace.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            workspaceTitles[workspace.id] = (title?.isEmpty == false ? title : nil)
-                ?? workspace.name
+        let inputs = hosts.map { host -> HistoryModel.HostInput in
+            var workspaceTitles: [String: String] = [:]
+            for workspace in host.session.workspaceDirectory.workspaces {
+                let title = workspace.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                workspaceTitles[workspace.id] = (title?.isEmpty == false ? title : nil)
+                    ?? workspace.name
+            }
+            var providerLabels: [String: String] = [:]
+            for provider in host.session.agentControl.providers {
+                providerLabels[provider.provider] = provider.label ?? provider.provider
+            }
+            let catalog = host.session.agentControl
+            return HistoryModel.HostInput(
+                id: host.id,
+                label: host.label,
+                entries: host.session.agentLifecycle.entries,
+                workspaceTitles: workspaceTitles,
+                providerLabels: providerLabels,
+                modelLabel: { provider, model in
+                    catalog.models(forProvider: provider).first(where: { $0.id == model })?.label
+                        ?? model
+                })
         }
-        var providerLabels: [String: String] = [:]
-        for provider in session.agentControl.providers {
-            providerLabels[provider.provider] = provider.label ?? provider.provider
-        }
-        let catalog = session.agentControl
-        model.rebuild(
-            entries: lifecycle.entries,
-            workspaceTitles: workspaceTitles,
-            providerLabels: providerLabels,
-            modelLabel: { provider, model in
-                catalog.models(forProvider: provider).first(where: { $0.id == model })?.label
-                    ?? model
-            })
+        model.rebuild(hosts: inputs)
     }
 }
 #endif
