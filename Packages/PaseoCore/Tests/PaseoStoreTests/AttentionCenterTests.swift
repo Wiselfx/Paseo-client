@@ -319,6 +319,11 @@ struct AttentionCenterTests {
         defaults.set("not-an-array", forKey: AttentionNotificationKeys.Plugin.mutedKey)
         #expect(AttentionNotificationKeys.Plugin.muted(in: defaults).isEmpty)
 
+        // A mixed array keeps its valid string IDs instead of dropping the whole list; upstream
+        // filters non-string members (`notification-preferences.ts`).
+        defaults.set(["a", 42] as [Any], forKey: AttentionNotificationKeys.Plugin.mutedKey)
+        #expect(AttentionNotificationKeys.Plugin.muted(in: defaults) == ["a"])
+
         AttentionNotificationKeys.Plugin.setEnabled(false, in: defaults)
         #expect(!AttentionNotificationKeys.Plugin.isEnabled(in: defaults))
     }

@@ -52,6 +52,11 @@ struct PluginNotificationsSection: View {
             .panelRow()
             .opacity(notificationsEnabled ? 1 : 0.5)
             .disabled(!notificationsEnabled)
+            // The accessory toggle is built with an empty, hidden label, so without this the
+            // switch would be announced as an unlabeled control. Match upstream's
+            // `accessibilityLabel` on the switch.
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Plugin notifications")
             .accessibilityIdentifier("settings.notifications.plugins.enabled")
 
             if showEmptyRow {
@@ -67,6 +72,10 @@ struct PluginNotificationsSection: View {
                     .panelRow()
                     .opacity(notificationsEnabled ? 1 : 0.5)
                     .disabled(!notificationsEnabled)
+                    // Name the switch after its plugin; the accessory toggle itself has no label.
+                    // Upstream labels each plugin switch with the plugin's display label.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(entry.label)
                     .accessibilityIdentifier("settings.notifications.plugins.\(entry.id)")
                 }
             }

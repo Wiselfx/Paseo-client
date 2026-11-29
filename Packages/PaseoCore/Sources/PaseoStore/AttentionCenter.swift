@@ -132,9 +132,12 @@ public enum AttentionNotificationKeys {
         }
 
         /// The muted IDs, normalized the way upstream normalizes `plugins.muted` on every write:
-        /// trimmed, empty values dropped, de-duplicated and sorted.
+        /// trimmed, empty values dropped, de-duplicated and sorted. A stored array that mixes
+        /// strings with other types keeps its valid IDs, matching upstream's non-string filter;
+        /// `stringArray(forKey:)` would discard the whole list.
         public static func muted(in defaults: UserDefaults = .standard) -> [String] {
-            normalized(defaults.stringArray(forKey: mutedKey) ?? [])
+            let raw = defaults.array(forKey: mutedKey) ?? []
+            return normalized(raw.compactMap { $0 as? String })
         }
 
         public static func isMuted(
