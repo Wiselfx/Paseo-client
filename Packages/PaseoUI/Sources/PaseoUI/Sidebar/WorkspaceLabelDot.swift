@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 import SwiftUI
 import UIKit
@@ -133,31 +134,80 @@ extension PaseoSidebar {
         }
     }
 
-    /// The stored filter name, or nil when the filter is inactive. A stored name the catalog
-    /// no longer knows (renamed or deleted elsewhere) is treated as "All" instead of hiding
-    /// every workspace. When the catalog is still empty (load failed / no labels yet), the raw
-    /// name keeps filtering so reopening the app doesn't lose the choice.
-    var labelFilterName: String? {
-        let trimmed = labelFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let catalog = labelCatalog
-        if catalog.isEmpty { return trimmed }
-        return catalog.first {
-            $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
-        }?.name
+    /// The normalized keys the label filter is pinned to (`workspaceLabelKey`). Empty means
+    /// every workspace. The empty key is "Unlabelled", upstream's
+    /// `SIDEBAR_UNLABELLED_LABEL_KEY` — no real label normalizes to it.
+    var labelFilterKeys: Set<String> {
+        Self.decodeLabelFilterKeys(labelFilter)
     }
 
-    /// One label at a time, or every workspace. Raw names compare case-insensitively.
+    var isLabelFilterActive: Bool { !labelFilterKeys.isEmpty }
+
+    func isLabelFilterSelected(_ name: String) -> Bool {
+        labelFilterKeys.contains(workspaceLabelKey(name))
+    }
+
+    var isUnlabelledFilterSelected: Bool { labelFilterKeys.contains("") }
+
+    /// Include-any, like upstream `filterWorkspacesByLabels`: a workspace matches when it
+    /// carries any selected label, or when "Unlabelled" is selected and it carries none.
     func matchesLabelFilter(_ workspace: WorkspaceDescriptor) -> Bool {
-        guard let filter = labelFilterName else { return true }
-        return (workspace.labels ?? []).contains {
-            $0.caseInsensitiveCompare(filter) == .orderedSame
-        }
+        matchesLabelFilter(workspace, keys: labelFilterKeys)
+    }
+
+    /// The directory passes the keys it parsed once for the whole pass.
+    func matchesLabelFilter(_ workspace: WorkspaceDescriptor, keys: Set<String>) -> Bool {
+        guard !keys.isEmpty else { return true }
+        let workspaceKeys = Set(
+            (workspace.labels ?? []).map(workspaceLabelKey).filter { !$0.isEmpty })
+        if workspaceKeys.isEmpty { return keys.contains("") }
+        return !workspaceKeys.isDisjoint(with: keys)
     }
 
     func toggleLabelFilter(_ name: String) {
-        let current = labelFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        labelFilter = current.caseInsensitiveCompare(name) == .orderedSame ? "" : name
+        toggleLabelFilterKey(workspaceLabelKey(name))
     }
+
+    func toggleUnlabelledFilter() {
+        toggleLabelFilterKey("")
+    }
+
+    func clearLabelFilter() {
+        labelFilter = ""
+    }
+
+    private func toggleLabelFilterKey(_ key: String) {
+        var keys = labelFilterKeys
+        if keys.contains(key) {
+            keys.remove(key)
+        } else {
+            keys.insert(key)
+        }
+        labelFilter = Self.encodeLabelFilterKeys(keys)
+    }
+
+    /// Multi-select writes a JSON array of keys. A single raw name stored by the one-at-a-time
+    /// filter parses as that one key, so an existing choice survives the change.
+    static func decodeLabelFilterKeys(_ raw: String) -> Set<String> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.hasPrefix("["),
+            let keys = try? JSONDecoder().decode([String].self, from: Data(trimmed.utf8))
+        {
+            return Set(keys.map { $0.isEmpty ? "" : workspaceLabelKey($0) })
+        }
+        return [workspaceLabelKey(trimmed)]
+    }
+
+    static func encodeLabelFilterKeys(_ keys: Set<String>) -> String {
+        guard !keys.isEmpty, let data = try? JSONEncoder().encode(keys.sorted()) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+/// Upstream `workspaceLabelKey`: trim, collapse whitespace and lowercase, so a persisted
+/// selection survives a label renamed only in casing or spacing.
+func workspaceLabelKey(_ name: String) -> String {
+    normalizedLabelName(name).lowercased()
 }
 #endif

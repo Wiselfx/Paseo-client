@@ -15,21 +15,12 @@ enum SidebarSort: String, CaseIterable, Identifiable {
     }
 }
 extension PaseoSidebar {
-    /// The rows inside the "Labels" submenu of the display options: "All", then one row per
-    /// known label (one at a time), then a way into the manage sheet.
+    /// The rows inside the "Labels" submenu of the display options: every known label, then
+    /// "Unlabelled", a way to clear the filter, and the manage sheet.
+    ///
+    /// Selecting several labels includes workspaces carrying any of them, as upstream
+    /// `filterWorkspacesByLabels` does; pressing a selected row again removes it.
     @ViewBuilder var labelsFilterContent: some View {
-        Button {
-            Haptics.selection()
-            labelFilter = ""
-        } label: {
-            HStack(spacing: 8) {
-                Text("All")
-                Spacer(minLength: 12)
-                if labelFilterName == nil {
-                    Image(systemName: "checkmark")
-                }
-            }
-        }
         ForEach(labelCatalog, id: \.name) { label in
             Button {
                 Haptics.selection()
@@ -39,12 +30,35 @@ extension PaseoSidebar {
                     WorkspaceLabelDot(color: label.color)
                     Text(label.name)
                     Spacer(minLength: 12)
-                    if labelFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .caseInsensitiveCompare(label.name) == .orderedSame
-                    {
+                    if isLabelFilterSelected(label.name) {
                         Image(systemName: "checkmark")
                     }
                 }
+            }
+            .accessibilityAddTraits(isLabelFilterSelected(label.name) ? .isSelected : [])
+        }
+        Button {
+            Haptics.selection()
+            toggleUnlabelledFilter()
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .strokeBorder(Palette.captionInk, lineWidth: 1)
+                    .frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+                Text("Unlabelled")
+                Spacer(minLength: 12)
+                if isUnlabelledFilterSelected {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+        .accessibilityAddTraits(isUnlabelledFilterSelected ? .isSelected : [])
+        if isLabelFilterActive {
+            Divider()
+            Button("Clear filter") {
+                Haptics.selection()
+                clearLabelFilter()
             }
         }
         Divider()
@@ -57,15 +71,19 @@ extension PaseoSidebar {
     /// `@AppStorage("paseo.sidebar.*")`.
     var displayOptionsMenu: some View {
         Menu {
-            Picker(
-                "Sort",
-                selection: $sidebarSort
-            ) {
-                ForEach(SidebarSort.allCases) { sort in
-                    Text(sort.title).tag(sort)
+            // Status groups run in a fixed urgency order, so the row sort and "active first"
+            // have nothing to arrange there (upstream hides its sort page outside project mode).
+            if sidebarGrouping != .status {
+                Picker(
+                    "Sort",
+                    selection: $sidebarSort
+                ) {
+                    ForEach(SidebarSort.allCases) { sort in
+                        Text(sort.title).tag(sort)
+                    }
                 }
+                Divider()
             }
-            Divider()
             Toggle("Show branch", isOn: $showBranch).tint(Palette.toggleTint)
             Toggle("Show diff stats", isOn: $showDiffStats).tint(Palette.toggleTint)
             Toggle("Show PR badge", isOn: $showPRBadge).tint(Palette.toggleTint)
@@ -77,9 +95,11 @@ extension PaseoSidebar {
                     Text(grouping.title).tag(grouping)
                 }
             }
-            Toggle("Active first", isOn: $activeFirst).tint(Palette.toggleTint)
+            if sidebarGrouping != .status {
+                Toggle("Active first", isOn: $activeFirst).tint(Palette.toggleTint)
+            }
             if session.labels.supportsLabels
-                && (!labelCatalog.isEmpty || !labelFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                && (!labelCatalog.isEmpty || isLabelFilterActive)
             {
                 Divider()
                 Menu("Labels", systemImage: "tag") {

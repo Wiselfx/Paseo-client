@@ -12,6 +12,8 @@ struct SidebarDerivations {
     /// instead of per row; `actions` is the one object every row shares.
     let now: Date
     let labelCatalog: [WorkspaceLabelDefinition]
+    /// The active label-filter keys, parsed once for the whole pass instead of once per row.
+    let labelFilterKeys: Set<String>
     let supportsPinning: Bool
     let supportsLabels: Bool
     let actions: SidebarRowActions
@@ -35,6 +37,7 @@ extension PaseoSidebar {
         return SidebarDerivations(
             agentsByWorkspace: agentsByWorkspace, activityDates: activityDates,
             now: Date(), labelCatalog: session.labels.labels,
+            labelFilterKeys: Self.decodeLabelFilterKeys(labelFilter),
             supportsPinning: session.workspaceDirectory.supportsWorkspacePinning,
             supportsLabels: session.labels.supportsLabels,
             actions: SidebarRowActions(sidebar: self))
@@ -225,7 +228,7 @@ extension PaseoSidebar {
         sortedWorkspaces(
             session.workspaceDirectory.workspaces.filter {
                 $0.isPinned && isVisible($0)
-                    && matchesLabelFilter($0)
+                    && matchesLabelFilter($0, keys: derivations.labelFilterKeys)
             },
             derivations: derivations)
     }
@@ -300,7 +303,7 @@ extension PaseoSidebar {
         for offset in 2...6 { byBucket["day-\(offset)"] = [] }
         let visible = session.workspaceDirectory.workspaces.filter {
             !$0.isPinned && isVisible($0)
-                && matchesLabelFilter($0)
+                && matchesLabelFilter($0, keys: derivations.labelFilterKeys)
         }
         for workspace in visible {
             let date = derivations.activityDates[workspace.id]
@@ -351,8 +354,7 @@ extension PaseoSidebar {
         var byBucket: [SidebarStatusBucket: [WorkspaceDescriptor]] = [:]
         for workspace in session.workspaceDirectory.workspaces
         where !workspace.isPinned && isVisible(workspace)
-            && matchesLabelFilter(workspace)
-        {
+            && matchesLabelFilter(workspace, keys: derivations.labelFilterKeys) {
             let kind = workspaceStatusKind(
                 workspace, agents: agents(in: workspace, derivations: derivations))
             byBucket[SidebarStatusBucket(dotState: kind), default: []].append(workspace)
@@ -480,7 +482,7 @@ extension PaseoSidebar {
                 let workspaces = sortedWorkspaces(
                     group.workspaces.filter {
                         !$0.isPinned && isVisible($0)
-                            && matchesLabelFilter($0)
+                            && matchesLabelFilter($0, keys: derivations.labelFilterKeys)
                     },
                     derivations: derivations)
                 return (
