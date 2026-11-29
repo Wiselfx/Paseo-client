@@ -122,6 +122,21 @@ enum PaseoFormat {
         return value < 0 ? "-" + text : text
     }
 
+    /// A socket round trip: `420µs`, `13ms`, `1.2s`. Upstream `utils/latency.ts` `formatLatency`:
+    /// below a millisecond in microseconds, below a second in milliseconds, otherwise seconds
+    /// with one decimal unless whole. The micro sign matches upstream.
+    static func latency(_ latencyMs: Double) -> String {
+        if latencyMs < 1 {
+            return "\(Int((latencyMs * 1_000).rounded()))\u{00B5}s"
+        }
+        if latencyMs < 1_000 {
+            return "\(Int(latencyMs.rounded()))ms"
+        }
+        // One decimal, as upstream's `toFixed(1)`: work in tenths so no float text is needed.
+        let tenths = Int((latencyMs / 100).rounded())
+        return tenths % 10 == 0 ? "\(tenths / 10)s" : "\(tenths / 10).\(tenths % 10)s"
+    }
+
     /// `1`, `1.3`, `12`, `134`: one decimal (half up) below ten units, whole units above it.
     private static func compactScale(_ magnitude: UInt, unit: UInt) -> String {
         if magnitude / unit >= 10 {

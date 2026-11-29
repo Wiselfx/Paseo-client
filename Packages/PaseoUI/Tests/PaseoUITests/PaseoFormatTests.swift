@@ -32,4 +32,15 @@ struct PaseoFormatTests {
         #expect(PaseoFormat.compactCount(1_500_000_000) == "1.5B")
         #expect(PaseoFormat.compactCount(-1_250) == "-1.3k")
     }
+
+    /// ST11: the route list's latency, upstream `utils/latency.ts` `formatLatency`.
+    @Test func latencyUsesTheUpstreamUnits() {
+        #expect(PaseoFormat.latency(0.42) == "420\u{00B5}s")
+        #expect(PaseoFormat.latency(1) == "1ms")
+        #expect(PaseoFormat.latency(12.6) == "13ms")
+        #expect(PaseoFormat.latency(999) == "999ms")
+        #expect(PaseoFormat.latency(1_000) == "1s")
+        #expect(PaseoFormat.latency(1_234) == "1.2s")
+        #expect(PaseoFormat.latency(2_400) == "2.4s")
+    }
 }

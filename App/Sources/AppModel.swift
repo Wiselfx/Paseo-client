@@ -369,12 +369,65 @@ final class AppModel {
         refreshHostContext()
     }
 
+    /// Removes one connection route from a saved host (ST11). Upstream `removeConnection`
+    /// removes the host when it was the last route; otherwise the other route stays. Removing
+    /// a relay route promotes a merged direct route and carries the relay password to the
+    /// host's account so the direct connection can still sign in.
+    func removeSavedRoute(_ hostID: UUID, _ routeID: String) {
+        guard let saved = savedHosts.host(hostID),
+            let route = saved.connections.first(where: { $0.id == routeID })
+        else { return }
+        guard saved.connections.count > 1 else {
+            removeHost(hostID)
+            return
+        }
+        let removingRelay = route.kind == .relay
+        let removedLiveRoute = liveRouteID == routeID
+        let serverID = saved.serverID
+        if removingRelay {
+            if SavedHosts.readPassword(hostID).isEmpty, let serverID,
+                let relayPassword = relaySecrets.password(serverID: serverID)
+            {
+                SavedHosts.savePassword(relayPassword, for: hostID)
+            }
+            if let serverID {
+                pins.forget(serverID: serverID)
+                relaySecrets.savePassword("", serverID: serverID)
+            }
+        }
+        savedHosts.removeRoute(routeID, from: hostID)
+        refreshHostContext()
+        // The live socket was on the route just removed. Reconnect through the one that
+        // remains (upstream switches routes without dropping the host).
+        if removedLiveRoute, currentHostID == hostID {
+            Task { await connectToSaved(hostID) }
+        }
+    }
+
+    /// The route list's latency (ST11), measured on the live socket. Only the current host's
+    /// active route has a socket; every other route answers nil. Upstream `HostRuntime`
+    /// measures each saved route's latency, but this client holds one connection at a time.
+    private func measureRouteLatency(hostID: UUID, routeID: String) async -> Double? {
+        guard hostID == currentHostID, case .connected(let session) = phase else { return nil }
+        guard let host = savedHostsSnapshot.first(where: { $0.id == hostID }),
+            host.routes.contains(where: { $0.id == routeID && $0.isActive })
+        else { return nil }
+        return await session.measureLatency()
+    }
+
     private func wireHostContext() {
         hostContext.switchTo = { [weak self] id in self?.switchToHost(id) }
         hostContext.addHost = { [weak self] in self?.addHost() }
         hostContext.forgetHost = { [weak self] id in self?.removeHost(id) }
         hostContext.renameHost = { [weak self] id, label in self?.renameSavedHost(id, label: label) }
         hostContext.hostStatus = { [weak self] id in self?.liveHostStatus(id) ?? .offline }
+        hostContext.removeRoute = { [weak self] id, routeID in
+            self?.removeSavedRoute(id, routeID)
+        }
+        hostContext.measureRouteLatency = { [weak self] id, routeID in
+            let latency = await self?.measureRouteLatency(hostID: id, routeID: routeID)
+            return latency ?? nil
+        }
     }
 
     /// The host rows' status dot (SA48). One connection at a time: only the host this session
@@ -387,9 +440,19 @@ final class AppModel {
     }
 
     private func refreshHostContext() {
-        let entries = savedHosts.entries(current: currentHostID)
+        let entries = savedHosts.entries(current: currentHostID, activeRouteID: liveRouteID)
         hostContext.update(hosts: entries)
         savedHostsSnapshot = entries
+    }
+
+    /// The route the live socket uses (ST11). A direct connect to a daemon already paired
+    /// through the relay merges into that relay row, so the active route follows the actual
+    /// socket, not the row's relay flag.
+    private var liveRouteID: String? {
+        guard let currentHostID, let connection, let saved = savedHosts.host(currentHostID)
+        else { return nil }
+        let kind: SavedHostConnection.Kind = connection.endpoint.relay != nil ? .relay : .direct
+        return saved.connections.first { $0.kind == kind }?.id
     }
 
     /// Pre-M1b versions kept one global host/port/password; adopt them as the first saved host.
