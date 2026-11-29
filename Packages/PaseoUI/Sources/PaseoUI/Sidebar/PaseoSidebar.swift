@@ -176,16 +176,17 @@ struct PaseoSidebar: View {
                     sheet = nil
                     onNewAgent(workspace)
                 },
-                onNewWorkspace: { sheet = .newWorkspace },
+                onNewWorkspace: { sheet = .newWorkspace(projectId: nil) },
                 onOpenSettings: { sheet = .settings },
                 onTogglePanel: onTogglePanel,
                 onImportSession: session.agentControl.isSupported ? { sheet = .importSession } : nil,
                 onShowToast: { showToast($0) },
                 onClose: { sheet = nil },
                 selectedAgentId: selectedAgentId)
-        case .newWorkspace:
+        case .newWorkspace(let projectId):
             ClaudeNewWorkspaceSheet(
-                session: session, defaultProjectId: selectedWorkspaceProjectId
+                session: session,
+                defaultProjectId: projectId ?? selectedWorkspaceProjectId
             ) { agentId, message in
                 if let agentId {
                     onSelectAgent(agentId)

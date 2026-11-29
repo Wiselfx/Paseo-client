@@ -28,7 +28,9 @@ struct SidebarNavigation: View {
                 ListRow(title: "Add project", systemImage: "folder.badge.plus") { onOpen(.addProject) }
             }
             if session.workspaceDirectory.supportsWorkspaceCreate {
-                ListRow(title: "New workspace", systemImage: "plus") { onOpen(.newWorkspace) }
+                ListRow(title: "New workspace", systemImage: "plus") {
+                    onOpen(.newWorkspace(projectId: nil))
+                }
             }
         }
         .padding(.top, 4)
