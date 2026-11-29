@@ -254,6 +254,70 @@ struct GitActionsTests {
         #expect(actions.actionError == "conflict in convert.py")
     }
 
+    @Test func pullAndPushPullsThenPushes() async throws {
+        let client = FakeDaemonClient()
+        let actions = try makeActions(client: client, serverInfo: try serverInfo())
+        let order = OrderRecorder()
+        client.on(CheckoutPullRequest.self) { _ in
+            order.record("pull")
+            return try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutMutationResponse>.self,
+                from: mutationResponse(type: "checkout_pull_response", success: true)).payload
+        }
+        client.on(CheckoutPushRequest.self) { _ in
+            order.record("push")
+            return try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutPushRequest.Response>.self,
+                from: mutationResponse(type: "checkout_push_response", success: true)).payload
+        }
+        registerRefreshHandlers(client)
+        let ok = await actions.pullAndPush()
+        #expect(ok == true)
+        #expect(order.values == ["pull", "push"])
+        #expect(actions.lastFailure == nil)
+        #expect(actions.isPullingAndPushing == false)
+    }
+
+    @Test func pullAndPushSkipsPushWhenPullFails() async throws {
+        let client = FakeDaemonClient()
+        let actions = try makeActions(client: client, serverInfo: try serverInfo())
+        client.on(CheckoutPullRequest.self) { _ in
+            try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutMutationResponse>.self,
+                from: mutationResponse(
+                    type: "checkout_pull_response", success: false,
+                    code: "MERGE_CONFLICT", message: "pull conflict")).payload
+        }
+        let ok = await actions.pullAndPush()
+        #expect(ok == false)
+        #expect(actions.lastFailure?.code == .mergeConflict)
+        #expect(actions.actionError == "pull conflict")
+        #expect(client.requests(CheckoutPushRequest.self).isEmpty)
+    }
+
+    @Test func pullAndPushSurfacesPushFailureAfterPull() async throws {
+        let client = FakeDaemonClient()
+        let actions = try makeActions(client: client, serverInfo: try serverInfo())
+        client.on(CheckoutPullRequest.self) { _ in
+            try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutMutationResponse>.self,
+                from: mutationResponse(type: "checkout_pull_response", success: true)).payload
+        }
+        client.on(CheckoutPushRequest.self) { _ in
+            try JSONDecoder().decode(
+                SessionPayloadEnvelope<CheckoutPushRequest.Response>.self,
+                from: mutationResponse(
+                    type: "checkout_push_response", success: false,
+                    code: "NOT_ALLOWED", message: "push rejected")).payload
+        }
+        let ok = await actions.pullAndPush()
+        #expect(ok == false)
+        #expect(actions.lastFailure?.code == .notAllowed)
+        #expect(actions.actionError == "push rejected")
+        #expect(client.requests(CheckoutPullRequest.self).count == 1)
+        #expect(client.requests(CheckoutPushRequest.self).count == 1)
+    }
+
     @Test func mergeFromBaseConflictIsDistinguishable() async throws {
         let client = FakeDaemonClient()
         let actions = try makeActions(client: client, serverInfo: try serverInfo())
@@ -416,5 +480,23 @@ struct GitActionsTests {
         let first = store.gitActions(for: checkout)
         let second = store.gitActions(for: checkout)
         #expect(first === second)
+    }
+}
+
+/// Records the order two RPC handlers ran in; the handlers are `@Sendable` and can run detached.
+private final class OrderRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+
+    func record(_ value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.append(value)
+    }
+
+    var values: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
     }
 }

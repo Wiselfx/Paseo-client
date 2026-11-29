@@ -37,6 +37,7 @@ struct CheckoutPrAuthStateTests {
 
         #expect(store.prStatus == nil)
         #expect(store.prAuthState == .cliMissing)
+        #expect(store.prForge == "github")
     }
 
     @Test func authenticatedRidesAlongTheBadge() async throws {
@@ -49,5 +50,6 @@ struct CheckoutPrAuthStateTests {
 
         #expect(store.prStatus?.number == 3)
         #expect(store.prAuthState == .authenticated)
+        #expect(store.prForge == "github")
     }
 }

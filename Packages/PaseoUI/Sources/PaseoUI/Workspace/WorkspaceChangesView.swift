@@ -81,6 +81,15 @@ struct WorkspaceChangesView: View {
         currentBranch ?? "Detached HEAD"
     }
 
+    /// Forge-aware PR/MR wording. GitHub talks about pull requests, GitLab about merge requests.
+    /// The payload's forge rides along even when no PR/MR is open, which is exactly when the
+    /// Create action appears; the inner status only carries one while a change request exists.
+    private var wording: ChangeRequestWording {
+        ChangeRequestWording(
+            forge: extras.prForge ?? checkout.prForge
+                ?? (extras.prStatus ?? checkout.prStatus)?.forge)
+    }
+
     /// The branch the workspace is on, or nil for a detached HEAD. Upstream's switcher has no
     /// trigger without a branch name (`branch-switcher.tsx`).
     private var currentBranch: String? {
@@ -214,6 +223,7 @@ struct WorkspaceChangesView: View {
             WorkspaceCreatePRSheet(
                 branch: branchLabel,
                 baseRef: baseRef,
+                wording: wording,
                 title: $createPRTitle,
                 prBody: $createPRBody,
                 failure: createPRFailure,
@@ -222,7 +232,7 @@ struct WorkspaceChangesView: View {
                 onCreate: { Task { await performCreatePR() } })
         }
         .confirmationDialog(
-            "Merge pull request?",
+            wording.mergeConfirmationTitle,
             item: $mergeCandidate,
             titleVisibility: .visible
         ) { method in
@@ -233,7 +243,9 @@ struct WorkspaceChangesView: View {
         } message: { method in
             let number = extras.prBadge?.number.map { "#\($0)" } ?? ""
             let base = extras.prStatus?.baseRefName ?? checkout.prStatus?.baseRefName ?? baseRef ?? "base"
-            Text("This merges pull request \(number) into \(base) using \(method.rawValue). This cannot be undone.")
+            Text(
+                "This merges \(wording.confirmationObject) \(number) into \(base) using \(method.rawValue). This cannot be undone."
+            )
         }
         .confirmationDialog(
             "Discard changes?",
@@ -413,10 +425,10 @@ struct WorkspaceChangesView: View {
             Button {
                 prepareCreatePR()
             } label: {
-                Text("Create PR").frame(maxWidth: .infinity)
+                Text(wording.createLabel).frame(maxWidth: .infinity)
             }
             .buttonStyle(.paseoPrimary(isWorking: gitActions.isCreatingPullRequest))
-            .accessibilityLabel("Create pull request")
+            .accessibilityLabel(wording.createAccessibilityLabel)
         case .viewPR:
             Button {
                 if let url = extras.prBadge.flatMap({ URL(string: $0.url) }),
@@ -428,17 +440,18 @@ struct WorkspaceChangesView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.up.right.square")
                         .font(.glyph(.small, weight: .semibold))
-                    Text("View PR")
+                    Text(wording.viewLabel)
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.paseoPrimary())
-            .accessibilityLabel("View pull request")
+            .accessibilityLabel(wording.viewAccessibilityLabel)
         }
     }
 
     /// The "…" menu: Pull, Update from <base>, Merge PR (squash/merge/rebase with confirmation),
-    /// and the auto-merge toggle when the host supports it. Disabled items carry a one-line reason.
+    /// and the forge's auto-merge actions when the host supports them. Disabled items carry a
+    /// one-line reason.
     private var moreMenu: some View {
         Menu {
             Section("Diff options") {
@@ -451,6 +464,9 @@ struct WorkspaceChangesView: View {
             }
             gitMenuItem("Pull", reason: pullReason) {
                 Task { await performPull() }
+            }
+            gitMenuItem("Pull and push", reason: pullAndPushReason) {
+                Task { await performPullAndPush() }
             }
             gitMenuItem(updateBaseTitle, reason: baseRef == nil ? "no base branch" : nil) {
                 Task { await performMergeFromBase() }
@@ -481,6 +497,25 @@ struct WorkspaceChangesView: View {
         checkout.status?.hasRemote == true ? nil : "no remote"
     }
 
+    /// Pull and push needs both incoming and outgoing changes, so neither half is a no-op.
+    /// Upstream: policy.ts getPullAndPushUnavailableMessage.
+    private var pullAndPushReason: String? {
+        guard checkout.status?.hasRemote == true else {
+            return "branch is not connected to a remote yet"
+        }
+        guard !checkout.isDirty else { return "commit or stash local changes first" }
+        // Upstream reads only the origin counts (`policy.ts:getPullAndPushUnavailableMessage`);
+        // a nil `behindOfOrigin` is "no incoming changes", never the summary ahead/behind.
+        let ahead = checkout.status?.aheadOfOrigin ?? 0
+        guard let behind = checkout.status?.behindOfOrigin else {
+            return "no incoming changes to pull"
+        }
+        if ahead == 0 && behind == 0 { return "branch is already in sync" }
+        if behind == 0 { return "no incoming changes to pull first" }
+        if ahead == 0 { return "nothing new to send after pulling" }
+        return nil
+    }
+
     private var updateBaseTitle: String {
         baseRef.map { "Update from \($0)" } ?? "Update from base"
     }
@@ -493,11 +528,11 @@ struct WorkspaceChangesView: View {
     @ViewBuilder private var mergePRMenu: some View {
         if !canMergePR {
             Button {} label: {
-                Text("Merge PR — no open PR")
+                Text(wording.noOpenChangeRequestLabel)
             }
             .disabled(true)
         } else {
-            Menu("Merge PR") {
+            Menu(wording.mergeLabel) {
                 Button(mergeLabel(.squash)) { mergeCandidate = .squash }
                 Button(mergeLabel(.merge)) { mergeCandidate = .merge }
                 Button(mergeLabel(.rebase)) { mergeCandidate = .rebase }
@@ -506,37 +541,57 @@ struct WorkspaceChangesView: View {
     }
 
     @ViewBuilder private var autoMergeSection: some View {
-        let state = autoMergeState
-        Toggle("Auto-merge (squash)", isOn: autoMergeBinding).tint(Palette.toggleTint)
-            .disabled(state == nil && extras.prBadge == nil)
-    }
-
-    /// Read from the forge facts when the daemon sent them: present object means auto-merge is
-    /// armed, explicit null means off, missing key means the daemon didn't say.
-    private var autoMergeState: Bool? {
-        guard let github = (extras.prStatus?.github ?? checkout.prStatus?.github) else { return nil }
-        switch github["autoMergeRequest"] {
-        case nil: return nil
-        case .some(.null): return false
-        case .some: return true
+        let availability = autoMergeAvailability
+        if availability.isEnabled {
+            // Upstream's disarm action is labelled with the state it leaves behind, and is
+            // disabled when the account may not disable it (`policy.ts:563-575`).
+            gitMenuItem(
+                "Auto-merge enabled",
+                reason: availability.canDisable ? nil : "this account can't disable auto-merge"
+            ) {
+                setAutoMerge(enabled: false)
+            }
+        } else if !availability.allowedMethods.isEmpty {
+            // Upstream surfaces one enable action per merge method the forge permits.
+            ForEach(availability.allowedMethods, id: \.self) { method in
+                gitMenuItem(
+                    "Auto merge (\(method.rawValue))",
+                    reason: autoMergeUnavailableReason(availability)
+                ) {
+                    setAutoMerge(enabled: true, method: method)
+                }
+            }
         }
     }
 
-    private var autoMergeBinding: Binding<Bool> {
-        Binding(
-            get: { autoMergeState ?? false },
-            set: { wants in
-                Task {
-                    let ok = await gitActions.setAutoMerge(enabled: wants, method: wants ? .squash : nil)
-                    if ok {
-                        Haptics.success()
-                        showToast(wants ? "Auto-merge enabled" : "Auto-merge disabled")
-                        await reload()
-                    } else {
-                        Haptics.failure()
-                    }
-                }
-            })
+    private var autoMergeAvailability: AutoMergeAvailability {
+        AutoMergeAvailability(status: extras.prStatus ?? checkout.prStatus)
+    }
+
+    /// Why arming auto-merge is unavailable, following upstream's guards. Nil when it can run.
+    private func autoMergeUnavailableReason(_ availability: AutoMergeAvailability) -> String? {
+        if availability.canEnable { return nil }
+        guard let badge = extras.prBadge else { return "no open \(wording.abbreviation)" }
+        if !badge.isOpen || badge.isMerged { return "no open \(wording.abbreviation)" }
+        if badge.isDraft { return "the \(wording.abbreviation) is a draft" }
+        if badge.mergeable == .conflicting { return "the \(wording.abbreviation) has conflicts" }
+        if !availability.hasFacts { return "auto-merge is unavailable for this forge" }
+        if availability.isBlockedByQueue { return "the merge queue is blocking auto-merge" }
+        return "auto-merge is not available for this \(wording.abbreviation)"
+    }
+
+    private func setAutoMerge(enabled: Bool, method: PullRequestMergeMethod? = nil) {
+        Task {
+            let ok = await gitActions.setAutoMerge(
+                enabled: enabled, method: enabled ? method : nil)
+            if ok {
+                Haptics.success()
+                showToast(enabled ? "Auto-merge enabled" : "Auto-merge disabled")
+                await reload()
+            } else {
+                Haptics.failure()
+            }
+        }
     }
 
     // MARK: Forge setup callout
@@ -597,6 +652,17 @@ struct WorkspaceChangesView: View {
         }
     }
 
+    private func performPullAndPush() async {
+        let ok = await gitActions.pullAndPush()
+        if ok {
+            Haptics.success()
+            showToast("Pulled and pushed")
+        } else {
+            Haptics.failure()
+        }
+        await reload()
+    }
+
     private func performMergeFromBase() async {
         let ok = await gitActions.mergeFromBase()
         if ok {
@@ -633,7 +699,7 @@ struct WorkspaceChangesView: View {
         let result = await gitActions.createPullRequest(
             title: createPRTitle, body: createPRBody, baseRef: nil)
         guard let result else {
-            createPRFailure = gitActions.actionError ?? "The pull request could not be opened."
+            createPRFailure = gitActions.actionError ?? "The \(wording.noun) could not be opened."
             return
         }
         showCreatePRSheet = false
@@ -641,7 +707,7 @@ struct WorkspaceChangesView: View {
             openURL(url)
         }
         Haptics.success()
-        showToast("PR opened \(result.number.map { "#\($0)" } ?? "")".trimmingCharacters(in: .whitespaces))
+        showToast("\(wording.createdToast) \(result.number.map { "#\($0)" } ?? "")".trimmingCharacters(in: .whitespaces))
         await reload()
     }
 
@@ -706,13 +772,9 @@ struct WorkspaceChangesView: View {
         toast?.show(message)
     }
 
-    /// Upstream's merge labels (`en.ts:861-863`).
+    /// Upstream's merge labels (`en.ts` mergePr.* and mergePr.*_mr).
     private func mergeLabel(_ method: PullRequestMergeMethod) -> String {
-        switch method {
-        case .squash: "Merge PR (squash)"
-        case .merge: "Merge PR (merge)"
-        case .rebase: "Merge PR (rebase)"
-        }
+        wording.mergeMethodLabel(method)
     }
 
     // MARK: Not a git repository
