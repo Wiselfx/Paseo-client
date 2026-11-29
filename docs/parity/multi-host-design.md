@@ -126,7 +126,7 @@ does this with an explicit host chooser on the New-workspace screen.
 
 ## Verification
 
-- `HostFleetTests` (PaseoStore, Linux/CI): cross-host aggregation, host labels, running-first and
+- `HostFleetTests` (PaseoStore): cross-host aggregation, host labels, running-first and
   recency order, archived exclusion, detach/primary selection, and that one host reconnecting
   resyncs only its own agents.
 - `MultiHostHarnessTests` (PaseoUI, simulator CI): hosts the real `SidebarAllHostsAgents` over two
