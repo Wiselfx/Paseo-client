@@ -12,14 +12,15 @@ import UIKit
 /// scroll for long lines and selection. Files over 500 lines render lazy line rows; smaller files
 /// keep one selectable `Text`, as before.
 ///
-/// A line target (RC22) switches to the row layout even for a short file, because only a row can
-/// be scrolled to and highlighted.
+/// A line target (RC22) or an active find (RC27) switches to the row layout even for a short
+/// file, because only a row can be scrolled to and highlighted.
 struct WorkspaceCodeView: View, Equatable {
     /// R-2: the viewer re-runs for toasts, reveal and copy state; an unchanged document (same text, same
     /// highlighting) skips this body and the whole-file `AttributedString` it builds.
     nonisolated static func == (lhs: WorkspaceCodeView, rhs: WorkspaceCodeView) -> Bool {
         lhs.text == rhs.text && lhs.highlighted == rhs.highlighted
-            && lhs.lineTarget == rhs.lineTarget
+            && lhs.lineTarget == rhs.lineTarget && lhs.findHighlight == rhs.findHighlight
+            && lhs.keepsRows == rhs.keepsRows
     }
 
     /// The plain source, kept for the copy path and for the long-file rows.
@@ -30,6 +31,10 @@ struct WorkspaceCodeView: View, Equatable {
     let lines: [String]
     /// A line or line range a file link named. Revealed once the rows exist.
     var lineTarget: FileLineTarget? = nil
+    /// The active find query and its current match; nil when Find is closed.
+    var findHighlight: FileFindHighlight? = nil
+    /// Keep the row layout after Find closes, so closing does not throw away the scroll offset.
+    var keepsRows = false
 
     static let fontSize: CGFloat = 12
     private static let lineSpacing: CGFloat = 6  // 12 + 6 = 18 pt lines
@@ -40,7 +45,7 @@ struct WorkspaceCodeView: View, Equatable {
     private var gutterDigits: Int { max(2, String(max(lines.count, 1)).count) }
 
     var body: some View {
-        if lineTarget != nil {
+        if lineTarget != nil || findHighlight != nil || keepsRows {
             targetedContent
         } else if isLong {
             longContent
@@ -93,9 +98,9 @@ struct WorkspaceCodeView: View, Equatable {
         .codeTypeScale()
     }
 
-    /// Rows the reader can be taken to: a file link's line range (RC22). The same row shape as
-    /// `longContent`, with a plate behind the named lines and a scroll reader that reveals them
-    /// on appear and whenever the target changes.
+    /// Rows the reader can be taken to: a file link's line range (RC22) or the find current
+    /// match (RC27). The same row shape as `longContent`, with a plate behind the named lines
+    /// and a scroll reader that reveals them on appear and whenever the target changes.
     private var targetedContent: some View {
         ScrollViewReader { proxy in
             ScrollView([.vertical, .horizontal]) {
@@ -112,8 +117,7 @@ struct WorkspaceCodeView: View, Equatable {
                         }
                         .padding(.horizontal, Space.md)
                         .padding(.vertical, 1.5)
-                        .background(
-                            targetLines?.contains(number) == true ? Palette.chip : Color.clear)
+                        .background(rowBackground(number))
                         .id(number)
                     }
                 }
@@ -124,6 +128,7 @@ struct WorkspaceCodeView: View, Equatable {
             .codeTypeScale()
             .onAppear { revealTarget(proxy) }
             .onChange(of: lineTarget) { _, _ in revealTarget(proxy) }
+            .onChange(of: findHighlight?.currentLine) { _, _ in revealTarget(proxy) }
         }
     }
 
@@ -136,10 +141,23 @@ struct WorkspaceCodeView: View, Equatable {
         return start...end
     }
 
-    /// Scroll the link's first line into the middle. Called from the scroll view's own lifecycle,
-    /// after the rows have been laid out.
+    /// The plate behind one row: the current find match, any match line more faintly, and the
+    /// file link's line range. The current match wins where they overlap.
+    private func rowBackground(_ number: Int) -> Color {
+        if let findHighlight {
+            if findHighlight.currentLine == number { return Palette.chip }
+            if findHighlight.matchLines.contains(number) { return Palette.chip.opacity(0.5) }
+        }
+        if let targetLines, targetLines.contains(number) { return Palette.chip }
+        return .clear
+    }
+
+    /// Scroll the current find match into the middle, else the link's first line. Called from
+    /// the scroll view's own lifecycle, after the rows have been laid out.
     private func revealTarget(_ proxy: ScrollViewProxy) {
-        guard !lines.isEmpty, let wanted = lineTarget?.start, wanted > 0 else { return }
+        guard !lines.isEmpty else { return }
+        let wanted = findHighlight?.currentLine ?? lineTarget?.start
+        guard let wanted, wanted > 0 else { return }
         proxy.scrollTo(min(wanted, lines.count), anchor: .center)
     }
 
