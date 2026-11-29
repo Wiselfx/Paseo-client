@@ -43,11 +43,17 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
         return timelineRequests
     }
 
-    /// `send` is async, where `NSLock.lock()` is unavailable directly; the counter is updated
-    /// through this synchronous helper.
+    /// `send` is async, where `NSLock.lock()` is unavailable directly; the counters are updated
+    /// through synchronous helpers.
     private func recordFetch() {
         lock.lock()
         fetchCount += 1
+        lock.unlock()
+    }
+
+    private func recordTimelineRequest(_ agentID: String) {
+        lock.lock()
+        timelineRequests.append(agentID)
         lock.unlock()
     }
 
@@ -64,9 +70,7 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
             let typed = try SyntheticAgents.emptyTimeline(agentId: timeline.agentId)
                 as? R.Response
         {
-            lock.lock()
-            timelineRequests.append(timeline.agentId)
-            lock.unlock()
+            recordTimelineRequest(timeline.agentId)
             return typed
         }
         throw Unanswered(request: R.type)

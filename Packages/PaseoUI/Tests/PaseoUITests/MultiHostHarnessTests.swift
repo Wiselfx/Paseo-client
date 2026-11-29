@@ -124,7 +124,9 @@ final class MultiHostHarnessTests: XCTestCase {
             throw HarnessError(description: "no All-hosts row for host B")
         }
         rowB.open()
-        guard let tapped, tapped.hostID == fixture.hostB, tapped.agentID.hasPrefix("b-") else {
+        guard let routed = tapped, routed.hostID == fixture.hostB,
+            routed.agentID.hasPrefix("b-")
+        else {
             throw HarnessError(
                 description: "host B's row routed to \(String(describing: tapped))")
         }
