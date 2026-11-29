@@ -66,6 +66,11 @@ struct WorkspaceChangesView: View {
         currentBranch ?? "Detached HEAD"
     }
 
+    /// Forge-aware PR/MR wording. GitHub talks about pull requests, GitLab about merge requests.
+    private var wording: ChangeRequestWording {
+        ChangeRequestWording(forge: (extras.prStatus ?? checkout.prStatus)?.forge)
+    }
+
     /// The branch the workspace is on, or nil for a detached HEAD. Upstream's switcher has no
     /// trigger without a branch name (`branch-switcher.tsx`).
     private var currentBranch: String? {
@@ -199,6 +204,7 @@ struct WorkspaceChangesView: View {
             WorkspaceCreatePRSheet(
                 branch: branchLabel,
                 baseRef: baseRef,
+                wording: wording,
                 title: $createPRTitle,
                 prBody: $createPRBody,
                 failure: createPRFailure,
@@ -207,7 +213,7 @@ struct WorkspaceChangesView: View {
                 onCreate: { Task { await performCreatePR() } })
         }
         .confirmationDialog(
-            "Merge pull request?",
+            wording.mergeConfirmationTitle,
             item: $mergeCandidate,
             titleVisibility: .visible
         ) { method in
@@ -218,7 +224,9 @@ struct WorkspaceChangesView: View {
         } message: { method in
             let number = extras.prBadge?.number.map { "#\($0)" } ?? ""
             let base = extras.prStatus?.baseRefName ?? checkout.prStatus?.baseRefName ?? baseRef ?? "base"
-            Text("This merges pull request \(number) into \(base) using \(method.rawValue). This cannot be undone.")
+            Text(
+                "This merges \(wording.confirmationObject) \(number) into \(base) using \(method.rawValue). This cannot be undone."
+            )
         }
         .confirmationDialog(
             "Discard changes?",
@@ -398,10 +406,10 @@ struct WorkspaceChangesView: View {
             Button {
                 prepareCreatePR()
             } label: {
-                Text("Create PR").frame(maxWidth: .infinity)
+                Text(wording.createLabel).frame(maxWidth: .infinity)
             }
             .buttonStyle(.paseoPrimary(isWorking: gitActions.isCreatingPullRequest))
-            .accessibilityLabel("Create pull request")
+            .accessibilityLabel(wording.createAccessibilityLabel)
         case .viewPR:
             Button {
                 if let url = extras.prBadge.flatMap({ URL(string: $0.url) }),
@@ -413,12 +421,12 @@ struct WorkspaceChangesView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.up.right.square")
                         .font(.glyph(.small, weight: .semibold))
-                    Text("View PR")
+                    Text(wording.viewLabel)
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.paseoPrimary())
-            .accessibilityLabel("View pull request")
+            .accessibilityLabel(wording.viewAccessibilityLabel)
         }
     }
 
@@ -499,11 +507,11 @@ struct WorkspaceChangesView: View {
     @ViewBuilder private var mergePRMenu: some View {
         if !canMergePR {
             Button {} label: {
-                Text("Merge PR — no open PR")
+                Text(wording.noOpenChangeRequestLabel)
             }
             .disabled(true)
         } else {
-            Menu("Merge PR") {
+            Menu(wording.mergeLabel) {
                 Button(mergeLabel(.squash)) { mergeCandidate = .squash }
                 Button(mergeLabel(.merge)) { mergeCandidate = .merge }
                 Button(mergeLabel(.rebase)) { mergeCandidate = .rebase }
@@ -650,7 +658,7 @@ struct WorkspaceChangesView: View {
         let result = await gitActions.createPullRequest(
             title: createPRTitle, body: createPRBody, baseRef: nil)
         guard let result else {
-            createPRFailure = gitActions.actionError ?? "The pull request could not be opened."
+            createPRFailure = gitActions.actionError ?? "The \(wording.noun) could not be opened."
             return
         }
         showCreatePRSheet = false
@@ -658,7 +666,7 @@ struct WorkspaceChangesView: View {
             openURL(url)
         }
         Haptics.success()
-        showToast("PR opened \(result.number.map { "#\($0)" } ?? "")".trimmingCharacters(in: .whitespaces))
+        showToast("\(wording.createdToast) \(result.number.map { "#\($0)" } ?? "")".trimmingCharacters(in: .whitespaces))
         await reload()
     }
 
@@ -723,13 +731,9 @@ struct WorkspaceChangesView: View {
         toast?.show(message)
     }
 
-    /// Upstream's merge labels (`en.ts:861-863`).
+    /// Upstream's merge labels (`en.ts` mergePr.* and mergePr.*_mr).
     private func mergeLabel(_ method: PullRequestMergeMethod) -> String {
-        switch method {
-        case .squash: "Merge PR (squash)"
-        case .merge: "Merge PR (merge)"
-        case .rebase: "Merge PR (rebase)"
-        }
+        wording.mergeMethodLabel(method)
     }
 
     // MARK: Not a git repository

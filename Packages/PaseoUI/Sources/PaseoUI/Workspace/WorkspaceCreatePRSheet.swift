@@ -6,6 +6,8 @@ import SwiftUI
 struct WorkspaceCreatePRSheet: View {
     let branch: String
     let baseRef: String?
+    /// Forge-aware PR/MR wording for the title, button and spoken labels.
+    var wording = ChangeRequestWording()
     @Binding var title: String
     @Binding var prBody: String
     var failure: String?
@@ -28,9 +30,11 @@ struct WorkspaceCreatePRSheet: View {
 
     var body: some View {
         SheetScaffold(
-            "Create pull request",
+            wording.createSheetTitle,
             detents: .large,
-            confirm: SheetConfirm("Create pull request", isEnabled: !trimmedTitle.isEmpty, isWorking: busy) {
+            confirm: SheetConfirm(
+                wording.createSheetTitle, isEnabled: !trimmedTitle.isEmpty, isWorking: busy
+            ) {
                 onCreate()
             },
             onClose: onCancel
@@ -46,7 +50,7 @@ struct WorkspaceCreatePRSheet: View {
                     TextField("Description", text: $prBody, axis: .vertical)
                         .font(.paseo(.callout))
                         .lineLimit(4...8)
-                        .accessibilityLabel("Pull request description")
+                        .accessibilityLabel(wording.descriptionAccessibilityLabel)
                 }
                 Text("Opens from \(branch) into \(baseRef ?? "base").")
                     .font(.paseo(.caption))
