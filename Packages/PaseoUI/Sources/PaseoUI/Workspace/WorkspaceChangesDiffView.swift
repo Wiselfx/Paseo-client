@@ -21,6 +21,9 @@ struct WorkspaceChangesDiffView: View {
     var mode = "uncommitted"
     /// The base ref the scope key names when mode == "base".
     var baseRef: String? = nil
+    /// Every changed file of the diff this screen belongs to, for "Jump to file". Empty on commit
+    /// diffs, which load one file's diff at a time, so no picker is offered there.
+    var files: [ParsedDiffFile] = []
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.toast) private var toast
@@ -43,6 +46,13 @@ struct WorkspaceChangesDiffView: View {
     @State private var selectionEnd: LineAnchor?
     /// The open comment sheet: a new comment for an anchor, or an existing draft being edited.
     @State private var commentTarget: CommentSheetTarget?
+    @State private var showFilePicker = false
+    /// The file "Jump to file" switched to, shown in place so the screen never leaves the Changes
+    /// flow. Nil shows the file this screen was pushed for.
+    @State private var shownFile: ParsedDiffFile?
+
+    /// The file the screen is showing: the jumped-to file, or the one it was opened for.
+    private var activeFile: ParsedDiffFile { shownFile ?? file }
 
     // MARK: Review drafts
 
@@ -61,7 +71,7 @@ struct WorkspaceChangesDiffView: View {
     /// The drafts anchored to this file, oldest first.
     private var fileDrafts: [WorkspaceReviewDraftComment] {
         WorkspaceReviewDrafts.shared.comments(for: reviewKey)
-            .filter { $0.filePath == file.path }
+            .filter { $0.filePath == activeFile.path }
     }
 
     /// Grouped once per body evaluation instead of filtering every draft for every row.
@@ -151,7 +161,8 @@ struct WorkspaceChangesDiffView: View {
 
     init(
         file: ParsedDiffFile, extras: WorkspaceGitExtras, allowsDiscard: Bool = true,
-        workspaceId: String? = nil, mode: String = "uncommitted", baseRef: String? = nil
+        workspaceId: String? = nil, mode: String = "uncommitted", baseRef: String? = nil,
+        files: [ParsedDiffFile] = []
     ) {
         self.file = file
         self.extras = extras
@@ -159,11 +170,32 @@ struct WorkspaceChangesDiffView: View {
         self.workspaceId = workspaceId
         self.mode = mode
         self.baseRef = baseRef
+        self.files = files
+    }
+
+    /// Jumping needs somewhere to jump to.
+    private var showsJumpToFile: Bool { files.count > 1 }
+
+    /// Switches this screen to another file's diff without leaving the Changes flow, the way
+    /// upstream closes the file sheet and scrolls the combined diff to that file.
+    private func chooseFile(_ chosen: ParsedDiffFile) {
+        showFilePicker = false
+        guard chosen.id != activeFile.id else { return }
+        // The old rows belong to the old file; drop them so its lines never sit under the new
+        // header while the new diff is built. Selection and folds were about those rows too.
+        render = nil
+        clearSelection()
+        commentTarget = nil
+        discardError = nil
+        expandedHunks = []
+        collapsedHunks = []
+        expandedLongHunks = []
+        shownFile = chosen
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            DiffPathHeader(file: file)
+            DiffPathHeader(file: activeFile)
             ClaudeDivider()
             if let discardError {
                 InlineBanner(.failure, title: discardError)
@@ -180,12 +212,24 @@ struct WorkspaceChangesDiffView: View {
                 reviewCommentSheet(target)
             }
         }
+        .sheet(isPresented: $showFilePicker) {
+            WorkspaceDiffFilePicker(files: files, selectedPath: activeFile.path) { chosen in
+                chooseFile(chosen)
+            }
+        }
         .task(id: diffKey) {
             await build(diffKey)
         }
-        .navigationTitle((file.path as NSString).lastPathComponent)
+        .navigationTitle((activeFile.path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if showsJumpToFile {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Jump to file", systemImage: "list.bullet.indent") {
+                        showFilePicker = true
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 // Upstream's layout toggle (`changes-toggle-layout`): the columns icon while
                 // unified, the justify icon while split.
@@ -214,7 +258,9 @@ struct WorkspaceChangesDiffView: View {
                         Button("Discard changes", role: .destructive) { performDiscard() }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("This removes all changes in \(file.path). This cannot be undone.")
+                        Text(
+                            "This removes all changes in \(activeFile.path). This cannot be undone."
+                        )
                     }
                 }
             }
@@ -231,6 +277,7 @@ struct WorkspaceChangesDiffView: View {
     /// Everything that changes the rendered rows. The file carries no revision, so a cheap
     /// content signature stands in for one.
     private var diffKey: DiffKey {
+        let file = activeFile
         let signature = file.hunks
             .map { "\($0.oldStart):\($0.newStart):\($0.oldCount):\($0.newCount):\($0.lines.count)" }
             .joined(separator: ",")
@@ -242,7 +289,7 @@ struct WorkspaceChangesDiffView: View {
     }
 
     private func build(_ key: DiffKey) async {
-        let file = self.file
+        let file = self.activeFile
         let hide = self.hideWhitespace
         let unitWidth = Self.characterWidth()
         let lineCount = file.hunks.reduce(0) { $0 + $1.lines.count }
@@ -293,7 +340,7 @@ struct WorkspaceChangesDiffView: View {
     }
 
     private func targetLabel(_ target: CommentSheetTarget) -> String {
-        let fileName = (file.path as NSString).lastPathComponent
+        let fileName = (activeFile.path as NSString).lastPathComponent
         switch target {
         case .new(let anchor):
             if let range = selectionLineRange, selectionAnchor?.side == anchor.side {
@@ -313,13 +360,13 @@ struct WorkspaceChangesDiffView: View {
         case .new(let anchor):
             if let range = selectionLineRange, selectionAnchor?.side == anchor.side {
                 WorkspaceReviewDrafts.shared.add(
-                    key: reviewKey, filePath: file.path, side: anchor.side,
+                    key: reviewKey, filePath: activeFile.path, side: anchor.side,
                     startLine: range.start, endLine: range.end, body: trimmed)
                 selectionAnchor = nil
                 selectionEnd = nil
             } else {
                 WorkspaceReviewDrafts.shared.add(
-                    key: reviewKey, filePath: file.path, side: anchor.side,
+                    key: reviewKey, filePath: activeFile.path, side: anchor.side,
                     startLine: anchor.line, endLine: anchor.line, body: trimmed)
             }
         case .edit(let draft):
@@ -340,7 +387,7 @@ struct WorkspaceChangesDiffView: View {
     // MARK: Body
 
     @ViewBuilder private func content(drafts: [LineAnchor: [WorkspaceReviewDraftComment]]) -> some View {
-        switch file.status {
+        switch activeFile.status {
         case .binary:
             EmptyState(
                 systemImage: "archivebox",
@@ -584,10 +631,10 @@ struct WorkspaceChangesDiffView: View {
 
     private func performDiscard() {
         Task {
-            let discarded = await extras.discard(paths: [file.path])
+            let discarded = await extras.discard(paths: [activeFile.path])
             if discarded {
                 Haptics.light()
-                toast?.show("Discarded \(file.path)")
+                toast?.show("Discarded \(activeFile.path)")
                 dismiss()
             } else {
                 Haptics.failure()

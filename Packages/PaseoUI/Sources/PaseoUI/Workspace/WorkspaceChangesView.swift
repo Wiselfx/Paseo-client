@@ -138,7 +138,11 @@ struct WorkspaceChangesView: View {
                             allowsDiscard: compare == .uncommitted,
                             workspaceId: checkout.workspaceId,
                             mode: compare.mode,
-                            baseRef: baseRef)
+                            baseRef: baseRef,
+                            files: files)
+                        // A different pushed file is a different screen: render, selection and
+                        // hunk folds all belong to the file that was showing.
+                        .id(file.path)
                     }
                     .navigationDestination(item: $openCommit) { commit in
                         WorkspaceCommitDiffView(commit: commit, actions: gitActions, extras: extras)
