@@ -59,9 +59,13 @@ import Testing
             ]))
 
         let metrics = [metric("Model", "opus"), metric("Cost", "$0.42")]
-        #expect(state.stampTurnMetrics(metrics, turnId: "t1"))
+        // `#expect` evaluates a call inside a closure over a copy, so the mutating stamp runs
+        // first and only its result is expected.
+        let stamped = state.stampTurnMetrics(metrics, turnId: "t1")
+        #expect(stamped)
         // Idempotent: the same metrics do not rewrite the row.
-        #expect(!state.stampTurnMetrics(metrics, turnId: "t1"))
+        let restamped = state.stampTurnMetrics(metrics, turnId: "t1")
+        #expect(!restamped)
         // The anchor is the last assistant message, not the trailing tool call.
         let assistant = try #require(state.rows.first(where: { row in
             if case .assistantMessage = row.item { true } else { false }
@@ -86,7 +90,8 @@ import Testing
             ]))
 
         let metrics = [metric("Elapsed", "2.1s")]
-        #expect(state.stampTurnMetrics(metrics, turnId: "t1"))
+        let stamped = state.stampTurnMetrics(metrics, turnId: "t1")
+        #expect(stamped)
         #expect(state.rows.last?.turnMetrics == metrics)
         #expect(TurnBuilder.turns(from: state.rows, activeTurnId: nil).first?.turnMetrics == metrics)
     }
