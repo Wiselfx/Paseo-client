@@ -30,6 +30,8 @@ struct ComposerFastModeChip: View {
             .frame(minHeight: ComposerMetrics.controlSize)
             .background(Palette.chip, in: .capsule)
             .frame(minHeight: ComposerMetrics.hitSize)
+            // Same 44 pt hit frame the other row controls keep.
+            .contentShape(.rect)
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel("Fast mode on; turn off")

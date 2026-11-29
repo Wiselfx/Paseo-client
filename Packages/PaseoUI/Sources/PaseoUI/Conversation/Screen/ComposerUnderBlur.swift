@@ -2,16 +2,26 @@
 import SwiftUI
 
 /// Text that scrolls under the composer dissolves instead of showing sharp around the card: a
-/// material that fades in from just above the card and runs down through the home-indicator
-/// strip. It sits behind the bar, so it follows the composer's growth and the keyboard, and it
-/// never takes a touch.
+/// material that fades in behind the card and runs down through the home-indicator strip. It
+/// sits behind the bar, so it follows the composer's growth and the keyboard, and it never
+/// takes a touch.
+///
+/// It stops at the bar's top edge: transcript lines above the composer stay sharp (an earlier
+/// 28 pt lead softened them, which hid the message the user was reading). In dark mode the
+/// material reads brighter than the canvas, so a canvas wash pulls it back towards the theme
+/// instead of leaving a grey band under the card.
 struct ComposerUnderBlur: View {
-    /// How far above the bar the dissolve starts, so lines soften before they reach the card.
-    private static let lead: CGFloat = 28
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Rectangle()
             .fill(.ultraThinMaterial)
+            // Re-tint the material to the canvas in dark mode (the light material is already
+            // close to the canvas). Clear in light, so the light look is unchanged.
+            .overlay {
+                Rectangle()
+                    .fill(Palette.background.opacity(colorScheme == .dark ? 0.5 : 0))
+            }
             .mask {
                 LinearGradient(
                     stops: [
@@ -21,7 +31,6 @@ struct ComposerUnderBlur: View {
                     ],
                     startPoint: .top, endPoint: .bottom)
             }
-            .padding(.top, -Self.lead)
             .ignoresSafeArea(.container, edges: .bottom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

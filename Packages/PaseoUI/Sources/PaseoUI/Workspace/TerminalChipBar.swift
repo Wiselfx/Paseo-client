@@ -3,7 +3,7 @@ import PaseoStore
 import SwiftUI
 
 /// The rail along the top of the terminal page: one chip per terminal, scrolling beside a
-/// pinned trailing cluster (New, Full Screen). 44 pt tall. The selected chip's glass capsule
+/// pinned trailing cluster (New, Full Screen). 44 pt tall. The selected chip's solid capsule
 /// slides between chips; each chip's status dot comes in as a value, so the bar does not depend
 /// on the page's `lastViewed` state.
 struct TerminalChipBar: View {
@@ -26,30 +26,28 @@ struct TerminalChipBar: View {
         HStack(spacing: TerminalChrome.gap) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    GlassEffectContainer(spacing: TerminalChrome.gap) {
-                        HStack(spacing: TerminalChrome.gap) {
-                            // Enumerated by the element's own id: the index only feeds the bulk
-                            // close disabled states, so row identity stays the terminal id.
-                            ForEach(Array(terminals.enumerated()), id: \.element.id) {
-                                index, terminal in
-                                TerminalChip(
-                                    terminal: terminal,
-                                    index: index,
-                                    count: terminals.count,
-                                    isSelected: terminal.id == selectedId,
-                                    dotState: dotStates[terminal.id] ?? .idle,
-                                    namespace: selectionNamespace,
-                                    onSelect: { onSelect(terminal.id) },
-                                    onCopyID: { onCopyID(terminal) },
-                                    onRename: { onRename(terminal) },
-                                    onClose: { onClose(terminal) },
-                                    onBulkClose: { placement in
-                                        onBulkClose(terminal, placement)
-                                    })
-                            }
+                    HStack(spacing: TerminalChrome.gap) {
+                        // Enumerated by the element's own id: the index only feeds the bulk
+                        // close disabled states, so row identity stays the terminal id.
+                        ForEach(Array(terminals.enumerated()), id: \.element.id) {
+                            index, terminal in
+                            TerminalChip(
+                                terminal: terminal,
+                                index: index,
+                                count: terminals.count,
+                                isSelected: terminal.id == selectedId,
+                                dotState: dotStates[terminal.id] ?? .idle,
+                                namespace: selectionNamespace,
+                                onSelect: { onSelect(terminal.id) },
+                                onCopyID: { onCopyID(terminal) },
+                                onRename: { onRename(terminal) },
+                                onClose: { onClose(terminal) },
+                                onBulkClose: { placement in
+                                    onBulkClose(terminal, placement)
+                                })
                         }
                     }
-                    // The glass capsule moves with the selection; Reduce Motion makes it a cut.
+                    // The capsule moves with the selection; Reduce Motion makes it a cut.
                     // Scoped to the chips, so the pinned cluster is never part of the transaction.
                     .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: selectedId)
                     .padding(.horizontal, Space.lg)

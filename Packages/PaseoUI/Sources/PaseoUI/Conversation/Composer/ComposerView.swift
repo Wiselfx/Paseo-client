@@ -674,9 +674,18 @@ struct ComposerView: View {
     // MARK: Row 2
 
     private var composerControlRow: some View {
-        HStack(spacing: ComposerMetrics.controlSpacing) {
+        HStack(alignment: .center, spacing: ComposerMetrics.controlSpacing) {
             composerAddMenu
+            // The circle controls draw their 36 pt disc inside a 44 pt hit frame, so their
+            // visual edges sit `controlOverhang` in. The chips have no such inset (their capsule
+            // fills the height), so without this padding the visual gaps were 16 pt between
+            // circles, 12 pt circle-to-chip and 8 pt chip-to-chip. Giving each chip the same
+            // inset makes every gap in the row one rhythm.
             composerModelChip
+                .padding(.horizontal, ComposerMetrics.controlOverhang)
+                // Keep the chip's own priority on the padded wrapper, so it still wins its
+                // space before the fixed-size controls take theirs.
+                .layoutPriority(1)
             fastModeChip
             Spacer(minLength: 0)
             contextMeter
@@ -739,6 +748,9 @@ struct ComposerView: View {
             ComposerFastModeChip {
                 Task { await store?.setFeatureToggle(featureId: "fast_mode", value: false) }
             }
+            // The same visual inset the model chip and the circles carry, so the row keeps one
+            // gap rhythm when the chip appears.
+            .padding(.horizontal, ComposerMetrics.controlOverhang)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
         }
     }

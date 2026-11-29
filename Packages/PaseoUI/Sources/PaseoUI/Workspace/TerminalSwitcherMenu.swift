@@ -32,8 +32,12 @@ struct TerminalSwitcherMenu: View {
             .padding(.horizontal, Space.md)
             .frame(maxWidth: TerminalChrome.switcherMaxWidth, minHeight: TerminalChrome.hit)
             .contentShape(.capsule)
+            // The glass is a background shape, so the title is drawn on top of it sharp instead
+            // of being part of the glassed label.
+            .background {
+                Color.clear.terminalGlass(.capsule, interactive: true)
+            }
         }
-        .terminalGlass(.capsule, interactive: true)
         .accessibilityLabel("Terminal \(current.displayName)")
         .accessibilityHint("Switches terminal")
     }

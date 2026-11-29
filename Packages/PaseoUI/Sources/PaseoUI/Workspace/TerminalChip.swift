@@ -4,8 +4,12 @@ import SwiftUI
 
 /// One terminal's tab in the chip bar: a status dot and the name, with copy ID, rename, bulk close
 /// and close in the context menu. The dot only says "something happened" through colour and a
-/// pulse, so the chip also speaks the state as its accessibility value. The selected chip carries
-/// a glass capsule that morphs between chips (`glassEffectID`) inside the bar's glass container.
+/// pulse, so the chip also speaks the state as its accessibility value.
+///
+/// The selected chip carries a **solid** capsule that slides between chips
+/// (`matchedGeometryEffect`). It used to be a Liquid Glass capsule; the glass softened the label
+/// over its refracting backdrop, so the focused tab's title read as blurry. A `Palette.chip`
+/// capsule keeps the title sharp and matches the composer's chips.
 ///
 /// `index` and `count` place the chip in the rail for the bulk close entries: closing before is
 /// disabled on the first chip, closing after on the last, and closing others when it is the only
@@ -23,8 +27,8 @@ struct TerminalChip: View {
     let onClose: () -> Void
     let onBulkClose: (TerminalBulkClose.Placement) -> Void
 
-    /// The one glass shape that moves between chips.
-    private static let selectionGlassID = "selection"
+    /// The one selection capsule that moves between chips.
+    private static let selectionID = "selection"
 
     private var canCloseBefore: Bool { index > 0 }
     private var canCloseAfter: Bool { index < count - 1 }
@@ -45,8 +49,8 @@ struct TerminalChip: View {
             HStack(spacing: Space.sm) {
                 StatusDot(dotState)
                 // One weight in both states: a heavier selected label would widen the chip, so
-                // every chip after it would shift while the glass morphs. Ink and the glass carry
-                // the selection.
+                // every chip after it would shift while the capsule slides. Ink and the capsule
+                // carry the selection.
                 Text(terminal.displayName)
                     .font(.paseo(.footnote))
                     .foregroundStyle(isSelected ? Palette.ink : Palette.secondaryInk)
@@ -55,11 +59,12 @@ struct TerminalChip: View {
             .padding(.horizontal, Space.md)
             .frame(minHeight: TerminalChrome.chipVisualHeight)
             .background {
-                // Inserted and removed on purpose: the glass leaving one chip and arriving at
-                // another with the same morph id is what the container animates as one slide.
+                // Inserted and removed on purpose: one capsule leaving a chip and arriving at
+                // another with the same geometry id is what animates as one slide.
                 if isSelected {
-                    Color.clear
-                        .terminalGlass(.capsule, morphID: Self.selectionGlassID, in: namespace)
+                    Capsule(style: .continuous)
+                        .fill(Palette.chip)
+                        .matchedGeometryEffect(id: Self.selectionID, in: namespace)
                 }
             }
             .padding(.vertical, (TerminalChrome.hit - TerminalChrome.chipVisualHeight) / 2)
