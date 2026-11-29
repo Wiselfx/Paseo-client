@@ -17,6 +17,8 @@ struct FileHTMLPreview: View {
     /// Workspace-relative path, the base for the page's relative references.
     let relativePath: String
     let onExternalNavigation: (URL) -> Void
+    /// The line a file link named (RC22), revealed when the source is shown.
+    var lineTarget: FileLineTarget? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -25,7 +27,7 @@ struct FileHTMLPreview: View {
             LoadingState()
         } else if let text = render?.text {
             if previewAsSource {
-                FileSourceCode(text: text, render: render)
+                FileSourceCode(text: text, render: render, lineTarget: lineTarget)
             } else if text.utf16.count > 200_000 {
                 EmptyState(
                     systemImage: "doc.text", title: "File too large to preview",

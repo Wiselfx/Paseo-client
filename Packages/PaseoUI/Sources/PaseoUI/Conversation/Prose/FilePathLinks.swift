@@ -13,18 +13,32 @@ enum FilePathLinks {
     static let scheme = "paseo-file"
     static let host = "file"
     static let queryName = "path"
+    static let lineQueryName = "line"
+    static let endQueryName = "end"
 
-    /// Path candidate, optionally `@`-prefixed, any relative/absolute shape.
+    /// A parsed `paseo-file:` target: the workspace path, plus the line or line range a link
+    /// suffix named (RC22).
+    struct Target: Equatable {
+        let path: String
+        let line: FileLineTarget?
+    }
+
+    /// Path candidate, optionally `@`-prefixed, any relative/absolute shape, with an optional
+    /// line suffix: `#L12`, `#L12-L20`, `:12`, `:12:4`, `:12-20`, `(12,4)` or ` lines 12-20`
+    /// (upstream `parseInlinePathToken` / `parseLineFragment`). The suffix is part of the match
+    /// so the link's display text keeps it and the URL can carry the target.
+    ///
     /// J2 §5: the extension must start with a letter — `[A-Za-z0-9]{1,8}` matched table
     /// numbers (`98.5`, `87.2`) as name `98` + extension `5`, so every score rendered blue
     /// and underlined. That also takes the version strings (`1.2.3`, `v2.0`).
     private static let pathPattern =
-        #"(?<![\w/~@.-])(?:@)?(?:~?/|\.{1,2}/)?(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?![\w/~.-])"#
+        #"(?<![\w/~@.-])(?:@)?(?:~?/|\.{1,2}/)?(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?:#[Ll][1-9][0-9]*(?:[Cc][0-9]+)?(?:-[Ll]?[1-9][0-9]*(?:[Cc][0-9]+)?)?|:[1-9][0-9]*(?::[0-9]+)?(?:-[1-9][0-9]*(?::[0-9]+)?)?|\([1-9][0-9]*(?:,[0-9]+)?(?:-[1-9][0-9]*(?:,[0-9]+)?)?\)|[ \t]+[Ll]ines?[ \t]+[1-9][0-9]*(?:-[1-9][0-9]*)?)?(?![\w/~-]|\.[A-Za-z0-9_])"#
 
     /// The raw text of the matched token (including a leading `@`).
     struct Match {
         let range: NSRange
         let path: String
+        let line: FileLineTarget?
     }
 
     static func matches(in text: String) -> [Match] {
@@ -34,23 +48,80 @@ enum FilePathLinks {
             .matches(in: text, range: NSRange(location: 0, length: ns.length))
             .map { result in
                 let raw = ns.substring(with: result.range)
-                let path = raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
-                return Match(range: result.range, path: path)
+                let (path, line) = split(raw)
+                return Match(range: result.range, path: path, line: line)
             }
     }
 
-    static func url(forPath path: String) -> URL? {
+    static func url(forPath path: String, line: FileLineTarget? = nil) -> URL? {
         var components = URLComponents()
         components.scheme = scheme
         components.host = host
-        components.queryItems = [URLQueryItem(name: queryName, value: path)]
+        var items = [URLQueryItem(name: queryName, value: path)]
+        if let line {
+            items.append(URLQueryItem(name: lineQueryName, value: String(line.start)))
+            if let end = line.end {
+                items.append(URLQueryItem(name: endQueryName, value: String(end)))
+            }
+        }
+        components.queryItems = items
         return components.url
     }
 
+    /// A `paseo-file:` URL as its path and line target, or nil when it is another URL.
+    static func target(from url: URL) -> Target? {
+        guard url.scheme == scheme, url.host == host,
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+            let path = items.first(where: { $0.name == queryName })?.value, !path.isEmpty
+        else { return nil }
+        let start = items.first(where: { $0.name == lineQueryName })?.value.flatMap { Int($0) }
+        let end = items.first(where: { $0.name == endQueryName })?.value.flatMap { Int($0) }
+        let line = start.flatMap { FileLineTarget(start: $0, end: end) }
+        return Target(path: path, line: line)
+    }
+
     static func path(from url: URL) -> String? {
-        guard url.scheme == scheme, url.host == host else { return nil }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == queryName })?.value
+        target(from: url)?.path
+    }
+
+    // MARK: Line suffix
+
+    private static let hashSuffix = try? NSRegularExpression(
+        pattern: #"^(.+)#[Ll]([1-9][0-9]*)(?:[Cc][0-9]+)?(?:-[Ll]?([1-9][0-9]*)(?:[Cc][0-9]+)?)?$"#)
+    private static let colonSuffix = try? NSRegularExpression(
+        pattern: #"^(.+?):([1-9][0-9]*)(?::[0-9]+)?(?:-([1-9][0-9]*)(?::[0-9]+)?)?$"#)
+    private static let parenSuffix = try? NSRegularExpression(
+        pattern: #"^(.+?)\(([1-9][0-9]*)(?:,[0-9]+)?(?:-([1-9][0-9]*)(?:,[0-9]+)?)?\)$"#)
+    private static let wordSuffix = try? NSRegularExpression(
+        pattern: #"^(.+?)[ \t]+lines?[ \t]+([1-9][0-9]*)(?:-([1-9][0-9]*))?$"#,
+        options: .caseInsensitive)
+
+    /// The path and optional line target in a token (a linkified match or an authored markdown
+    /// destination), with any leading `@` stripped.
+    static func split(_ token: String) -> (path: String, line: FileLineTarget?) {
+        let body = token.hasPrefix("@") ? String(token.dropFirst()) : token
+        for regex in [hashSuffix, colonSuffix, parenSuffix, wordSuffix] {
+            if let result = suffixTarget(regex, in: body) { return result }
+        }
+        return (body, nil)
+    }
+
+    /// Group 1 is the path, group 2 the start line, group 3 the optional end line.
+    private static func suffixTarget(
+        _ regex: NSRegularExpression?, in token: String
+    ) -> (path: String, line: FileLineTarget?)? {
+        guard let regex else { return nil }
+        let ns = token as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        guard let match = regex.firstMatch(in: token, range: full), match.numberOfRanges >= 4
+        else { return nil }
+        let path = ns.substring(with: match.range(at: 1))
+        guard !path.isEmpty else { return nil }
+        let start = Int(ns.substring(with: match.range(at: 2))) ?? 0
+        let end = match.range(at: 3).location != NSNotFound
+            ? Int(ns.substring(with: match.range(at: 3)))
+            : nil
+        return (path, FileLineTarget(start: start, end: end))
     }
 
     // MARK: Markdown pre-pass (assistant prose)
@@ -80,10 +151,10 @@ enum FilePathLinks {
                 continue
             }
             let token = ns.substring(with: match.range)
-            let path = token.hasPrefix("@") ? String(token.dropFirst()) : token
+            let (path, line) = split(token)
             // A candidate ending in an authored-link destination would have matched inside it;
             // anything else here is safe to wrap.
-            guard let url = url(forPath: path) else { continue }
+            guard let url = url(forPath: path, line: line) else { continue }
             output += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
             output += "[\(token)](\(url.absoluteString))"
             cursor = match.range.location + match.range.length
@@ -166,7 +237,7 @@ enum FilePathLinks {
             var linked = AttributedString(ns.substring(with: match.range))
             linked.font = ClaudeTypography().mono(15)
             linked.underlineStyle = .single
-            linked.link = url(forPath: match.path)
+            linked.link = url(forPath: match.path, line: match.line)
             result.append(linked)
             cursor = match.range.location + match.range.length
         }

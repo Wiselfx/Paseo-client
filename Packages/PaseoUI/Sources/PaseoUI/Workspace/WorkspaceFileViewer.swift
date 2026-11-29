@@ -19,6 +19,8 @@ struct WorkspaceFileViewer: View {
     let backLabel: String
     /// "Reveal in Files page"; nil hides the action (e.g. Preview sheets).
     var onReveal: (() -> Void)? = nil
+    /// The line or line range a file link named (RC22); revealed once the text renders.
+    var lineTarget: FileLineTarget? = nil
 
     @Environment(\.workspaceGitExtras) private var gitExtras
     @State private var copied = false
@@ -177,12 +179,13 @@ struct WorkspaceFileViewer: View {
                 if isMarkdown {
                     FileMarkdownPreview(
                         render: render, previewAsSource: previewAsSource,
-                        fileSize: file?.size ?? 0)
+                        fileSize: file?.size ?? 0, lineTarget: lineTarget)
                 } else {
                     FileHTMLPreview(
                         render: render, previewAsSource: previewAsSource,
                         fileSize: file?.size ?? 0, checkout: checkout, relativePath: relativePath,
-                        onExternalNavigation: { url in previewLink = BrowserTarget(url: url) })
+                        onExternalNavigation: { url in previewLink = BrowserTarget(url: url) },
+                        lineTarget: lineTarget)
                 }
             } else {
                 content
@@ -205,6 +208,11 @@ struct WorkspaceFileViewer: View {
         ) { _ in
             Button("Discard changes", role: .destructive) { performExit() }
             Button("Keep editing", role: .cancel) {}
+        }
+        // A link that named a line opens a Markdown/HTML file on its source, where the line
+        // exists; the rendered preview has no line targets.
+        .onAppear {
+            if lineTarget != nil { previewAsSource = true }
         }
         .task {
             if let gitExtras { await gitExtras.watchFile(relativePath) }
@@ -459,8 +467,8 @@ struct WorkspaceFileViewer: View {
     }
 
     @ViewBuilder private var textView: some View {
-        if let render, case .text(let text, let highlighted, let lines) = render.payload {
-            WorkspaceCodeView(text: text, highlighted: highlighted, lines: lines).equatable()
+        if let render, case .text(let text, _, _) = render.payload {
+            FileSourceCode(text: text, render: render, lineTarget: lineTarget)
         } else if render == nil {
             LoadingState()
         } else {

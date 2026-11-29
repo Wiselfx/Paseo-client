@@ -16,10 +16,15 @@ struct MarkdownInlineContext: Sendable {
     func destination(_ raw: String) -> String {
         guard home != nil else { return raw }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("mailto:"),
-            RichLocalSource.filePath(trimmed, home: home) != nil
-        else { return raw }
-        return FilePathLinks.url(forPath: trimmed)?.absoluteString ?? raw
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("mailto:") else {
+            return raw
+        }
+        // An authored link may carry a line suffix (`src/app.ts:12`, `src/app.ts#L12`). The
+        // viewer would otherwise treat the suffix as part of the filename; split it off and
+        // carry it on the `paseo-file:` URL, exactly as a linkified bare token does (RC22).
+        let (path, line) = FilePathLinks.split(trimmed)
+        guard RichLocalSource.filePath(path, home: home) != nil else { return raw }
+        return FilePathLinks.url(forPath: path, line: line)?.absoluteString ?? raw
     }
 
     /// An image keeps its bare form when it is already something the image pipeline
