@@ -158,6 +158,23 @@ public struct ToolCall: Sendable, Hashable, Decodable {
     }
 }
 
+extension ToolCall {
+    /// The words of a `speak` tool call, when the call arrived in the daemon's unnormalized
+    /// `unknown` detail and carried a non-empty string `input`. Upstream renders such a call as a
+    /// spoken message instead of a tool row (`agent-stream/view.tsx` speak branch,
+    /// `components/message.tsx` `SpeakMessage`), and leaves it out of tool groups
+    /// (`tool-calls/detail-level/grouping.ts`).
+    public var spokenText: String? {
+        guard name == "speak",
+              case .unknown(let type, let raw) = detail,
+              type == "unknown",
+              let input = raw["input"]?.stringValue,
+              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return input
+    }
+}
+
 public enum ToolCallDetail: Sendable, Hashable, Decodable {
     case shell(command: String, cwd: String?, output: String?, exitCode: Double?)
     case read(filePath: String, content: String?)

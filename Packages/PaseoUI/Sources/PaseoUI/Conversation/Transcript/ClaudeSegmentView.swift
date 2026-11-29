@@ -50,9 +50,14 @@ struct ClaudeSegmentView: View, Equatable {
             // The per-turn card above owns todos now: a row here would duplicate it.
             EmptyView()
         case .notice(let row):
-            // A message sent mid-turn is a notice row in the model (Turn.swift TurnDraft.add).
+            // A message sent mid-turn and a spoken message are notice rows in the model
+            // (Turn.swift TurnDraft.add).
             if case .userMessage = row.item {
                 ClaudeMidTurnBubble(row: row, highlightedSeq: highlightedSeq)
+            } else if case .toolCall(let call) = row.item, let text = call.spokenText {
+                SpeakMessageRow(message: text)
+                    .rowAnchor(row.seqEnd)
+                    .background { FindWash(highlighted: highlightedSeq == row.seqEnd) }
             } else {
                 ClaudeNoticeRow(item: row.item)
             }

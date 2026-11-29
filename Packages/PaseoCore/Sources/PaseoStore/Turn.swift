@@ -45,7 +45,7 @@ public struct Turn: Sendable, Equatable, Identifiable {
         /// An assistant message.
         case prose(TimelineRow)
         case todo(TimelineRow)
-        /// Error, notification, compaction, plugin or unknown items.
+        /// Error, notification, compaction, a spoken message, plugin or unknown items.
         case notice(TimelineRow)
 
         public var id: String {
@@ -145,6 +145,12 @@ private struct TurnDraft {
         switch row.item {
         case .reasoning:
             workRows.append(row)
+        case .toolCall(let call) where call.spokenText != nil:
+            // A spoken message is content, not work: upstream leaves `speak` out of tool groups
+            // and draws it inline in the order the agent said it. It also ends the run of work
+            // on either side, so the groups before and after stay separate.
+            flushWork()
+            segments.append(.notice(row))
         case .toolCall(let call):
             // A pending plan is owned by the approval UI (upstream `projection.ts:27-37`);
             // showing it here too would double the proposal. The row stays in `rows`, so

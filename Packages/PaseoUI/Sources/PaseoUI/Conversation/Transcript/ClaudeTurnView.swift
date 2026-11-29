@@ -100,6 +100,13 @@ struct ClaudeTurnView: View {
             guard case .notice(let row) = segment else { return false }
             switch row.item {
             case .userMessage, .compaction: return true
+            case .toolCall(let call):
+                // A spoken message after the turn's last reply stays on the page: upstream folds
+                // only what came before the reply and leaves everything after it visible, and a
+                // turn with no reply at all does not fold.
+                guard call.spokenText != nil else { return false }
+                guard let answer = lastProse else { return true }
+                return row.seqStart > answer.seqStart
             default: return false
             }
         }
