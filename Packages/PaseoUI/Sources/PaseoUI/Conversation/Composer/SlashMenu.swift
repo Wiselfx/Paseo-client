@@ -36,7 +36,9 @@ struct SlashMenu: View {
 
     @ViewBuilder private var readyRows: some View {
         let commands = controller.filteredSlashCommands(for: query)
-        if let error = controller.slashError, controller.slashCommands.isEmpty {
+        // The error only takes the menu when there is nothing at all to offer: the client
+        // commands still work when the daemon's command list fails to load.
+        if let error = controller.slashError, commands.isEmpty {
             Text(error)
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.secondaryInk)
