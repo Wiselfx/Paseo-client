@@ -8,8 +8,8 @@ struct HelpPage: View {
     let session: HostSession
 
     @Environment(\.openURL) private var openURL
+    @State private var showsWhatsNew = false
 
-    private static let changelogURL = "https://raw.githubusercontent.com/getpaseo/paseo/main/CHANGELOG.md"
     private static let githubIssueURL = "https://github.com/getpaseo/paseo/issues/new"
     private static let githubRepoURL = "https://github.com/getpaseo/paseo"
     private static let sponsorURL = "https://github.com/sponsors/boudra"
@@ -20,8 +20,12 @@ struct HelpPage: View {
             Section {
                 PageLink(SettingsRoute.diagnostics, title: "Run diagnostics", systemImage: "stethoscope")
                     .accessibilityIdentifier("help.diagnostics")
-                linkRow("What's new", systemImage: "gift", url: Self.changelogURL)
-                    .accessibilityIdentifier("help.whatsNew")
+                ListRow(
+                    title: "What's new", systemImage: "gift", accessory: .chevron,
+                    action: { showsWhatsNew = true }
+                )
+                .panelRow()
+                .accessibilityIdentifier("help.whatsNew")
             } header: {
                 Text("Help")
             }
@@ -49,6 +53,7 @@ struct HelpPage: View {
             }
         }
         .inlinePageTitle("Help & support")
+        .sheet(isPresented: $showsWhatsNew) { WhatsNewSheet() }
     }
 
     private func linkRow(_ title: String, systemImage: String, url: String) -> some View {
