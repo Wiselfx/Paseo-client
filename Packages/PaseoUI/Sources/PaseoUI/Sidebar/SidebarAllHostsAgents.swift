@@ -17,11 +17,14 @@ struct SidebarAllHostsAgents: View {
     @Environment(\.hostSwitch) private var hostSwitch
 
     var body: some View {
-        if let fleet, fleet.hasMultipleHosts {
+        // A failed background host has no session, so `hasMultipleHosts` stays false while it is
+        // the only thing to report; the section still has to show its status row.
+        if let fleet, fleet.hasMultipleHosts || !fleet.connectionErrors.isEmpty {
             let agents = fleet.aggregatedAgents
+            let failed = fleet.failedHosts
             VStack(alignment: .leading, spacing: 0) {
                 SidebarSectionHeader(title: "All hosts")
-                if agents.isEmpty {
+                if agents.isEmpty && failed.isEmpty {
                     Text("No active agents across your hosts.")
                         .font(.paseo(.footnote))
                         .foregroundStyle(Palette.secondaryInk)
@@ -38,9 +41,38 @@ struct SidebarAllHostsAgents: View {
                         .accessibilityLabel(spokenLabel(for: row))
                         .accessibilityIdentifier("sidebar.allHosts.row.\(row.id)")
                     }
+                    ForEach(failed) { host in
+                        failedRow(host, message: fleet.connectionError(for: host.id))
+                    }
                 }
             }
         }
+    }
+
+    /// A host that could not be connected: the same status dot the app uses elsewhere, the host
+    /// label and the reason. Not a button — there is no agent to open on it.
+    private func failedRow(_ host: FleetHost, message: String?) -> some View {
+        let reason = message ?? "Not connected"
+        return HStack(spacing: Space.sm) {
+            StatusDot(.failed)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(host.label)
+                    .font(.paseo(.body, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(reason)
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: Space.sm)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(host.label), not connected, \(reason)")
+        .accessibilityIdentifier("sidebar.allHosts.failed.\(host.id.uuidString)")
     }
 
     private func rowLabel(_ row: AggregatedAgent) -> some View {

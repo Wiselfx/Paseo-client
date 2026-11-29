@@ -101,6 +101,12 @@ public final class HostFleet {
         connectionErrors[hostID]
     }
 
+    /// Saved hosts whose last background connect failed, in the same display order as the
+    /// All-hosts list. These have no session, so they are status rows, never agent rows.
+    public var failedHosts: [FleetHost] {
+        orderedHosts.filter { connectionErrors[$0.id] != nil }
+    }
+
     /// Primary first, then labels in localized order, with the id as a stable tie-break.
     public var orderedHosts: [FleetHost] {
         hosts.sorted { left, right in
@@ -195,7 +201,8 @@ public final class HostFleet {
         hosts.removeAll { $0.id == id }
         connectionErrors[id] = nil
         guard primaryHostID == id else { return }
-        primaryHostID = orderedHosts.first?.id
+        // A failed host has a row but no session; it must never become primary.
+        primaryHostID = orderedHosts.first { sessions[$0.id] != nil }?.id
     }
 
     public func removeAll() {
@@ -210,7 +217,16 @@ public final class HostFleet {
         primaryHostID = id
     }
 
-    public func reportConnectionError(_ message: String?, for id: UUID) {
+    /// Records a failed background connect. A failure happens before `attach`, so the label is
+    /// what gives the host a row to show; reporting a non-nil message adds that row if needed.
+    public func reportConnectionError(_ message: String?, for id: UUID, label: String? = nil) {
+        if message != nil, let label, hosts.contains(where: { $0.id == id }) == false {
+            hosts.append(FleetHost(id: id, label: label))
+        } else if message != nil, let label,
+            let index = hosts.firstIndex(where: { $0.id == id })
+        {
+            hosts[index].label = label
+        }
         connectionErrors[id] = message
     }
 

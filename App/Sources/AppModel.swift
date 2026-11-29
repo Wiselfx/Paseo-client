@@ -596,7 +596,8 @@ final class AppModel {
             if fleet.session(for: saved.id) == nil, !Task.isCancelled,
                 generation == connectionGeneration
             {
-                fleet.reportConnectionError("That host's saved address is not valid.", for: saved.id)
+                fleet.reportConnectionError(
+                    "That host's saved address is not valid.", for: saved.id, label: saved.label)
             }
             return
         }
@@ -627,11 +628,12 @@ final class AppModel {
         } catch let error as ConnectionError {
             connection.disconnect()
             guard !Task.isCancelled, generation == connectionGeneration else { return }
-            fleet.reportConnectionError(Self.describe(error), for: saved.id)
+            fleet.reportConnectionError(Self.describe(error), for: saved.id, label: saved.label)
         } catch {
             connection.disconnect()
             guard !Task.isCancelled, generation == connectionGeneration else { return }
-            fleet.reportConnectionError(error.localizedDescription, for: saved.id)
+            fleet.reportConnectionError(
+                error.localizedDescription, for: saved.id, label: saved.label)
         }
     }
 
