@@ -67,6 +67,31 @@ struct ProviderResumeCommandTests {
         #expect(agent.resumeCommand == nil)
     }
 
+    /// Upstream's `if (!providerSessionId)` treats an empty id as missing; without this we would
+    /// copy a bare `claude --resume `.
+    @Test func emptyOrWhitespaceSessionIdIsMissing() throws {
+        let empty = try decode(
+            """
+            {"id":"a1","provider":"claude","cwd":"/tmp","status":"idle",
+             "createdAt":"2026-01-01","updatedAt":"2026-01-01",
+             "availableModes":[],"pendingPermissions":[],
+             "runtimeInfo":{"provider":"claude","sessionId":""}}
+            """)
+        #expect(empty.providerSessionId == nil)
+        #expect(empty.resumeCommand == nil)
+
+        let blank = try decode(
+            """
+            {"id":"a1","provider":"claude","cwd":"/tmp","status":"idle",
+             "createdAt":"2026-01-01","updatedAt":"2026-01-01",
+             "availableModes":[],"pendingPermissions":[],
+             "runtimeInfo":{"provider":"claude","sessionId":null},
+             "persistence":{"provider":"claude","sessionId":"   "}}
+            """)
+        #expect(blank.providerSessionId == nil)
+        #expect(blank.resumeCommand == nil)
+    }
+
     private func decode(_ json: String) throws -> AgentSnapshot {
         try JSONDecoder().decode(AgentSnapshot.self, from: Data(json.utf8))
     }

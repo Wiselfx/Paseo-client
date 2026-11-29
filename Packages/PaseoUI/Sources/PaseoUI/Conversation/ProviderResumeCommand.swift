@@ -26,9 +26,15 @@ enum ProviderResumeCommand {
 extension AgentSnapshot {
     /// The provider-native session id: `runtimeInfo` wins over the persisted handle, matching
     /// upstream's `runtimeInfo?.sessionId ?? persistence?.sessionId`
-    /// (`workspace-screen.tsx` `handleCopyResumeCommand`).
+    /// (`workspace-screen.tsx` `handleCopyResumeCommand`). An empty or whitespace-only id counts
+    /// as missing, like upstream's JS truthiness guard (`if (!providerSessionId)`), so we never
+    /// copy a bare `claude --resume `.
     var providerSessionId: String? {
-        runtimeInfo?.sessionId ?? persistence?.sessionId
+        guard
+            let id = runtimeInfo?.sessionId ?? persistence?.sessionId,
+            !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return id
     }
 
     /// What `Copy resume command` writes, or nil when the provider has no template or no session
@@ -36,6 +42,24 @@ extension AgentSnapshot {
     var resumeCommand: String? {
         guard let providerSessionId else { return nil }
         return ProviderResumeCommand.command(provider: provider, sessionId: providerSessionId)
+    }
+
+    /// `Copy resume command` shared by every surface that offers it: the chat title menu, the
+    /// History row and the workspace agent row. Writes the provider CLI command and reports
+    /// through the menu's toast, with upstream's distinct failure labels (no session id vs. no
+    /// template for the provider). One implementation keeps the three menus from drifting.
+    @MainActor
+    func copyResumeCommand(in toast: ToastCenter?) {
+        guard let command = resumeCommand else {
+            toast?.show(
+                providerSessionId == nil
+                    ? "Resume ID not available"
+                    : "Resume command not available")
+            return
+        }
+        Clipboard.copy(command)
+        Haptics.light()
+        toast?.show("Resume command copied")
     }
 }
 #endif

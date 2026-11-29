@@ -208,15 +208,7 @@ struct ClaudeHistoryView: View {
     /// `Copy resume command`: the provider's own CLI command for this session, with upstream's
     /// two failure labels (missing session id vs. no command for the provider).
     private func copyResumeCommand(_ agent: AgentSnapshot) {
-        guard let command = agent.resumeCommand else {
-            toast?.show(
-                agent.providerSessionId == nil
-                    ? "Resume ID not available"
-                    : "Resume command not available")
-            return
-        }
-        Clipboard.copy(command)
-        toast?.show("Resume command copied")
+        agent.copyResumeCommand(in: toast)
     }
 
     private func loadMore() {

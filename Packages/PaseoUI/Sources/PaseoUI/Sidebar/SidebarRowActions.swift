@@ -71,11 +71,17 @@ final class SidebarRowActions {
     func stopAgents(_ agentIds: [String]) {
         guard !agentIds.isEmpty else { return }
         Haptics.light()
+        let session = sidebar.session
         Task {
+            // Cancelling serially waits out the daemon's grace period once per agent, so send
+            // every cancel at once and report the first failure.
             var firstError: String?
-            for agentId in agentIds {
-                if let error = await sidebar.session.cancelAgentTurn(agentId), firstError == nil {
-                    firstError = error
+            await withTaskGroup(of: String?.self) { group in
+                for agentId in agentIds {
+                    group.addTask { await session.cancelAgentTurn(agentId) }
+                }
+                for await error in group {
+                    if firstError == nil, let error { firstError = error }
                 }
             }
             if let firstError { sidebar.showToast(firstError) }

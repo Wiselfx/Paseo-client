@@ -602,16 +602,7 @@ extension EnvironmentValues {
             showToast("Resume ID not available")
             return
         }
-        guard let command = agent.resumeCommand else {
-            showToast(
-                agent.providerSessionId == nil
-                    ? "Resume ID not available"
-                    : "Resume command not available")
-            return
-        }
-        Clipboard.copy(command)
-        Haptics.light()
-        showToast("Resume command copied")
+        agent.copyResumeCommand(in: toastCenter)
     }
 
     /// `Stop agent` (upstream composer `cancelComposerAgent` → `cancelAgent`): stops the running
