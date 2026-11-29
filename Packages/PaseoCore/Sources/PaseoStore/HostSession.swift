@@ -465,6 +465,7 @@ public final class HostSession {
             terminals.handle(messageType: messageType, raw: raw)
             agentControl.handle(messageType: messageType, raw: raw, conversations: conversations)
             hostSettings.handle(messageType: messageType, raw: raw)
+            pluginInstall.handle(messageType: messageType, raw: raw)
             setupObservation.handle(messageType: messageType, raw: raw)
             handleConversationUpdate(messageType: messageType, raw: raw)
             await handleUnhandled(messageType: messageType, raw: raw)

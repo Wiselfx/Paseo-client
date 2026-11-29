@@ -54,6 +54,22 @@ struct PluginToggleTests {
                 {"requestId":"disable","plugin":\(pluginJSON(enabled: enabled))}
                 """)
         }
+
+        static func catalogChanged(pluginID: String = "example") -> Data {
+            Data(
+                """
+                {"message":{"type":"status","payload":\
+                {"status":"plugin_catalog_changed","pluginId":"\(pluginID)"}}}
+                """.utf8)
+        }
+    }
+
+    /// `handle` launches the refetch as a Task; wait for the fake answer to land.
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
     }
 
     private func makeStore() throws -> (FakeDaemonClient, HostSettingsStore, PluginInstallStore) {
@@ -102,8 +118,14 @@ struct PluginToggleTests {
 
         #expect(!disabled)
         #expect(store.plugin(id: "example")?.enabled == true, "the daemon never answered")
-        #expect(store.actionError != nil)
+        #expect(store.toggleError(for: "example") != nil, "the row can explain the snapped-back switch")
+        #expect(store.actionError == nil, "a toggle failure does not double-report in the shared banner")
         #expect(!store.isToggling("example"))
+
+        // The next successful toggle clears the error from the row.
+        client.onSend(PluginDisableRequest.self) { _ in try Fixtures.disableResponse(enabled: false) }
+        _ = await store.setEnabled(false, pluginID: "example")
+        #expect(store.toggleError(for: "example") == nil)
     }
 
     @Test func theGlobalSwitchWritesOnlyPluginsEnabled() async throws {
@@ -160,5 +182,37 @@ struct PluginToggleTests {
 
         store.clearPluginsEnabledError()
         #expect(store.pluginsEnabledError == nil)
+    }
+
+    @Test func theGlobalSwitchRefreshesTheRowsItGates() async throws {
+        let (client, settings, store) = try makeStore()
+        var loaded = try Fixtures.payload("get_daemon_config_response", as: GetDaemonConfigRequest.Response.self)
+        loaded.config.pluginsEnabled = false
+        client.onSend(GetDaemonConfigRequest.self) { _ in loaded }
+        await settings.load()
+
+        client.onSend(PluginListRequest.self) { _ in try Fixtures.pluginList(enabled: true) }
+        var patched = try Fixtures.payload("set_daemon_config_response", as: SetDaemonConfigRequest.Response.self)
+        patched.config.pluginsEnabled = true
+        client.onSend(SetDaemonConfigRequest.self) { _ in patched }
+
+        let saved = await store.setPluginsEnabled(true)
+
+        #expect(saved)
+        #expect(
+            client.requests(PluginListRequest.self).count == 1,
+            "the switch reads the list back so its effect on the rows is not stale")
+        #expect(store.plugin(id: "example")?.status == .running)
+    }
+
+    @Test func aCatalogChangedEventRefreshesTheList() async throws {
+        let (client, _, store) = try makeStore()
+        client.onSend(PluginListRequest.self) { _ in try Fixtures.pluginList(enabled: false) }
+
+        store.handle(messageType: "status", raw: Fixtures.catalogChanged())
+        await waitUntil { store.plugin(id: "example")?.status == .disabled }
+
+        #expect(client.requests(PluginListRequest.self).count == 1)
+        #expect(store.plugin(id: "example")?.status == .disabled)
     }
 }

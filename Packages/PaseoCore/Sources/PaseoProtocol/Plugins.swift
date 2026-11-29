@@ -379,6 +379,18 @@ public struct PluginSourceUpdateItem: Sendable, Hashable, Decodable, Identifiabl
     public var updated: Bool
 }
 
+// MARK: - Status events
+
+// Source: messages.ts `PluginCatalogChangedStatusPayloadSchema` (:4428-4431)
+
+/// `status` with `payload.status == "plugin_catalog_changed"`, emitted once per plugin whenever
+/// the daemon starts, stops, installs, removes or fails one — including changes another client or
+/// the CLI made. The plugin list refetches so every row shows the daemon's answer.
+public struct PluginCatalogChanged: Decodable, Sendable {
+    public var status: String
+    public var pluginId: String
+}
+
 // MARK: - Requests
 
 /// `plugin.list.request` — the host's configured plugins.

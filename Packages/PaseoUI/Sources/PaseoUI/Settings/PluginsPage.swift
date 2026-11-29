@@ -36,6 +36,15 @@ struct PluginsGlobalSwitchSection: View {
                     "They run on this host and inside the app without isolation. Install only code you trust."
             )
             .panelRow(Palette.background)
+            // Without a config read the switch has no value to show and stays disabled; say why
+            // and offer the retry instead of leaving a dead control (`AgentsPage`'s pattern).
+            if case .failed(let message) = hostSettings.phase {
+                InlineBanner(
+                    .failure, title: "Couldn't load host settings", message: message,
+                    action: ("Try again", { Task { await hostSettings.load() } })
+                )
+                .panelRow(Palette.background)
+            }
             if let error = install.pluginsEnabledError {
                 InlineBanner(
                     .failure, title: "Couldn't change plugins", message: error,

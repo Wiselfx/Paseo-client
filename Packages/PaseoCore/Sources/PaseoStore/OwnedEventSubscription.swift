@@ -18,9 +18,11 @@ import PaseoProtocol
 @MainActor @Observable
 public final class OwnedEventSubscription {
     /// The event names every daemon that understands owned subscriptions accepts. The daemon's
-    /// schema is a closed enum (`messages.ts:3359-3378`), and one unknown name rejects the whole
+    /// schema is a closed enum (`messages.ts:3592-3615`), and one unknown name rejects the whole
     /// request, so only names that shipped with the protocol go here. `status.daemon_config_changed`
-    /// is how `HostSettingsStore` learns about config changes on a modern socket.
+    /// is how `HostSettingsStore` learns about config changes on a modern socket;
+    /// `status.plugin_catalog_changed` is how `PluginInstallStore` learns a plugin started, stopped
+    /// or failed (it shipped in the same schema revision).
     public static let baseEvents = [
         "providers_snapshot_update",
         "agent_attention_required",
@@ -30,6 +32,7 @@ public final class OwnedEventSubscription {
         "terminal_attention_required",
         "agent.provider_subagents.update",
         "status.daemon_config_changed",
+        "status.plugin_catalog_changed",
     ]
 
     /// The event names for this connection. `agent.background_work.update` is newer than the

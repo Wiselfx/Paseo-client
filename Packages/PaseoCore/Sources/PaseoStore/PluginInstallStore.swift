@@ -58,6 +58,9 @@ public final class PluginInstallStore {
     public private(set) var removingPluginIDs: Set<String> = []
     /// Plugin IDs with an enable or disable running. A second toggle on the same row is ignored.
     public private(set) var togglingPluginIDs: Set<String> = []
+    /// The last failed enable or disable per plugin ID, so the row can show why its switch sprang
+    /// back. Cleared by the next successful toggle of that plugin.
+    public private(set) var toggleErrors: [String: String] = [:]
     /// The last failure turning plugins on or off for the whole host.
     public private(set) var pluginsEnabledError: String?
     /// A global plugin switch write is in flight.
@@ -79,6 +82,9 @@ public final class PluginInstallStore {
     private var lastLoadedAt: Date?
     private var updatesLoadedAt: Date?
     private var isLoadingUpdates = false
+    /// Serializes catalog-driven reads; see `refreshCatalog()`.
+    private var catalogRefreshRunning = false
+    private var catalogRefreshAgain = false
 
     /// Upstream's update check shares the directory's ten-minute freshness.
     public static let updatesStaleness: TimeInterval = 10 * 60
@@ -260,9 +266,11 @@ public final class PluginInstallStore {
         do {
             _ = try await client.send(PluginRemoveRequest(pluginId: pluginID))
             plugins.removeAll { $0.id == pluginID }
-            // A failed update belonged to this installation, not a later one with the same ID.
+            // A failed update or toggle belonged to this installation, not a later one with the
+            // same ID.
             operations[pluginID] = nil
             previews.removeAll { $0.id == pluginID }
+            toggleErrors[pluginID] = nil
             actionError = nil
             return true
         } catch {
@@ -277,6 +285,12 @@ public final class PluginInstallStore {
         togglingPluginIDs.contains(pluginID)
     }
 
+    /// Why this plugin's last enable or disable failed, shown beside its switch (upstream toasts
+    /// the daemon's sentence at the action point).
+    public func toggleError(for pluginID: String) -> String? {
+        toggleErrors[pluginID]
+    }
+
     public func clearPluginsEnabledError() {
         pluginsEnabledError = nil
     }
@@ -288,6 +302,7 @@ public final class PluginInstallStore {
     public func setEnabled(_ enabled: Bool, pluginID: String) async -> Bool {
         guard !togglingPluginIDs.contains(pluginID) else { return false }
         togglingPluginIDs.insert(pluginID)
+        toggleErrors[pluginID] = nil
         defer { togglingPluginIDs.remove(pluginID) }
         do {
             let plugin: PluginListItem
@@ -297,12 +312,28 @@ public final class PluginInstallStore {
                 plugin = try await client.send(PluginDisableRequest(pluginId: pluginID)).plugin
             }
             upsert(plugin)
-            actionError = nil
+            toggleErrors[pluginID] = nil
             return true
         } catch {
-            actionError = Self.errorText(error)
+            // The row keeps `plugin.error` for what the daemon reports about the plugin itself,
+            // so this failure lives beside the switch instead of in the shared install banner.
+            toggleErrors[pluginID] = Self.errorText(error)
             return false
         }
+    }
+
+    /// A pushed `status` this store owns. `plugin_catalog_changed` fires for every plugin the
+    /// daemon starts, stops, installs, removes or fails, including changes from another client or
+    /// the CLI; the list refetches so every row shows the daemon's answer. Upstream keeps the same
+    /// feed (`gallery/queries.ts` and the pre-gallery `plugins-page.tsx`).
+    internal func handle(messageType: String, raw: Data) {
+        guard messageType == "status", isSupported,
+            let changed = try? JSONDecoder().decode(
+                SessionPayloadEnvelope<PluginCatalogChanged>.self, from: raw
+            ).payload,
+            changed.status == "plugin_catalog_changed"
+        else { return }
+        Task { await refreshCatalog() }
     }
 
     /// The host-wide plugin switch (`set_daemon_config_request` with `pluginsEnabled`). Plugins
@@ -317,10 +348,31 @@ public final class PluginInstallStore {
         let saved = await hostSettings.save(patch)
         if saved {
             pluginsEnabledError = nil
+            // The switch gates every row, so the rows must pick up what the daemon did to them.
+            // Upstream's mutation refreshes the list on success; the daemon starts and stops
+            // plugins asynchronously, so the catalog feed corrects any state this read misses.
+            await refreshCatalog()
         } else {
             pluginsEnabledError = hostSettings.error ?? "Couldn't change the plugin switch."
         }
         return saved
+    }
+
+    /// Refetches the list for a catalog change, serialized so a burst of `plugin_catalog_changed`
+    /// events (one per plugin while the daemon starts or stops them) collapses into one read at a
+    /// time instead of overlapping. A change that arrives mid-read sets `catalogRefreshAgain` and
+    /// gets a second read once the current one finishes, so the final state is never dropped.
+    private func refreshCatalog() async {
+        if catalogRefreshRunning {
+            catalogRefreshAgain = true
+            return
+        }
+        catalogRefreshRunning = true
+        defer { catalogRefreshRunning = false }
+        repeat {
+            catalogRefreshAgain = false
+            _ = await load(force: true)
+        } while catalogRefreshAgain
     }
 
     // MARK: - Updates

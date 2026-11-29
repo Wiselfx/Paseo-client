@@ -139,6 +139,7 @@ struct PluginGalleryPage: View {
                             operation: install.operation(for: plugin.id),
                             isRemoving: install.isRemoving(plugin.id),
                             isToggling: install.isToggling(plugin.id),
+                            toggleError: install.toggleError(for: plugin.id),
                             updatePreview: install.updatePreview(for: plugin.id),
                             onToggle: { enabled in toggle(plugin, enabled: enabled) },
                             onUpdate: applyUpdate,
@@ -204,7 +205,8 @@ struct PluginGalleryPage: View {
         }
     }
 
-    /// A plugin switch sends no toast on success; the row it answers with is the feedback.
+    /// A plugin switch sends no toast on success; the row it answers with is the feedback. A
+    /// failure surfaces on that row (`toggleError`), not only in the shared banner above the list.
     private func toggle(_ plugin: PluginListItem, enabled: Bool) {
         Haptics.selection()
         Task { await install.setEnabled(enabled, pluginID: plugin.id) }
@@ -635,6 +637,9 @@ private struct PluginInstalledRow: View {
     let operation: PluginInstallStore.Operation?
     let isRemoving: Bool
     let isToggling: Bool
+    /// Why this row's last switch failed. Shown under the name so the error stays at the action
+    /// point even when the row is far down a long installed list.
+    let toggleError: String?
     let updatePreview: PluginUpdatePreview?
     let onToggle: (Bool) -> Void
     let onUpdate: (PluginUpdatePreview) -> Void
@@ -674,7 +679,7 @@ private struct PluginInstalledRow: View {
                     .font(.paseo(.caption))
                     .foregroundStyle(Palette.tertiaryInk)
                     .lineLimit(1)
-                if let error = plugin.error ?? updateFailure {
+                if let error = plugin.error ?? toggleError ?? updateFailure {
                     Text(error)
                         .font(.paseo(.caption))
                         .foregroundStyle(Palette.failureInk)
