@@ -595,6 +595,25 @@ extension EnvironmentValues {
         showToast("Agent ID copied")
     }
 
+    /// `Copy resume command` (upstream `workspace-screen.tsx` `handleCopyResumeCommand`): the
+    /// provider's own CLI command for this session. Says which piece is missing, like upstream.
+    func copyResumeCommand() {
+        guard let agent = store.agent else {
+            showToast("Resume ID not available")
+            return
+        }
+        guard let command = agent.resumeCommand else {
+            showToast(
+                agent.providerSessionId == nil
+                    ? "Resume ID not available"
+                    : "Resume command not available")
+            return
+        }
+        Clipboard.copy(command)
+        Haptics.light()
+        showToast("Resume command copied")
+    }
+
     /// Archive at once when idle; while running, ask first (the existing confirmation text).
     func archiveAgent() {
         if store.isRunning {

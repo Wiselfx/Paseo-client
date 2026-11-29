@@ -5,7 +5,8 @@ import UIKit
 
 /// The agent's title pill and the menu it opens, in PLAN §RH order: jump, find, rename, copy id,
 /// divider, archive. A struct of its own so the header's scroll-hide state does not re-run the
-/// menu or the workspace lookup behind the pill's second line.
+/// menu or the workspace lookup behind the pill's second line. `Copy resume command` joins the
+/// copy verbs.
 ///
 /// **Reads:** `store.agent?.title`, `store.agent?.workspaceId`, `controller.outlineAvailable`.
 struct ChatTitleMenu: View {
@@ -27,6 +28,9 @@ struct ChatTitleMenu: View {
             }
             Button("Rename…", systemImage: "pencil") {
                 controller.beginRename()
+            }
+            Button("Copy resume command", systemImage: "doc.on.doc") {
+                controller.copyResumeCommand()
             }
             Button("Copy agent ID", systemImage: "doc.on.doc") {
                 controller.copyAgentId()

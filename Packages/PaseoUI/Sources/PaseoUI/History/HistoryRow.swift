@@ -4,13 +4,15 @@ import PaseoStore
 import SwiftUI
 
 /// One History row: the agent's title and subtitle, its age or archived badge, the context menu
-/// (Open, Rename…, Copy agent id, then the destructive verb) and the trailing swipe action.
+/// (Open, Rename…, Copy resume command, Copy agent id, then the destructive verb) and the
+/// trailing swipe action.
 struct HistoryRow: View {
     let row: HistoryModel.Row
     /// True while an archived agent is being unarchived for opening; the badge becomes progress.
     let isUnarchiving: Bool
     let onOpen: () -> Void
     let onRename: () -> Void
+    let onCopyResume: () -> Void
     let onCopyID: () -> Void
     let onArchive: () -> Void
     let onDelete: () -> Void
@@ -87,6 +89,9 @@ struct HistoryRow: View {
         }
         Button(action: onRename) {
             Label("Rename…", systemImage: "pencil")
+        }
+        Button(action: onCopyResume) {
+            Label("Copy resume command", systemImage: "doc.on.doc")
         }
         Button(action: onCopyID) {
             Label("Copy agent ID", systemImage: "doc.on.doc")
