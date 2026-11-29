@@ -69,6 +69,8 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
     public var label: String?
     public var description: String?
     public var iconSvg: String?
+    /// The page that helps users set up and troubleshoot this provider.
+    public var docsUrl: String?
     public var defaultModeId: String?
 
     public var id: String { provider }
@@ -80,7 +82,7 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
         provider: String, status: ProviderStatus, enabled: Bool = true, source: String? = nil,
         error: String? = nil, models: [AgentModelDefinition]? = nil, modes: [AgentMode]? = nil,
         fetchedAt: String? = nil, label: String? = nil, description: String? = nil,
-        iconSvg: String? = nil, defaultModeId: String? = nil
+        iconSvg: String? = nil, docsUrl: String? = nil, defaultModeId: String? = nil
     ) {
         self.provider = provider
         self.status = status
@@ -93,12 +95,13 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
         self.label = label
         self.description = description
         self.iconSvg = iconSvg
+        self.docsUrl = docsUrl
         self.defaultModeId = defaultModeId
     }
 
     private enum K: String, CodingKey {
         case provider, status, enabled, source, error, models, modes, fetchedAt, label, description
-        case iconSvg, defaultModeId
+        case iconSvg, docsUrl, defaultModeId
     }
 
     public init(from decoder: Decoder) throws {
@@ -115,6 +118,7 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
         label = try c.decodeIfPresent(String.self, forKey: .label)
         description = try c.decodeIfPresent(String.self, forKey: .description)
         iconSvg = try c.decodeIfPresent(String.self, forKey: .iconSvg)
+        docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
         defaultModeId = try c.decodeIfPresent(String.self, forKey: .defaultModeId)
     }
 }

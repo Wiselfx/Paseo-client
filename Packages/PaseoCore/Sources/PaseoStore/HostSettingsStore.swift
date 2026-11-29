@@ -41,6 +41,12 @@ public final class HostSettingsStore {
     public private(set) var supportsPairingOffer = false
     /// `features.relayConfig`: only capable daemons accept relay config patches.
     public private(set) var supportsRelayConfig = false
+    /// `features.providerRemoval`: only capable daemons may delete a provider entry from config.
+    /// Without it the detail page hides Remove rather than send a patch the host would ignore.
+    public private(set) var supportsProviderRemoval = false
+    /// `features.providerInstallation`: only capable daemons answer the inspect, update-check and
+    /// update RPCs. Without it the detail page shows no Installation section at all.
+    public private(set) var supportsProviderInstallation = false
     /// `features.idleRuntimeCleanupSetting`: the host reports `idleRuntimeCleanup` and accepts the
     /// patch (COMPAT, daemon v0.13.0). Older hosts hide the card.
     public private(set) var supportsIdleRuntimeCleanup = false
@@ -176,6 +182,222 @@ public final class HostSettingsStore {
         case ready(String)
         /// The probe failed; the message is shown in place of the log.
         case failed(String)
+    }
+
+    // MARK: Provider installation
+
+    /// The last installation read for a provider. `unsupported` means the daemon does not
+    /// advertise `features.providerInstallation`; the section stays hidden.
+    public enum ProviderInstallationPhase: Sendable, Equatable {
+        case unsupported
+        case loading
+        /// The provider's installation contract, or nil when it declares none.
+        case ready(ProviderInstallation?)
+        case failed(String)
+    }
+
+    /// The last update check for a provider. `hidden` until the provider reports itself installed,
+    /// matching upstream: the check is a separate request that never delays the version.
+    public enum ProviderUpdateCheckPhase: Sendable, Equatable {
+        case hidden
+        case loading
+        case ready(ProviderInstallationUpdateCheck?)
+        case failed(String)
+    }
+
+    /// The daemon-owned update the screen follows, plus the local start request's state.
+    public struct ProviderUpdateState: Sendable, Equatable {
+        public var current: ProviderInstallationUpdate?
+        public var starting = false
+        public var startError: String?
+
+        public init() {}
+    }
+
+    public private(set) var providerInstallations: [String: ProviderInstallationPhase] = [:]
+    public private(set) var providerUpdateChecks: [String: ProviderUpdateCheckPhase] = [:]
+    public private(set) var providerUpdates: [String: ProviderUpdateState] = [:]
+    /// Subscriptions this store opened for update progress, by provider.
+    private var providerUpdateSubscriptionIds: [String: String] = [:]
+    /// Providers whose detail page is open, so a reconnect can open their subscriptions again.
+    private var observedProviderUpdates: Set<String> = []
+    /// The update this screen saw running, by provider. A success arrives as live progress or as
+    /// the snapshot a reconnect delivers; either way the host dropped its cached answers, so the
+    /// version and update check are read again.
+    private var providerUpdateRunningIds: [String: String] = [:]
+
+    public func installationState(for provider: String) -> ProviderInstallationPhase {
+        providerInstallations[provider] ?? .loading
+    }
+
+    public func updateCheckState(for provider: String) -> ProviderUpdateCheckPhase {
+        providerUpdateChecks[provider] ?? .hidden
+    }
+
+    public func updateState(for provider: String) -> ProviderUpdateState {
+        providerUpdates[provider] ?? ProviderUpdateState()
+    }
+
+    /// Reads a provider's installation. A refresh keeps the last answer on screen until the new
+    /// one arrives, and a failed refresh replaces it with the failure (never the stale answer).
+    public func loadProviderInstallation(_ provider: String, refresh: Bool = false) async {
+        guard supportsProviderInstallation else {
+            providerInstallations[provider] = .unsupported
+            providerUpdateChecks[provider] = .hidden
+            return
+        }
+        if providerInstallations[provider] == nil {
+            providerInstallations[provider] = .loading
+        }
+        do {
+            let response = try await client.send(
+                ProviderInstallationInspectRequest(provider: provider, refresh: refresh))
+            if let error = response.error {
+                providerInstallations[provider] = .failed(error)
+            } else {
+                providerInstallations[provider] = .ready(response.installation)
+            }
+        } catch {
+            providerInstallations[provider] = .failed(hostSettingsErrorText(error))
+        }
+    }
+
+    /// Reads the provider's update check. It only runs once the provider reports itself installed:
+    /// the version row never waits on it. A failed check is shown as inconclusive, never as
+    /// up to date.
+    public func checkProviderUpdates(_ provider: String, refresh: Bool = false) async {
+        guard supportsProviderInstallation else {
+            providerUpdateChecks[provider] = .hidden
+            return
+        }
+        guard providerIsInstalled(provider) else {
+            providerUpdateChecks[provider] = .hidden
+            return
+        }
+        if providerUpdateChecks[provider] == nil
+            || providerUpdateChecks[provider] == ProviderUpdateCheckPhase.hidden
+        {
+            providerUpdateChecks[provider] = .loading
+        }
+        do {
+            let response = try await client.send(
+                ProviderInstallationCheckUpdatesRequest(provider: provider, refresh: refresh))
+            if let error = response.error {
+                providerUpdateChecks[provider] = .failed(error)
+            } else {
+                providerUpdateChecks[provider] = .ready(response.updateCheck)
+            }
+        } catch {
+            providerUpdateChecks[provider] = .failed(hostSettingsErrorText(error))
+        }
+    }
+
+    /// Refresh on the provider page: read the installation, then the update check when the
+    /// provider is installed. Both bypass the daemon's caches, so a manual refresh can clear a
+    /// failed update and show what the provider reports now.
+    public func refreshProviderInstallation(_ provider: String, refresh: Bool) async {
+        await loadProviderInstallation(provider, refresh: refresh)
+        if providerIsInstalled(provider) {
+            await checkProviderUpdates(provider, refresh: refresh)
+        } else {
+            providerUpdateChecks[provider] = .hidden
+        }
+    }
+
+    /// Starts the provider's own update, or joins the one already running. Progress arrives on
+    /// the provider's subscription, not as this response.
+    public func startProviderUpdate(_ provider: String) async {
+        guard supportsProviderInstallation else { return }
+        var state = providerUpdates[provider] ?? ProviderUpdateState()
+        state.starting = true
+        state.startError = nil
+        providerUpdates[provider] = state
+        do {
+            let response = try await client.send(
+                ProviderInstallationUpdateRequest(provider: provider))
+            var next = providerUpdates[provider] ?? ProviderUpdateState()
+            next.starting = false
+            if let error = response.error {
+                next.startError = error
+            } else if let update = response.update,
+                next.current?.operation.id != update.operation.id
+            {
+                // Progress for this operation may already have arrived; keep the further-along copy.
+                next.current = update
+            }
+            providerUpdates[provider] = next
+            // The subscription usually reports the running operation first; recording it here too
+            // means a success is still noticed if that frame was missed.
+            if let update = response.update {
+                followProviderUpdate(update, provider: provider)
+            }
+        } catch {
+            var next = providerUpdates[provider] ?? ProviderUpdateState()
+            next.starting = false
+            next.startError = hostSettingsErrorText(error)
+            providerUpdates[provider] = next
+        }
+    }
+
+    /// Follows one provider's update while its detail page is open. The subscription snapshot
+    /// carries an update that started before this page appeared or survived a reconnect.
+    public func observeProviderUpdate(_ provider: String) async {
+        guard supportsProviderInstallation else { return }
+        observedProviderUpdates.insert(provider)
+        if let previous = providerUpdateSubscriptionIds.removeValue(forKey: provider) {
+            await client.releaseOwnedSubscription(previous)
+        }
+        do {
+            let response = try await client.send(
+                ProviderInstallationUpdateSubscribeRequest(provider: provider))
+            if let subscriptionId = response.subscriptionId {
+                providerUpdateSubscriptionIds[provider] = subscriptionId
+            }
+            guard response.error == nil else { return }
+            var state = providerUpdates[provider] ?? ProviderUpdateState()
+            state.current = response.update
+            providerUpdates[provider] = state
+            if let update = response.update {
+                followProviderUpdate(update, provider: provider)
+            }
+        } catch {
+            // Advisory: the version and Update button still work without progress frames.
+        }
+    }
+
+    /// Releases the provider's update subscription when its detail page goes away. The daemon
+    /// keeps running the update; reopening reads its snapshot.
+    public func stopObservingProviderUpdate(_ provider: String) async {
+        observedProviderUpdates.remove(provider)
+        providerUpdateRunningIds[provider] = nil
+        if let subscriptionId = providerUpdateSubscriptionIds.removeValue(forKey: provider) {
+            await client.releaseOwnedSubscription(subscriptionId)
+        }
+    }
+
+    private func providerIsInstalled(_ provider: String) -> Bool {
+        guard case .some(.ready(let installation)) = providerInstallations[provider],
+            let inspection = installation?.inspection,
+            case .installed = inspection
+        else { return false }
+        return true
+    }
+
+    /// Tracks the update this screen saw running. A success the screen saw running rereads the
+    /// version and update check whether the settled operation arrived as progress or as a
+    /// reconnect snapshot.
+    private func followProviderUpdate(_ update: ProviderInstallationUpdate, provider: String) {
+        let operation = update.operation
+        if operation.isRunning {
+            providerUpdateRunningIds[provider] = operation.id
+            return
+        }
+        guard providerUpdateRunningIds[provider] == operation.id else { return }
+        providerUpdateRunningIds[provider] = nil
+        guard operation.isSucceeded else { return }
+        Task {
+            await refreshProviderInstallation(provider, refresh: true)
+        }
     }
 
     /// A provider is enabled unless the config explicitly disables it.
@@ -580,6 +802,8 @@ public final class HostSettingsStore {
         supportsDaemonDiagnostics = info?.hasFeature("daemonDiagnostics") ?? false
         supportsPairingOffer = info?.hasFeature("daemonStatusRpc") ?? false
         supportsRelayConfig = info?.hasFeature("relayConfig") ?? false
+        supportsProviderRemoval = info?.hasFeature("providerRemoval") ?? false
+        supportsProviderInstallation = info?.hasFeature("providerInstallation") ?? false
         supportsIdleRuntimeCleanup = info?.hasFeature("idleRuntimeCleanupSetting") ?? false
         supportsResumeOnStartup = info?.hasFeature("resumeOnStartupSetting") ?? false
         supportsConfigReload = info?.hasFeature("daemonConfigReload") ?? false
@@ -590,8 +814,23 @@ public final class HostSettingsStore {
         }
         if hasSeenServerInfo {
             invalidateCommands()
+            resubscribeProviderUpdates()
         } else {
             hasSeenServerInfo = true
+        }
+    }
+
+    /// The daemon drops every subscription with the socket. Reopen the update subscriptions for
+    /// providers whose detail page is still open; their snapshots carry anything missed while
+    /// disconnected. The old ids are dead, so they are cleared rather than released.
+    private func resubscribeProviderUpdates() {
+        providerUpdateSubscriptionIds = [:]
+        guard supportsProviderInstallation, !observedProviderUpdates.isEmpty else { return }
+        let providers = observedProviderUpdates
+        Task {
+            for provider in providers {
+                await observeProviderUpdate(provider)
+            }
         }
     }
 
@@ -614,9 +853,42 @@ public final class HostSettingsStore {
             if phase != .loading { phase = .ready }
         case "providers_snapshot_update":
             handleProvidersSnapshotUpdate(raw)
+        case "provider.installation.update.progress":
+            handleProviderUpdateProgress(raw)
+        case "provider.installation.update.cleared":
+            handleProviderUpdateCleared(raw)
         default:
             return
         }
+    }
+
+    /// Folds one progress frame into the provider's update and follows it. The frame's output is
+    /// only what is new since the previous progress, so the fold appends and bounds it.
+    private func handleProviderUpdateProgress(_ raw: Data) {
+        guard
+            let progress = try? JSONDecoder().decode(
+                SessionPayloadEnvelope<ProviderInstallationUpdateProgress>.self, from: raw
+            ).payload
+        else { return }
+        var state = providerUpdates[progress.provider] ?? ProviderUpdateState()
+        let update = ProviderInstallationUpdate.applying(progress, to: state.current)
+        state.current = update
+        providerUpdates[progress.provider] = state
+        followProviderUpdate(update, provider: progress.provider)
+    }
+
+    /// A refresh dropped a failed update; clear it only when it is still the one on screen.
+    private func handleProviderUpdateCleared(_ raw: Data) {
+        guard
+            let cleared = try? JSONDecoder().decode(
+                SessionPayloadEnvelope<ProviderInstallationUpdateCleared>.self, from: raw
+            ).payload
+        else { return }
+        var state = providerUpdates[cleared.provider] ?? ProviderUpdateState()
+        if state.current?.operation.id == cleared.operationId {
+            state.current = nil
+        }
+        providerUpdates[cleared.provider] = state
     }
 
     private func handleProvidersSnapshotUpdate(_ raw: Data) {

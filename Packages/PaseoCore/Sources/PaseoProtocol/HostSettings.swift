@@ -74,17 +74,22 @@ public struct DaemonProviderModel: Codable, Sendable, Hashable, Identifiable {
 public struct DaemonProviderConfig: Decodable, Sendable, Hashable {
     public var enabled: Bool?
     public var additionalModels: [DaemonProviderModel]?
+    /// The provider this derived entry extends. `nil` for a plugin or a config entry that only
+    /// overrides an existing provider; the remove gate uses it to tell a config-owned derived
+    /// provider from a plugin, which is managed separately.
+    public var extends: String?
     /// Provider-specific Paseo tool policy; kept raw because its shape is provider-owned.
     public var paseoTools: JSONValue?
 
-    private enum K: String, CodingKey { case enabled, additionalModels, paseoTools }
+    private enum K: String, CodingKey { case enabled, additionalModels, extends, paseoTools }
 
     public init(
         enabled: Bool? = nil, additionalModels: [DaemonProviderModel]? = nil,
-        paseoTools: JSONValue? = nil
+        extends: String? = nil, paseoTools: JSONValue? = nil
     ) {
         self.enabled = enabled
         self.additionalModels = additionalModels
+        self.extends = extends
         self.paseoTools = paseoTools
     }
 
@@ -92,6 +97,7 @@ public struct DaemonProviderConfig: Decodable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: K.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
         additionalModels = try? c.decodeIfPresent([DaemonProviderModel].self, forKey: .additionalModels)
+        extends = try? c.decodeIfPresent(String.self, forKey: .extends)
         paseoTools = try? c.decodeIfPresent(JSONValue.self, forKey: .paseoTools)
     }
 }
