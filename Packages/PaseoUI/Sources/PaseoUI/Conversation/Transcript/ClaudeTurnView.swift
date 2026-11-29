@@ -171,7 +171,7 @@ struct ClaudeTurnView: View {
             if showsFooter {
                 HStack(spacing: 17) {
                     if hasProse {
-                        ClaudeCopyButton(text: copyText, label: "Copy response")
+                        ClaudeCopyButton(text: copyText, label: "Copy response", copiesMarkdown: true)
                     }
                     if let onFork, let forkTarget = finalProse {
                         ClaudeForkMenu(allowsWorkspace: canForkWorkspace) { target in
