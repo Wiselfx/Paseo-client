@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 
 /// What a diff line asks its page to do: a tap (extends a range selection) or a review action
@@ -26,6 +27,8 @@ struct WorkspaceDiffLineRow: View, Equatable {
     let selectionActive: Bool
     let onAction: (DiffLineAction) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.row == rhs.row && lhs.gutterWidth == rhs.gutterWidth && lhs.totalWidth == rhs.totalWidth
             && lhs.wrap == rhs.wrap && lhs.isSelected == rhs.isSelected
@@ -47,7 +50,7 @@ struct WorkspaceDiffLineRow: View, Equatable {
                 .font(.paseo(.code))
                 .foregroundStyle(DiffRowStyle.signTint(row.kind))
                 .frame(width: 13, alignment: .leading)
-            Text(row.text.isEmpty ? " " : row.text)
+            content
                 .font(.paseo(.code))
                 .lineLimit(wrap ? nil : 1)
                 .fixedSize(horizontal: !wrap, vertical: false)
@@ -85,6 +88,21 @@ struct WorkspaceDiffLineRow: View, Equatable {
         }
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(reviewEnabled && row.anchor != nil ? .isButton : [])
+    }
+
+    /// The host's token runs, or the plain line when it sent none or when the runs do not cover
+    /// the content exactly (colouring a partial line would drop characters).
+    private var content: Text {
+        guard let tokens = row.tokens, !tokens.isEmpty,
+            tokens.map({ $0.text }).joined() == row.text
+        else { return Text(row.text.isEmpty ? " " : row.text) }
+        var out = AttributedString()
+        for token in tokens {
+            var part = AttributedString(token.text)
+            part.foregroundColor = DiffSyntaxTint.color(for: token.style, scheme: colorScheme)
+            out += part
+        }
+        return out.characters.isEmpty ? Text(" ") : Text(out)
     }
 
     private var accessibilityLabel: String {

@@ -35,6 +35,9 @@ enum DiffModel {
         let text: String
         /// Where a review comment would anchor; nil for hunk header rows.
         var anchor: LineAnchor? = nil
+        /// Syntax token runs from the host's highlighter, when it coloured this line. The host
+        /// sends semantic roles (`keyword`, `string`, …); the client owns the colours.
+        var tokens: [DiffHighlightToken]? = nil
     }
 
     /// `render` off the caller's actor, for large files. `@concurrent` ties the work to the
@@ -90,7 +93,7 @@ enum DiffModel {
                         Row(
                             id: nextId, old: "\(oldLine)", new: "\(newLine)", sign: " ",
                             kind: .context, text: line.content,
-                            anchor: LineAnchor(side: .new, line: newLine)))
+                            anchor: LineAnchor(side: .new, line: newLine), tokens: line.tokens))
                     nextId += 1
                     maxLine = max(maxLine, oldLine, newLine)
                     longest = max(longest, line.content.count)
@@ -101,7 +104,7 @@ enum DiffModel {
                         Row(
                             id: nextId, old: "", new: "\(newLine)", sign: "+",
                             kind: .add, text: line.content,
-                            anchor: LineAnchor(side: .new, line: newLine)))
+                            anchor: LineAnchor(side: .new, line: newLine), tokens: line.tokens))
                     nextId += 1
                     maxLine = max(maxLine, newLine)
                     longest = max(longest, line.content.count)
@@ -111,7 +114,7 @@ enum DiffModel {
                         Row(
                             id: nextId, old: "\(oldLine)", new: "", sign: "-",
                             kind: .remove, text: line.content,
-                            anchor: LineAnchor(side: .old, line: oldLine)))
+                            anchor: LineAnchor(side: .old, line: oldLine), tokens: line.tokens))
                     nextId += 1
                     maxLine = max(maxLine, oldLine)
                     longest = max(longest, line.content.count)
