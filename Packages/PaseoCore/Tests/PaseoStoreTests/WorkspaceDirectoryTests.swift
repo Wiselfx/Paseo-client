@@ -184,7 +184,7 @@ struct WorkspaceDirectoryTests {
         #expect(client.requests(WorkspaceCreateRequest.self).isEmpty)
     }
 
-    @Test func listsWorktreesWhenTheHostAdvertisesThem() async throws {
+    @Test func listsWorktreesAndBranchesWhenTheHostAdvertisesThem() async throws {
         let (directory, client) = try makeDirectory(features: false)
         let project = try #require(try Load.projectList().projects.first)
 
@@ -197,11 +197,13 @@ struct WorkspaceDirectoryTests {
             from: Data(
                 """
                 {"serverId":"srv_FIXTURE","version":"0.17.0","features":{
-                  "workspaceMultiplicity":true,"checkoutWorktreeList":true
+                  "workspaceMultiplicity":true,"checkoutWorktreeList":true,
+                  "worktreeRefActions":true
                 }}
                 """.utf8))
         directory.update(serverInfo: info)
         #expect(directory.supportsCheckoutWorktreeList)
+        #expect(directory.supportsWorktreeRefActions)
 
         client.on(CheckoutWorktreesListRequest.self) { request in
             CheckoutWorktreesListRequest.Response(
@@ -217,6 +219,11 @@ struct WorkspaceDirectoryTests {
                 ],
                 error: nil, requestId: request.requestId)
         }
+        client.on(BranchSuggestionsRequest.self) { request in
+            BranchSuggestionsRequest.Response(
+                requestId: request.requestId, branches: ["main", "review"],
+                branchDetails: nil, error: nil)
+        }
 
         let worktrees = await directory.worktrees(in: project)
         #expect(
@@ -226,6 +233,12 @@ struct WorkspaceDirectoryTests {
             ])
         let worktreeRequest = try #require(client.requests(CheckoutWorktreesListRequest.self).last)
         #expect(worktreeRequest.cwd == project.projectRootPath)
+
+        let branches = await directory.branchSuggestions(in: project)
+        #expect(branches.map(\.name) == ["main", "review"])
+        let branchRequest = try #require(client.requests(BranchSuggestionsRequest.self).last)
+        #expect(branchRequest.cwd == project.projectRootPath)
+        #expect(branchRequest.limit == 100)
         #expect(directory.actionError == nil)
 
         // An older host (or a lost server_info) hides the list again and stops asking.

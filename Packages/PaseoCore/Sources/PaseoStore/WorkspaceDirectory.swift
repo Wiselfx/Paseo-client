@@ -55,6 +55,9 @@ public final class WorkspaceDirectory {
     /// `features.checkoutWorktreeList`: `checkout.worktrees.list.request` exists (added after
     /// v0.16.2). The New-workspace Existing worktree choice is hidden without it.
     public private(set) var supportsCheckoutWorktreeList = false
+    /// `features.worktreeRefActions`: the New-worktree action can switch between branch-off and
+    /// checkout over the wire (added after v0.16.2). Without it, branches branch off.
+    public private(set) var supportsWorktreeRefActions = false
 
     /// Snapshot of the last optimistically-archived workspace, kept for `undoArchive`. One at a
     /// time: a newer archive overwrites it.
@@ -225,6 +228,25 @@ public final class WorkspaceDirectory {
         }
     }
 
+    /// The branches the host can start a worktree from, for the New-workspace ref field.
+    public func branchSuggestions(
+        in project: WorkspaceProjectDescriptor, limit: Int = 100
+    ) async -> [BranchSuggestion] {
+        do {
+            let response = try await client.send(
+                BranchSuggestionsRequest(cwd: project.projectRootPath, limit: limit))
+            if let error = response.error {
+                actionError = error
+                return []
+            }
+            // As with the worktree list, a successful read leaves a mutation error alone.
+            return response.suggestions
+        } catch {
+            actionError = paseoStoreErrorText(error)
+            return []
+        }
+    }
+
     /// Renames a workspace. `title` nil or empty clears the override.
     public func renameWorkspace(_ workspaceId: String, title: String?) async -> Bool {
         do {
@@ -363,6 +385,7 @@ public final class WorkspaceDirectory {
         supportsWorkspaceBaseBranch = serverInfo?.hasFeature("workspaceBaseBranch") ?? false
         supportsWorkspaceArchiveUndo = serverInfo?.hasFeature("workspaceArchiveUndo") ?? false
         supportsCheckoutWorktreeList = serverInfo?.hasFeature("checkoutWorktreeList") ?? false
+        supportsWorktreeRefActions = serverInfo?.hasFeature("worktreeRefActions") ?? false
     }
 
     /// Mirrors an assignment RPC's answer into the workspace descriptors, so the sidebar shows
