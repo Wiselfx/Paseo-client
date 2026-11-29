@@ -3,7 +3,6 @@ import PaseoStore
 import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 /// The one composer (R6 §5): the conversation's two-row card, and the draft's card once it is
 /// expanded. Every derived value (`canSend`, `slashQuery`, `mentionQuery`) is computed here, so
@@ -85,6 +84,9 @@ struct ComposerView: View {
     @State private var dictationNotice: String?
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
+    /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
+    @Environment(\.chatMentionAction) private var chatMentionAction
+    @Environment(\.shellDrawer) private var shellDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
@@ -434,13 +436,22 @@ struct ComposerView: View {
                 showForgePicker = false
             }))
         .modifier(ComposerVoiceWiring(controller: controller))
-        // M17: drop a file row (Files tree / Changes list) onto the composer to attach it as a
-        // workspace-file mention.
-        .dropDestination(for: String.self) { items, _ in
-            guard let path = items.first else { return false }
-            insertFileMention(path)
+        // CP15/CP10: a workspace file row dragged from Files attaches a workspace-file pill; a
+        // file or image dropped from another app attaches its bytes (upstream
+        // `composer/attachments/drop.ts`). Refused while an upload is in flight, the same window
+        // upstream disables drops in.
+        .dropDestination(for: ComposerDropItem.self) { items, _ in
+            guard !items.isEmpty, !hasUploadingAttachment else { return false }
+            handleDrop(items)
             return true
         }
+        // "Add to chat" from the panel: attach the workspace file here, close the panel and put
+        // the caret back in the field. Also consumed on appear, for a request that landed before
+        // this composer mounted.
+        .onChange(of: chatMentionAction?.requestedWorkspaceFile) { _, _ in
+            consumeWorkspaceFileRequest()
+        }
+        .onAppear(perform: consumeWorkspaceFileRequest)
     }
 
     private var fullScreenComposerBinding: Binding<Bool> {
@@ -890,19 +901,89 @@ struct ComposerView: View {
         focused = true
     }
 
-    /// Dropped-file drag (M17): inserts `@relative/path ` like "Add to chat" does.
-    private func insertFileMention(_ relPath: String) {
-        let trimmed = relPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let mention = "@\(trimmed) "
-        if text.isEmpty {
-            text = mention
-        } else if text.hasSuffix(" ") || text.hasSuffix("\n") {
-            text += mention
+    // MARK: Workspace files and drops
+
+    /// "Add to chat" or a file-tree drag: a pill, not an `@path` text mention. Upstream attaches
+    /// the file to the focused chat's draft (`use-add-file-to-chat.ts`).
+    private func attachWorkspaceFile(_ path: String) {
+        let file = WorkspaceFileAttachment(path: path)
+        guard !file.path.isEmpty else { return }
+        if let controller, let store {
+            controller.attachmentStore.addWorkspaceFile(file, to: store.agentId)
         } else {
-            text += " " + mention
+            draftTray.addWorkspaceFile(file)
         }
+    }
+
+    /// The panel's "Add to chat" request, consumed once. The shell's drawer closes and the field
+    /// takes focus, as the text mention does.
+    private func consumeWorkspaceFileRequest() {
+        guard let request = chatMentionAction?.requestedWorkspaceFile else { return }
+        chatMentionAction?.requestedWorkspaceFile = nil
+        attachWorkspaceFile(request.path)
         focused = true
+        shellDrawer?.close()
+        Haptics.selection()
+    }
+
+    /// An external drop, in order: a dragged file URL becomes an image attachment (raster) or a
+    /// file upload; a dragged workspace path becomes a workspace-file pill.
+    private func handleDrop(_ items: [ComposerDropItem]) {
+        var files: [URL] = []
+        for item in items {
+            switch item.content {
+            case .path(let path): attachWorkspaceFile(path)
+            case .file(let url):
+                if isRasterImage(url) {
+                    attachDroppedImage(url)
+                } else {
+                    files.append(url)
+                }
+            case .imageData(let data):
+                attachImage(data, fileName: "dropped-\(UUID().uuidString.prefix(8)).jpg")
+            }
+        }
+        if !files.isEmpty { attachFileURLs(files) }
+        focused = true
+    }
+
+    /// Raster images are left to image handling, as upstream's `droppedItemsToSelectedFiles` does
+    /// (`isRasterImagePath`); everything else goes through the file upload path.
+    ///
+    /// The set mirrors upstream's `RASTER_IMAGE_MIME_TYPE_BY_EXTENSION` exactly, rather than
+    /// `UTType.conforms(to: .image)`: SVG, ICO and DNG conform to `.image` but are files upstream
+    /// (commit 2c27f21a9, "Treat SVG attachments as files"). Routing one of those down the image
+    /// path fails, because `ComposerImageProcessor` cannot decode it.
+    private static let rasterImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff",
+    ]
+
+    private func isRasterImage(_ url: URL) -> Bool {
+        Self.rasterImageExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// A dropped image file: read it off main (a dropped URL may need its security scope), then
+    /// the usual decode/downscale/upload path. A URL dropped from another app is scoped only for
+    /// the read.
+    private func attachDroppedImage(_ url: URL) {
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                return try? Data(contentsOf: url)
+            }.value
+            guard let data else {
+                reportAttachmentError("Couldn't read \(url.lastPathComponent).")
+                return
+            }
+            // The bytes are re-encoded to JPEG, so the name must not keep the source extension
+            // (a `photo.heic` pill would ride a JPEG body). Keep the user's base name, like
+            // upstream's `fileName: file.name`, and swap the extension.
+            let base = url.deletingPathExtension().lastPathComponent
+            attachImage(
+                data,
+                fileName: base.isEmpty ? "dropped-\(UUID().uuidString.prefix(8)).jpg" : "\(base).jpg")
+        }
     }
 
     private func openForgePicker() {

@@ -73,7 +73,9 @@ struct ComposerAttachmentPill: View {
         case .uploading: "\(item.fileName), uploading"
         case .done: "\(item.fileName), uploaded"
         case .attached(let attachment):
-            "\(item.fileName), \(AttachmentForgePill.kindWord(attachment))"
+            // The subtitle is the workspace path for a file, so two same-named files in different
+            // folders are distinguishable. For a forge item it is the kind word ("Pull request").
+            "\(item.fileName), \(AttachmentForgePill.subtitle(attachment))"
         case .failed(let message): "\(item.fileName), failed: \(message)"
         }
     }
@@ -82,6 +84,8 @@ struct ComposerAttachmentPill: View {
     /// would be the same for each. A forge pill uses upstream's "Remove {{kind}} {{number}}".
     private var removeLabel: String {
         guard case .attached(let attachment) = item.phase else { return "Remove \(item.fileName)" }
+        // A workspace file's identity is its path: its name alone repeats across folders.
+        if let path = attachment.workspaceFilePath { return "Remove \(path)" }
         switch attachment {
         case .forgeChangeRequest(let forge):
             return "Remove \(forge.forge?.lowercased() == "gitlab" ? "MR" : "PR") \(forge.number)"

@@ -93,7 +93,7 @@ struct WorkspaceFileViewer: View {
         else { return nil }
         return file
     }
-    /// Workspace-relative path for the "Mention in chat" action and the live-file watch.
+    /// Workspace-relative path for the "Add to chat" action and the live-file watch.
     private var relativePath: String {
         WorkspaceFileFormat.relativePath(relPath, cwd: checkout.cwd)
     }

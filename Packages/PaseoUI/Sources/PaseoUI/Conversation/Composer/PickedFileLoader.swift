@@ -20,10 +20,8 @@ enum PickedFileLoader {
     }
 
     enum Failure: Error, Equatable, Sendable {
-        /// The picker handed us a URL we may not open (a revoked security scope).
-        case unopenable
-        /// Not a readable file: a directory, a permissions problem, an iCloud file that will not
-        /// download.
+        /// Not a readable file: a directory, a permissions problem, a revoked security scope, an
+        /// iCloud file that will not download.
         case unreadable
         /// Over the upload cap. Refused on the size the filesystem reports when it can, so a
         /// 200 MB pick is never read first.
@@ -32,8 +30,12 @@ enum PickedFileLoader {
 
     static func load(_ url: URL, maxBytes: Int) async -> Result<Loaded, Failure> {
         await Task.detached(priority: .userInitiated) { () -> Result<Loaded, Failure> in
-            guard url.startAccessingSecurityScopedResource() else { return .failure(.unopenable) }
-            defer { url.stopAccessingSecurityScopedResource() }
+            // Not every URL needs a security scope: a temp copy handed over by a drop is already
+            // readable, and `startAccessingSecurityScopedResource` returns false for it. Attempt
+            // the read regardless and let it decide — a genuinely denied URL fails as
+            // `.unreadable`, the same way a dropped image's read does.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             // A dataless iCloud file reports no usable size, so the read's own count is checked too.
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                 size > maxBytes

@@ -61,9 +61,6 @@ final class DraftAttachmentTray {
                     if let index = items.firstIndex(where: { $0.id == item.id }) {
                         items[index] = item
                     }
-                case .failure(.unopenable):
-                    items.removeAll { $0.id == item.id }
-                    error = "Couldn't open \(name)."
                 case .failure(.unreadable):
                     items.removeAll { $0.id == item.id }
                     error = "Couldn't read \(name)."
@@ -98,6 +95,17 @@ final class DraftAttachmentTray {
             items[index].phase = .pending
             startPump(session: session)
         })
+    }
+
+    /// A workspace file "Add to chat": the same no-upload text reference the conversation's tray
+    /// stores, kept in the draft's own tray until the create request carries it.
+    func addWorkspaceFile(_ file: WorkspaceFileAttachment) {
+        let attachment = file.agentAttachment
+        guard !items.contains(where: { $0.phase == .attached(attachment) }) else { return }
+        items.append(
+            ComposerAttachmentItem(
+                fileName: file.fileName, mimeType: "text/plain", byteCount: 0, data: Data(),
+                thumbnail: nil, phase: .attached(attachment)))
     }
 
     // MARK: Changing

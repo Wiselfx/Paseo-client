@@ -226,7 +226,7 @@ struct WorkspaceTerminalsView: View {
                         data: file.data, fileName: url.lastPathComponent, mimeType: file.mimeType)
                 case .failure(.tooLarge):
                     showToast("That file is over 50 MB — too large to attach.")
-                case .failure(.unopenable), .failure(.unreadable):
+                case .failure(.unreadable):
                     showToast("Couldn't read that file.")
                 }
             }

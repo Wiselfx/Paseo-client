@@ -2,11 +2,11 @@
 import SwiftUI
 
 /// The file viewer's header: back to the folder, the file's name, and the actions: Cancel and
-/// Save while editing; otherwise mention in chat, copy, edit, and the overflow menu.
+/// Save while editing; otherwise add to chat, copy, edit, and the overflow menu.
 struct FileViewerTopBar: View {
     let fileName: String
     let backLabel: String
-    /// The workspace-relative path "Mention in chat" sends.
+    /// The workspace-relative path "Add to chat" attaches.
     let relativePath: String
     let isEditing: Bool
     let isSaving: Bool
@@ -78,16 +78,16 @@ struct FileViewerTopBar: View {
             } else {
                 if let mentionInChat {
                     Button {
-                        mentionInChat(relativePath)
+                        mentionInChat.attach(relativePath)
                     } label: {
-                        Image(systemName: "at")
+                        Image(systemName: "plus.bubble")
                             .font(.glyph(.regular, weight: .light))
                             .foregroundStyle(Palette.tertiaryInk)
                             .frame(width: 44, height: 44)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Mention in chat")
+                    .accessibilityLabel("Add to chat")
                 }
                 if showsSaved {
                     Image(systemName: "checkmark")
