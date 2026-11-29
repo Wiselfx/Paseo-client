@@ -130,16 +130,10 @@ struct RootView: View {
                         session: session, scenePhase: scenePhase,
                         notifications: notifications))
                 // SA47: switching primary replaces the session under this same `.connected`
-                // branch, so the shell must be identified by that session. Without the id,
-                // `PaseoShellView` keeps its `@State` (selected agent, open conversation, draft,
-                // panel tab, `homeSettled`) from the previous host: the composer sends to the old
-                // daemon, and the new session never runs `shellDidAppear` / `AttentionDelivery`'s
-                // `onAppear` (presence, attention focus, `restoreStartupScreen`, intent delivery).
-                // Re-keying drops only view state; the costly state (socket, agents, conversation
-                // stores, persisted drafts) lives in `HostSession`/`DraftStore`, so a switch costs
-                // a re-layout, not a reconnect. It also gives the outgoing shell its `onDisappear`,
-                // which stops that host's presence, before the incoming one starts its own.
-                .id(ObjectIdentifier(session))
+                // branch, so the shell must be identified by that session. The shared modifier
+                // is also what the simulator harness keys its shell with (see
+                // `hostSessionIdentity`).
+                .hostSessionIdentity(session)
                 // Glance snapshot on backgrounding (G14): the widgets show what
                 // the app last saw, honestly timestamped.
                 .onChange(of: scenePhase) { _, phase in

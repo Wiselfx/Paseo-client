@@ -201,6 +201,75 @@ struct HostFleetTests {
         #expect(fleet.aggregatedAgents.map(\.agentID) == ["b"])
     }
 
+    // MARK: Shell decision (SA47)
+
+    @Test func removingTheCurrentHostTracksTheBackgroundHostThatLands() async throws {
+        let hostA = UUID()
+        let hostB = UUID()
+        let fleet = HostFleet()
+        fleet.attach(
+            try await session(
+                agentID: "a", title: "A", running: false, updatedAt: "2026-01-01T00:00:00.000Z"),
+            id: hostA, label: "A", serverID: "srv-a", asPrimary: true)
+
+        // `removeHost` on the current host while B's background connect is still in flight:
+        // the row and session are gone, so the shell has no host and nothing is primary.
+        fleet.detach(hostA)
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: fleet.primaryHostID, shellHostID: nil, savedHostIDs: [hostB])
+                == .idle,
+            "with nothing connected the shell shows the connect screen")
+
+        // B's background connect lands; because there was no primary, attach promotes it.
+        fleet.attach(
+            try await session(
+                agentID: "b", title: "B", running: false, updatedAt: "2026-01-01T00:00:00.000Z"),
+            id: hostB, label: "B", serverID: "srv-b", asPrimary: false)
+        #expect(fleet.primaryHostID == hostB)
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: fleet.primaryHostID, shellHostID: nil, savedHostIDs: [hostB])
+                == .switchTo(hostB),
+            "a nil current host id must not skip the follow-the-fleet repair")
+        // A stale id for the removed host is repaired the same way.
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: fleet.primaryHostID, shellHostID: hostA, savedHostIDs: [hostB])
+                == .switchTo(hostB))
+    }
+
+    @Test func disconnectAllLeavesTheShellIdle() async throws {
+        let fleet = HostFleet()
+        fleet.attach(
+            try await session(
+                agentID: "a", title: "A", running: false, updatedAt: "2026-01-01T00:00:00.000Z"),
+            id: UUID(), label: "A", serverID: "srv-a", asPrimary: true)
+        fleet.removeAll()
+
+        #expect(fleet.primaryHostID == nil)
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: fleet.primaryHostID, shellHostID: nil, savedHostIDs: [])
+                == .idle)
+        // Even a stale shell id cannot keep a removed session on screen.
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: nil, shellHostID: UUID(), savedHostIDs: [])
+                == .idle)
+    }
+
+    @Test func theShellStaysPutOnThePrimaryItAlreadyRenders() {
+        let host = UUID()
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: host, shellHostID: host, savedHostIDs: [host]) == .keep)
+        // A primary with no saved row cannot be followed; the shell returns to setup.
+        #expect(
+            HostFleet.shellDecision(
+                primaryHostID: host, shellHostID: host, savedHostIDs: []) == .idle)
+    }
+
     @Test func oneHostReconnectingLeavesTheOtherHostsAgentsAlone() async throws {
         let clientA = FakeDaemonClient()
         var responseA = try Load.agents()

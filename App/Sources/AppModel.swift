@@ -481,6 +481,11 @@ final class AppModel {
             detachFleetHost(host.id)
         }
 
+        // The shell follows the fleet's primary whenever the host it renders is gone (removed,
+        // merged away) or it has none. `currentHostID` is nil right after the current host was
+        // removed while another host's background connect was in flight, so a nil id must not
+        // skip the repair; with nothing connected the shell returns to the connect screen.
+
         var seenServerIDs: Set<String> = []
         // `orderedHosts` puts the primary first — the connection just made — so the duplicate
         // detached is the stale row, not the session the user is now looking at.
@@ -497,25 +502,25 @@ final class AppModel {
             connections.removeValue(forKey: id)?.disconnect()
         }
 
-        // The shell follows the fleet's primary whenever the host it renders is gone (removed,
-        // merged away) or it has none. `currentHostID` is nil right after the current host was
-        // removed while another host's background connect was in flight, so a nil id must not
-        // skip the repair; with nothing connected the shell returns to the connect screen.
-        guard let primaryID = fleet.primaryHostID, savedIDs.contains(primaryID),
-            let primarySession = fleet.session(for: primaryID)
-        else {
+        switch HostFleet.shellDecision(
+            primaryHostID: fleet.primaryHostID, shellHostID: currentHostID,
+            savedHostIDs: savedIDs)
+        {
+        case .keep:
+            break
+        case .switchTo(let id):
+            guard let session = fleet.session(for: id) else { break }
+            currentHostID = id
+            connection = connections[id]
+            phase = .connected(session)
+            watchAgentDirectory(session: session)
+            refreshHostContext()
+        case .idle:
             currentHostID = nil
             connection = nil
             phase = .setup(.idle)
             refreshHostContext()
-            return
         }
-        guard currentHostID != primaryID else { return }
-        currentHostID = primaryID
-        connection = connections[primaryID]
-        phase = .connected(primarySession)
-        watchAgentDirectory(session: primarySession)
-        refreshHostContext()
     }
 
     /// Danger zone (M16): forgets the saved endpoint + Keychain secret, then if it was the

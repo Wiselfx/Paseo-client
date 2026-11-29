@@ -8,9 +8,10 @@ import XCTest
 
 @testable import PaseoUI
 
-/// The connected-shell branch of `RootView`, keyed the same way: a switch replaces the session
-/// under one `.connected` case, so the shell must be identified by that session. The harness drives
-/// this model from A to B and checks the shell follows.
+/// The connected-shell branch of `RootView`, keyed with the same production modifier
+/// (`hostSessionIdentity`): a switch replaces the session under one `.connected` case, so the
+/// shell must be identified by that session. The harness drives this model from A to B and
+/// checks the shell follows.
 @MainActor @Observable
 private final class MultiHostShellSwitchModel {
     var session: HostSession
@@ -25,7 +26,7 @@ private struct MultiHostSwitchHarnessShell: View {
 
     var body: some View {
         PaseoShellView(session: model.session, onDisconnect: {})
-            .id(ObjectIdentifier(model.session))
+            .hostSessionIdentity(model.session)
     }
 }
 
