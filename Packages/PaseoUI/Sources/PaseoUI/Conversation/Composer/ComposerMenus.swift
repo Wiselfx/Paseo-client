@@ -24,6 +24,8 @@ struct ComposerMenus: View {
         VStack(alignment: .leading, spacing: 0) {
             if let slash {
                 SlashMenu(controller: controller, query: slash, onPick: { command in
+                    // A client command runs at once, as upstream's autocomplete selection does.
+                    if controller.runClientSlashCommand(named: command.name) { return }
                     store.draft = "/" + command.name + " "
                     focused = true
                 })

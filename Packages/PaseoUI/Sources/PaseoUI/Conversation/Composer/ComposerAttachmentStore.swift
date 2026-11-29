@@ -149,6 +149,23 @@ final class ComposerAttachmentStore {
         persist(id)
     }
 
+    /// Empties the tray for a conversation and stops its upload pump. A client slash command
+    /// spends the composer wholesale, pills still decoding or uploading included, and the agent
+    /// is about to be archived (`Upstream: runClientSlashCommand` sets `selectedAttachments` to
+    /// `[]`). Nothing is left to reappear if the archive is undone.
+    func clearAll(for id: String, store: ConversationStore) {
+        let wasUploading = items[id]?.contains { item in
+            guard case .uploading = item.phase else { return false }
+            return true
+        } ?? false
+        items[id] = []
+        pumps[id]?.cancel()
+        pumps[id] = nil
+        // Cancel is whole-conversation: only when the removed tray was actually uploading.
+        if wasUploading { store.cancelUpload() }
+        persist(id)
+    }
+
     func resumePump(_ id: String, store: ConversationStore) {
         pump(id, store: store)
     }

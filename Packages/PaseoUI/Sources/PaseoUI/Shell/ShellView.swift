@@ -208,7 +208,10 @@ public struct ShellView: View {
                         },
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
-                        onOpenAgent: { agentId in select(agentId) }
+                        onOpenAgent: { agentId in select(agentId) },
+                        onReplaceAgentWithDraft: { agent in
+                            replaceConversationWithDraft(from: agent)
+                        }
                     )
                     .id(conversation.agentId)
                 } else if let draft {
@@ -607,6 +610,54 @@ public struct ShellView: View {
 
     private func openNewAgent(workspace: WorkspaceDescriptor) {
         openNewSession(workspaceId: workspace.id)
+    }
+
+    // MARK: Client slash commands
+
+    /// `/clear`: swap the conversation for a fresh draft that starts from the agent's own setup,
+    /// then let the controller archive the agent. The draft takes the screen first, so the agents
+    /// list dropping the archived agent cannot yank the shell to another conversation.
+    /// `Upstream: client-slash-commands/index.ts:67-78` (`buildDraftAgentSetup`) and
+    /// `agent-panel.tsx:1713-1738`.
+    private func replaceConversationWithDraft(from agent: AgentSnapshot) {
+        drawer.close()
+        // The fresh draft is the user's screen: a late agent list must not adopt an agent over it.
+        draftOpenedByUser = true
+        swapMainContent(animated: false) {
+            selectedAgentId = nil
+            conversation = nil
+            draft = DraftSession(
+                workspaceId: agent.workspaceId, cwd: agent.cwd,
+                preferences: DraftPreferences(
+                    providerId: agent.provider, modelId: agent.model,
+                    // Upstream falls back to the runtime level when the requested one is absent;
+                    // `effectiveThinkingOptionId` is this snapshot's version of it. Model and mode
+                    // have no runtime fallback here: the snapshot carries no runtime model/mode.
+                    thinkingOptionId: agent.thinkingOptionId ?? agent.effectiveThinkingOptionId,
+                    modeId: agent.currentModeId),
+                featureValues: Self.providerOptions(from: agent.features),
+                drafts: .shared)
+        }
+        rememberScreen()
+    }
+
+    /// The agent's current provider options as a draft's feature values. Upstream copies
+    /// `agent.options`; this client's snapshot carries the same controls as `features`, so a
+    /// toggle keeps its value and a select keeps its chosen option.
+    private static func providerOptions(from features: [AgentFeature]?) -> [String: JSONValue]? {
+        guard let features else { return nil }
+        var values: [String: JSONValue] = [:]
+        for feature in features {
+            switch feature {
+            case .toggle(let toggle):
+                values[toggle.id] = .bool(toggle.value)
+            case .select(let select):
+                if let value = select.value { values[select.id] = .string(value) }
+            case .unknown:
+                continue
+            }
+        }
+        return values.isEmpty ? nil : values
     }
 
     // MARK: Draft creation

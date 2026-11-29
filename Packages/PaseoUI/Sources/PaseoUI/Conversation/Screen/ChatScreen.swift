@@ -40,7 +40,8 @@ public struct ChatScreen: View {
         onOpenPanel: (() -> Void)? = nil, onOpenChanges: (() -> Void)? = nil,
         onBack: (() -> Void)? = nil,
         onNewAgent: ((String) -> Void)? = nil, onForkAgent: ((String) -> Void)? = nil,
-        onOpenAgent: ((String) -> Void)? = nil
+        onOpenAgent: ((String) -> Void)? = nil,
+        onReplaceAgentWithDraft: ((AgentSnapshot) -> Void)? = nil
     ) {
         self.session = session
         self.store = store
@@ -49,7 +50,8 @@ public struct ChatScreen: View {
                 ChatController(
                     session: session, store: store, onOpenSidebar: onOpenSidebar,
                     onOpenPanel: onOpenPanel, onOpenChanges: onOpenChanges, onBack: onBack,
-                    onNewAgent: onNewAgent, onForkAgent: onForkAgent, onOpenAgent: onOpenAgent)
+                    onNewAgent: onNewAgent, onForkAgent: onForkAgent, onOpenAgent: onOpenAgent,
+                    onReplaceAgentWithDraft: onReplaceAgentWithDraft)
             })
     }
 
