@@ -270,7 +270,7 @@ extension WorkspaceDiffFilePicker {
             Button(action: action) {
                 HStack(spacing: Space.sm) {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.glyph(.caption, weight: .semibold))
+                        .font(.glyph(.small, weight: .semibold))
                         .foregroundStyle(Palette.tertiaryInk)
                         .frame(width: 22, height: 22)
                         .accessibilityHidden(true)
@@ -288,7 +288,8 @@ extension WorkspaceDiffFilePicker {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(folder.name)
+            .accessibilityLabel(
+                "\(folder.name), plus \(folder.additions), minus \(folder.deletions)")
             .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
             .accessibilityHint(isCollapsed ? "Expands the folder" : "Collapses the folder")
         }
@@ -320,6 +321,9 @@ extension WorkspaceDiffFilePicker {
                 .padding(.leading, WorkspaceDiffFilePicker.leadingInset(depth: depth))
                 .padding(.trailing, Space.lg)
                 .padding(.vertical, 8)
+                // The 22pt badge leaves the row 38pt at the default size; keep the 44pt tap area
+                // as a minimum so the row still grows at the largest Dynamic Type sizes.
+                .frame(minHeight: 44)
                 .contentShape(.rect)
                 .background(isSelected ? Palette.chip : Color.clear)
             }
