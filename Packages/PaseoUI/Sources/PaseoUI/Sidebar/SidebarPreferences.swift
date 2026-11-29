@@ -13,6 +13,7 @@ final class SidebarPreferences {
         static let hiddenWorkspaces = "paseo.sidebar.hiddenWorkspaces"
         static let manualUnread = "paseo.sidebar.manualUnread"
         static let collapsedProjects = "paseo.sidebar.collapsedProjects"
+        static let collapsedStatusGroups = "paseo.sidebar.collapsedStatusGroups"
         static let collapsedDateGroups = "paseo.sidebar.collapsedDateGroups"
         static let setupCalloutDismissed = "paseo.sidebar.setupCalloutDismissed"
     }
@@ -20,6 +21,7 @@ final class SidebarPreferences {
     private(set) var hiddenWorkspaces: Set<String>
     private(set) var manualUnread: Set<String>
     private(set) var collapsedProjects: Set<String>
+    private(set) var collapsedStatusGroups: Set<String>
     private(set) var collapsedDateGroups: Set<String>
     private(set) var setupCalloutDismissed: Set<String>
 
@@ -30,6 +32,7 @@ final class SidebarPreferences {
         hiddenWorkspaces = Self.read(Storage.hiddenWorkspaces, from: defaults)
         manualUnread = Self.read(Storage.manualUnread, from: defaults)
         collapsedProjects = Self.read(Storage.collapsedProjects, from: defaults)
+        collapsedStatusGroups = Self.read(Storage.collapsedStatusGroups, from: defaults)
         collapsedDateGroups = Self.read(Storage.collapsedDateGroups, from: defaults)
         setupCalloutDismissed = Self.read(Storage.setupCalloutDismissed, from: defaults)
     }
@@ -71,6 +74,15 @@ final class SidebarPreferences {
     func toggleCollapsed(projectId: String) {
         collapsedProjects = Self.toggled(projectId, in: collapsedProjects)
         write(collapsedProjects, to: Storage.collapsedProjects)
+    }
+
+    func isStatusGroupCollapsed(_ bucket: SidebarStatusBucket) -> Bool {
+        collapsedStatusGroups.contains(bucket.id)
+    }
+
+    func toggleStatusGroupCollapsed(_ bucket: SidebarStatusBucket) {
+        collapsedStatusGroups = Self.toggled(bucket.id, in: collapsedStatusGroups)
+        write(collapsedStatusGroups, to: Storage.collapsedStatusGroups)
     }
 
     func isDateGroupCollapsed(_ id: String) -> Bool {

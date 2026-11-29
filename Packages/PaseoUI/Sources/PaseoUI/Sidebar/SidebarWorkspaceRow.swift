@@ -141,6 +141,7 @@ extension PaseoSidebar {
             hidden: isHiddenFromSidebar(workspace),
             firstAgentId: rowAgents.first?.id,
             branchText: workspace.branch ?? workspaceKindLabel(workspace),
+            projectName: sidebarGrouping == .status ? workspaceProjectName(workspace) : nil,
             ageText: derivations.activityDates[workspace.id].map {
                 relativeAge($0, now: derivations.now)
             },
@@ -225,10 +226,12 @@ extension PaseoSidebar {
     }
 
     /// A finished workspace is no longer a green dot (UX-SPEC §0.1 keeps green for diff
-    /// counts), so `.done` reads as the quiet dot.
+    /// counts), so `.done` reads as the quiet dot. The daemon's `attention` bucket is upstream's
+    /// "ready to review", not a permission read, so it shares the unread dot with a finished agent.
     func statusState(_ status: WorkspaceStatusBucket) -> StatusDot.State {
         switch status {
-        case .needsInput, .attention: .attention
+        case .needsInput: .attention
+        case .attention: .unread
         case .failed: .failed
         case .running: .running
         case .done, .unknown: .idle

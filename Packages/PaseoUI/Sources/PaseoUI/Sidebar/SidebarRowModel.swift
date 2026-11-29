@@ -16,6 +16,9 @@ struct SidebarRowModel: Equatable {
     /// The most recently active agent of the workspace; a tap opens it.
     let firstAgentId: String?
     let branchText: String
+    /// The project's name while the sidebar groups by status: the rows are hoisted out of their
+    /// project sections, so each row carries the project it belongs to. Nil in the other groupings.
+    let projectName: String?
     /// The compact age ("5m"), nil without an activity stamp.
     let ageText: String?
     let showBranch: Bool

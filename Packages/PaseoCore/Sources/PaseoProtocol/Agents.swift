@@ -53,6 +53,9 @@ public struct AgentSnapshot: Sendable, Hashable, Decodable, Identifiable {
     public var requiresAttention: Bool?
     /// `finished`, `error`, `permission`.
     public var attentionReason: String?
+    /// When the agent last entered the state `attentionReason` describes (`updatedAt` is the
+    /// upstream fallback). Source: `attentionTimestamp` in messages.ts; optional on older daemons.
+    public var attentionTimestamp: String?
     public var archivedAt: String?
     public var labels: [String: String]?
     /// Provider-specific feature toggles/selects (e.g. `fast_mode`), from

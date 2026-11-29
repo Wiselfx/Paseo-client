@@ -13,6 +13,12 @@ struct SidebarRowMetaLine: View {
         return stat.additions > 0 || stat.deletions > 0
     }
 
+    /// The identity run at the head of the line. The project only appears in the status
+    /// grouping, where the rows no longer sit under a project header.
+    private var hasBranchOrProject: Bool {
+        model.showBranch || model.projectName != nil
+    }
+
     var body: some View {
         let workspace = model.workspace
         return HStack(spacing: 4) {
@@ -23,8 +29,16 @@ struct SidebarRowMetaLine: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            if model.showDiffStats, let stat = workspace.diffStat, stat.additions > 0 || stat.deletions > 0 {
+            if let projectName = model.projectName {
                 if model.showBranch { Text("·").foregroundStyle(Palette.captionInk) }
+                Text(projectName)
+                    .font(.paseo(.codeSmall))
+                    .foregroundStyle(Palette.tertiaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if model.showDiffStats, let stat = workspace.diffStat, stat.additions > 0 || stat.deletions > 0 {
+                if hasBranchOrProject { Text("·").foregroundStyle(Palette.captionInk) }
                 // The title gives way, the numbers never do (D3 §1).
                 DiffStat(added: stat.additions, removed: stat.deletions, compact: true)
                     .fixedSize()
@@ -32,7 +46,7 @@ struct SidebarRowMetaLine: View {
                     .opacity(0.75)
             }
             if let age = model.ageText {
-                if model.showBranch || hasVisibleDiffStat {
+                if hasBranchOrProject || hasVisibleDiffStat {
                     Text("·").foregroundStyle(Palette.captionInk)
                 }
                 Text(age)
@@ -41,7 +55,7 @@ struct SidebarRowMetaLine: View {
                     .foregroundStyle(Palette.secondaryInk)
             }
             if !model.labelDefinitions.isEmpty {
-                if model.showBranch || hasVisibleDiffStat || model.ageText != nil {
+                if hasBranchOrProject || hasVisibleDiffStat || model.ageText != nil {
                     Text("·").foregroundStyle(Palette.captionInk)
                 }
                 WorkspaceLabelChips(definitions: model.labelDefinitions)
