@@ -121,7 +121,8 @@ struct SidebarAllHostsAgents: View {
 
     private func spokenLabel(for row: AggregatedAgent) -> String {
         let title = row.agent.title ?? "Agent"
-        let project = row.projectName.map { "\($0), " } ?? ""
+        // An empty project must not leave a stray separator before "on host".
+        let project = row.projectName.flatMap { $0.isEmpty ? nil : "\($0), " } ?? ""
         return "\(title), \(project)on \(row.hostLabel)"
     }
 

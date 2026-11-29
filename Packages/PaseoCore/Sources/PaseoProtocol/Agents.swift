@@ -40,6 +40,10 @@ public struct AgentSnapshot: Sendable, Hashable, Decodable, Identifiable {
     public var status: AgentStatus
     public var createdAt: String
     public var updatedAt: String
+    /// The directory's activity stamp. The All-hosts list sorts on it when the daemon sends it
+    /// (upstream `AgentListItemPayloadSchema.lastActivityAt`, messages.ts:1051); older snapshots
+    /// carry only `updatedAt`.
+    public var lastActivityAt: String?
     public var lastUserMessageAt: String?
     /// Provider capability flags carried on the wire (`capabilities`, messages.ts:417-433). Nil
     /// when the daemon doesn't send them.
@@ -54,6 +58,9 @@ public struct AgentSnapshot: Sendable, Hashable, Decodable, Identifiable {
     /// `finished`, `error`, `permission`.
     public var attentionReason: String?
     public var archivedAt: String?
+    /// A background agent: hidden from default discovery, tabs and notifications; fixed at
+    /// creation (messages.ts:1011-1012). The All-hosts list excludes them like upstream.
+    public var background: Bool?
     public var labels: [String: String]?
     /// Provider-specific feature toggles/selects (e.g. `fast_mode`), from
     /// `AgentSnapshotPayloadSchema.features`. Optional: absent on older daemons and for

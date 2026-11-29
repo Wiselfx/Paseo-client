@@ -128,7 +128,7 @@ public final class HostFleet {
         for host in orderedHosts {
             guard let session = sessions[host.id] else { continue }
             let serverID = host.serverID ?? session.serverInfo?.serverId
-            for agent in session.agents where agent.archivedAt == nil {
+            for agent in session.agents where agent.archivedAt == nil && agent.background != true {
                 rows.append(
                     AggregatedAgent(
                         hostID: host.id, hostLabel: host.label, serverID: serverID,
@@ -137,7 +137,9 @@ public final class HostFleet {
         }
         // Parse each timestamp once, not twice per comparison (upstream does the same:
         // use-aggregated-agents.ts:128 sorts on a precomputed date and a running flag).
-        let dated = rows.map { (row: $0, date: PaseoDate.parse($0.agent.updatedAt)) }
+        let dated = rows.map {
+            (row: $0, date: PaseoDate.parse($0.agent.lastActivityAt ?? $0.agent.updatedAt))
+        }
         let sorted = dated.sorted { left, right in
             let leftRunning = left.row.agent.status == .running
             let rightRunning = right.row.agent.status == .running

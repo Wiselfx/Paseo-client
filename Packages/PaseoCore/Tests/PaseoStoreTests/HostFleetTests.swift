@@ -139,6 +139,50 @@ struct HostFleetTests {
         #expect(fleet.aggregatedAgents.isEmpty)
     }
 
+    @Test func excludesBackgroundAgents() async throws {
+        let client = FakeDaemonClient()
+        var response = try Load.agents()
+        var entry = try #require(response.entries.first)
+        entry.agent.background = true
+        response.entries = [entry]
+        let answer = response
+        client.onFetchAgents { _ in answer }
+        let session = HostSession(client: client)
+        await session.start()
+
+        let fleet = HostFleet()
+        fleet.attach(session, id: UUID(), label: "A", serverID: nil, asPrimary: true)
+        #expect(fleet.aggregatedAgents.isEmpty, "background agents are hidden, like upstream")
+    }
+
+    @Test func sortsOnLastActivityWhenTheDaemonSendsIt() async throws {
+        let client = FakeDaemonClient()
+        var response = try Load.agents()
+        let template = try #require(response.entries.first)
+        var oldUpdated = template
+        oldUpdated.agent.id = "old-updated-new-activity"
+        oldUpdated.agent.status = .idle
+        oldUpdated.agent.updatedAt = "2026-01-01T00:00:00.000Z"
+        oldUpdated.agent.lastActivityAt = "2026-07-01T00:00:00.000Z"
+        var newUpdated = template
+        newUpdated.agent.id = "new-updated"
+        newUpdated.agent.status = .idle
+        newUpdated.agent.updatedAt = "2026-06-01T00:00:00.000Z"
+        newUpdated.agent.lastActivityAt = nil
+        response.entries = [oldUpdated, newUpdated]
+        let answer = response
+        client.onFetchAgents { _ in answer }
+        let session = HostSession(client: client)
+        await session.start()
+
+        let fleet = HostFleet()
+        fleet.attach(session, id: UUID(), label: "A", serverID: nil, asPrimary: true)
+        #expect(
+            fleet.aggregatedAgents.map(\.agentID)
+                == ["old-updated-new-activity", "new-updated"],
+            "the directory's lastActivityAt wins over a newer updatedAt")
+    }
+
     @Test func detachingThePrimarySelectsTheNextHost() async throws {
         let sessionA = try await session(
             agentID: "a", title: "A", running: false, updatedAt: "2026-01-01T00:00:00.000Z")

@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-import PaseoStore
 import SwiftUI
 
 /// Settings → Host → Hosts: every daemon this device knows, in one list (audit C #3, #19).
@@ -8,8 +7,6 @@ import SwiftUI
 /// add-host route (`HostSwitchContext.addHost`). Data comes from the app-injected context; with
 /// no context the page renders as empty.
 struct HostsPage: View {
-    let session: HostSession
-
     @Environment(\.hostSwitch) private var context
 
     @State private var removeTarget: HostSwitchEntry?
