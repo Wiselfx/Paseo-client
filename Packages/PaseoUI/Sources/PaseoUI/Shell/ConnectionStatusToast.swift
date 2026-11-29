@@ -61,6 +61,7 @@ struct ConnectionStatusToast: View {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }
                 session.reconnectNow()
+                hostSwitch?.reconnectAll()
             }
         }
     }

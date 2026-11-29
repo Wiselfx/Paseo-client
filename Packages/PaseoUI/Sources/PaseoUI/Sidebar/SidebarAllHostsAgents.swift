@@ -35,7 +35,7 @@ struct SidebarAllHostsAgents: View {
                             rowLabel(row)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(accessibilityLabel(row))
+                        .accessibilityLabel(spokenLabel(for: row))
                         .accessibilityIdentifier("sidebar.allHosts.row.\(row.id)")
                     }
                 }
@@ -71,7 +71,7 @@ struct SidebarAllHostsAgents: View {
         return "\(project) · \(row.hostLabel)"
     }
 
-    private func accessibilityLabel(_ row: AggregatedAgent) -> String {
+    private func spokenLabel(for row: AggregatedAgent) -> String {
         let title = row.agent.title ?? "Agent"
         let project = row.projectName.map { "\($0), " } ?? ""
         return "\(title), \(project)on \(row.hostLabel)"
