@@ -270,6 +270,22 @@ struct HostFleetTests {
                 primaryHostID: host, shellHostID: host, savedHostIDs: []) == .idle)
     }
 
+    @Test func anErrorWithNoLabelForAnUnknownHostIsIgnored() {
+        let fleet = HostFleet()
+        let id = UUID()
+
+        // No row and no label to create one: nothing could surface, so nothing is recorded.
+        fleet.reportConnectionError("Offline.", for: id)
+        #expect(fleet.connectionErrors.isEmpty)
+        #expect(fleet.failedHosts.isEmpty)
+        #expect(fleet.hosts.isEmpty)
+
+        // A label creates the status row the error is shown on.
+        fleet.reportConnectionError("Offline.", for: id, label: "MacBook")
+        #expect(fleet.failedHosts.map(\.id) == [id])
+        #expect(fleet.connectionError(for: id) == "Offline.")
+    }
+
     @Test func oneHostReconnectingLeavesTheOtherHostsAgentsAlone() async throws {
         let clientA = FakeDaemonClient()
         var responseA = try Load.agents()

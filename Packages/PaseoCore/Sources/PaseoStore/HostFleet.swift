@@ -221,13 +221,19 @@ public final class HostFleet {
 
     /// Records a failed background connect. A failure happens before `attach`, so the label is
     /// what gives the host a row to show; reporting a non-nil message adds that row if needed.
+    ///
+    /// An error with no label for an id that has no row is ignored: nothing could surface it (the
+    /// All-hosts status rows come from `hosts`), and recording it would make the section appear
+    /// empty. Passing a label, or a nil message (clearing), is always safe.
     public func reportConnectionError(_ message: String?, for id: UUID, label: String? = nil) {
-        if message != nil, let label, hosts.contains(where: { $0.id == id }) == false {
-            hosts.append(FleetHost(id: id, label: label))
-        } else if message != nil, let label,
-            let index = hosts.firstIndex(where: { $0.id == id })
-        {
-            hosts[index].label = label
+        if message != nil {
+            if let index = hosts.firstIndex(where: { $0.id == id }) {
+                if let label { hosts[index].label = label }
+            } else if let label {
+                hosts.append(FleetHost(id: id, label: label))
+            } else {
+                return
+            }
         }
         connectionErrors[id] = message
     }
