@@ -34,6 +34,14 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
         return fetchCount
     }
 
+    /// `send` is async, where `NSLock.lock()` is unavailable directly; the counter is updated
+    /// through this synchronous helper.
+    private func recordFetch() {
+        lock.lock()
+        fetchCount += 1
+        lock.unlock()
+    }
+
     func push(_ state: ConnectionState) {
         stateContinuation.yield(state)
     }
@@ -42,9 +50,7 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
         guard request is FetchAgentsRequest, let typed = response as? R.Response else {
             throw Unanswered(request: R.type)
         }
-        lock.lock()
-        fetchCount += 1
-        lock.unlock()
+        recordFetch()
         return typed
     }
 
