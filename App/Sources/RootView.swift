@@ -135,8 +135,7 @@ struct RootView: View {
                     handleScenePhase(phase, session: session)
                 }
                 // SA47: a failed switch/add-host connect keeps this shell up and reports here.
-                .alert(model.hostConnectFailure?.message ?? "", item: $model.hostConnectFailure) {
-                    _ in
+                .alert(model.hostConnectFailure?.message ?? "", item: $model.hostConnectFailure) { _ in
                     Button("OK", role: .cancel) {}
                 }
             }

@@ -202,8 +202,8 @@ final class MultiHostHarnessTests: XCTestCase {
             let count = view.accessibilityElementCount()
             if count != NSNotFound, count > 0 {
                 for index in 0..<count {
-                    if let element = view.accessibilityElement(at: index)
-                        as? UIAccessibilityIdentification, let id = element.accessibilityIdentifier,
+                    if let element = view.accessibilityElement(at: index) as? UIAccessibilityIdentification,
+                        let id = element.accessibilityIdentifier,
                         id.hasPrefix("sidebar.allHosts")
                     {
                         result.insert(id)
