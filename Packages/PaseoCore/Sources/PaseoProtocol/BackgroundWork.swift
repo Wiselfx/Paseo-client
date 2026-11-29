@@ -11,6 +11,24 @@ import Foundation
 // every background-work request with `rpc_error` / `unknown_schema` — the store refuses the
 // call client-side when the gate reads false.
 
+/// The summary every agent snapshot carries (`AgentBackgroundWorkSummarySchema`, messages.ts:962)
+/// beside `AgentSnapshotPayloadSchema.backgroundWork` (messages.ts:987). The per-item list is
+/// `BackgroundWorkListRequest`; this only says how much work an agent has, which is what
+/// archiving needs: a child with live background work must not be archived silently.
+public struct AgentBackgroundWorkSummary: Sendable, Hashable, Decodable {
+    public var count: Int
+    /// Defaults to the total count when the daemon omits it.
+    public var runningCount: Int?
+
+    public init(count: Int, runningCount: Int? = nil) {
+        self.count = count
+        self.runningCount = runningCount
+    }
+
+    /// Running items, falling back to the total for daemons that predate `runningCount`.
+    public var running: Int { runningCount ?? count }
+}
+
 /// One item of background work. `kind` is an open string; known values include `shell` and
 /// `monitor`; unknown values are carried verbatim (clients treat them as "other").
 public struct BackgroundWorkItem: Sendable, Hashable, Decodable, Identifiable {

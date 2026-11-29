@@ -53,6 +53,10 @@ public struct AgentSnapshot: Sendable, Hashable, Decodable, Identifiable {
     public var requiresAttention: Bool?
     /// `finished`, `error`, `permission`.
     public var attentionReason: String?
+    /// How much background work the agent has (`AgentSnapshotPayloadSchema.backgroundWork`,
+    /// messages.ts:987). Optional: older daemons omit it. Archiving a subagent consults it so a
+    /// child with live background work is neither bulk-archived nor archived without a warning.
+    public var backgroundWork: AgentBackgroundWorkSummary?
     public var archivedAt: String?
     public var labels: [String: String]?
     /// Provider-specific feature toggles/selects (e.g. `fast_mode`), from
