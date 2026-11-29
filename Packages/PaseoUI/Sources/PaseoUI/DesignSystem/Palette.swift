@@ -258,6 +258,30 @@ enum Palette {
                 ? UIColor(red: 168 / 255, green: 144 / 255, blue: 213 / 255, alpha: 1)
                 : UIColor(red: 115 / 255, green: 71 / 255, blue: 175 / 255, alpha: 1)
         })
+    /// The "tip" admonition ink: upstream's `statusSuccess` (#3E704A light / #6CB17B dark). The
+    /// regular `successInk` is the app's own sat-green, a different token.
+    static let admonitionTipInk = Color(
+        uiColor: UIColor {
+            $0.userInterfaceStyle == .dark
+                ? UIColor(red: 108 / 255, green: 177 / 255, blue: 123 / 255, alpha: 1)
+                : UIColor(red: 62 / 255, green: 112 / 255, blue: 74 / 255, alpha: 1)
+        })
+    /// The "warning" admonition ink: upstream's `statusWarning` (#7B5D39 light / #C09664 dark).
+    /// The regular `warning` is the amber warn label (#DD8629), which is too light for text on
+    /// the quote wash.
+    static let admonitionWarningInk = Color(
+        uiColor: UIColor {
+            $0.userInterfaceStyle == .dark
+                ? UIColor(red: 192 / 255, green: 150 / 255, blue: 100 / 255, alpha: 1)
+                : UIColor(red: 123 / 255, green: 93 / 255, blue: 57 / 255, alpha: 1)
+        })
+    /// The "caution" admonition ink: upstream's `statusDanger` (#9D433B light / #D8847B dark).
+    static let admonitionCautionInk = Color(
+        uiColor: UIColor {
+            $0.userInterfaceStyle == .dark
+                ? UIColor(red: 216 / 255, green: 132 / 255, blue: 123 / 255, alpha: 1)
+                : UIColor(red: 157 / 255, green: 67 / 255, blue: 59 / 255, alpha: 1)
+        })
 
     // MARK: ANSI terminal colors (G8 C12)
 

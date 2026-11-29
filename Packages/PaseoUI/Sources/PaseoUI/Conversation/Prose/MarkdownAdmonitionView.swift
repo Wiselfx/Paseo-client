@@ -2,8 +2,10 @@
 import PaseoStore
 import SwiftUI
 
-/// One GitHub alert (CH22): a generated title over the quote body, in the kind's ink, on the
-/// quote wash with a leading bar in the same ink. The marker line is already gone from `blocks`.
+/// One GitHub alert (CH22): a generated title over the quote body, with a leading bar in the
+/// kind's ink on the quote wash. Only the bar, icon and title take the kind ink; the body keeps
+/// the normal quote text colour, as upstream's blockquote does. The marker line is already gone
+/// from `blocks`.
 struct MarkdownAdmonitionView: View {
     let kind: MarkdownAdmonitionKind
     let title: String
@@ -19,15 +21,14 @@ struct MarkdownAdmonitionView: View {
         VStack(alignment: .leading, spacing: theme.blockSpacing) {
             Label {
                 Text(title).font(
-                    ProseFonts.serif(
-                        size: theme.bodySize * 0.8, relativeTo: .subheadline, weight: .semibold))
+                    ProseFonts.serif(size: theme.bodySize, relativeTo: .body, weight: .bold))
             } icon: {
                 Image(systemName: kind.symbolName).imageScale(.small)
             }
             .foregroundStyle(tint)
             .accessibilityAddTraits(.isHeader)
             MarkdownBlockList(blocks: blocks, path: path, context: context)
-                .foregroundStyle(tint)
+                .foregroundStyle(theme.secondary)
         }
         .padding(.horizontal, MarkdownMetrics.quoteHorizontalInset)
         .padding(.vertical, MarkdownMetrics.quoteVerticalInset)

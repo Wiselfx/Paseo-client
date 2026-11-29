@@ -12,74 +12,57 @@ struct MarkdownLinkTarget: Identifiable, Equatable {
 }
 
 extension Array where Element == MarkdownInline {
-    /// The web links in reading order, one per destination. Images, `paseo-file:` targets and
-    /// the renderer's own presentation links are left out: this is the open/copy-link menu.
-    var linkMenuTargets: [MarkdownLinkTarget] {
-        var targets: [MarkdownLinkTarget] = []
-        var seen: Set<String> = []
-        func visit(_ inlines: [MarkdownInline]) {
-            for inline in inlines {
-                switch inline {
-                case .link(let destination, let children):
-                    guard let url = URL(string: destination),
-                        url.scheme == "http" || url.scheme == "https",
-                        seen.insert(destination).inserted
-                    else { continue }
-                    targets.append(
-                        .init(
-                            destination: destination,
-                            label: children.map(\.plainText).joined()))
-                case .emphasis(let children), .strong(let children), .strikethrough(let children):
-                    visit(children)
-                default:
-                    break
+    /// The run's one web link, but only when the whole run is that link (surrounding whitespace
+    /// aside); nil for prose that mixes a link with text or holds several links.
+    ///
+    /// SwiftUI's `Text` has no per-link gesture, so a part-level `.contextMenu` cannot know which
+    /// link was pressed. Attaching it to every link-bearing paragraph would fire on plain prose
+    /// and replace the paragraph's text-selection long press (CH49). Restricting it to a run that
+    /// is entirely one link keeps both promises: the press is always on the link, and mixed prose
+    /// keeps selection.
+    var soleLinkTarget: MarkdownLinkTarget? {
+        var found: MarkdownLinkTarget?
+        for inline in self {
+            switch inline {
+            case .softBreak, .hardBreak:
+                continue
+            case .text(let text):
+                guard text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return nil
                 }
+            case .link(let destination, let children):
+                guard found == nil, let url = URL(string: destination),
+                    url.scheme == "http" || url.scheme == "https"
+                else { return nil }
+                found = .init(
+                    destination: destination, label: children.map(\.plainText).joined())
+            default:
+                return nil
             }
         }
-        visit(self)
-        return targets
+        return found
     }
 }
 
-/// CH30: the long-press menu on a run of prose that carries links — Open and Copy Link.
+/// CH30: the long-press menu on a run of prose that is a single web link — Open and Copy Link.
 ///
-/// Upstream opens one menu per rendered part, anchored at the pressed link; SwiftUI's `Text`
-/// has no per-link gesture, so the same part-level menu lists the run's links (a single link
-/// gets the two items directly, several get one submenu each).
+/// Upstream opens its link menu from the pressed URL; with a SwiftUI `Text` there is no such
+/// callback, so the menu is attached only where the whole text is one link (see
+/// `soleLinkTarget`). Images, `paseo-file:` targets and presentation links never get it.
 struct MarkdownLinkMenu: ViewModifier {
-    let targets: [MarkdownLinkTarget]
+    let target: MarkdownLinkTarget
     let onOpen: (URL) -> Void
 
     @Environment(\.richActions) private var richActions
     @Environment(\.toast) private var toast
 
     func body(content: Content) -> some View {
-        Group {
-            if targets.isEmpty {
-                content
-            } else {
-                content.contextMenu { menu }
+        content.contextMenu {
+            if let url = target.url {
+                Button("Open Link", systemImage: "arrow.up.forward.app") { onOpen(url) }
             }
+            Button("Copy Link", systemImage: "doc.on.doc") { copy(target.destination) }
         }
-    }
-
-    @ViewBuilder private var menu: some View {
-        if targets.count == 1, let target = targets.first {
-            items(for: target)
-        } else {
-            ForEach(targets) { target in
-                Menu(target.label.isEmpty ? target.destination : target.label) {
-                    items(for: target)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private func items(for target: MarkdownLinkTarget) -> some View {
-        if let url = target.url {
-            Button("Open Link", systemImage: "arrow.up.forward.app") { onOpen(url) }
-        }
-        Button("Copy Link", systemImage: "doc.on.doc") { copy(target.destination) }
     }
 
     @MainActor private func copy(_ text: String) {
@@ -93,10 +76,16 @@ struct MarkdownLinkMenu: ViewModifier {
 }
 
 extension View {
-    func markdownLinkMenu(_ targets: [MarkdownLinkTarget], onOpen: @escaping (URL) -> Void)
-        -> some View
-    {
-        modifier(MarkdownLinkMenu(targets: targets, onOpen: onOpen))
+    /// Adds the link menu only when the run is a single link and a handler was supplied; a nil
+    /// target or handler leaves the paragraph's native selection gesture untouched.
+    @ViewBuilder func markdownLinkMenu(
+        _ target: MarkdownLinkTarget?, onOpen: ((URL) -> Void)?
+    ) -> some View {
+        if let target, let onOpen {
+            modifier(MarkdownLinkMenu(target: target, onOpen: onOpen))
+        } else {
+            self
+        }
     }
 }
 #endif

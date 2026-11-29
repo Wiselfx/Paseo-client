@@ -23,7 +23,7 @@ struct MarkdownBlockView: View {
             } else {
                 MarkdownInlineText(content: content, theme: theme)
                     .markdownLinkMenu(
-                        content.linkMenuTargets, onOpen: { context.onAction(.openLink($0)) })
+                        content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
             }
         case .heading(let level, let content):
             MarkdownInlineText(
@@ -34,7 +34,7 @@ struct MarkdownBlockView: View {
             )
             .accessibilityAddTraits(.isHeader)
             .markdownLinkMenu(
-                content.linkMenuTargets, onOpen: { context.onAction(.openLink($0)) })
+                content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
         case .rule:
             Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule")
         case .quote(let children):
@@ -73,7 +73,8 @@ struct MarkdownBlockView: View {
         case .table(let header, let rows, let alignments):
             MarkdownTableView(
                 header: header, rows: rows, alignments: alignments, path: path,
-                contentVersion: context.tableVersions[path] ?? 0, theme: theme
+                contentVersion: context.tableVersions[path] ?? 0, theme: theme,
+                onOpenLink: { context.onAction(.openLink($0)) }
             ).equatable()
         case .unsupported(let kind, let source):
             if let unsupportedContent = context.unsupportedContent {

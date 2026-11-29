@@ -4,7 +4,9 @@ import SwiftUI
 
 /// One table cell: the inline content, the header wash and the row divider. A tappable header
 /// cell is a real `Button`, so it gets button behavior (highlight, Switch Control and keyboard
-/// activation) and does not fight the cell text's selection; body cells carry no gesture at all.
+/// activation) and does not fight the cell text's selection; body cells carry no button. The
+/// long-press link menu (CH30) attaches only to a non-button cell that is entirely one web link,
+/// so it never takes the expandable header's press.
 struct MarkdownTableCell: View {
     let cell: [MarkdownInline]
     let isHeader: Bool
@@ -14,6 +16,8 @@ struct MarkdownTableCell: View {
     let theme: ClaudeMarkdownTheme
     /// Opens the table full screen; non-nil only for a header cell that can do that.
     var onExpand: (() -> Void)? = nil
+    /// Opens a cell's sole web link from its long-press menu.
+    var onOpenLink: ((URL) -> Void)? = nil
 
     var body: some View {
         let content = MarkdownInlineText(
@@ -34,7 +38,7 @@ struct MarkdownTableCell: View {
             .buttonStyle(.plain)
             .accessibilityHint("Opens table full screen")
         } else {
-            content
+            content.markdownLinkMenu(cell.soleLinkTarget, onOpen: onOpenLink)
         }
     }
 }

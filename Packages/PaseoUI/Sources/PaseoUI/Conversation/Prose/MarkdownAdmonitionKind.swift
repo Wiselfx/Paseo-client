@@ -2,9 +2,9 @@ import Foundation
 
 /// The five GitHub alert kinds (CH22; upstream's md4c `admonitions` extension).
 ///
-/// A block quote whose first line starts with `[!TYPE]` is an admonition, not a quote: the
-/// marker line is not shown, an optional custom title follows the marker, and the remaining
-/// lines are the body. The kinds and their order are md4c's.
+/// A block quote whose first line is exactly `[!TYPE]` is an admonition, not a quote: the
+/// marker line is consumed and the title is the kind's default. The kinds and their order are
+/// md4c's.
 public enum MarkdownAdmonitionKind: String, Equatable, Sendable, CaseIterable {
     case note, tip, important, warning, caution
 
@@ -29,21 +29,18 @@ public enum MarkdownAdmonitionKind: String, Equatable, Sendable, CaseIterable {
         }
     }
 
-    /// Reads a `[!TYPE]` marker and the custom title after it from the first line.
+    /// Reads a `[!TYPE]` marker line.
     ///
-    /// GitHub and md4c match the type case-insensitively; the `[!`, `]` and type run must be
-    /// contiguous, and the rest of the line (trimmed) is the title, empty when absent.
-    static func marker(in text: String) -> (kind: MarkdownAdmonitionKind, title: String)? {
-        var rest = text[...]
-        while let first = rest.first, first == " " || first == "\t" { rest = rest.dropFirst() }
-        guard rest.first == "[", rest.dropFirst().first == "!" else { return nil }
-        let name = rest.dropFirst(2)
-        guard let close = name.firstIndex(of: "]") else { return nil }
-        guard let kind = MarkdownAdmonitionKind(rawValue: name[..<close].lowercased()) else {
-            return nil
-        }
-        let title = String(name[name.index(after: close)...])
-            .trimmingCharacters(in: .whitespaces)
-        return (kind, title)
+    /// Mirrors md4c's whole-line match: the trimmed line must be exactly `[!`, the type and `]`
+    /// (length 4...15, case-insensitive). Anything after `]` — a custom title, a URL, emphasis —
+    /// leaves the quote a plain quote whose marker shows literally, as upstream does. There is
+    /// no custom title in the GitHub alert syntax.
+    static func marker(in line: String) -> MarkdownAdmonitionKind? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 4, trimmed.count <= 15,
+            trimmed.first == "[", trimmed.dropFirst().first == "!",
+            trimmed.last == "]"
+        else { return nil }
+        return MarkdownAdmonitionKind(rawValue: trimmed.dropFirst(2).dropLast().lowercased())
     }
 }

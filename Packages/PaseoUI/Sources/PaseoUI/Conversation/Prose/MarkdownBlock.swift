@@ -5,8 +5,8 @@ import PaseoStore
 public indirect enum MarkdownBlock: Equatable, Sendable {
     case paragraph([MarkdownInline]), heading(level: Int, content: [MarkdownInline])
     case quote([MarkdownBlock]), rule
-    /// A GitHub alert (CH22): the marker line is consumed, `title` is the custom title or the
-    /// kind's default, and `blocks` is the rest of the quote.
+    /// A GitHub alert (CH22): the marker line is consumed, `title` is the kind's default, and
+    /// `blocks` is the rest of the quote.
     case admonition(kind: MarkdownAdmonitionKind, title: String, blocks: [MarkdownBlock])
     case list(start: Int?, items: [MarkdownListItem])
     case code(language: String?, content: String)
@@ -64,43 +64,35 @@ extension MarkdownBlock {
     }
 
     /// CH22: swift-markdown has no admonitions extension, so the first paragraph's leading
-    /// `[!TYPE]` marker is read here and removed from the body. The marker must start the
-    /// quote: a `[!NOTE]` deeper in the paragraph, or in a nested quote, stays literal text.
+    /// `[!TYPE]` marker is read here and removed from the body. The marker must be the whole
+    /// first line — md4c compares the line's length against the tag — so `> [!NOTE] title`,
+    /// `> [!NOTE] **Title**` and `> [!NOTE] https://…` all stay plain quotes with the marker
+    /// shown literally. A marker deeper in the paragraph, or in a nested quote, is likewise
+    /// literal text.
     private static func convertAdmonition(
         _ quote: BlockQuote, context: MarkdownInlineContext
     ) -> MarkdownBlock? {
         guard let first = quote.children.first as? Paragraph else { return nil }
         let inlines = first.children.flatMap { MarkdownInline.convertList($0, context: context) }
+        // The first line is the first inline only when a line break (or the paragraph's end)
+        // follows it; anything else on the same line means this is not a marker line.
         guard case .text(let head)? = inlines.first,
-            let marker = MarkdownAdmonitionKind.marker(in: head)
+            let kind = MarkdownAdmonitionKind.marker(in: head),
+            inlines.count == 1 || inlines[1] == .softBreak || inlines[1] == .hardBreak
         else { return nil }
         var blocks: [MarkdownBlock] = []
         let body = strippingMarkerLine(from: inlines)
         if !body.isEmpty { blocks.append(.paragraph(body)) }
         blocks.append(
             contentsOf: quote.children.dropFirst().map { convert($0, context: context) })
-        return .admonition(
-            kind: marker.kind,
-            title: marker.title.isEmpty ? marker.kind.defaultTitle : marker.title,
-            blocks: blocks)
+        return .admonition(kind: kind, title: kind.defaultTitle, blocks: blocks)
     }
 
-    /// Drops the marker's text and the line break that ended its line, plus the spaces the
-    /// source left before the body on the same line.
+    /// Drops the marker line and the line break that ended it.
     private static func strippingMarkerLine(from inlines: [MarkdownInline]) -> [MarkdownInline] {
         var rest = Array(inlines.dropFirst())
         if case .softBreak? = rest.first { rest.removeFirst() }
         if case .hardBreak? = rest.first { rest.removeFirst() }
-        if case .text(let text)? = rest.first {
-            let trimmed = String(text.drop(while: { $0 == " " || $0 == "\t" }))
-            if trimmed.isEmpty {
-                rest.removeFirst()
-                if case .softBreak? = rest.first { rest.removeFirst() }
-                if case .hardBreak? = rest.first { rest.removeFirst() }
-            } else {
-                rest[0] = .text(trimmed)
-            }
-        }
         return rest
     }
 }

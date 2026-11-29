@@ -73,10 +73,10 @@ import SwiftUI
         func admonitionTint(_ kind: MarkdownAdmonitionKind) -> Color {
             switch kind {
             case .note: Palette.accentInk
-            case .tip: Palette.successInk
+            case .tip: Palette.admonitionTipInk
             case .important: Palette.importantInk
-            case .warning: Palette.warning
-            case .caution: Palette.failureInk
+            case .warning: Palette.admonitionWarningInk
+            case .caution: Palette.admonitionCautionInk
             }
         }
 
