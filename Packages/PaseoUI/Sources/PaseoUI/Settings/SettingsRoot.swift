@@ -330,8 +330,9 @@ struct SettingsRoot: View {
     // MARK: Destinations
 
     @ViewBuilder private func destination(_ route: SettingsRoute) -> some View {
-        // App-level pages and the saved-hosts list stay on the live session: HostsPage's switch
-        // confirms against the running agents of the host the workspace is actually on.
+        // App-level pages and the saved-hosts list stay on the live session. HostsPage switches
+        // through the app context (SA47 keeps every connected host's session, so a switch no
+        // longer tears the current one down).
         switch route {
         case .general: GeneralPage(session: session)
         case .sidebar: SidebarPage()

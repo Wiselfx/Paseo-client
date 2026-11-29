@@ -221,8 +221,12 @@ final class MultiHostHarnessTests: XCTestCase {
         }
         let failedFitting = failedController.view.sizeThatFits(
             CGSize(width: Self.width, height: .greatestFiniteMagnitude))
-        guard failedFitting.height > 0 else {
-            throw HarnessError(description: "the failed host row was not laid out")
+        // The single-host section rendered nothing; the failed section must add real height for
+        // its header and status row.
+        guard failedFitting.height > singleFitting.height else {
+            throw HarnessError(
+                description: "the failed host row was not laid out "
+                    + "(\(failedFitting.height) vs empty \(singleFitting.height) pt)")
         }
         step(
             "failed host: \(failedAgentRows.count) agent rows, \(failedRows.count) status row "
