@@ -18,16 +18,19 @@ struct SidebarAllHostsAgents: View {
 
     var body: some View {
         // A failed background host has no session, so `hasMultipleHosts` stays false while it is
-        // the only thing to report; the section still has to show its status row.
+        // the only thing to report; the section still has to show its status row. Agent rows,
+        // though, need more than one connected host: with one session they are already in the
+        // directory below, and repeating them here would show every agent twice.
         if let fleet, fleet.hasMultipleHosts || !fleet.connectionErrors.isEmpty {
-            let agents = fleet.aggregatedAgents
+            let multipleHosts = fleet.hasMultipleHosts
+            let agents = multipleHosts ? fleet.aggregatedAgents : []
             let failed = fleet.failedHosts
             let _ = recordRows(agents)
             // Its parent is already lazy, but this section can hold every agent of every host;
             // a row should not be built until it scrolls near the viewport.
             LazyVStack(alignment: .leading, spacing: 0) {
                 SidebarSectionHeader(title: "All hosts")
-                if agents.isEmpty && failed.isEmpty {
+                if multipleHosts && agents.isEmpty && failed.isEmpty {
                     Text("No active agents across your hosts.")
                         .font(.paseo(.footnote))
                         .foregroundStyle(Palette.secondaryInk)
