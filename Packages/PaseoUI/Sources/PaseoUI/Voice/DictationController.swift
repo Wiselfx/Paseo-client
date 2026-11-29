@@ -7,9 +7,11 @@ import SwiftUI
 /// M8d: on-device dictation (`SFSpeechRecognizer` + `AVAudioEngine`), wired into the composer.
 ///
 /// Prefers `requiresOnDeviceRecognition` when the recognizer supports it; requests Speech
-/// Recognition and Microphone permissions only on first use; stops on send, when the app leaves
-/// the foreground, and after ~2 s of silence. Partial results rewrite the dictation portion of
-/// the draft live (revisions included); the host gets the whole draft through `onDraft`.
+/// Recognition and Microphone permissions only on first use; stops only when the user taps the
+/// mic, sends, leaves the app, or the recognizer finishes or fails. There is no silence timer:
+/// a pause while thinking is not the end of the dictation. Partial results rewrite the dictation
+/// portion of the draft live (revisions included); the host gets the whole draft through
+/// `onDraft`.
 ///
 /// The level never reaches the main actor: the tap maps it with `AudioLevelMeter` straight into
 /// `waveform` on the audio thread (H1 §3), and the bars read it from their own display link.
@@ -54,11 +56,9 @@ final class DictationController: NSObject {
     @ObservationIgnored private var sessionBase = ""
     @ObservationIgnored private var committed = ""
     @ObservationIgnored private var currentPartial = ""
-    @ObservationIgnored private var lastHeard = Date.now
     @ObservationIgnored private var startedAt = Date.now
-    /// Set once the recognizer returns any text; before that, silence is "not started yet".
-    @ObservationIgnored private var hasHeardSpeech = false
-    @ObservationIgnored private var silenceTask: Task<Void, Never>?
+    /// The one-second clock behind the overlay's `mm:ss` label. It never stops the recording.
+    @ObservationIgnored private var clockTask: Task<Void, Never>?
     /// The previous session teardown, kept so a new recording never activates the session while
     /// an older `setActive(false)` is still in flight.
     @ObservationIgnored private var pendingDeactivation: Task<Void, Never>?
@@ -171,9 +171,7 @@ final class DictationController: NSObject {
 
         self.engine = engine
         self.request = bufferRequest
-        lastHeard = Date.now
         startedAt = Date.now
-        hasHeardSpeech = false
 
         recognition = Self.startRecognition(recognizer, request: bufferRequest) {
             [weak self] text, isFinal, failed in
@@ -188,31 +186,25 @@ final class DictationController: NSObject {
         isStarting = false
         VoiceProbe.emit(.dictationLive(at: Date.now.timeIntervalSince1970))
         observeAudioEvents()
-        startSilenceWatch()
+        startClock()
     }
 
-    /// The half-second clock behind the overlay's `mm:ss` timer, and the silence auto-stop.
+    /// The one-second clock behind the overlay's `mm:ss` label. It used to double as the
+    /// silence auto-stop (2.5 s after the last word); that wait is gone, so it only ticks.
     /// Split out so the harness can run the same clock without starting audio.
-    private func startSilenceWatch() {
-        silenceTask = Task { [weak self] in
+    private func startClock() {
+        clockTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
                 let now = Date.now
-                // Whole seconds only: the overlay's label reads `duration`, and writing a new
-                // value twice a second would re-evaluate the composer for a digit that has not
-                // changed.
+                // Whole seconds only: the overlay's label reads `duration`, and writing a value
+                // the label does not show would re-evaluate the composer for nothing.
                 let whole = now.timeIntervalSince(self.startedAt).rounded(.down)
                 if whole != self.duration {
                     self.duration = whole
                     VoiceProbe.emit(.dictationTick(
                         seconds: whole, at: now.timeIntervalSince1970))
-                }
-                // Before any words: wait up to 8 s for the user to start. After: 2.5 s of quiet.
-                let limit: TimeInterval = self.hasHeardSpeech ? 2.5 : 8
-                if now.timeIntervalSince(self.lastHeard) > limit {
-                    self.stop(keepingDraft: true, reason: "silence")
-                    return
                 }
             }
         }
@@ -223,7 +215,7 @@ final class DictationController: NSObject {
     /// Harness-only entry: runs the controller's real listening clock without touching
     /// audio, the session or Speech, none of which a simulator test host can authorize.
     /// `VoiceStartupHarnessTests` measures the time from the last heard word to the
-    /// automatic stop. Production never calls this.
+    /// automatic stop (there is none now). Production never calls this.
     func startHarnessListening(now: Date = .now) {
         sessionBase = ""
         committed = ""
@@ -231,12 +223,10 @@ final class DictationController: NSObject {
         duration = 0
         meter.reset()
         startedAt = now
-        lastHeard = now
-        hasHeardSpeech = false
         isListening = true
         isStarting = false
         VoiceProbe.emit(.dictationLive(at: now.timeIntervalSince1970))
-        startSilenceWatch()
+        startClock()
     }
 
     /// Harness-only: deliver one recognized partial through the real `handle`.
@@ -267,8 +257,8 @@ final class DictationController: NSObject {
             reason: reason, at: Date.now.timeIntervalSince1970))
         generation += 1
         isStarting = false
-        silenceTask?.cancel()
-        silenceTask = nil
+        clockTask?.cancel()
+        clockTask = nil
         if let engine {
             tearDown(engine: engine, request: request, recognition: recognition)
         } else {
@@ -324,8 +314,6 @@ final class DictationController: NSObject {
 
     private func handle(text: String, isFinal: Bool) {
         if !text.isEmpty {
-            hasHeardSpeech = true
-            lastHeard = Date.now
             VoiceProbe.emit(.dictationHeard(at: Date.now.timeIntervalSince1970))
         }
         if isFinal {

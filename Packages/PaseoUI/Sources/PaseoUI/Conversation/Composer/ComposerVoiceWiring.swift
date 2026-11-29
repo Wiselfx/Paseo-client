@@ -66,10 +66,10 @@ struct ComposerVoiceWiring: ViewModifier {
                         name: String(describing: phase),
                         at: Date.now.timeIntervalSince1970))
                     switch VoicePhaseCapture.action(for: phase) {
-                    // Only `.listening` needs a capture start: the engine keeps recording through
-                    // `.waiting` and `.playing` (the daemon needs the mic for barge-in), so a
-                    // start on every phase change was three Tasks that all returned at the
-                    // engine's guard.
+                    // Capture is started once at `.listening` and kept live through waiting and
+                    // playback (DV23): the daemon needs the mic for barge-in. Stopping it on a
+                    // phase change tore down the reply and deactivated the session between
+                    // every turn. Only the lane ending stops it.
                     case .start:
                         Task { await startCapture() }
                     case .stop:

@@ -46,7 +46,7 @@ final class VoiceAudioEngine {
     private var voiceProcessingEnabled = false
     private var playerAttached = false
     private var hasLoggedPlaybackStart = false
-    /// The AEC warm-up window is armed once per voice session (reset in `startCapture`).
+    /// The AEC warm-up window is armed once per capture session (reset in `startCapture`).
     private var hasArmedInputWarmup = false
     private var interruptionObservers: [NSObjectProtocol] = []
     private var playbackQueue: [QueuedChunk] = []
@@ -504,7 +504,7 @@ final class VoiceAudioEngine {
             VoiceLog.log.info(
                 "playback: start \(next.format, privacy: .public), \(next.data.count) bytes")
         }
-        armInputWarmupIfNeeded(.reply)
+        armInputWarmupIfNeeded()
         isPlayingNow = true
         nextNodeID += 1
         let nodeID = nextNodeID
@@ -525,30 +525,25 @@ final class VoiceAudioEngine {
         player.play()
     }
 
-    /// What started the window. Both are PCM on the speaker, so both are audio the mic can
-    /// hear; the log line says which one armed it.
-    private enum WarmupSource: String {
-        case reply
-        case cue
-    }
-
     /// Upstream arms the AEC warm-up in `playPCMData`
-    /// (`expo-two-way-audio/ios/AudioEngine.swift:248-253`), the one native path both the reply
-    /// and the thinking cue take: the engine's first PCM playback drops the next two seconds of
-    /// mic (`discardFirstInputMillis`, `:30`) so AEC can adapt.
+    /// (`expo-two-way-audio/ios/AudioEngine.swift:248-253`): the first PCM playback drops the
+    /// next two seconds of mic (`discardFirstInputMillis`, `:30`) so AEC can adapt.
     /// Dropped audio is not processed at all — no level, nothing sent (`:175-179`).
     ///
-    /// Two differences from upstream, both on purpose (E1b): the window is per **voice session**
-    /// (armed at each capture start, not once per engine or launch), and only armable while the
-    /// mic is live — a chunk scheduled while capture is stopped must not consume it.
-    private func armInputWarmupIfNeeded(_ source: WarmupSource) {
+    /// Armed once per capture session, on the first reply chunk. Capture now stays live across
+    /// `.waiting` and `.playing`, so this is one window at the start of the lane, not a fresh
+    /// hole between turns. The thinking cue deliberately does not arm it: the cue plays while
+    /// the user is most likely to barge in, and dropping those two seconds would mute the
+    /// barge-in. Only armable while the mic is live — a chunk scheduled while capture is
+    /// stopped must not consume the window.
+    private func armInputWarmupIfNeeded() {
         guard isCapturing, !hasArmedInputWarmup else { return }
         hasArmedInputWarmup = true
         VoiceLog.log.info(
-            "capture: AEC warm-up window armed by \(source.rawValue, privacy: .public) — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")
+            "capture: AEC warm-up window armed by the first reply — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")
         capturePipeline.discardInput(
             until: Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds,
-            source: source.rawValue)
+            source: "reply")
     }
 
     /// Settings → Diagnostics "Test audio". Upstream plays the thinking-tone blob here
@@ -646,9 +641,7 @@ final class VoiceAudioEngine {
     private func playThinkingToneOnce() async {
         guard let tone = thinkingTone else { return }
         guard (try? ensureEngineRunning()) != nil else { return }
-        // The cue is PCM too, and upstream arms the window in the one `playPCMData` both the
-        // cue and the reply go through (see `armInputWarmupIfNeeded`).
-        armInputWarmupIfNeeded(.cue)
+        // The cue does not arm the AEC window: it is quiet, and the user may barge in over it.
         let finished = PlaybackCompletion()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             finished.attach(cont)

@@ -10,11 +10,16 @@ enum VoicePhaseCapture: String, Sendable {
     case stop
     case keep
 
+    /// Capture is started once, when the lane reaches `.listening`, and stays live through
+    /// `.waiting` and `.playing`: the daemon needs the mic for barge-in, and the AEC warm-up
+    /// is armed inside that single capture session. Only the lane ending stops it.
     static func action(for phase: VoiceModeSession.Phase) -> VoicePhaseCapture {
         switch phase {
         case .listening:
             return .start
-        default:
+        case .waiting, .playing, .starting:
+            return .keep
+        case .stopping, .disabled:
             return .stop
         }
     }
