@@ -37,9 +37,27 @@ struct ScheduleEditorPage: View {
         session.workspaceDirectory.groups.flatMap(\.workspaces)
     }
     private var isHeartbeat: Bool { seed.isHeartbeat }
-    /// Upstream hides archive-on-finish (and omits it from payloads) on hosts without
-    /// workspace multiplicity: an old daemon ignores the field, so the switch would lie.
-    private var supportsArchiveOnFinish: Bool { session.workspaceDirectory.supportsWorkspaceCreate }
+    /// Upstream hides archive-on-finish and isolation (and omits both from payloads) on hosts
+    /// without workspace multiplicity: an old daemon ignores the fields, so the controls would
+    /// lie.
+    private var supportsWorkspaceOptions: Bool {
+        session.workspaceDirectory.supportsWorkspaceCreate
+    }
+    /// Isolation applies only to a git project on a host that can create worktrees. A stored
+    /// worktree choice stays selected, but reads as local when it no longer applies, as upstream
+    /// does once the project and host are known.
+    private var canUseWorktreeIsolation: Bool {
+        supportsWorkspaceOptions
+            && workspaces.first(where: { $0.cwd == fields.cwd })?.projectKind == .git
+    }
+    /// What the payload carries. A stored worktree choice is kept until the directory is known,
+    /// so a save during the first load does not downgrade it; once there is a workspace list and
+    /// the selected directory is not a git project, it reads as local, as upstream does.
+    private var effectiveIsolation: ScheduleIsolation {
+        guard fields.isolation == .worktree else { return .local }
+        if canUseWorktreeIsolation || workspaces.isEmpty { return .worktree }
+        return .local
+    }
     var catalog: AgentControlStore { session.agentControl }
 
     init(session: HostSession, seed: ClaudeSchedulesView.EditorSeed) {
@@ -122,7 +140,14 @@ struct ScheduleEditorPage: View {
                 } header: {
                     Text("Agent")
                 }
-                if supportsArchiveOnFinish, !fields.cwd.isEmpty {
+                if canUseWorktreeIsolation, !fields.cwd.isEmpty {
+                    Section {
+                        ScheduleIsolationRows(isolation: $fields.isolation)
+                    } header: {
+                        Text("Isolation")
+                    }
+                }
+                if supportsWorkspaceOptions, !fields.cwd.isEmpty {
                     Section {
                         archiveOnFinishRow
                     } header: {
@@ -344,7 +369,8 @@ struct ScheduleEditorPage: View {
             Task {
                 let edits = fields.edits(
                     for: stored, hasReadOnlyCadence: readOnlyCadence != nil,
-                    supportsArchiveOnFinish: supportsArchiveOnFinish)
+                    supportsWorkspaceOptions: supportsWorkspaceOptions,
+                    isolation: effectiveIsolation)
                 if await schedules.update(stored.id, edits) {
                     toast?.show("Saved")
                     isSaving = false
@@ -357,7 +383,9 @@ struct ScheduleEditorPage: View {
         } else {
             Task {
                 let created = await schedules.create(
-                    fields.draft(supportsArchiveOnFinish: supportsArchiveOnFinish))
+                    fields.draft(
+                        supportsWorkspaceOptions: supportsWorkspaceOptions,
+                        isolation: effectiveIsolation))
                 if created != nil {
                     toast?.show("Schedule created")
                     isSaving = false
