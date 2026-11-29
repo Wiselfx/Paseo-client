@@ -920,7 +920,8 @@ struct WorkspaceChangesView: View {
 
     private static func readCollapsedFolders(workspaceId: String) -> Set<String> {
         guard
-            let data = UserDefaults.standard.data(forKey: collapsedFoldersKey(workspaceId)),
+            let data = UserDefaults.standard.data(
+                forKey: collapsedFoldersKey(workspaceId: workspaceId)),
             let paths = try? JSONDecoder().decode([String].self, from: data)
         else { return [] }
         return Set(paths)
@@ -928,7 +929,8 @@ struct WorkspaceChangesView: View {
 
     private func persistCollapsedFolders() {
         guard let data = try? JSONEncoder().encode(collapsedFolders.sorted()) else { return }
-        UserDefaults.standard.set(data, forKey: Self.collapsedFoldersKey(checkout.workspaceId))
+        UserDefaults.standard.set(
+            data, forKey: Self.collapsedFoldersKey(workspaceId: checkout.workspaceId))
     }
 
     // MARK: Not a git repository
