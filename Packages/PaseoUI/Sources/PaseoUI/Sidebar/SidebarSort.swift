@@ -151,6 +151,15 @@ extension PaseoSidebar {
             Toggle("Show diff stats", isOn: $showDiffStats).tint(Palette.toggleTint)
             Toggle("Show PR badge", isOn: $showPRBadge).tint(Palette.toggleTint)
             Picker(
+                "Checks",
+                selection: $sidebarChecksDisplay
+            ) {
+                ForEach(SidebarChecksDisplay.allCases) { display in
+                    Text(display.label).tag(display)
+                }
+            }
+            Toggle("Show services", isOn: $showServices).tint(Palette.toggleTint)
+            Picker(
                 "Group by",
                 selection: $sidebarGrouping
             ) {

@@ -61,6 +61,10 @@ struct PaseoSidebar: View {
     @AppStorage("paseo.sidebar.showBranch") var showBranch = true
     @AppStorage("paseo.sidebar.showDiffStats") var showDiffStats = true
     @AppStorage("paseo.sidebar.showPRBadge") var showPRBadge = true
+    /// Whether a row draws the change request's CI: icon and word, icon only, or nothing (SA8).
+    @AppStorage("paseo.sidebar.checksDisplay") var sidebarChecksDisplay: SidebarChecksDisplay = .iconAndText
+    /// Whether a row names the one running service (SA8). Default: on.
+    @AppStorage("paseo.sidebar.showServices") var showServices = true
     /// Unknown stored values fall back to project.
     @AppStorage("paseo.sidebar.groupBy") var sidebarGrouping: SidebarGrouping = .project
     /// Running workspaces float to the top of their group. Default on.
