@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PaseoProtocol
 import PaseoStore
 import SwiftUI
@@ -7,14 +8,46 @@ import XCTest
 
 @testable import PaseoUI
 
-/// SA47 measurement, not a pass/fail test: it builds a real `HostFleet` over two synthetic
-/// daemons, aggregates their agents, hosts the production `SidebarAllHostsAgents`, and checks
-/// that one host's reconnect does not refetch the other's directory. It writes report.md and
-/// report.json to HARNESS_OUT and fails only when the harness itself cannot run.
+/// The connected-shell branch of `RootView`, keyed the same way: a switch replaces the session
+/// under one `.connected` case, so the shell must be identified by that session. The harness drives
+/// this model from A to B and checks the shell follows.
+@MainActor @Observable
+private final class MultiHostShellSwitchModel {
+    var session: HostSession
+
+    init(session: HostSession) {
+        self.session = session
+    }
+}
+
+private struct MultiHostSwitchHarnessShell: View {
+    let model: MultiHostShellSwitchModel
+
+    var body: some View {
+        PaseoShellView(session: model.session, onDisconnect: {})
+            .id(ObjectIdentifier(model.session))
+    }
+}
+
+/// SA47 measurement and regression harness: builds real `HostFleet`s over synthetic daemons,
+/// aggregates their agents, hosts the production `SidebarAllHostsAgents` and `PaseoShellView`, and
+/// checks that a switch follows the new host (conversation and presence), that an All-hosts row
+/// routes to its own host, and that one host renders no All-hosts section. It writes report.md and
+/// report.json to HARNESS_OUT.
 @MainActor
 final class MultiHostHarnessTests: XCTestCase {
     private struct HarnessError: Error, CustomStringConvertible {
         let description: String
+    }
+
+    private struct Fixture {
+        let fleet: HostFleet
+        let clientA: SyntheticAgentsClient
+        let clientB: SyntheticAgentsClient
+        let sessionA: HostSession
+        let sessionB: HostSession
+        let hostA: UUID
+        let hostB: UUID
     }
 
     private static let hostCount = 2
@@ -27,8 +60,8 @@ final class MultiHostHarnessTests: XCTestCase {
         try FileManager.default.createDirectory(
             atPath: outDirectory, withIntermediateDirectories: true)
 
-        let (fleet, clientA, clientB, sessionA, sessionB) = try await makeFleet()
-        let agents = fleet.aggregatedAgents
+        let fixture = try await makeFleet()
+        let agents = fixture.fleet.aggregatedAgents
 
         // 1. Aggregation: order and cost over both hosts.
         guard agents.count == Self.hostCount * Self.agentsPerHost else {
@@ -45,21 +78,29 @@ final class MultiHostHarnessTests: XCTestCase {
 
         let clock = ContinuousClock()
         let start = clock.now
-        for _ in 0..<Self.aggregationRuns { _ = fleet.aggregatedAgents }
+        for _ in 0..<Self.aggregationRuns { _ = fixture.fleet.aggregatedAgents }
         let elapsed = start.duration(to: .now)
         let seconds =
             Double(elapsed.components.seconds)
             + Double(elapsed.components.attoseconds) / 1e18
         let meanMicros = seconds / Double(Self.aggregationRuns) * 1_000_000
 
-        // 2. The real sidebar section, laid out in a phone-sized window.
+        // 2. The real sidebar section, laid out in a phone-sized window. SwiftUI's accessibility
+        //    tree is not built in a unit-test host, so a row probe stands in for identifiers; the
+        //    probe also hands back each row's own action, which the tap scenario invokes.
+        var probeRows: [SidebarAllHostsProbe.Row] = []
+        SidebarAllHostsProbe.renderedRows = { probeRows = $0 }
+        defer { SidebarAllHostsProbe.renderedRows = nil }
+
+        var tapped: (hostID: UUID, agentID: String)?
         let switchContext = HostSwitchContext()
+        switchContext.openAgent = { hostID, agentID in tapped = (hostID, agentID) }
         let view = AnyView(
             SidebarAllHostsAgents()
                 .padding(.horizontal, 20)
                 .frame(width: Self.width, alignment: .leading)
                 .background(Palette.background)
-                .environment(\.hostFleet, fleet)
+                .environment(\.hostFleet, fixture.fleet)
                 .environment(\.hostSwitch, switchContext))
         let controller = UIHostingController(rootView: view)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: Self.width, height: 852))
@@ -67,31 +108,134 @@ final class MultiHostHarnessTests: XCTestCase {
         window.makeKeyAndVisible()
         controller.view.frame = window.bounds
         controller.view.layoutIfNeeded()
+        guard await eventually({ probeRows.count == Self.hostCount * Self.agentsPerHost })
+        else {
+            throw HarnessError(
+                description: "the All-hosts section emitted \(probeRows.count) rows, expected "
+                    + "\(Self.hostCount * Self.agentsPerHost)")
+        }
         let fitting = controller.view.sizeThatFits(
             CGSize(width: Self.width, height: .greatestFiniteMagnitude))
-        let rowIdentifiers = accessibilityIdentifiers(in: controller.view)
-        let imageHeight = ImageRenderer(content: view).uiImage?.size.height ?? 0
+        let renderedRows = probeRows.count
+        let renderedLabels = Set(probeRows.map(\.hostLabel)).sorted()
 
-        // 3. Reconnect is per host: host A resyncs its directory; host B is untouched.
-        let fetchesABefore = clientA.agentFetchCount
-        let fetchesBBefore = clientB.agentFetchCount
+        // Tap a row from host B: the row's own action must route to B's host and agent.
+        guard let rowB = probeRows.first(where: { $0.hostID == fixture.hostB }) else {
+            throw HarnessError(description: "no All-hosts row for host B")
+        }
+        rowB.open()
+        guard let tapped, tapped.hostID == fixture.hostB, tapped.agentID.hasPrefix("b-") else {
+            throw HarnessError(
+                description: "host B's row routed to \(String(describing: tapped))")
+        }
+
+        // 3. Single host: the All-hosts section must not render at all.
+        var singleRows: [SidebarAllHostsProbe.Row] = []
+        SidebarAllHostsProbe.renderedRows = { singleRows = $0 }
+        let singleFleet = HostFleet()
+        singleFleet.attach(
+            fixture.sessionA, id: fixture.hostA, label: "Studio", serverID: "srv-a",
+            asPrimary: true)
+        let singleView = AnyView(
+            SidebarAllHostsAgents()
+                .padding(.horizontal, 20)
+                .frame(width: Self.width, alignment: .leading)
+                .environment(\.hostFleet, singleFleet))
+        let singleController = UIHostingController(rootView: singleView)
+        window.rootViewController = singleController
+        singleController.view.frame = window.bounds
+        singleController.view.layoutIfNeeded()
+        singleController.view.setNeedsLayout()
+        singleController.view.layoutIfNeeded()
+        let singleFitting = singleController.view.sizeThatFits(
+            CGSize(width: Self.width, height: .greatestFiniteMagnitude))
+        guard singleRows.isEmpty, singleFitting.height < 1 else {
+            throw HarnessError(
+                description:
+                    "one host rendered an All-hosts section "
+                    + "(\(singleRows.count) rows, \(singleFitting.height) pt)")
+        }
+
+        // 4. Switch primary A -> B in the real shell: the conversation and presence must follow B.
+        guard fixture.sessionA.serverInfo?.serverId == "srv-a",
+            fixture.sessionB.serverInfo?.serverId == "srv-b"
+        else {
+            throw HarnessError(description: "the synthetic sessions never received server info")
+        }
+        DraftStore.shared.remember(LastScreen(hostId: "harness-none"))
+        let shellModel = MultiHostShellSwitchModel(session: fixture.sessionA)
+        let shell = UIHostingController(rootView: MultiHostSwitchHarnessShell(model: shellModel))
+        window.rootViewController = shell
+        shell.view.frame = window.bounds
+        shell.view.layoutIfNeeded()
+
+        guard await eventually({ fixture.sessionA.hostSettings.isPresenting }, timeout: .seconds(5))
+        else {
+            throw HarnessError(description: "presence never started for host A")
+        }
+        guard
+            await eventually(
+                { fixture.clientA.requestedAgentIDs.contains { $0.hasPrefix("a-") } },
+                timeout: .seconds(5))
+        else {
+            throw HarnessError(description: "the shell never opened a conversation on host A")
+        }
+        let aRequestsBefore = fixture.clientA.requestedAgentIDs.count
+
+        shellModel.session = fixture.sessionB
+        shell.view.setNeedsLayout()
+        shell.view.layoutIfNeeded()
+
+        guard
+            await eventually(
+                {
+                    fixture.sessionB.hostSettings.isPresenting
+                        && !fixture.sessionA.hostSettings.isPresenting
+                }, timeout: .seconds(5))
+        else {
+            throw HarnessError(
+                description: "presence did not move from host A to host B "
+                    + "(A: \(fixture.sessionA.hostSettings.isPresenting), "
+                    + "B: \(fixture.sessionB.hostSettings.isPresenting))")
+        }
+        guard
+            await eventually(
+                { fixture.clientB.requestedAgentIDs.contains { $0.hasPrefix("b-") } },
+                timeout: .seconds(5))
+        else {
+            throw HarnessError(description: "the shell never opened a conversation on host B")
+        }
+        guard let lastScreen = DraftStore.shared.lastScreen,
+            lastScreen.hostId == "srv-b", lastScreen.agentId?.hasPrefix("b-") == true
+        else {
+            throw HarnessError(
+                description: "the shell's screen belongs to \(String(describing: DraftStore.shared.lastScreen))")
+        }
+        guard fixture.clientA.requestedAgentIDs.count == aRequestsBefore else {
+            throw HarnessError(
+                description: "the old host's conversation was still requested after the switch")
+        }
+
+        // 5. Reconnect is per host: host A resyncs its directory; host B is untouched.
+        let fetchesABefore = fixture.clientA.agentFetchCount
+        let fetchesBBefore = fixture.clientB.agentFetchCount
         let reconnecting = ConnectionState.reconnecting(attempt: 1, lastError: .timeout)
-        clientA.push(reconnecting)
-        guard await eventually({ sessionA.connection == reconnecting }) else {
+        fixture.clientA.push(reconnecting)
+        guard await eventually({ fixture.sessionA.connection == reconnecting }) else {
             throw HarnessError(description: "host A never entered .reconnecting")
         }
-        clientA.push(.connected(try SyntheticAgents.serverInfo(serverID: "srv-a")))
-        guard await eventually({ clientA.agentFetchCount > fetchesABefore }) else {
+        fixture.clientA.push(.connected(try SyntheticAgents.serverInfo(serverID: "srv-a")))
+        guard await eventually({ fixture.clientA.agentFetchCount > fetchesABefore }) else {
             throw HarnessError(description: "host A never resynced after reconnect")
         }
-        let fetchesAAfter = clientA.agentFetchCount
-        let fetchesBAfter = clientB.agentFetchCount
-        guard fleet.aggregatedAgents.count == Self.hostCount * Self.agentsPerHost else {
+        let fetchesAAfter = fixture.clientA.agentFetchCount
+        let fetchesBAfter = fixture.clientB.agentFetchCount
+        guard fixture.fleet.aggregatedAgents.count == Self.hostCount * Self.agentsPerHost else {
             throw HarnessError(description: "a host's agents disappeared after the other reconnected")
         }
-        _ = sessionB
 
-        // 4. Report.
+        // 6. Report.
+        let bAgentID = fixture.clientB.requestedAgentIDs.first { $0.hasPrefix("b-") } ?? ""
         let rows: [[String: Any]] = [
             [
                 "name": "aggregation",
@@ -105,9 +249,31 @@ final class MultiHostHarnessTests: XCTestCase {
             [
                 "name": "sidebar",
                 "fittingHeight": Double(fitting.height),
-                "imageHeight": Double(imageHeight),
-                "rowIdentifierCount": rowIdentifiers.count,
-                "rowIdentifiers": rowIdentifiers,
+                "renderedRowCount": renderedRows,
+                "renderedHostLabels": renderedLabels,
+            ],
+            [
+                "name": "tap",
+                "emittedRows": probeRows.count,
+                "tappedHost": tapped?.hostID.uuidString ?? "",
+                "tappedAgent": tapped?.agentID ?? "",
+                "tappedHostIsB": tapped?.hostID == fixture.hostB,
+            ],
+            [
+                "name": "singleHost",
+                "renderedRowCount": singleRows.count,
+                "fittingHeight": Double(singleFitting.height),
+                "sectionHidden": singleRows.isEmpty && singleFitting.height < 1,
+            ],
+            [
+                "name": "switch",
+                "presenceStartedB": fixture.sessionB.hostSettings.isPresenting,
+                "presenceStoppedA": !fixture.sessionA.hostSettings.isPresenting,
+                "hostARequestsBefore": aRequestsBefore,
+                "hostARequestsAfter": fixture.clientA.requestedAgentIDs.count,
+                "hostBConversation": bAgentID,
+                "lastScreenHost": lastScreen.hostId ?? "",
+                "lastScreenAgent": lastScreen.agentId ?? "",
             ],
             [
                 "name": "reconnect",
@@ -125,19 +291,33 @@ final class MultiHostHarnessTests: XCTestCase {
         let markdown = """
             # Multi-host harness report
 
-            Synthetic simulators are not daemons: this measures the fleet projection and the
-            All-hosts sidebar section, not network reconnect.
+            Synthetic simulators are not daemons: this measures the fleet projection, the
+            All-hosts sidebar section and the shell's host switch, not network reconnect.
 
             ## Aggregation
             - hosts: \(Self.hostCount), agents: \(agents.count) (\(runningCount) running)
             - running-first: \(firstNonRunning) running rows lead the list
-            - \(Self.aggregationRuns) passes over \(agents.count) rows: mean \(String(format: "%.1f", meanMicros)) us/pass
+            - \(Self.aggregationRuns) passes over \(agents.count) rows: mean \(meanMicros.formatted(.number.precision(.fractionLength(1)))) us/pass
 
             ## Sidebar All-hosts section
-            - fitting height: \(String(format: "%.1f", fitting.height)) pt
-            - rendered image height: \(String(format: "%.1f", imageHeight)) pt
-            - rows with an accessibility id: \(rowIdentifiers.count)
-            \(rowIdentifiers.prefix(5).map { "- \($0)" }.joined(separator: "\n"))
+            - fitting height: \(Double(fitting.height).formatted(.number.precision(.fractionLength(1)))) pt
+            - rows emitted by the section: \(renderedRows)
+            - host labels in the rows: \(renderedLabels.formatted())
+
+            ## All-hosts tap
+            - tapped host B row: \(tapped?.agentID.hasPrefix("b-") == true ? "yes" : "no")
+            - routed agent: \(tapped?.agentID ?? "none")
+
+            ## Single host
+            - rows emitted: \(singleRows.count)
+            - fitting height: \(Double(singleFitting.height).formatted(.number.precision(.fractionLength(1)))) pt
+
+            ## Shell switch A -> B
+            - presence on B started: \(fixture.sessionB.hostSettings.isPresenting)
+            - presence on A stopped: \(!fixture.sessionA.hostSettings.isPresenting)
+            - host A conversation requests: \(aRequestsBefore) -> \(fixture.clientA.requestedAgentIDs.count)
+            - host B conversation: \(bAgentID)
+            - remembered screen: \(lastScreen.hostId ?? "") / \(lastScreen.agentId ?? "")
 
             ## Reconnect
             - host A agent fetches: \(fetchesABefore) -> \(fetchesAAfter)
@@ -151,11 +331,7 @@ final class MultiHostHarnessTests: XCTestCase {
 
     // MARK: Fixtures
 
-    private func makeFleet() async throws
-        -> (
-            HostFleet, SyntheticAgentsClient, SyntheticAgentsClient, HostSession, HostSession
-        )
-    {
+    private func makeFleet() async throws -> Fixture {
         let responseA = try SyntheticAgents.response(
             host: "a", count: Self.agentsPerHost, base: Date(timeIntervalSince1970: 1_780_000_000))
         let responseB = try SyntheticAgents.response(
@@ -166,11 +342,21 @@ final class MultiHostHarnessTests: XCTestCase {
         let sessionB = HostSession(client: clientB)
         await sessionA.start()
         await sessionB.start()
+        // The shell records the host of the screen it remembers; give the sessions their daemon
+        // ids the way the connection's event loop does.
+        clientA.push(.connected(try SyntheticAgents.serverInfo(serverID: "srv-a")))
+        clientB.push(.connected(try SyntheticAgents.serverInfo(serverID: "srv-b")))
+        _ = await eventually({
+            sessionA.serverInfo?.serverId == "srv-a" && sessionB.serverInfo?.serverId == "srv-b"
+        })
+        let hostA = UUID()
+        let hostB = UUID()
         let fleet = HostFleet()
-        fleet.attach(
-            sessionA, id: UUID(), label: "Studio", serverID: "srv-a", asPrimary: true)
-        fleet.attach(sessionB, id: UUID(), label: "Build box", serverID: "srv-b", asPrimary: false)
-        return (fleet, clientA, clientB, sessionA, sessionB)
+        fleet.attach(sessionA, id: hostA, label: "Studio", serverID: "srv-a", asPrimary: true)
+        fleet.attach(sessionB, id: hostB, label: "Build box", serverID: "srv-b", asPrimary: false)
+        return Fixture(
+            fleet: fleet, clientA: clientA, clientB: clientB, sessionA: sessionA, sessionB: sessionB,
+            hostA: hostA, hostB: hostB)
     }
 
     private func outputDirectory() -> String {
@@ -189,30 +375,5 @@ final class MultiHostHarnessTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(5))
         }
         return condition()
-    }
-
-    /// The identifiers SwiftUI put in the accessibility tree, so the report can prove the rows
-    /// exist rather than only that the section has a height.
-    private func accessibilityIdentifiers(in root: UIView) -> [String] {
-        var result: Set<String> = []
-        func walk(_ view: UIView) {
-            if let id = view.accessibilityIdentifier, id.hasPrefix("sidebar.allHosts") {
-                result.insert(id)
-            }
-            let count = view.accessibilityElementCount()
-            if count != NSNotFound, count > 0 {
-                for index in 0..<count {
-                    if let element = view.accessibilityElement(at: index) as? UIAccessibilityIdentification,
-                        let id = element.accessibilityIdentifier,
-                        id.hasPrefix("sidebar.allHosts")
-                    {
-                        result.insert(id)
-                    }
-                }
-            }
-            for subview in view.subviews { walk(subview) }
-        }
-        walk(root)
-        return result.sorted()
     }
 }

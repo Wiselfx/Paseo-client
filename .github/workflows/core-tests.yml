@@ -1,0 +1,61 @@
+name: Core tests
+
+# Runs the PaseoCore package tests (Swift Testing) on the Xcode 27 runner. PaseoCore builds and
+# tests without the app or a simulator, so this is a plain `swift test`. SA47's HostFleet tests
+# live here; the default filter is that suite, and a manual run can select another.
+#
+# Any suite: gh workflow run core-tests.yml --ref <branch> -f filter=<Filter>
+on:
+  push:
+    branches: ['feature/**', 'ci/**']
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: 'Swift Testing filter (e.g. HostFleetTests)'
+        default: 'HostFleetTests'
+        required: false
+
+concurrency:
+  group: core-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-fleet:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      FILTER: ${{ inputs.filter || 'HostFleetTests' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same Xcode 27 selection as unsigned-ipa.yml.
+      - name: Select Xcode 27
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_27.1*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$XCODE" ] || XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then
+            echo "::error::No Xcode 27 on this runner image"
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: Packages/PaseoCore/.build
+          key: paseocore-${{ hashFiles('Packages/PaseoCore/Package.resolved', 'Packages/PaseoCore/Package.swift') }}
+          restore-keys: paseocore-
+
+      - name: Run the HostFleet tests
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/PaseoCore --filter "$FILTER" 2>&1 | tee "$RUNNER_TEMP/core-tests.log"
+
+      - name: List errors
+        if: failure()
+        run: |
+          grep -E "error:|failed|XCTAssert|Expectation failed" "$RUNNER_TEMP/core-tests.log" \
+            | sort -u | head -300 || true

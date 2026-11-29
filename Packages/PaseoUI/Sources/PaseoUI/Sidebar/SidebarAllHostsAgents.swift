@@ -22,6 +22,7 @@ struct SidebarAllHostsAgents: View {
         if let fleet, fleet.hasMultipleHosts || !fleet.connectionErrors.isEmpty {
             let agents = fleet.aggregatedAgents
             let failed = fleet.failedHosts
+            let _ = recordRows(agents)
             // Its parent is already lazy, but this section can hold every agent of every host;
             // a row should not be built until it scrolls near the viewport.
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -49,6 +50,19 @@ struct SidebarAllHostsAgents: View {
                 }
             }
         }
+    }
+
+    /// Hands the rows to the simulator harness when one is attached (nil in the app).
+    private func recordRows(_ agents: [AggregatedAgent]) {
+        guard let sink = SidebarAllHostsProbe.renderedRows else { return }
+        sink(
+            agents.map { row in
+                SidebarAllHostsProbe.Row(
+                    hostID: row.hostID, agentID: row.agent.id, hostLabel: row.hostLabel
+                ) {
+                    hostSwitch?.openAgent(row.hostID, row.agent.id)
+                }
+            })
     }
 
     /// A host that could not be connected: the same status dot the app uses elsewhere, the host

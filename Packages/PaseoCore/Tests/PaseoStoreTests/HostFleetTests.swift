@@ -88,6 +88,41 @@ struct HostFleetTests {
         #expect(fleet.aggregatedAgents.map(\.agentID) == ["running", "newest", "idle-old"])
     }
 
+    @Test func oneHostIsNotTheAllHostsCase() async throws {
+        let fleet = HostFleet()
+        fleet.attach(
+            try await session(
+                agentID: "solo", title: "Only", running: false,
+                updatedAt: "2026-01-01T00:00:00.000Z"),
+            id: UUID(), label: "Solo Mac", serverID: "srv-solo", asPrimary: true)
+
+        #expect(fleet.hasMultipleHosts == false, "the All-hosts surfaces stay hidden for one host")
+        #expect(fleet.aggregatedAgents.map(\.agentID) == ["solo"])
+    }
+
+    @Test func aSecondHostForTheSameDaemonReplacesTheFirst() async throws {
+        let hostA = UUID()
+        let hostB = UUID()
+        let fleet = HostFleet()
+        fleet.attach(
+            try await session(
+                agentID: "a", title: "On the old row", running: false,
+                updatedAt: "2026-01-02T00:00:00.000Z"),
+            id: hostA, label: "Old row", serverID: "same-daemon", asPrimary: true)
+        fleet.attach(
+            try await session(
+                agentID: "b", title: "On the new row", running: false,
+                updatedAt: "2026-01-01T00:00:00.000Z"),
+            id: hostB, label: "New row", serverID: "same-daemon", asPrimary: false)
+
+        #expect(fleet.hosts.map(\.id) == [hostB], "one daemon keeps one host row")
+        #expect(fleet.sessions.count == 1)
+        #expect(fleet.session(for: hostA) == nil)
+        #expect(fleet.primaryHostID == hostB)
+        #expect(fleet.aggregatedAgents.map(\.agentID) == ["b"])
+        #expect(fleet.hasMultipleHosts == false, "one daemon is not the All-hosts case")
+    }
+
     @Test func excludesArchivedAgents() async throws {
         let client = FakeDaemonClient()
         var response = try Load.agents()

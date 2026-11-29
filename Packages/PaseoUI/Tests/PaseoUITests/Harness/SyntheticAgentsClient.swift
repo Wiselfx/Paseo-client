@@ -15,6 +15,7 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
 
     private let lock = NSLock()
     private var fetchCount = 0
+    private var timelineRequests: [String] = []
 
     init(agents: FetchAgentsRequest.Response) {
         self.response = agents
@@ -34,6 +35,14 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
         return fetchCount
     }
 
+    /// Every agent id whose timeline was requested, in order. The shell opens a conversation by
+    /// requesting its timeline, so this proves which host's agent the shell is showing.
+    var requestedAgentIDs: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return timelineRequests
+    }
+
     /// `send` is async, where `NSLock.lock()` is unavailable directly; the counter is updated
     /// through this synchronous helper.
     private func recordFetch() {
@@ -47,11 +56,20 @@ final class SyntheticAgentsClient: DaemonClient, @unchecked Sendable {
     }
 
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
-        guard request is FetchAgentsRequest, let typed = response as? R.Response else {
-            throw Unanswered(request: R.type)
+        if request is FetchAgentsRequest, let typed = response as? R.Response {
+            recordFetch()
+            return typed
         }
-        recordFetch()
-        return typed
+        if let timeline = request as? FetchAgentTimelineRequest,
+            let typed = try SyntheticAgents.emptyTimeline(agentId: timeline.agentId)
+                as? R.Response
+        {
+            lock.lock()
+            timelineRequests.append(timeline.agentId)
+            lock.unlock()
+            return typed
+        }
+        throw Unanswered(request: R.type)
     }
 
     func initiate<R: PaseoRequest>(
@@ -92,6 +110,25 @@ enum SyntheticAgents {
         let object: [String: Any] = ["requestId": "req", "entries": entries]
         let data = try JSONSerialization.data(withJSONObject: object)
         return try JSONDecoder().decode(FetchAgentsRequest.Response.self, from: data)
+    }
+
+    /// An empty timeline page, enough for `ConversationStore.load()` to become ready.
+    static func emptyTimeline(agentId: String) throws -> FetchAgentTimelineRequest.Response {
+        let object: [String: Any] = [
+            "requestId": "req",
+            "agentId": agentId,
+            "direction": "tail",
+            "epoch": "1",
+            "reset": false,
+            "staleCursor": false,
+            "gap": false,
+            "window": ["minSeq": 0, "maxSeq": 0, "nextSeq": 1],
+            "hasOlder": false,
+            "hasNewer": false,
+            "entries": [Any](),
+        ]
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return try JSONDecoder().decode(FetchAgentTimelineRequest.Response.self, from: data)
     }
 
     static func serverInfo(serverID: String) throws -> ServerInfo {
