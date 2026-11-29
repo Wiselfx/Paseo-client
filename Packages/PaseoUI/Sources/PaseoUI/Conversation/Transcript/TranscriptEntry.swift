@@ -9,12 +9,11 @@ enum TranscriptEntry: Equatable {
     case turn(TurnRow)
     case permissions
     case resolvedPermissions
-    case backgroundWork
 
     nonisolated static func == (lhs: TranscriptEntry, rhs: TranscriptEntry) -> Bool {
         switch (lhs, rhs) {
         case (.historyStart, .historyStart), (.permissions, .permissions),
-            (.resolvedPermissions, .resolvedPermissions), (.backgroundWork, .backgroundWork):
+            (.resolvedPermissions, .resolvedPermissions):
             return true
         case (.turn(let a), .turn(let b)):
             return a == b

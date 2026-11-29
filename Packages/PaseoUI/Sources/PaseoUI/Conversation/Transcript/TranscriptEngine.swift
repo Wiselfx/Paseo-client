@@ -443,7 +443,6 @@ final class TranscriptEngine: NSObject {
         case .historyStart: return TranscriptView.historyStartSlotHeight
         case .permissions: return 180
         case .resolvedPermissions: return 22
-        case .backgroundWork: return 44
         case .turn(let row):
             let turn = row.turn
             if let cached = estimateCache[turn.id] { return cached }

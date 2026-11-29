@@ -11,7 +11,6 @@ enum TranscriptItemID: Hashable {
     case turn(String)
     case permissions
     case resolvedPermissions
-    case backgroundWork
 
     /// The singletons' own pools. Turns borrow a slot instead (`TranscriptEngine.reuseIdentifier(for:)`).
     var reuseIdentifier: String {
@@ -20,7 +19,6 @@ enum TranscriptItemID: Hashable {
         case .turn(let id): "transcript.turn." + id
         case .permissions: "transcript.permissions"
         case .resolvedPermissions: "transcript.resolved"
-        case .backgroundWork: "transcript.background"
         }
     }
 }

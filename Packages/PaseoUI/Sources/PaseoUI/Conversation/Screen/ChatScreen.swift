@@ -37,7 +37,8 @@ public struct ChatScreen: View {
 
     public init(
         session: HostSession, store: ConversationStore, onOpenSidebar: (() -> Void)? = nil,
-        onOpenPanel: (() -> Void)? = nil, onBack: (() -> Void)? = nil,
+        onOpenPanel: (() -> Void)? = nil, onOpenChanges: (() -> Void)? = nil,
+        onBack: (() -> Void)? = nil,
         onNewAgent: ((String) -> Void)? = nil, onForkAgent: ((String) -> Void)? = nil,
         onOpenAgent: ((String) -> Void)? = nil
     ) {
@@ -47,8 +48,8 @@ public struct ChatScreen: View {
             initialValue: ChatControllerHolder {
                 ChatController(
                     session: session, store: store, onOpenSidebar: onOpenSidebar,
-                    onOpenPanel: onOpenPanel, onBack: onBack, onNewAgent: onNewAgent,
-                    onForkAgent: onForkAgent, onOpenAgent: onOpenAgent)
+                    onOpenPanel: onOpenPanel, onOpenChanges: onOpenChanges, onBack: onBack,
+                    onNewAgent: onNewAgent, onForkAgent: onForkAgent, onOpenAgent: onOpenAgent)
             })
     }
 
@@ -60,7 +61,7 @@ public struct ChatScreen: View {
         TranscriptView(store: store, controller: controller)
             // "Back to the end" rides the transcript (J3 §2): the overlay respects the safe area the
             // bottom chrome and the keyboard contribute, so it sits `Space.sm` above the composer (and
-            // the subagent pill) and moves with the keyboard and the composer's growth.
+            // the tracks strip) and moves with the keyboard and the composer's growth.
             .overlay(alignment: .bottom) {
                 TranscriptBackToEndButton(controller: controller)
                     .padding(.bottom, Space.sm)
@@ -138,11 +139,11 @@ public struct ChatScreen: View {
         ChatTopChrome(store: store, controller: controller)
     }
 
-    /// The bottom bar: the subagent pill and the composer, both clear behind their own cards, so
+    /// The bottom bar: the tracks strip and the composer, both clear behind their own cards, so
     /// the transcript runs under them (D1 §1). "Back to the end" is an overlay on the transcript.
     private var bottomChrome: some View {
         VStack(spacing: 0) {
-            SubagentPill(store: store, controller: controller)
+            ComposerTracksBar(store: store, controller: controller)
             ComposerView(
                 mode: .conversation, store: store, controller: controller,
                 focused: $composerFocused, fieldLineLimit: composerLineLimit)

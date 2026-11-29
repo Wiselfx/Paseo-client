@@ -18,9 +18,6 @@ struct SubagentPill: View {
             SubagentTrackPill(items: visible, managed: managed) {
                 controller.sheet = .subagents
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.bottom, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

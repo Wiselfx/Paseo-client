@@ -70,7 +70,7 @@ public struct TurnTodoState: Sendable, Equatable {
             }
         }
         guard todos != nil || plan != nil else { return nil }
-        let complete = todos.map { !$0.isEmpty && $0.allSatisfy(\.completed) } ?? false
+        let complete = todos.map { !$0.isEmpty && $0.allSatisfy { $0.isCompleted } } ?? false
         return TurnTodoState(
             todos: todos, plan: plan, planOutcome: planOutcome, isComplete: complete)
     }

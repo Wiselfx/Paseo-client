@@ -28,7 +28,7 @@ struct TurnTodoCard: View, Equatable {
         lhs.state == rhs.state
     }
 
-    private var doneCount: Int { state.todos?.count { $0.completed } ?? 0 }
+    private var doneCount: Int { state.todos?.count { $0.isCompleted } ?? 0 }
     private var totalCount: Int { state.todos?.count ?? 0 }
 
     private var summaryText: String {

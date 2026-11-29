@@ -876,6 +876,12 @@ public final class ConversationStore: Identifiable {
     public private(set) var timeline = TimelineState()
     /// `TurnBuilder.turns(from: timeline.rows, activeTurnId: activeTurnId)`, kept in sync.
     public private(set) var turns: [Turn] = []
+    /// The agent's current task list (CP43): the latest non-nil todo snapshot carried by a loaded
+    /// turn. Upstream keeps one snapshot per agent (`session-store.ts` `agentTasks`); ours rides on
+    /// the turn that reported it, so the newest turn with a snapshot is the state. Nil until a turn
+    /// reports tasks; an empty snapshot clears it. Written only when it changes, so the composer's
+    /// track pill does not re-evaluate on every streamed token.
+    public private(set) var currentTasks: [TimelineItem.TodoList.Todo]?
     /// The conversation's media (G12 C15), derived from `turns` on the same funnel:
     /// the sheet reads this, never the turns themselves.
     ///
@@ -1461,9 +1467,22 @@ public final class ConversationStore: Identifiable {
             sendOutcomeUnknown = false
         }
         turns = turnBuilder.turns(from: timeline.rows, activeTurnId: activeTurnId)
+        let latestTasks = Self.latestTasks(in: turns)
+        if latestTasks != currentTasks { currentTasks = latestTasks }
         // The chat outline is stale whenever the newest prompt moves (a turn started, a page
         // arrived, the timeline was replaced). Upstream's `latestPromptSeq` effect.
         promptOutline.timelineChanged(epoch: timeline.epoch, latestPromptSeq: latestPromptSeq)
+    }
+
+    /// The agent's current task list: the newest loaded turn carrying a todo snapshot. Turns
+    /// without one are skipped (a plan-only turn has a `todoState` but no `todos`), while an empty
+    /// snapshot is a real answer and clears the list. Upstream `latestTasksFromStream` +
+    /// `updateAgentTasks` (`session-store.ts`) pick the same snapshot.
+    nonisolated static func latestTasks(in turns: [Turn]) -> [TimelineItem.TodoList.Todo]? {
+        for turn in turns.reversed() {
+            if let todos = turn.todoState?.todos { return todos }
+        }
+        return nil
     }
 
     /// The newest prompt row on the wire, cached by `TimelineState` so this is O(1).

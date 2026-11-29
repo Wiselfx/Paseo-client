@@ -32,6 +32,9 @@ public struct ShellView: View {
     @State private var draftOpenedByUser = false
     /// A terminal to open the panel on, from a notification tap; cleared when the panel closes.
     @State private var panelTerminalId: String?
+    /// A page the panel should show (the chat's diff track opens Changes). Scene-local, one
+    /// shot: the panel clears it after applying it.
+    @State private var panelPageRequest: WorkspacePanel.Page?
     /// Set by a deep link's `open-project` route; the sidebar presents its Add project sheet.
     @State private var addProjectRequested = false
     @State private var composerFocusRequested = false
@@ -197,6 +200,12 @@ public struct ShellView: View {
                         store: conversation,
                         onOpenSidebar: { drawer.toggle(.sidebar) },
                         onOpenPanel: { drawer.open(.panel) },
+                        onOpenChanges: {
+                            // Ask this window's panel for Changes, then slide it in. Scene-local:
+                            // another window showing the same workspace keeps its own tab.
+                            panelPageRequest = .changes
+                            drawer.open(.panel)
+                        },
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
                         onOpenAgent: { agentId in select(agentId) }
@@ -239,6 +248,7 @@ public struct ShellView: View {
                 workspaceId: currentWorkspaceId,
                 currentAgentId: selectedAgentId,
                 initialTerminalId: panelTerminalId,
+                pageRequest: $panelPageRequest,
                 onSelectAgent: { id in
                     select(id)
                     drawer.close()

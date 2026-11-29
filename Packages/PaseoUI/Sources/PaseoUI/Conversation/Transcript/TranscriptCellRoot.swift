@@ -57,7 +57,6 @@ struct TranscriptCellRoot: View {
         case .turn(let row): row.turn.id
         case .permissions: "permissions"
         case .resolvedPermissions: "resolved"
-        case .backgroundWork: "background"
         }
     }
 
@@ -73,8 +72,6 @@ struct TranscriptCellRoot: View {
             TranscriptPermissionCards(store: env.store)
         case .resolvedPermissions:
             ResolvedPermissionLines(store: env.store)
-        case .backgroundWork:
-            TranscriptBackgroundWork(store: env.store, controller: env.controller)
         }
     }
 }
