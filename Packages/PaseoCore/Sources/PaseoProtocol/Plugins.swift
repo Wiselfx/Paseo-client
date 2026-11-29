@@ -414,6 +414,74 @@ public struct PluginListRequest: PaseoRequest {
     }
 }
 
+// MARK: - Logs
+
+/// One line of a plugin subprocess's captured output (`PluginLogEntrySchema`). The daemon keeps a
+/// bounded tail — at most 500 entries and 256 KiB, with each line capped at 16 KiB — oldest first.
+/// `sequence` starts at 1 and keeps counting after the oldest lines are dropped, so it identifies a
+/// line even when the retained tail no longer starts at 1.
+public struct PluginLogEntry: Sendable, Hashable, Decodable, Identifiable {
+    public var sequence: Int
+    /// ISO 8601 with milliseconds, as the daemon stamped it. Kept as text so the app shows the
+    /// host's exact time without re-formatting it.
+    public var timestamp: String
+    public var stream: PluginLogStream
+    public var message: String
+
+    public var id: Int { sequence }
+
+    private enum K: String, CodingKey { case sequence, timestamp, stream, message }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        sequence = try c.decodeIfPresent(Int.self, forKey: .sequence) ?? 0
+        timestamp = try c.decodeIfPresent(String.self, forKey: .timestamp) ?? ""
+        stream = (try? c.decode(PluginLogStream.self, forKey: .stream)) ?? .unknown
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+    }
+}
+
+/// `PluginLogEntrySchema.stream`: stdout and stderr are captured separately so a failure is not
+/// lost among normal output. An unknown stream keeps the line rather than failing the whole tail.
+public enum PluginLogStream: String, Sendable, Hashable, Decodable {
+    case stdout
+    case stderr
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PluginLogStream(rawValue: raw) ?? .unknown
+    }
+}
+
+/// `plugin.logs.get.request` — the bounded stdout/stderr tail captured for one plugin. Gated by
+/// `features.pluginLogs` (added in v0.4.0); a host without it answers `unknown_schema`.
+public struct PluginLogsGetRequest: PaseoRequest {
+    public static let type = "plugin.logs.get.request"
+    public static let responseType = "plugin.logs.get.response"
+    public var requestId = ""
+    public var pluginId: String
+
+    public init(pluginId: String) {
+        self.pluginId = pluginId
+    }
+
+    public struct Response: Decodable, Sendable {
+        public var requestId: String
+        public var pluginId: String
+        public var entries: [PluginLogEntry]
+
+        private enum K: String, CodingKey { case requestId, pluginId, entries }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: K.self)
+            requestId = try c.decodeIfPresent(String.self, forKey: .requestId) ?? ""
+            pluginId = try c.decodeIfPresent(String.self, forKey: .pluginId) ?? ""
+            entries = try c.decodeIfPresent([PluginLogEntry].self, forKey: .entries) ?? []
+        }
+    }
+}
+
 /// `plugin.source.install.request` — install from a registry ID or any source the CLI accepts.
 /// Gated by `features.pluginSourceInstallation`; the daemon may take minutes (it fetches and
 /// builds), so the caller should use a long timeout.

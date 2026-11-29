@@ -28,6 +28,7 @@ enum SettingsRoute: Hashable {
     case providers
     case provider(String)
     case plugins
+    case plugin(String)
     case pluginListing(String)
     // About
     case about
@@ -56,6 +57,7 @@ enum SettingsRoute: Hashable {
         case .providers: "Providers"
         case .provider: nil
         case .plugins: "Plugins"
+        case .plugin: nil
         case .pluginListing: nil
         case .about: "About"
         case .diagnostics: "Diagnostics"
@@ -85,6 +87,7 @@ enum SettingsRoute: Hashable {
         case .providers: "square.stack.3d.up"
         case .provider: nil
         case .plugins: "puzzlepiece.extension"
+        case .plugin: nil
         case .pluginListing: nil
         case .about: "info.circle"
         case .diagnostics: "stethoscope"

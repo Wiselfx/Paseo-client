@@ -39,6 +39,8 @@ public final class HostSession {
     public let pluginCatalog: PluginCatalog
     /// Installed plugins, and install / update / uninstall against the host (SN24).
     public let pluginInstall: PluginInstallStore
+    /// The captured stdout/stderr tail of one plugin's subprocess (SN26).
+    public let pluginLogs: PluginLogsStore
     /// Live terminals and workspace scripts for every opened workspace.
     public let terminals: TerminalsStore
     /// Provider catalogue, agent creation, and live permission routing.
@@ -218,6 +220,7 @@ public final class HostSession {
         self.hostSettings = hostSettings
         self.pluginInstall = PluginInstallStore(client: client, hostSettings: hostSettings)
         self.tailscale = TailscaleStore(client: client)
+        self.pluginLogs = PluginLogsStore(client: client)
         self.workspaceDirectory = WorkspaceDirectory(client: client)
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
@@ -479,6 +482,7 @@ public final class HostSession {
             hostUsage.update(serverInfo: info)
             pluginCatalog.update(serverInfo: info)
             pluginInstall.update(serverInfo: info)
+            pluginLogs.update(serverInfo: info)
             workspaceDirectory.update(serverInfo: info)
             setupObservation.update(serverInfo: info)
             projectIcons.update(serverInfo: info)

@@ -81,6 +81,7 @@ struct PluginGalleryPage: View {
             if session.hostSettings.config == nil, session.hostSettings.phase != .loading {
                 await session.hostSettings.load()
             }
+            session.pluginLogs.update(serverInfo: session.serverInfo)
             await catalog.loadIfNeeded()
             await install.loadIfNeeded()
             await install.loadUpdatesIfNeeded()
@@ -696,23 +697,28 @@ private struct PluginInstalledRow: View {
 
     var body: some View {
         HStack(spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(plugin.displayName)
-                    .font(.paseo(.body))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                Text(meta)
-                    .font(.paseo(.caption))
-                    .foregroundStyle(Palette.tertiaryInk)
-                    .lineLimit(1)
-                if let error = plugin.error ?? toggleError ?? updateFailure {
-                    Text(error)
+            NavigationLink(value: SettingsRoute.plugin(plugin.id)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plugin.displayName)
+                        .font(.paseo(.body))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Text(meta)
                         .font(.paseo(.caption))
-                        .foregroundStyle(Palette.failureInk)
-                        .lineLimit(2)
+                        .foregroundStyle(Palette.tertiaryInk)
+                        .lineLimit(1)
+                    if let error = plugin.error ?? toggleError ?? updateFailure {
+                        Text(error)
+                            .font(.paseo(.caption))
+                            .foregroundStyle(Palette.failureInk)
+                            .lineLimit(2)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.plugins.open.\(plugin.id)")
             PluginEnabledSwitch(
                 plugin: plugin,
                 isToggling: isToggling,

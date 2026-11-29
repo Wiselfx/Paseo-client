@@ -169,4 +169,32 @@ import Testing
             as: PluginRemoveRequest.Response.self)
         #expect(response.requestId == "r-2")
     }
+
+    // MARK: - Logs
+
+    @Test func logsRequestNamesThePlugin() throws {
+        let message = try messageJSON(PluginLogsGetRequest(pluginId: "review"))
+        #expect(message["type"] as? String == "plugin.logs.get.request")
+        #expect(message["pluginId"] as? String == "review")
+    }
+
+    /// The tail is oldest first and `sequence` identifies the line. A stream this app does not
+    /// know keeps its line instead of failing the whole response.
+    @Test func logsResponseDecodesEntriesAndUnknownStreams() throws {
+        let response = try decodePayload(
+            "plugin.logs.get.response",
+            #"""
+            {"requestId":"r","pluginId":"review","entries":[
+              {"sequence":7,"timestamp":"2026-08-16T12:00:00.000Z","stream":"stderr","message":"failed to connect"},
+              {"sequence":8,"timestamp":"2026-08-16T12:00:01.000Z","stream":"stdout","message":"ready"},
+              {"sequence":9,"timestamp":"2026-08-16T12:00:02.000Z","stream":"stdin","message":"odd"}
+            ]}
+            """#,
+            as: PluginLogsGetRequest.Response.self)
+        #expect(response.pluginId == "review")
+        #expect(response.entries.map(\.sequence) == [7, 8, 9])
+        #expect(response.entries[0].stream == .stderr)
+        #expect(response.entries[1].stream == .stdout)
+        #expect(response.entries[2].stream == .unknown)
+    }
 }
