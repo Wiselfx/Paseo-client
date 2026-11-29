@@ -29,9 +29,15 @@ struct ClaudeDiffView: View {
         var hideWhitespace = false
         var lines: [ClaudeDiffLine] = []
         var parsed = false
+        /// Bumped on every parse; the syntax task keys on it instead of comparing the diff twice.
+        var revision = 0
     }
 
     @State private var parse = Parse()
+    /// Lines carrying syntax colours, valid only for the request they were built from.
+    @State private var syntaxLines: SyntaxLines?
+
+    @Environment(\.colorScheme) private var colorScheme
 
     private var lines: [ClaudeDiffLine] {
         if !parse.parsed || parse.unifiedDiff != unifiedDiff || parse.old != old || parse.new != new
@@ -43,13 +49,38 @@ struct ClaudeDiffView: View {
             parse.old = old
             parse.new = new
             parse.hideWhitespace = hideWhitespace
+            parse.revision &+= 1
             parse.parsed = true
         }
         return parse.lines
     }
 
+    /// Inputs of the syntax pass. The revision covers the diff and the whitespace preference;
+    /// the colour scheme changes the theme without changing the lines.
+    private struct HighlightRequest: Equatable {
+        let path: String
+        let revision: Int
+        let isDark: Bool
+    }
+
+    private struct SyntaxLines {
+        let request: HighlightRequest
+        let lines: [ClaudeDiffLine]
+    }
+
+    private var highlightRequest: HighlightRequest {
+        HighlightRequest(path: path, revision: parse.revision, isDark: colorScheme == .dark)
+    }
+
     var body: some View {
-        let lines = self.lines
+        let parsed = self.lines
+        let request = highlightRequest
+        let lines: [ClaudeDiffLine]
+        if let syntaxLines, syntaxLines.request == request {
+            lines = syntaxLines.lines
+        } else {
+            lines = parsed
+        }
         VStack(alignment: .leading, spacing: 0) {
             Text(path)
                 .font(.paseo(.codeSmall))
@@ -86,6 +117,89 @@ struct ClaudeDiffView: View {
                 }
             }
         }
+        .task(id: request) { await attachSyntax(request: request, lines: parsed) }
+    }
+
+    // MARK: Syntax
+
+    /// Colour the rebuilt old and new documents off the main actor, then split them back onto the
+    /// lines. The plain text is what mounts; the colours arrive without moving anything, exactly
+    /// like a code block. Tokens take precedence over word segments (upstream renders one or the
+    /// other), so a supported language shows syntax colours and an unsupported one keeps emphasis.
+    private func attachSyntax(request: HighlightRequest, lines: [ClaudeDiffLine]) async {
+        guard let language = Self.language(for: path) else { return }
+        let theme: ClaudeCodeSyntaxTheme = request.isDark ? .dark : .light
+        let highlighted = await Self.withSyntax(lines, language: language, theme: theme)
+        guard !Task.isCancelled, highlightRequest == request else { return }
+        syntaxLines = SyntaxLines(request: request, lines: highlighted)
+    }
+
+    private static func withSyntax(
+        _ lines: [ClaudeDiffLine], language: String, theme: ClaudeCodeSyntaxTheme
+    ) async -> [ClaudeDiffLine] {
+        let documents = ClaudeDiffLine.syntaxDocuments(lines)
+        let oldText = documents.old.map { $0.code }.joined(separator: "\n")
+        let newText = documents.new.map { $0.code }.joined(separator: "\n")
+        var oldHighlight: AttributedString?
+        if !oldText.isEmpty {
+            oldHighlight = await CodeHighlighter.shared.highlight(
+                oldText, language: language, theme: theme)
+        }
+        var newHighlight: AttributedString?
+        if !newText.isEmpty {
+            newHighlight = await CodeHighlighter.shared.highlight(
+                newText, language: language, theme: theme)
+        }
+        guard oldHighlight != nil || newHighlight != nil else { return lines }
+        let oldLines = oldHighlight.map { splitIntoLines($0) } ?? []
+        let newLines = newHighlight.map { splitIntoLines($0) } ?? []
+        var positions: [Int: Int] = [:]
+        positions.reserveCapacity(lines.count)
+        for (index, line) in lines.enumerated() { positions[line.id] = index }
+
+        var result = lines
+        for (offset, entry) in documents.old.enumerated() where offset < oldLines.count {
+            if let index = positions[entry.id] {
+                result[index].syntax = prefixed(oldLines[offset], text: lines[index].text)
+            }
+        }
+        // Context lines belong to both documents; the new side is the one the reader sees.
+        for (offset, entry) in documents.new.enumerated() where offset < newLines.count {
+            if let index = positions[entry.id] {
+                result[index].syntax = prefixed(newLines[offset], text: lines[index].text)
+            }
+        }
+        return result
+    }
+
+    /// The sign is part of the rendered line but not of the highlighted code.
+    private static func prefixed(_ code: AttributedString, text: String) -> AttributedString {
+        guard let sign = text.first else { return code }
+        var out = AttributedString(String(sign))
+        out += code
+        return out
+    }
+
+    /// Split a whole-document highlight back into per-line values, keeping the attributes of each
+    /// slice. Slicing the document (rather than rebuilding runs) keeps every token's colour exact.
+    private static func splitIntoLines(_ attributed: AttributedString) -> [AttributedString] {
+        var lines: [AttributedString] = []
+        var start = attributed.startIndex
+        for index in attributed.characters.indices where attributed.characters[index] == "\n" {
+            lines.append(AttributedString(attributed[start..<index]))
+            start = attributed.index(after: index)
+        }
+        lines.append(AttributedString(attributed[start...]))
+        return lines
+    }
+
+    /// The highlighter language for a path. Dockerfiles have no extension, so the whole file name
+    /// is passed through as upstream does (a Dockerfile diff highlights by name, not suffix).
+    private static func language(for path: String) -> String? {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        if name == "dockerfile" || name.hasPrefix("dockerfile.") { return "dockerfile" }
+        let language = (path as NSString).pathExtension.lowercased()
+        return language.isEmpty ? nil : language
     }
 }
 #endif
