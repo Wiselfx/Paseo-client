@@ -44,15 +44,15 @@ enum DiffModel {
     /// calling task, so cancelling the build (leaving the screen, toggling Hide whitespace)
     /// stops it instead of leaving it to run to completion.
     @concurrent nonisolated static func renderOffMain(
-        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat
+        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat, layout: DiffLayout
     ) async -> DiffRender {
-        render(file: file, hideWhitespace: hideWhitespace, unitWidth: unitWidth)
+        render(file: file, hideWhitespace: hideWhitespace, unitWidth: unitWidth, layout: layout)
     }
 
     /// Builds the sections and the width once. Non-isolated, so `renderOffMain` can run it off
     /// the main actor.
     nonisolated static func render(
-        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat
+        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat, layout: DiffLayout
     ) -> DiffRender {
         var sections: [DiffSection] = []
         var nextId = 0
@@ -126,9 +126,120 @@ enum DiffModel {
 
         let digits = max(2, String(max(maxLine, 1)).count)
         let gutter = CGFloat(digits) * 8 + 4
-        let gutters: CGFloat = gutter * 2 + 10 + 13 + Space.lg * 2
-        let totalWidth = max(280, gutters + unitWidth * CGFloat(longest))
-        return DiffRender(sections: sections, totalWidth: totalWidth, gutterWidth: gutter)
+        switch layout {
+        case .unified:
+            let gutters: CGFloat = gutter * 2 + 10 + 13 + Space.lg * 2
+            let totalWidth = max(280, gutters + unitWidth * CGFloat(longest))
+            return DiffRender(
+                layout: .unified, sections: sections, splitSections: [],
+                totalWidth: totalWidth, gutterWidth: gutter,
+                splitLeftWidth: 0, splitRightWidth: 0)
+        case .split:
+            let split = splitSections(from: sections)
+            // One line-number gutter, the sign column and padding per side. Two characters of
+            // slack keep a line that just fits from truncating.
+            let splitGutters = gutter + 13 + 4 + Space.sm * 2
+            let leftWidth = max(
+                170, splitGutters + unitWidth * CGFloat(max(split.leftLongest + 2, 1)))
+            let rightWidth = max(
+                170, splitGutters + unitWidth * CGFloat(max(split.rightLongest + 2, 1)))
+            return DiffRender(
+                layout: .split, sections: [], splitSections: split.sections,
+                totalWidth: leftWidth + 1 + rightWidth, gutterWidth: gutter,
+                splitLeftWidth: leftWidth, splitRightWidth: rightWidth)
+        }
+    }
+
+    // MARK: - Split layout
+
+    /// Pairs removals and additions by index and duplicates context rows on both sides, the same
+    /// walk as upstream's `buildSplitDiffRows` (`packages/app/src/utils/diff-layout.ts`). Also
+    /// returns the longest content per side, for the column widths.
+    private nonisolated static func splitSections(
+        from sections: [DiffSection]
+    ) -> (sections: [DiffSplitSection], leftLongest: Int, rightLongest: Int) {
+        var built: [DiffSplitSection] = []
+        var nextId = 0
+        var leftLongest = 0
+        var rightLongest = 0
+
+        for section in sections {
+            var rows: [DiffSplitRow] = []
+            var removals: [Row] = []
+            var additions: [Row] = []
+
+            func appendPair(_ left: DiffSplitCell?, _ right: DiffSplitCell?) {
+                if let left { leftLongest = max(leftLongest, left.text.count) }
+                if let right { rightLongest = max(rightLongest, right.text.count) }
+                rows.append(DiffSplitRow(id: nextId, left: left, right: right))
+                nextId += 1
+            }
+
+            // Replacements run as one block: pair the first removal with the first addition, and
+            // so on, leaving blanks where one side runs out.
+            func flush() {
+                let count = max(removals.count, additions.count)
+                for index in 0..<count {
+                    let removal = index < removals.count ? removals[index] : nil
+                    let addition = index < additions.count ? additions[index] : nil
+                    appendPair(
+                        removal.flatMap { leftCell($0) },
+                        addition.flatMap { rightCell($0) })
+                }
+                removals.removeAll(keepingCapacity: true)
+                additions.removeAll(keepingCapacity: true)
+            }
+
+            for row in section.rows {
+                switch row.kind {
+                case .remove:
+                    removals.append(row)
+                case .add:
+                    additions.append(row)
+                case .context:
+                    flush()
+                    appendPair(leftCell(row), rightCell(row))
+                case .hunkHeader:
+                    flush()
+                    rows.append(
+                        DiffSplitRow(id: nextId, header: row.text, left: nil, right: nil))
+                    nextId += 1
+                }
+            }
+            flush()
+            built.append(
+                DiffSplitSection(hunk: section.hunk, header: section.header, rows: rows))
+        }
+        return (built, leftLongest, rightLongest)
+    }
+
+    /// The old side of a row: removals and the old half of a context line.
+    private nonisolated static func leftCell(_ row: Row) -> DiffSplitCell? {
+        switch row.kind {
+        case .add, .hunkHeader:
+            return nil
+        case .remove:
+            return DiffSplitCell(
+                number: row.old, sign: row.sign, kind: .remove, text: row.text,
+                anchor: row.anchor, tokens: row.tokens)
+        case .context:
+            return DiffSplitCell(
+                number: row.old, sign: row.sign, kind: .context, text: row.text,
+                anchor: Int(row.old).map { LineAnchor(side: .old, line: $0) },
+                tokens: row.tokens)
+        }
+    }
+
+    /// The new side of a row: additions and the new half of a context line.
+    private nonisolated static func rightCell(_ row: Row) -> DiffSplitCell? {
+        switch row.kind {
+        case .remove, .hunkHeader:
+            return nil
+        case .add, .context:
+            return DiffSplitCell(
+                number: row.new, sign: row.sign, kind: row.kind, text: row.text,
+                anchor: row.anchor, tokens: row.tokens)
+        }
     }
 }
 #endif

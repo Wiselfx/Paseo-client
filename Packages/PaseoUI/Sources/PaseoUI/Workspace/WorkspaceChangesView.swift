@@ -29,6 +29,7 @@ struct WorkspaceChangesView: View {
     @AppStorage(PaseoSettingsKeys.diffHideWhitespace) private var hideWhitespace = false
     @AppStorage(PaseoSettingsKeys.diffWrapLongLines) private var wrapLongLines = false
     @AppStorage(PaseoSettingsKeys.diffCollapseAllHunks) private var collapseAllHunks = false
+    @AppStorage(PaseoSettingsKeys.diffSplitLayout) private var splitLayout = false
     /// The latest compare-switch reload. Each flip chains onto the previous one so quick
     /// Uncommitted/Base toggles finish in order rather than racing.
     @State private var diffReload: Task<Void, Never>?
@@ -427,6 +428,8 @@ struct WorkspaceChangesView: View {
     private var moreMenu: some View {
         Menu {
             Section("Diff options") {
+                // Upstream: workspace.git.diff.split ("Side-by-side diff") in the layout dropdown.
+                Toggle("Side-by-side diff", isOn: $splitLayout).tint(Palette.toggleTint)
                 // Upstream: packages/app/src/git/diff-pane.tsx:842-844; en.ts:983 ("Hide whitespace").
                 Toggle("Hide whitespace", isOn: $hideWhitespace).tint(Palette.toggleTint)
                 Toggle("Wrap long lines", isOn: $wrapLongLines).tint(Palette.toggleTint)
