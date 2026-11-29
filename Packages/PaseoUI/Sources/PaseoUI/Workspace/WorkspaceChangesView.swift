@@ -520,9 +520,26 @@ struct WorkspaceChangesView: View {
     }
 
     @ViewBuilder private var autoMergeSection: some View {
-        let state = autoMergeState
-        Toggle("Auto-merge (squash)", isOn: autoMergeBinding).tint(Palette.toggleTint)
-            .disabled(state == nil && extras.prBadge == nil)
+        if autoMergeState == true {
+            // Upstream's disarm action is labelled with the state it leaves behind.
+            Button("Auto-merge enabled") { setAutoMerge(enabled: false) }
+        } else {
+            // Upstream surfaces one enable action per merge method; the toggle used to offer
+            // only squash, which left merge and rebase unavailable.
+            gitMenuItem("Auto merge (squash)", reason: autoMergeUnavailableReason) {
+                setAutoMerge(enabled: true, method: .squash)
+            }
+            gitMenuItem("Auto merge (merge)", reason: autoMergeUnavailableReason) {
+                setAutoMerge(enabled: true, method: .merge)
+            }
+            gitMenuItem("Auto merge (rebase)", reason: autoMergeUnavailableReason) {
+                setAutoMerge(enabled: true, method: .rebase)
+            }
+        }
+    }
+
+    private var autoMergeUnavailableReason: String? {
+        canMergePR ? nil : "no open \(wording.abbreviation)"
     }
 
     /// Read from the forge facts when the daemon sent them: present object means auto-merge is
@@ -536,21 +553,18 @@ struct WorkspaceChangesView: View {
         }
     }
 
-    private var autoMergeBinding: Binding<Bool> {
-        Binding(
-            get: { autoMergeState ?? false },
-            set: { wants in
-                Task {
-                    let ok = await gitActions.setAutoMerge(enabled: wants, method: wants ? .squash : nil)
-                    if ok {
-                        Haptics.success()
-                        showToast(wants ? "Auto-merge enabled" : "Auto-merge disabled")
-                        await reload()
-                    } else {
-                        Haptics.failure()
-                    }
-                }
-            })
+    private func setAutoMerge(enabled: Bool, method: PullRequestMergeMethod? = nil) {
+        Task {
+            let ok = await gitActions.setAutoMerge(
+                enabled: enabled, method: enabled ? method : nil)
+            if ok {
+                Haptics.success()
+                showToast(enabled ? "Auto-merge enabled" : "Auto-merge disabled")
+                await reload()
+            } else {
+                Haptics.failure()
+            }
+        }
     }
 
     // MARK: Forge setup callout
