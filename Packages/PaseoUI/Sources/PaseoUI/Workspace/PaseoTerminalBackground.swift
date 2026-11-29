@@ -14,7 +14,8 @@ enum PaseoTerminalBackground {
     static func apply(to view: TerminalView, coordinator: PaseoTerminalCoordinator) {
         let traits = view.traitCollection
         let key = PaseoTerminalCoordinator.BackgroundKey(
-            style: traits.userInterfaceStyle, pureBlack: traits.pureBlack)
+            style: traits.userInterfaceStyle, pureBlack: traits.pureBlack,
+            themeChoice: traits.themeChoice)
         guard coordinator.appliedBackground != key else { return }
         coordinator.appliedBackground = key
         view.nativeBackgroundColor = UIColor(Palette.panel).resolvedColor(with: traits)

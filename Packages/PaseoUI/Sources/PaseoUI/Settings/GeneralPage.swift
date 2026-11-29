@@ -10,6 +10,7 @@ struct GeneralPage: View {
         PageList {
             GeneralAppearanceSection()
             GeneralFontsSection()
+            GeneralSyntaxSection()
             GeneralYouSection()
             GeneralFeedbackSection()
             GeneralNotificationsSection()

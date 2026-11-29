@@ -16,9 +16,12 @@ struct ClaudeHighlightedCode: View {
 
     @State private var highlighted: AttributedString?
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(ClaudeSyntaxTheme.storageKey) private var syntaxThemeChoice =
+        ClaudeSyntaxTheme.defaultValue.rawValue
 
     private var syntaxTheme: ClaudeCodeSyntaxTheme {
-        colorScheme == .dark ? .dark : .light
+        let choice = ClaudeSyntaxTheme(rawValue: syntaxThemeChoice) ?? .defaultValue
+        return choice.resolved(dark: colorScheme == .dark)
     }
 
     /// Identity of the request: language, theme, the text's length and whether the turn is still

@@ -32,6 +32,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     struct BackgroundKey: Equatable {
         var style: UIUserInterfaceStyle
         var pureBlack: Bool
+        var themeChoice: ClaudeAppearance
     }
     var appliedBackground: BackgroundKey?
     /// The font size the view was last configured with — live re-application on a Code size

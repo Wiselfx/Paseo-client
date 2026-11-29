@@ -17,7 +17,8 @@ struct ToastWindowHost: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.apply(
             colorScheme: context.environment.colorScheme,
-            pureBlack: context.environment.pureBlack)
+            pureBlack: context.environment.pureBlack,
+            themeChoice: context.environment.themeChoice)
     }
 
     static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
@@ -30,15 +31,19 @@ struct ToastWindowHost: UIViewRepresentable {
         @MainActor private var window: ToastWindow?
         @MainActor private var colorScheme: ColorScheme?
         @MainActor private var pureBlack = false
+        @MainActor private var themeChoice = ClaudeAppearance.system
 
         init(center: ToastCenter) {
             self.center = center
         }
 
         /// The window is separate from the app's, so it does not inherit the in-app appearance.
-        @MainActor func apply(colorScheme: ColorScheme, pureBlack: Bool) {
+        @MainActor func apply(
+            colorScheme: ColorScheme, pureBlack: Bool, themeChoice: ClaudeAppearance
+        ) {
             self.colorScheme = colorScheme
             self.pureBlack = pureBlack
+            self.themeChoice = themeChoice
             applyAppearance()
         }
 
@@ -47,6 +52,7 @@ struct ToastWindowHost: UIViewRepresentable {
             guard let window, let colorScheme else { return }
             window.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
             window.traitOverrides[PureBlackTrait.self] = pureBlack
+            window.traitOverrides[ThemeChoiceTrait.self] = themeChoice
         }
 
         @MainActor func attach() {

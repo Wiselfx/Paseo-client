@@ -24,10 +24,10 @@ enum ProseWarmup {
         let texts = store.turns.suffix(limit).reversed().flatMap { proseTexts(of: $0) }
         guard !texts.isEmpty else { return }
         let home = store.agent?.cwd
-        let dark = currentUserInterfaceIsDark()
+        let theme = currentSyntaxTheme()
         openTask?.cancel()
         openTask = Task(priority: .userInitiated) {
-            await warm(texts: texts, home: home, dark: dark)
+            await warm(texts: texts, home: home, theme: theme)
         }
     }
 
@@ -38,10 +38,10 @@ enum ProseWarmup {
     @MainActor
     static func startForMessages(_ texts: [String], home: String?) {
         guard !texts.isEmpty else { return }
-        let dark = currentUserInterfaceIsDark()
+        let theme = currentSyntaxTheme()
         prefetchTask?.cancel()
         prefetchTask = Task(priority: .userInitiated) {
-            await warm(texts: texts, home: home, dark: dark)
+            await warm(texts: texts, home: home, theme: theme)
         }
     }
 
@@ -63,10 +63,19 @@ enum ProseWarmup {
         return style == .dark
     }
 
+    /// The user's chosen syntax theme, resolved for the current scheme. The warm-up must key the
+    /// same highlight the view will ask for, or its work is wasted.
+    @MainActor
+    private static func currentSyntaxTheme() -> ClaudeCodeSyntaxTheme {
+        let raw = UserDefaults.standard.string(forKey: ClaudeSyntaxTheme.storageKey) ?? ""
+        let choice = ClaudeSyntaxTheme(rawValue: raw) ?? .defaultValue
+        return choice.resolved(dark: currentUserInterfaceIsDark())
+    }
+
     /// `@concurrent`: the parse and highlight run off the main actor, which the `Task` started from
     /// the main actor would otherwise inherit.
     @concurrent
-    private static func warm(texts: [String], home: String?, dark: Bool) async {
+    private static func warm(texts: [String], home: String?, theme: ClaudeCodeSyntaxTheme) async {
         var code: [(language: String?, content: String)] = []
         for text in texts {
             if Task.isCancelled { return }
@@ -79,7 +88,6 @@ enum ProseWarmup {
                 collectCode(document.blocks, into: &code)
             }
         }
-        let theme: ClaudeCodeSyntaxTheme = dark ? .dark : .light
         for block in code {
             if Task.isCancelled { return }
             _ = await CodeHighlighter.shared.highlight(block.content, language: block.language, theme: theme)
