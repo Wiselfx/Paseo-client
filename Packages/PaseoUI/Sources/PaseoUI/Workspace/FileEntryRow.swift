@@ -45,7 +45,7 @@ struct FileEntryRow: View {
         .contextMenu {
             if !entry.isDirectory {
                 Button("Add to chat", systemImage: "at") {
-                    mentionInChat?(relativePath)
+                    mentionInChat?.attach(relativePath)
                 }
             }
             Button("Share…", systemImage: "square.and.arrow.up", action: onShare)

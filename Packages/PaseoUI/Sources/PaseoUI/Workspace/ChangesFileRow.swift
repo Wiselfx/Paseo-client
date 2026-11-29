@@ -14,6 +14,7 @@ struct ChangesFileRow: View {
     let onDiscard: () -> Void
 
     @Environment(\.toast) private var toast
+    @Environment(\.mentionInChat) private var mentionInChat
 
     var body: some View {
         let style = statusStyle
@@ -52,6 +53,11 @@ struct ChangesFileRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(style.word) \(file.path), plus \(file.additions), minus \(file.deletions)")
         .contextMenu {
+            if let mentionInChat {
+                Button("Add to chat", systemImage: "at") {
+                    mentionInChat.attach(file.path)
+                }
+            }
             Button("Copy path", systemImage: "doc.on.doc") {
                 Clipboard.copy(URL(filePath: cwd).appending(path: file.path).path())
                 toast?.show("Path copied")

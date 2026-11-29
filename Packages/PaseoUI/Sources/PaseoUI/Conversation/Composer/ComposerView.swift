@@ -79,6 +79,9 @@ struct ComposerView: View {
     @State private var expandVisible = false
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
+    /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
+    @Environment(\.chatMentionAction) private var chatMentionAction
+    @Environment(\.shellDrawer) private var shellDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
@@ -420,13 +423,21 @@ struct ComposerView: View {
                 showForgePicker = false
             }))
         .modifier(ComposerVoiceWiring(controller: controller))
-        // M17: drop a file row (Files tree / Changes list) onto the composer to attach it as a
-        // workspace-file mention.
-        .dropDestination(for: String.self) { items, _ in
-            guard let path = items.first else { return false }
-            insertFileMention(path)
+        // CP15: a workspace file row dragged from Files attaches a workspace-file pill, as
+        // upstream's file-tree drag does. Refused while an upload is in flight, the same window
+        // upstream disables drops in.
+        .dropDestination(for: ComposerDropItem.self) { items, _ in
+            guard !items.isEmpty, !hasUploadingAttachment else { return false }
+            handleDrop(items)
             return true
         }
+        // "Add to chat" from the panel: attach the workspace file here, close the panel and put
+        // the caret back in the field. Also consumed on appear, for a request that landed before
+        // this composer mounted.
+        .onChange(of: chatMentionAction?.requestedWorkspaceFile) { _, _ in
+            consumeWorkspaceFileRequest()
+        }
+        .onAppear(perform: consumeWorkspaceFileRequest)
     }
 
     private var fullScreenComposerBinding: Binding<Bool> {
@@ -840,17 +851,37 @@ struct ComposerView: View {
         focused = true
     }
 
-    /// Dropped-file drag (M17): inserts `@relative/path ` like "Add to chat" does.
-    private func insertFileMention(_ relPath: String) {
-        let trimmed = relPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let mention = "@\(trimmed) "
-        if text.isEmpty {
-            text = mention
-        } else if text.hasSuffix(" ") || text.hasSuffix("\n") {
-            text += mention
+    // MARK: Workspace files and drops
+
+    /// "Add to chat" or a file-tree drag: a pill, not an `@path` text mention. Upstream attaches
+    /// the file to the focused chat's draft (`use-add-file-to-chat.ts`).
+    private func attachWorkspaceFile(_ path: String) {
+        let file = WorkspaceFileAttachment(path: path)
+        guard !file.path.isEmpty else { return }
+        if let controller, let store {
+            controller.attachmentStore.addWorkspaceFile(file, to: store.agentId)
         } else {
-            text += " " + mention
+            draftTray.addWorkspaceFile(file)
+        }
+    }
+
+    /// The panel's "Add to chat" request, consumed once. The shell's drawer closes and the field
+    /// takes focus, as the text mention does.
+    private func consumeWorkspaceFileRequest() {
+        guard let request = chatMentionAction?.requestedWorkspaceFile else { return }
+        chatMentionAction?.requestedWorkspaceFile = nil
+        attachWorkspaceFile(request.path)
+        focused = true
+        shellDrawer?.close()
+        Haptics.selection()
+    }
+
+    /// A workspace file dragged from the app's own Files tree becomes a workspace-file pill.
+    private func handleDrop(_ items: [ComposerDropItem]) {
+        for item in items {
+            switch item.content {
+            case .path(let path): attachWorkspaceFile(path)
+            }
         }
         focused = true
     }

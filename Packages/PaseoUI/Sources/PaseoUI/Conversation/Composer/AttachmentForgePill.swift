@@ -6,7 +6,8 @@ import UIKit
 import UniformTypeIdentifiers
 import PaseoStore
 
-/// A forge issue/change-request pill: kind icon, "#42" and the kind word.
+/// A no-upload pill: a forge issue/change request ("#42", kind) or a workspace file (name and
+/// relative path, upstream's `workspace_file` pill).
 struct AttachmentForgePill: View {
     let item: ComposerAttachmentItem
     let attachment: AgentAttachment
@@ -23,7 +24,7 @@ struct AttachmentForgePill: View {
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
                     .frame(maxWidth: 110, alignment: .leading)
-                Text(Self.kindWord(attachment))
+                Text(Self.subtitle(attachment))
                     .font(.paseo(.caption))
                     .foregroundStyle(Palette.tertiaryInk)
                     .lineLimit(1)
@@ -40,16 +41,23 @@ struct AttachmentForgePill: View {
     }
 
     private var symbol: String {
-        switch attachment {
+        if attachment.workspaceFilePath != nil { return "doc.text" }
+        return switch attachment {
         case .forgeChangeRequest: "arrow.triangle.branch"
         case .forgeIssue: "exclamationmark.circle"
         default: "doc"
         }
     }
 
+    /// The second line: the workspace path for a file (upstream's subtitle), else the kind word.
+    static func subtitle(_ attachment: AgentAttachment) -> String {
+        attachment.workspaceFilePath ?? kindWord(attachment)
+    }
+
     /// "Pull request", "Merge request" or "Issue": under the number, and in the pill's spoken label.
     static func kindWord(_ attachment: AgentAttachment) -> String {
-        switch attachment {
+        if attachment.workspaceFilePath != nil { return "Workspace file" }
+        return switch attachment {
         case .forgeChangeRequest(let forge):
             forge.forge?.lowercased() == "gitlab" ? "Merge request" : "Pull request"
         case .forgeIssue: "Issue"

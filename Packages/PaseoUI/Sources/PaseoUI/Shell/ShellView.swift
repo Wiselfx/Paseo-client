@@ -229,7 +229,10 @@ public struct ShellView: View {
                     EmptyMain(session: session, onOpenSidebar: { drawer.toggle(.sidebar) })
                 }
             }
-            .environment(\.composerFocusRequested, $composerFocusRequested))
+            .environment(\.composerFocusRequested, $composerFocusRequested)
+            // "Add to chat" from the panel lands here: the composer consumes the request and
+            // adds the workspace-file pill to its own tray (conversation or draft).
+            .environment(\.chatMentionAction, mentionAction))
     }
 
     private var panel: AnyView {

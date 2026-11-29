@@ -50,6 +50,20 @@ final class ComposerAttachmentStore {
         add(item, to: id, store: store)
     }
 
+    /// Adds a workspace file "Add to chat" or a file-tree drag asked for. No bytes, no upload:
+    /// the whole file rides the send as a text reference (`Workspace file: <path>`), as upstream's
+    /// `workspace_file` does. A path already in the tray is ignored — upstream deduplicates the
+    /// same path and selection (`appendWorkspaceFileAttachment`).
+    func addWorkspaceFile(_ file: WorkspaceFileAttachment, to id: String) {
+        let attachment = file.agentAttachment
+        let alreadyAttached = items[id]?.contains { $0.phase == .attached(attachment) } ?? false
+        guard !alreadyAttached else { return }
+        let item = ComposerAttachmentItem(
+            fileName: file.fileName, mimeType: "text/plain", byteCount: 0, data: Data(),
+            thumbnail: nil, phase: .attached(attachment))
+        items[id, default: []].append(item)
+    }
+
     /// Retry for a failed item. Only an item that still has bytes can be re-sent: the retry button
     /// on a pill whose *read* failed (`addImage`/`addFile` decode or file error, no data) has
     /// nothing to upload, and re-phasing it would push a 0-byte file at the agent.
