@@ -15,6 +15,9 @@ struct SheetScaffold<Content: View>: View {
     private let detents: SheetDetents
     private let confirm: SheetConfirm?
     private let onClose: (() -> Void)?
+    /// A secondary toolbar action, such as a link out to a full document. Kept separate from
+    /// `confirm`, which is the sheet's primary Done/Save action.
+    private let trailingToolbar: (() -> AnyView)?
     private let content: Content
 
     @Environment(\.dismiss) private var dismiss
@@ -26,12 +29,14 @@ struct SheetScaffold<Content: View>: View {
         detents: SheetDetents = .large,
         confirm: SheetConfirm? = nil,
         onClose: (() -> Void)? = nil,
+        trailingToolbar: (() -> AnyView)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.detents = detents
         self.confirm = confirm
         self.onClose = onClose
+        self.trailingToolbar = trailingToolbar
         self.content = content()
     }
 
@@ -62,6 +67,9 @@ struct SheetScaffold<Content: View>: View {
                     Button("Discard changes", role: .destructive) { close() }
                     Button("Keep editing", role: .cancel) {}
                 }
+        }
+        if let trailingToolbar {
+            ToolbarItem(placement: .topBarTrailing) { trailingToolbar() }
         }
         if let confirm {
             ToolbarItem(placement: .confirmationAction) {
