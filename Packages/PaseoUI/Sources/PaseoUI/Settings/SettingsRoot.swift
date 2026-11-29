@@ -128,6 +128,7 @@ struct SettingsRoot: View {
         case .providers: ProvidersPage(session: session)
         case .provider(let id): ProviderPage(session: session, providerID: id)
         case .plugins: PluginGalleryPage(session: session)
+        case .plugin(let id): PluginSettingsPage(session: session, pluginID: id)
         case .pluginListing(let id): PluginListingPage(session: session, listingID: id)
         case .about: AboutPage(session: session)
         case .diagnostics: DiagnosticsPage(session: session)
