@@ -177,7 +177,12 @@ final class AppModel {
     /// A tap on a saved host: reuse its live session, or connect it and preselect its details.
     func connectToSaved(_ id: UUID) async {
         if let session = fleet.session(for: id) {
-            if fleet.primaryHostID != id { activateFleetHost(id, session: session) }
+            // Activate whenever the shell is not already on this session. A removed current host
+            // leaves `currentHostID` nil while a background connect can make this host primary;
+            // comparing only `primaryHostID` would then keep the removed session on screen.
+            if currentHostID != id || fleet.primaryHostID != id {
+                activateFleetHost(id, session: session)
+            }
             return
         }
         guard let saved = savedHosts.host(id) else {
@@ -492,13 +497,24 @@ final class AppModel {
             connections.removeValue(forKey: id)?.disconnect()
         }
 
-        guard let current = currentHostID, fleet.session(for: current) == nil else { return }
-        currentHostID = fleet.primaryHostID
-        connection = fleet.primaryHostID.flatMap { connections[$0] }
-        if let primary = fleet.primaryHostID, let session = fleet.session(for: primary) {
-            phase = .connected(session)
-            watchAgentDirectory(session: session)
+        // The shell follows the fleet's primary whenever the host it renders is gone (removed,
+        // merged away) or it has none. `currentHostID` is nil right after the current host was
+        // removed while another host's background connect was in flight, so a nil id must not
+        // skip the repair; with nothing connected the shell returns to the connect screen.
+        guard let primaryID = fleet.primaryHostID, savedIDs.contains(primaryID),
+            let primarySession = fleet.session(for: primaryID)
+        else {
+            currentHostID = nil
+            connection = nil
+            phase = .setup(.idle)
+            refreshHostContext()
+            return
         }
+        guard currentHostID != primaryID else { return }
+        currentHostID = primaryID
+        connection = connections[primaryID]
+        phase = .connected(primarySession)
+        watchAgentDirectory(session: primarySession)
         refreshHostContext()
     }
 
