@@ -61,9 +61,6 @@ final class DraftAttachmentTray {
                     if let index = items.firstIndex(where: { $0.id == item.id }) {
                         items[index] = item
                     }
-                case .failure(.unopenable):
-                    items.removeAll { $0.id == item.id }
-                    error = "Couldn't open \(name)."
                 case .failure(.unreadable):
                     items.removeAll { $0.id == item.id }
                     error = "Couldn't read \(name)."

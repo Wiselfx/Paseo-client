@@ -80,7 +80,7 @@ struct FileViewerTopBar: View {
                     Button {
                         mentionInChat.attach(relativePath)
                     } label: {
-                        Image(systemName: "at")
+                        Image(systemName: "plus.bubble")
                             .font(.glyph(.regular, weight: .light))
                             .foregroundStyle(Palette.tertiaryInk)
                             .frame(width: 44, height: 44)

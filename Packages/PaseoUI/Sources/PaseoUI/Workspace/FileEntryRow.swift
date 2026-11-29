@@ -24,7 +24,7 @@ struct FileEntryRow: View {
     let onDelete: () -> Void
 
     @Environment(\.toast) private var toast
-    /// "Mention in chat" from a row's long-press; nil disables the action.
+    /// "Add to chat" from a row's long-press; nil disables the action.
     @Environment(\.mentionInChat) private var mentionInChat
 
     private var accessory: ListRow.Accessory {
@@ -33,6 +33,16 @@ struct FileEntryRow: View {
     }
 
     var body: some View {
+        if entry.isDirectory {
+            row
+        } else {
+            row.draggable(relativePath)
+        }
+    }
+
+    /// The row itself. Only files are draggable: dragging a folder would attach a workspace-file
+    /// pill for a path that is not a file (upstream drags file headers only).
+    private var row: some View {
         ListRow(
             title: entry.name,
             subtitle: subtitle,
@@ -41,10 +51,9 @@ struct FileEntryRow: View {
             action: onOpen
         )
         .background(isRevealed ? Palette.chip.opacity(0.9) : Color.clear)
-        .draggable(relativePath)
         .contextMenu {
             if !entry.isDirectory {
-                Button("Add to chat", systemImage: "at") {
+                Button("Add to chat", systemImage: "plus.bubble") {
                     mentionInChat?.attach(relativePath)
                 }
             }

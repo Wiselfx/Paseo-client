@@ -184,8 +184,6 @@ extension ComposerAttachmentStore {
                 guard let self, self.replaceFile(file, for: item.id, in: id) else { return }
                 self.setPhase(.pending, for: item.id, in: id)
                 self.resumePump(id, store: store)
-            case .failure(.unopenable):
-                self?.setPhase(.failed("Couldn't open \(item.fileName)."), for: item.id, in: id)
             case .failure(.unreadable):
                 self?.setPhase(.failed("Couldn't read \(item.fileName)."), for: item.id, in: id)
             case .failure(.tooLarge):

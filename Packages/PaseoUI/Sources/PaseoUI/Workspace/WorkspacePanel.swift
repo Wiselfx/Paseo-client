@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 extension EnvironmentValues {
-    /// The action a "Mention in chat" button triggers. Internal, so the panel's pages can reach
+    /// The action an "Add to chat" button triggers. Internal, so the panel's pages can reach
     /// it without widening their fixed constructors. Nil disables the action.
     @Entry var mentionInChat: ChatMentionAction?
     /// The live-file watch (T11) for the workspace the panel shows. Published by the panel;

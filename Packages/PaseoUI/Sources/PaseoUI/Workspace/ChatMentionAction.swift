@@ -1,10 +1,8 @@
 #if canImport(UIKit)
-import Foundation
 import Observation
-import PaseoProtocol
 import SwiftUI
 
-/// "Mention in chat" for the workspace panel's pages: inserts `@relative/path ` into the composer on
+/// "Add to chat" for the workspace panel's pages: inserts `@relative/path ` into the composer on
 /// screen (see `ShellView`). The shell creates one for its lifetime and installs its handler at
 /// startup, the same way it wires `ShellDrawer`.
 ///
@@ -36,50 +34,6 @@ final class ChatMentionAction {
         guard !file.path.isEmpty else { return }
         requestCount += 1
         requestedWorkspaceFile = WorkspaceFileRequest(id: requestCount, path: file.path)
-    }
-}
-
-/// One "Add to chat" request. The id keeps two requests for the same path distinct, so the
-/// composer's `onChange` fires on the second press even though the path did not change.
-struct WorkspaceFileRequest: Equatable, Identifiable {
-    let id: Int
-    let path: String
-}
-
-/// A workspace file referenced from the composer without uploading its bytes. Upstream's
-/// `createWorkspaceFileAttachment` (`packages/app/src/attachments/workspace-file.ts`) normalizes
-/// the path the same way and turns the pill into a text attachment at submit:
-/// `title` is the file name, `text` is `Workspace file: <path>`.
-struct WorkspaceFileAttachment: Equatable, Sendable {
-    let path: String
-
-    init(path: String) {
-        var normalized = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        if normalized.hasPrefix("./") { normalized.removeFirst(2) }
-        self.path = normalized
-    }
-
-    var fileName: String {
-        path.split(separator: "/").last.map(String.init) ?? path
-    }
-
-    /// What rides the send: no upload, a text attachment the daemon expands in the prompt.
-    var agentAttachment: AgentAttachment {
-        .text(AgentAttachment.TextAttachment(text: "Workspace file: \(path)", title: fileName))
-    }
-}
-
-extension AgentAttachment {
-    /// The workspace path of a workspace-file attachment, or nil for any other text attachment.
-    /// The pill and its spoken label read it; the wire shape stays upstream's (`type: "text"`).
-    var workspaceFilePath: String? {
-        guard case .text(let text) = self,
-            let firstLine = text.text.split(
-                separator: "\n", maxSplits: 1, omittingEmptySubsequences: false
-            ).first,
-            firstLine.hasPrefix("Workspace file: ")
-        else { return nil }
-        return String(firstLine.dropFirst("Workspace file: ".count))
     }
 }
 

@@ -3,7 +3,6 @@ import PaseoStore
 import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 /// The one composer (R6 §5): the conversation's two-row card, and the draft's card once it is
 /// expanded. Every derived value (`canSend`, `slashQuery`, `mentionQuery`) is computed here, so
@@ -900,9 +899,17 @@ struct ComposerView: View {
 
     /// Raster images are left to image handling, as upstream's `droppedItemsToSelectedFiles` does
     /// (`isRasterImagePath`); everything else goes through the file upload path.
+    ///
+    /// The set mirrors upstream's `RASTER_IMAGE_MIME_TYPE_BY_EXTENSION` exactly, rather than
+    /// `UTType.conforms(to: .image)`: SVG, ICO and DNG conform to `.image` but are files upstream
+    /// (commit 2c27f21a9, "Treat SVG attachments as files"). Routing one of those down the image
+    /// path fails, because `ComposerImageProcessor` cannot decode it.
+    private static let rasterImageExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff",
+    ]
+
     private func isRasterImage(_ url: URL) -> Bool {
-        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-        return type.conforms(to: .image)
+        Self.rasterImageExtensions.contains(url.pathExtension.lowercased())
     }
 
     /// A dropped image file: read it off main (a dropped URL may need its security scope), then
@@ -919,7 +926,13 @@ struct ComposerView: View {
                 reportAttachmentError("Couldn't read \(url.lastPathComponent).")
                 return
             }
-            attachImage(data, fileName: url.lastPathComponent)
+            // The bytes are re-encoded to JPEG, so the name must not keep the source extension
+            // (a `photo.heic` pill would ride a JPEG body). Keep the user's base name, like
+            // upstream's `fileName: file.name`, and swap the extension.
+            let base = url.deletingPathExtension().lastPathComponent
+            attachImage(
+                data,
+                fileName: base.isEmpty ? "dropped-\(UUID().uuidString.prefix(8)).jpg" : "\(base).jpg")
         }
     }
 

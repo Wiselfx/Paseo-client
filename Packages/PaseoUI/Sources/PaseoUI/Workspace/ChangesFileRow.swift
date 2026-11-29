@@ -17,8 +17,19 @@ struct ChangesFileRow: View {
     @Environment(\.mentionInChat) private var mentionInChat
 
     var body: some View {
+        if file.isDeleted {
+            row
+        } else {
+            row.draggable(file.path)
+        }
+    }
+
+    /// The row itself. A deleted file is neither draggable nor offered "Add to chat": upstream
+    /// passes `fileExists={!file.isDeleted}` to the actions menu, which hides the action, and
+    /// disables its drag source the same way (`git/file-header.tsx`).
+    private var row: some View {
         let style = statusStyle
-        Button(action: onOpen) {
+        return Button(action: onOpen) {
             HStack(spacing: Space.md) {
                 Text(style.letter)
                     .font(.paseo(.codeCaption, weight: .semibold))
@@ -48,13 +59,12 @@ struct ChangesFileRow: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .contentShape(.rect)
-            .draggable(file.path)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(style.word) \(file.path), plus \(file.additions), minus \(file.deletions)")
         .contextMenu {
-            if let mentionInChat {
-                Button("Add to chat", systemImage: "at") {
+            if let mentionInChat, !file.isDeleted {
+                Button("Add to chat", systemImage: "plus.bubble") {
                     mentionInChat.attach(file.path)
                 }
             }
