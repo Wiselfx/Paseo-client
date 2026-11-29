@@ -15,6 +15,10 @@ import SwiftUI
 /// the foreground, and — on the on-device path only — after ~2 s of silence. The daemon decides
 /// its own segment commits, and upstream leaves stopping to the user on that path.
 ///
+/// DV13: capture runs `.voiceChat` with the input node's voice processing (echo cancellation)
+/// enabled, so the mic cancels the app's own playback instead of transcribing it — upstream's
+/// `expo-two-way-audio` engine enables the same.
+///
 /// The level never reaches the main actor: the tap maps it with `AudioLevelMeter` straight into
 /// `waveform` on the audio thread (H1 §3), and the bars read it from their own display link.
 @MainActor @Observable
@@ -112,7 +116,9 @@ final class DictationController: NSObject {
     override init() {
         let buffer = LiveWaveformBuffer()
         waveform = buffer
-        meter = AudioLevelMeter(band: .dictation, buffer: buffer)
+        // DV13: dictation captures through the voice-processing IO unit (`.voiceChat`), which
+        // applies AGC, so the meter uses the `.voiceChat` band, not the raw `.measurement` one.
+        meter = AudioLevelMeter(band: .voiceChat, buffer: buffer)
         super.init()
     }
 
@@ -231,6 +237,18 @@ final class DictationController: NSObject {
         }
         guard generation == self.generation else {
             // Stopped while the session was coming up: give it straight back.
+            pendingDeactivation = Task { await Self.deactivateSession() }
+            isStarting = false
+            return
+        }
+        // DV13: echo-cancelled capture. Upstream enables voice processing on the input node
+        // (`expo-two-way-audio` `AudioEngine.setup`), so the mic cancels the app's own playback
+        // instead of transcribing it. The switch reconfigures the IO unit and changes the input
+        // node's output format, so it runs off-main and must finish before the tap reads that
+        // format.
+        await Self.enableVoiceProcessing(VoiceInputNodeBox(node: engine.inputNode))
+        guard generation == self.generation else {
+            // Stopped while the graph was being prepared: give the session straight back.
             pendingDeactivation = Task { await Self.deactivateSession() }
             isStarting = false
             return
@@ -826,9 +844,29 @@ final class DictationController: NSObject {
     /// pool rather than the main actor.
     nonisolated private static func activateSession() async throws {
         let session = AVAudioSession.sharedInstance()
+        // DV13: `.voiceChat` is the mode voice processing needs; upstream runs dictation
+        // through the same `.voiceChat` engine (`expo-two-way-audio`
+        // `AudioEngine.setupAudioSession`).
         try session.setCategory(
-            .playAndRecord, mode: .measurement, options: [.duckOthers, .allowBluetoothHFP])
+            .playAndRecord, mode: .voiceChat,
+            options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP])
         try session.setActive(true, options: .notifyOthersOnDeactivation)
+    }
+
+    /// DV13: enable the input node's voice processing (echo cancellation, AGC, noise
+    /// suppression), like upstream's `AudioEngine.setup`. The switch reconfigures the hardware
+    /// IO unit and is the longest block on the start path, so it runs off-main; it must finish
+    /// before the tap's format is read, because enabling it changes the input node's output
+    /// format. A device that refuses it keeps capturing, just without AEC.
+    nonisolated private static func enableVoiceProcessing(_ box: VoiceInputNodeBox) async {
+        do {
+            try box.node.setVoiceProcessingEnabled(true)
+        } catch {
+            let nsError = error as NSError
+            VoiceLog.log.error(
+                "dictation: voice processing unavailable, continuing without AEC — \(nsError.domain, privacy: .public) \(nsError.code)"
+            )
+        }
     }
 
     /// Never deactivates the session realtime voice is recording through (E1 §3): dictation's
@@ -839,10 +877,10 @@ final class DictationController: NSObject {
         guard !voiceOwnsSession else { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        // Give the app its idle category back. `.measurement` without `.defaultToSpeaker` would
-        // otherwise outlive the recording: `SoundCues` builds its engine once and only sets
-        // `.ambient` on that first build, so after a single dictation every cue (and anything
-        // else playing through that engine) comes out of the earpiece at call volume.
+        // Give the app its idle category back. `.voiceChat` is a `.playAndRecord` category, so
+        // it must not outlive the recording: every later sound the app makes would otherwise go
+        // through the voice-processing chain (and the receiver) instead of the normal route.
+        // `SoundCues` builds its engine once and only sets `.ambient` on that first build.
         try? session.setCategory(.ambient, options: [.mixWithOthers])
     }
 
