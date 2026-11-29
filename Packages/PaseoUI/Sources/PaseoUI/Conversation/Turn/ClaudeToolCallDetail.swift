@@ -9,6 +9,7 @@ struct ClaudeToolCallDetail: View {
     let call: ToolCall
 
     private var status: ToolCallPresentation.Status { ToolCallPresentation(call).status }
+    private var planOutcome: PlanOutcome? { ToolCallPresentation(call).planOutcome }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -55,7 +56,7 @@ struct ClaudeToolCallDetail: View {
                     .textSelection(.enabled)
             }
         case .plan(let text):
-            Text(text).font(.paseo(.callout)).foregroundStyle(Palette.ink).textSelection(.enabled)
+            PlanCard(text: text, outcome: planOutcome)
         case .worktreeSetup(_, _, let log):
             ClaudeCodeBlock(output: log)
         case .unknown(_, let raw):

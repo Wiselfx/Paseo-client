@@ -13,6 +13,8 @@ struct PermissionQuestionCard: View {
     let request: AgentPermissionRequest
     /// The chosen button's title while the daemon confirms.
     let pendingTitle: String?
+    /// The last answer was not confirmed; shown above the re-armed buttons.
+    let responseError: String?
     /// Reports the chosen answer to the parent, which sends it.
     let onAnswer: (String, AgentPermissionResponse) -> Void
 
@@ -57,6 +59,15 @@ struct PermissionQuestionCard: View {
                     }
                 }
             }
+            if let responseError {
+                Label(responseError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.paseo(.footnote, weight: .medium))
+                    .foregroundStyle(Palette.failureInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+            }
             let allAnswered = form.questions.indices.allSatisfy {
                 questionState.isAnswered(index: $0, form: form)
             }
@@ -67,7 +78,7 @@ struct PermissionQuestionCard: View {
                         title: dismissTitle, variant: .secondary,
                         isPending: pendingTitle == dismissTitle, answering: answering
                     ) {
-                        onAnswer(dismissTitle, .denying(message: "Dismissed by user"))
+                        dismiss(dismissTitle)
                     }
                 }
                 PermissionAnswerButton(
@@ -91,6 +102,24 @@ struct PermissionQuestionCard: View {
 
     private func submit() {
         onAnswer("Submit", submitResponse())
+    }
+
+    /// Upstream `shouldSubmitEmptyOnDismiss` (`packages/app/src/components/question-form-card-core.ts:138`):
+    /// every question is an optional free-text prompt, so dismissing is an empty answer rather
+    /// than a denial. Any option list or required question makes it a real denial.
+    private var submitsEmptyOnDismiss: Bool {
+        !form.questions.isEmpty
+            && form.questions.allSatisfy { $0.allowEmpty && $0.options.isEmpty }
+    }
+
+    /// The dismiss button answers with the form as it stands (usually empty strings) when the
+    /// whole form is optional free text; otherwise it sends the protocol's denial.
+    private func dismiss(_ title: String) {
+        if submitsEmptyOnDismiss {
+            onAnswer(title, submitResponse())
+        } else {
+            onAnswer(title, .denying(message: "Dismissed by user"))
+        }
     }
 
     private func submitResponse() -> AgentPermissionResponse {
