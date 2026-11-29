@@ -65,10 +65,38 @@ public struct AttentionTarget: Sendable, Hashable {
     }
 }
 
-/// UserDefaults keys shared by the settings toggle (PaseoUI) and the poster (App).
+/// UserDefaults keys shared by the settings toggles (PaseoUI) and the poster (App).
 public enum AttentionNotificationKeys {
     /// On by default. The OS permission prompt is separate and happens on first use.
     public static let enabled = "paseo.notifications.enabled"
+
+    /// One built-in event a notification can carry. The raw value is its `UserDefaults` key,
+    /// mirroring upstream `notification-preferences.ts` (`agentPermission`, `agentError`,
+    /// `agentFinished`, `terminalNeedsInput`, `terminalFinished`).
+    public enum Event: String, CaseIterable, Sendable, Equatable {
+        case agentPermission = "paseo.notifications.events.agentPermission"
+        case agentError = "paseo.notifications.events.agentError"
+        case agentFinished = "paseo.notifications.events.agentFinished"
+        case terminalNeedsInput = "paseo.notifications.events.terminalNeedsInput"
+        case terminalFinished = "paseo.notifications.events.terminalFinished"
+
+        public var storageKey: String { rawValue }
+
+        /// Upstream defaults: permission, error and terminal needs-input notify; finished turns
+        /// stay quiet until the reader opts in.
+        public var isOnByDefault: Bool {
+            switch self {
+            case .agentPermission, .agentError, .terminalNeedsInput: true
+            case .agentFinished, .terminalFinished: false
+            }
+        }
+
+        /// The stored switch, or the upstream default when the reader never touched it
+        /// (malformed values normalize to the default, as upstream does).
+        public func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+            defaults.object(forKey: rawValue) as? Bool ?? isOnByDefault
+        }
+    }
 }
 
 /// One daemon-confirmed permission answer, kept on the conversation store so card taps
@@ -103,11 +131,28 @@ public struct AttentionIntent: Identifiable, Sendable, Equatable {
     public var terminalId: String? { target.terminalId }
 }
 
+extension AttentionIntent {
+    /// The built-in switch that governs this notification, matching upstream
+    /// `shouldDeliverNotification` (`notification-preferences.ts`). Nil for a reason this build
+    /// does not know yet, which is delivered rather than silently dropped.
+    public var notificationEvent: AttentionNotificationKeys.Event? {
+        switch (target.kind, reason ?? "") {
+        case (.agent, "permission"): .agentPermission
+        case (.agent, "error"): .agentError
+        case (.agent, "finished"): .agentFinished
+        case (.terminal, "needs_input"): .terminalNeedsInput
+        case (.terminal, "finished"): .terminalFinished
+        default: nil
+        }
+    }
+}
+
 /// Turns daemon attention events into deduped notification intents. Pure Foundation +
 /// Observation so it is tested on Linux; the app decides whether to post them.
 ///
 /// Rules, matching upstream (`notifyAgentAttention` in the reference app):
-/// - pure `error` attention is never notified;
+/// - pure `error` attention is queued like any other event; the Agent errored switch decides
+///   delivery (upstream made errors governed by preferences rather than hardcoded off);
 /// - an agent the user is currently looking at is suppressed locally as well as by the daemon;
 /// - the daemon's `shouldNotify` is honoured (it already elected the right client);
 /// - events older than or equal to the last one seen for a destination are dropped;
@@ -144,7 +189,6 @@ public final class AttentionCenter {
         if let eventAt, let last = lastEventAt[intentId], last >= eventAt { return nil }
         if let eventAt { lastEventAt[intentId] = eventAt }
 
-        guard attention.reason != .error else { return nil }
         guard attention.shouldNotify else { return nil }
         guard focusedAgentId != agentId else { return nil }
 

@@ -2,10 +2,23 @@
 import PaseoStore
 import SwiftUI
 
-/// General → Notifications: the attention toggle, the sound cue and the test row.
+/// General → Notifications: the master toggle, the per-event switches, the sound cue and the
+/// test row.
 struct GeneralNotificationsSection: View {
     /// M10: post local OS notifications when an agent or terminal needs you. On by default.
     @AppStorage(AttentionNotificationKeys.enabled) private var notificationsEnabled = true
+    /// ST43: one switch per built-in event, matching upstream `notification-preferences.ts`.
+    /// Permission, error and terminal needs-input notify by default; finished turns stay quiet.
+    @AppStorage(AttentionNotificationKeys.Event.agentPermission.rawValue)
+    private var agentPermission = true
+    @AppStorage(AttentionNotificationKeys.Event.agentError.rawValue)
+    private var agentError = true
+    @AppStorage(AttentionNotificationKeys.Event.agentFinished.rawValue)
+    private var agentFinished = false
+    @AppStorage(AttentionNotificationKeys.Event.terminalNeedsInput.rawValue)
+    private var terminalNeedsInput = true
+    @AppStorage(AttentionNotificationKeys.Event.terminalFinished.rawValue)
+    private var terminalFinished = false
     /// M12: attention sound cue level (off | soft | clear), DSH wording. Default off.
     @AppStorage(SoundCueLevel.storageKey) private var soundCueLevel = SoundCueLevel.off.rawValue
 
@@ -51,6 +64,50 @@ struct GeneralNotificationsSection: View {
                 "Play a cue when a task finishes or is blocked. Local notifications while Paseo is open or recently backgrounded. True push while the app is closed is not available without a relay."
             )
         }
+
+        Section {
+            eventRow(
+                "Agent needs permission",
+                subtitle: "Approvals, plans, and questions",
+                isOn: $agentPermission,
+                identifier: "agentPermission")
+            eventRow(
+                "Agent errored",
+                subtitle: "When an agent stops with an error",
+                isOn: $agentError,
+                identifier: "agentError")
+            eventRow(
+                "Agent finished",
+                subtitle: "When an agent completes a turn",
+                isOn: $agentFinished,
+                identifier: "agentFinished")
+            eventRow(
+                "Terminal needs input",
+                subtitle: "When a terminal command is waiting for input",
+                isOn: $terminalNeedsInput,
+                identifier: "terminalNeedsInput")
+            eventRow(
+                "Terminal finished",
+                subtitle: "When a terminal command finishes",
+                isOn: $terminalFinished,
+                identifier: "terminalFinished")
+        } header: {
+            Text("Events")
+        } footer: {
+            Text("Each event can notify you separately. Finished turns stay quiet until you turn them on.")
+        }
+    }
+
+    /// One per-event switch. The master toggle gates every one of them, as upstream disables the
+    /// event card when notifications are paused.
+    private func eventRow(
+        _ title: String, subtitle: String, isOn: Binding<Bool>, identifier: String
+    ) -> some View {
+        ListRow(title: title, subtitle: subtitle, accessory: ListRow.Accessory.toggle(isOn))
+            .panelRow()
+            .opacity(notificationsEnabled ? 1.0 : 0.5)
+            .disabled(!notificationsEnabled)
+            .accessibilityIdentifier("settings.notifications.event.\(identifier)")
     }
 
     /// The test row: the label, the hint and the chip button. The result is an alert, since it
