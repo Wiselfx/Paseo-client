@@ -90,6 +90,7 @@ struct DraftControlsSheet: View {
             case .models:
                 DraftModelPage(
                     models: models, selectedId: draft.modelId, isLoading: providerIsLoading,
+                    providerLabel: draft.providerId.map { catalog.provider($0)?.label ?? $0 },
                     onSelect: { id in
                         selectionCount += 1
                         draft.selectModel(id, catalog: catalog)
