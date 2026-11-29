@@ -66,11 +66,7 @@ struct PaseoSidebar: View {
     /// The sidebar label filter: the raw label name, or "" for All (one at a time, by design).
     @AppStorage("paseo.sidebar.labelFilter") var labelFilter = ""
     /// Shared with the Settings → Sidebar toggle, which owns this row. Hidden by default.
-    @AppStorage("paseo.usage.showInSidebar") var showUsageInSidebar = false
-    /// Shared with Settings → Sidebar; default shown.
-    @AppStorage("paseo.sidebar.showHistory") var showHistory = true
-    /// Shared with Settings → Sidebar; default shown.
-    @AppStorage("paseo.sidebar.showSchedules") var showSchedules = true
+    @AppStorage(SidebarNavKeys.showUsage) var showUsageInSidebar = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.toast) var toast
     /// R5's drawer, for the ⌘K hook: the sidebar owns the Search sheet.
@@ -96,9 +92,7 @@ struct PaseoSidebar: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    SidebarNavigation(
-                        session: session, showHistory: showHistory, showSchedules: showSchedules
-                    ) { sheet = $0 }
+                    SidebarNavigation(session: session) { sheet = $0 }
                     // Reads the agent and workspace lists in its own body (R-1).
                     SidebarDirectoryHost(sidebar: self)
                         .padding(.horizontal, 20)
