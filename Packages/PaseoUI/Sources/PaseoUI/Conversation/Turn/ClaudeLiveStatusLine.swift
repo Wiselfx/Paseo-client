@@ -3,8 +3,12 @@ import Foundation
 import PaseoStore
 import SwiftUI
 
-/// Loader (18 × 14, the accent), the words with the host's highlight band swept across them,
+/// The butterfly loader (18 × 18, the accent), the words with the host's highlight band swept across them,
 /// the turn clock, and "No response yet" after 10 s of silence (doc 08 §2, §3).
+///
+/// The words are one line however long the phrase: `ClaudeActivityLabel` keeps them short and the
+/// `Text` takes one line with a tail ellipsis, so the phrase never changes the row's height. The
+/// words give way to the clock and the badge, which keep their size.
 ///
 /// Nothing here runs at the display rate: the band has its own stepped clock over the words alone
 /// (`ClaudeSweepLabel`), the clock ticks once a second, and the wording lock and the silence badge
@@ -29,14 +33,19 @@ struct ClaudeLiveStatusLine: View {
     var body: some View {
         let next = ClaudeActivity.current(for: turn)
         HStack(spacing: 6) {
-            ClaudeLoader()
+            ButterflyLoader()
             ClaudeSweepLabel(startedAt: wordingChangedAt, rest: Palette.secondaryInk) { ink in
-                Text(activity.text).font(.paseo(.callout)).foregroundStyle(ink)
+                Text(activity.text)
+                    .font(.paseo(.callout))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .id(activity)
             .transition(.asymmetric(insertion: .claudeWordEntrance, removal: .claudeWordExit))
             ClaudeElapsedClock(since: turn.startedAt)
                 .padding(.leading, 2)
+                .layoutPriority(1)
             if overtime {
                 Text("No response yet")
                     .font(.paseo(.caption2, weight: .medium))
@@ -45,6 +54,9 @@ struct ClaudeLiveStatusLine: View {
                     .padding(.leading, 2)
                     .frame(minHeight: 16)
                     .background(Palette.warning.opacity(0.16), in: .rect(cornerRadius: Radius.sm))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
                     .transition(.offset(y: 4).combined(with: .scale(scale: 0.92)).combined(with: .opacity))
             }
             Spacer(minLength: 0)

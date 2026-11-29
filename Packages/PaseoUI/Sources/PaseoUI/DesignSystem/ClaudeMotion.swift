@@ -17,10 +17,6 @@ enum ClaudeMotion {
     static let sweepDelay: Double = 0.3
     /// `--dsh-claude-ease-host-sweep`: `steps(48, end)`.
     static let sweepSteps: Int = 48
-    /// `--dsh-claude-period-dot-rotate`: a loader motion stands this long before another takes over.
-    static let dotRotate: Double = 10
-    /// `--dsh-claude-duration-dot-morph`: the hand-over between two loader motions.
-    static let dotMorph: Double = 0.48
     /// `WORD_LOCK_MS`: a wording stands for at least a second.
     static let wordLock: Double = 1.0
     /// 10 s of silence before "No response yet".

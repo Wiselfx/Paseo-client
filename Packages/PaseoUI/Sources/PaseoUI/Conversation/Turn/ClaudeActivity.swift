@@ -5,8 +5,9 @@ import SwiftUI
 
 /// The states the waiting line shows while the turn runs (`docs/research/08-dsh-live-observation.md`
 /// §3.1): the fixed set the copy names, plus the model's own words — a started file call fills
-/// `{file}`, a shell call contributes its own first line as the `description` argument would,
-/// and reasoning contributes the clause the model is on.
+/// `{file}`, a shell call contributes a short verb-first label read off its command line
+/// (`ClaudeActivityLabel`), and reasoning contributes the clause the model is on. Whatever the
+/// source, `text` is one short line: at most `ClaudeActivityLabel.maxLength` characters.
 enum ClaudeActivity: Hashable {
     case thinking
     case writing
@@ -15,20 +16,22 @@ enum ClaudeActivity: Hashable {
     case reading(String)
     case editing(String)
     case writingFile(String)
-    /// The model's own words — a shell call's command line or a reasoning clause.
+    /// The model's own words — a shell call's short label or a reasoning clause.
     case model(String)
 
+    /// The line shown: collapsed to one line and capped, whatever the source held.
     var text: String {
-        switch self {
+        let line = switch self {
         case .thinking: "Thinking…"
         case .writing: "Writing…"
         case .preparingToolCall: "Preparing a tool call…"
         case .runningTools: "Running tools…"
-        case .reading(let file): "Reading \(file)"
-        case .editing(let file): "Editing \(file)"
-        case .writingFile(let file): "Writing \(file)"
+        case .reading(let file): "Reading \(ClaudeActivityLabel.shortName(file))"
+        case .editing(let file): "Editing \(ClaudeActivityLabel.shortName(file))"
+        case .writingFile(let file): "Writing \(ClaudeActivityLabel.shortName(file))"
         case .model(let words): words
         }
+        return ClaudeActivityLabel.clamp(line)
     }
 
     /// The call's own words may not be lost to the standing wording lock: they wait for it and
@@ -49,7 +52,7 @@ enum ClaudeActivity: Hashable {
             switch row.item {
             case .reasoning(let reasoning):
                 if let clause = ClaudeReasoningClause.extract(from: reasoning.text) {
-                    return .model(clause)
+                    return .model(ClaudeActivityLabel.clamp(clause))
                 }
                 return .thinking
             case .toolCall(let call): return forToolCall(call)
@@ -77,13 +80,9 @@ enum ClaudeActivity: Hashable {
         case .write(let path, _):
             return .writingFile(fileName(path))
         case .shell(let command, _, _, _):
-            // Our protocol model carries no separate `description` argument for shell calls,
-            // so the command's own first line stands in — first letter capitalised, whitespace
-            // collapsed — the shape the reference applies to a real `description`.
-            let line = firstLine(command)
-            guard !line.isEmpty else { return .runningTools }
-            let collapsed = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return .model(collapsed.prefix(1).uppercased() + collapsed.dropFirst())
+            // Never the command line: a verb and at most a short target (`Searching src`).
+            guard let label = ClaudeActivityLabel.shell(command) else { return .runningTools }
+            return .model(label)
         case .unknown:
             return call.status == .running ? .preparingToolCall : .runningTools
         default:
