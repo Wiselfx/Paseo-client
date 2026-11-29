@@ -5,11 +5,14 @@ import SwiftUI
 /// M20: the deep-link host chooser, upstream `hosts/host-chooser.tsx`. Searchable, local-first
 /// order, "No matching hosts" empty state (upstream strings, hardcoded there exactly as here:
 /// title `Choose host` at `:85`, placeholder `Search hosts...` at `:248`, empty state at `:263`).
-/// Rows show the label and the daemon identity, as upstream's `HostChooserRow` does (`:95-137`).
+/// Rows show the label and the daemon identity, as upstream's `HostChooserRow` does (`:95-137`),
+/// behind the same leading live status dot (`HostStatusDot`, upstream `:130-132`). The checkmark
+/// stays as the trailing current-host marker (upstream's host picker rows do the same).
 public struct HostChooserSheet: View {
     private let hosts: [DeepLinkHost]
     private let onChoose: (DeepLinkHost) -> Void
     @State private var query = ""
+    @Environment(\.hostSwitch) private var hostSwitch
 
     public init(hosts: [DeepLinkHost], onChoose: @escaping (DeepLinkHost) -> Void) {
         // The caller decides when to ask; this view keeps upstream's local-first order.
@@ -72,11 +75,8 @@ public struct HostChooserSheet: View {
             onChoose(host)
         } label: {
             HStack(spacing: Space.md) {
-                Image(systemName: host.isCurrent ? "checkmark.circle.fill" : "circle")
-                    .font(.glyph(.small))
-                    .foregroundStyle(host.isCurrent ? Palette.successInk : Palette.tertiaryInk)
+                HostStatusDot(status: status(for: host))
                     .frame(width: 14)
-                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(host.label)
                         .font(.paseo(.body, weight: .medium))
@@ -89,6 +89,12 @@ public struct HostChooserSheet: View {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
+                if host.isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.glyph(.small, weight: .semibold))
+                        .foregroundStyle(Palette.successInk)
+                        .accessibilityHidden(true)
+                }
                 Image(systemName: host.isRelay ? "lock.shield" : "server.rack")
                     .font(.glyph(.regular, weight: .light))
                     .foregroundStyle(Palette.tertiaryInk)
@@ -100,7 +106,12 @@ public struct HostChooserSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(host.isCurrent ? .isSelected : [])
+        .accessibilityValue(status(for: host).label)
         .accessibilityIdentifier("host-chooser.row.\(host.detail)")
+    }
+
+    private func status(for host: DeepLinkHost) -> HostConnectionStatus {
+        hostSwitch?.hostStatus(host.id) ?? .offline
     }
 }
 #endif
