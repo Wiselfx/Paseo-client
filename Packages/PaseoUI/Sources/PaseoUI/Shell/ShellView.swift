@@ -617,7 +617,11 @@ public struct ShellView: View {
                 workspaceId: agent.workspaceId, cwd: agent.cwd,
                 preferences: DraftPreferences(
                     providerId: agent.provider, modelId: agent.model,
-                    thinkingOptionId: agent.thinkingOptionId, modeId: agent.currentModeId),
+                    // Upstream falls back to the runtime level when the requested one is absent;
+                    // `effectiveThinkingOptionId` is this snapshot's version of it. Model and mode
+                    // have no runtime fallback here: the snapshot carries no runtime model/mode.
+                    thinkingOptionId: agent.thinkingOptionId ?? agent.effectiveThinkingOptionId,
+                    modeId: agent.currentModeId),
                 featureValues: Self.providerOptions(from: agent.features),
                 drafts: .shared)
         }

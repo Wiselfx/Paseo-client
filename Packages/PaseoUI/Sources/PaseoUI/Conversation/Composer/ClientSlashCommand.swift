@@ -48,14 +48,15 @@ enum ClientSlashCommand: Equatable, Sendable {
         Set(all.flatMap { [$0.name] + $0.aliases })
     }
 
-    /// The commands whose canonical name or one of whose aliases starts with `query`. An empty
-    /// query lists every command, as the bare `/` menu does.
+    /// The commands whose canonical name or one of whose aliases contains `query`, matching
+    /// upstream's substring scoring (`scoreTextFields`, so `/it` finds `/exit`). An empty query
+    /// lists every command; the menu decides whether to offer them.
     static func matching(_ query: String?) -> [ClientSlashCommand] {
         let lowered = query?.lowercased() ?? ""
         guard !lowered.isEmpty else { return all }
         return all.filter { command in
             ([command.name] + command.aliases).contains {
-                $0.lowercased().hasPrefix(lowered)
+                $0.lowercased().contains(lowered)
             }
         }
     }

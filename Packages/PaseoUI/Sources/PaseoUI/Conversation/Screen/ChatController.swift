@@ -1071,7 +1071,12 @@ extension EnvironmentValues {
         let client = ClientSlashCommand.matching(query).map(\.menuRow)
         let claimed = ClientSlashCommand.claimedNames
         let daemon = slashCommands.filter { !claimed.contains($0.name) }
-        guard let query, !query.isEmpty else { return client + daemon }
+        guard let query, !query.isEmpty else {
+            // Upstream: with nothing but Paseo's own actions to list, an empty query lists
+            // nothing and waits for a search (`filterAndRankCommandAutocompleteEntries`). The
+            // empty status row then tells the reader there is nothing to show.
+            return daemon.isEmpty ? [] : client + daemon
+        }
         let lowered = query.lowercased()
         return client + daemon.filter { $0.name.lowercased().hasPrefix(lowered) }
     }
@@ -1113,7 +1118,10 @@ extension EnvironmentValues {
         dictation.stop(keepingDraft: true)
         store.draft = ""
         DraftStore.shared.markSent(DraftKey.agent(store.agentId))
-        attachmentStore.consumeDoneAttachments(for: store.agentId)
+        // A command spends the composer wholesale, pills still decoding or uploading included
+        // (`Upstream: runClientSlashCommand` sets `selectedAttachments` to `[]`). Leaving them
+        // would keep uploading against an agent about to be archived and bring them back on undo.
+        attachmentStore.clearAll(for: store.agentId, store: store)
         Haptics.light()
         if command == .replaceAgentWithDraft, let agent = store.agent {
             onReplaceAgentWithDraft?(agent)

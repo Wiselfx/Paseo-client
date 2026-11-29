@@ -36,9 +36,10 @@ struct SlashMenu: View {
 
     @ViewBuilder private var readyRows: some View {
         let commands = controller.filteredSlashCommands(for: query)
-        // The error only takes the menu when there is nothing at all to offer: the client
-        // commands still work when the daemon's command list fails to load.
-        if let error = controller.slashError, commands.isEmpty {
+        // A failed load takes the whole menu, client rows included: upstream's error state
+        // returns no options, so a Paseo action can never run hidden behind an error
+        // (`use-agent-autocomplete.ts:379-394`).
+        if let error = controller.slashError {
             Text(error)
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.secondaryInk)
@@ -47,14 +48,14 @@ struct SlashMenu: View {
                 .frame(minHeight: 46)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if commands.isEmpty {
-            if !controller.slashCommands.isEmpty {
-                Text("No matching commands")
-                    .font(.paseo(.footnote))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            // Upstream shows an empty status row whenever nothing is left to list
+            // (`withEmptyStatus`: "No commands found").
+            Text("No commands found")
+                .font(.paseo(.footnote))
+                .foregroundStyle(Palette.secondaryInk)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ScrollView(.vertical) {
                 // Lazy: a bare "/" lists every command and skill, and only about six fit.

@@ -35,7 +35,9 @@ import Testing
         #expect(ClientSlashCommand.matching(nil).map(\.name) == ["exit", "clear"])
         #expect(ClientSlashCommand.matching("").map(\.name) == ["exit", "clear"])
         #expect(ClientSlashCommand.matching("qu").map(\.name) == ["exit"])
-        #expect(ClientSlashCommand.matching("e").map(\.name) == ["exit"])
+        // Substring, as upstream's scoreTextFields: `/it` still finds `/exit`.
+        #expect(ClientSlashCommand.matching("it").map(\.name) == ["exit"])
+        #expect(ClientSlashCommand.matching("e").map(\.name) == ["exit", "clear"])
         #expect(ClientSlashCommand.matching("ne").map(\.name) == ["clear"])
         #expect(ClientSlashCommand.matching("zz").isEmpty)
     }
