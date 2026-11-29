@@ -80,15 +80,18 @@ struct AttentionCenterTests {
         #expect(finished?.body == "Finished working.")
     }
 
-    @Test func pureErrorsAreNeverNotified() {
+    @Test func pureErrorsAreQueuedAndCarryTheErrorSwitch() {
+        // Upstream made agent errors notification-eligible; the Agent errored switch, not a
+        // hardcoded drop, decides whether they post.
         let center = AttentionCenter()
         let intent = center.receive(
             agentId: "agent_1", workspaceId: "wks_1",
             attention: AgentAttentionDetail(
                 reason: .error, timestamp: "2026-11-09T10:00:00Z", shouldNotify: true,
                 notification: notification(title: "Agent needs attention")))
-        #expect(intent == nil)
-        #expect(center.pending.isEmpty)
+        #expect(intent?.reason == "error")
+        #expect(intent?.notificationEvent == .agentError)
+        #expect(center.pending.count == 1)
     }
 
     @Test func anotherClientsNotificationIsHonoured() {
@@ -219,6 +222,43 @@ struct AttentionCenterTests {
             attention: AgentAttentionDetail(reason: .finished))
         center.clear()
         #expect(center.pending.isEmpty)
+    }
+
+    // MARK: Per-event notification switches (ST43)
+
+    private func intent(kind: AttentionTarget.Kind, reason: String) -> AttentionIntent {
+        let target: AttentionTarget = kind == .agent ? .agent("agent_1") : .terminal("term_1")
+        return AttentionIntent(
+            id: "\(kind.rawValue):1", target: target, title: "Title", body: "Body",
+            reason: reason, createdAt: Date())
+    }
+
+    @Test func everyBuiltInEventMapsToItsSwitch() {
+        #expect(intent(kind: .agent, reason: "permission").notificationEvent == .agentPermission)
+        #expect(intent(kind: .agent, reason: "error").notificationEvent == .agentError)
+        #expect(intent(kind: .agent, reason: "finished").notificationEvent == .agentFinished)
+        #expect(
+            intent(kind: .terminal, reason: "needs_input").notificationEvent
+                == .terminalNeedsInput)
+        #expect(intent(kind: .terminal, reason: "finished").notificationEvent == .terminalFinished)
+        #expect(intent(kind: .agent, reason: "future_reason").notificationEvent == nil)
+        #expect(intent(kind: .terminal, reason: "future_reason").notificationEvent == nil)
+    }
+
+    @Test func eventSwitchesUseUpstreamDefaultsAndHonourStoredValues() throws {
+        let suiteName = "AttentionCenterTests.notifications"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(AttentionNotificationKeys.Event.agentPermission.isEnabled(in: defaults))
+        #expect(AttentionNotificationKeys.Event.agentError.isEnabled(in: defaults))
+        #expect(!AttentionNotificationKeys.Event.agentFinished.isEnabled(in: defaults))
+        #expect(AttentionNotificationKeys.Event.terminalNeedsInput.isEnabled(in: defaults))
+        #expect(!AttentionNotificationKeys.Event.terminalFinished.isEnabled(in: defaults))
+
+        defaults.set(true, forKey: AttentionNotificationKeys.Event.agentFinished.storageKey)
+        #expect(AttentionNotificationKeys.Event.agentFinished.isEnabled(in: defaults))
     }
 
     @Test func targetUserInfoRoundTrips() throws {
