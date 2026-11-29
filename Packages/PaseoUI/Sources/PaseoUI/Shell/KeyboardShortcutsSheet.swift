@@ -3,8 +3,7 @@ import SwiftUI
 
 /// The hardware-keyboard cheat sheet (upstream `components/keyboard-shortcuts-dialog.tsx`):
 /// every chord the shell and the composer bind, grouped the way the settings page groups them.
-/// It reads the same strings the browsable dialog uses (`settings.shortcuts.help`), so a row
-/// added to a key command has one place to be named.
+/// Labels follow upstream's `settings.shortcuts.help` strings.
 struct KeyboardShortcutsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -14,10 +13,15 @@ struct KeyboardShortcutsSheet: View {
             confirm: SheetConfirm("Done", action: { dismiss() })
         ) {
             ScrollView {
-                VStack(alignment: .leading, spacing: Space.xl) {
+                VStack(alignment: .leading, spacing: Space.lg) {
                     section("General", rows: [
                         ("Search", "⌘K"),
-                        ("Show keyboard shortcuts", "⌘?"),
+                        ("Show keyboard shortcuts", "⇧⌘H"),
+                    ])
+                    section("Projects & Workspaces", rows: [
+                        ("New workspace", "⌘N"),
+                        ("Archive workspace", "⇧⌘⌫"),
+                        ("Pin chat", "⇧⌘P"),
                     ])
                     section("Layout", rows: [
                         ("Show sidebar", "⌘\\"),
@@ -33,7 +37,6 @@ struct KeyboardShortcutsSheet: View {
                         ("Interrupt agent", "Esc"),
                     ])
                 }
-                .padding(.horizontal, 16)
                 .padding(.vertical, Space.md)
             }
         }
@@ -42,7 +45,7 @@ struct KeyboardShortcutsSheet: View {
     /// One titled block of label/chord rows, using the settings page's group chrome.
     @ViewBuilder
     private func section(_ title: String, rows: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             SettingsSectionLabel(title: title, tucksIntoGroup: false)
             RowGroup {
                 ForEach(rows.indices, id: \.self) { index in

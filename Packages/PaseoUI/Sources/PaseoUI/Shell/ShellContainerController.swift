@@ -556,7 +556,13 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
                 modifierFlags: [.command, .shift]),
             UIKeyCommand(
                 title: "Show keyboard shortcuts", action: #selector(shortcutsCommand),
-                input: "?", modifierFlags: .command),
+                input: "h", modifierFlags: [.command, .shift]),
+            UIKeyCommand(
+                title: "Archive workspace", action: #selector(archiveWorkspaceCommand),
+                input: "\u{8}", modifierFlags: [.command, .shift]),
+            UIKeyCommand(
+                title: "Pin chat", action: #selector(pinWorkspaceCommand), input: "p",
+                modifierFlags: [.command, .shift]),
             UIKeyCommand(
                 title: "Show sidebar", action: #selector(toggleSidebarCommand), input: "\\",
                 modifierFlags: .command),
@@ -591,10 +597,23 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         _ = drawer.composerActions?.toggleVoice()
     }
 
-    /// ⌘?: the shortcuts cheat sheet (upstream `shortcuts-dialog-toggle-question-mark`, bound to
-    /// `Shift+?` there; the command is added so a text field can still type `?`).
+    /// ⇧⌘H: the shortcuts cheat sheet. Upstream opens it with `Shift+?` when focus is not in a
+    /// text field (`shortcuts-dialog-toggle-question-mark`); a bare `?` command would take the
+    /// character away from every field, and ⇧⌘/ is already the composer's effort cycle, so the
+    /// swipe- and Settings-visible page gets its own chord.
     @objc private func shortcutsCommand() {
         drawer.onShowShortcuts?()
+    }
+
+    /// ⇧⌘⌫: archive the workspace on screen (upstream `workspace.archive`). The command carries
+    /// the modifiers, so plain Delete still edits text.
+    @objc private func archiveWorkspaceCommand() {
+        drawer.onArchiveWorkspace?()
+    }
+
+    /// ⇧⌘P: pin or unpin the workspace on screen (upstream `workspace.pin`).
+    @objc private func pinWorkspaceCommand() {
+        drawer.onPinWorkspace?()
     }
 
     @objc private func toggleSidebarCommand() {
