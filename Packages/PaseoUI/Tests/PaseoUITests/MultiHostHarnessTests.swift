@@ -244,6 +244,8 @@ final class MultiHostHarnessTests: XCTestCase {
             throw HarnessError(
                 description: "the old host's conversation was still requested after the switch")
         }
+        // Captured before the reconnect below, which legitimately reloads A's conversation.
+        let aRequestsAfterSwitch = fixture.clientA.requestedAgentIDs.count
 
         // 5. Reconnect is per host: host A resyncs its directory; host B is untouched.
         let fetchesABefore = fixture.clientA.agentFetchCount
@@ -299,7 +301,7 @@ final class MultiHostHarnessTests: XCTestCase {
                 "presenceStartedB": fixture.sessionB.hostSettings.isPresenting,
                 "presenceStoppedA": !fixture.sessionA.hostSettings.isPresenting,
                 "hostARequestsBefore": aRequestsBefore,
-                "hostARequestsAfter": fixture.clientA.requestedAgentIDs.count,
+                "hostARequestsAfterSwitch": aRequestsAfterSwitch,
                 "hostBConversation": bAgentID,
                 "lastScreenHost": lastScreen.hostId ?? "",
                 "lastScreenAgent": lastScreen.agentId ?? "",
@@ -310,6 +312,7 @@ final class MultiHostHarnessTests: XCTestCase {
                 "hostAFetchesAfter": fetchesAAfter,
                 "hostBFetchesBefore": fetchesBBefore,
                 "hostBFetchesAfter": fetchesBAfter,
+                "hostAConversationRequestsAfterReconnect": fixture.clientA.requestedAgentIDs.count,
                 "isolated": fetchesBAfter == fetchesBBefore,
             ],
         ]
@@ -344,7 +347,7 @@ final class MultiHostHarnessTests: XCTestCase {
             ## Shell switch A -> B
             - presence on B started: \(fixture.sessionB.hostSettings.isPresenting)
             - presence on A stopped: \(!fixture.sessionA.hostSettings.isPresenting)
-            - host A conversation requests: \(aRequestsBefore) -> \(fixture.clientA.requestedAgentIDs.count)
+            - host A conversation requests across the switch: \(aRequestsBefore) -> \(aRequestsAfterSwitch)
             - host B conversation: \(bAgentID)
             - remembered screen: \(lastScreen.hostId ?? "") / \(lastScreen.agentId ?? "")
 
@@ -352,6 +355,7 @@ final class MultiHostHarnessTests: XCTestCase {
             - host A agent fetches: \(fetchesABefore) -> \(fetchesAAfter)
             - host B agent fetches: \(fetchesBBefore) -> \(fetchesBAfter)
             - host B untouched: \(fetchesBAfter == fetchesBBefore)
+            - host A conversation requests by the end (after its reconnect): \(fixture.clientA.requestedAgentIDs.count)
             """
         try markdown.write(
             to: URL(fileURLWithPath: outDirectory).appendingPathComponent("report.md"),
