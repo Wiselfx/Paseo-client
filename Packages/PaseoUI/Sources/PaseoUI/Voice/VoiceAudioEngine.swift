@@ -35,6 +35,12 @@ final class VoiceAudioEngine {
     private let cuePlayer = AVAudioPlayerNode()
     private var cueTask: Task<Void, Never>?
     private var isCapturing = false
+    /// The system has suspended the audio session (`.began`). Capture and playback are paused,
+    /// but the engine must not be restarted from any other path: `engine.start()` implicitly
+    /// re-activates the session, so a route change or a queued chunk would silently take the
+    /// session back mid-call (upstream `checkEngineIsRunning` is gated on `isSessionActive`).
+    /// Cleared by `.ended` and when capture stops; `.ended` + `.shouldResume` is the resume path.
+    private var isInterrupted = false
     /// Between the tap on the primary and `engine.start()` returning. A second start must not
     /// install a second tap (AVFoundation raises on that, it does not stack).
     private var isStarting = false
@@ -238,6 +244,12 @@ final class VoiceAudioEngine {
     }
 
     private func ensureEngineRunning() throws {
+        // Never start the engine while the system has interrupted us: `engine.start()`
+        // implicitly re-activates the session, which would silently take it back mid-call.
+        // Playback paths treat this like any other engine failure (ack the chunk, drop the cue).
+        guard !isInterrupted else {
+            throw Self.engineError("The audio session is interrupted.")
+        }
         try prepareGraph()
         if !engine.isRunning {
             engine.prepare()
@@ -256,6 +268,9 @@ final class VoiceAudioEngine {
     func startCapture() async throws {
         guard !isCapturing, !isStarting else { return }
         isStarting = true
+        // A stale `.began` task queued just before the last stop must not keep this new lane
+        // permanently "interrupted"; the system interruption state belongs to the old capture.
+        isInterrupted = false
         captureGeneration += 1
         let generation = captureGeneration
         VoiceLog.log.info("capture: start")
@@ -323,6 +338,7 @@ final class VoiceAudioEngine {
         guard isCapturing || isStarting || tapInstalled else { return }
         captureGeneration += 1
         isStarting = false
+        isInterrupted = false
         guard isCapturing else {
             // A stop that lands during `.starting`: `startCapture` sees the generation change
             // and releases what it built. Nothing else to do here.
@@ -371,7 +387,9 @@ final class VoiceAudioEngine {
     /// deliver silence or a format the converter can't use. Reinstall it and bring capture back,
     /// like upstream's configuration-change restart (`checkEngineIsRunning`).
     private func reinstallTapForRouteChange() {
-        guard isCapturing else { return }
+        // An interruption (a call) owns the session right now. Restarting the engine here would
+        // re-take it and unmute the mic mid-call; `.ended` + `.shouldResume` resumes instead.
+        guard isCapturing, !isInterrupted else { return }
         VoiceLog.log.info("capture: route changed, reinstalling the tap")
         removeInputTap()
         engine.stop()
@@ -402,13 +420,18 @@ final class VoiceAudioEngine {
         switch type {
         case .began:
             VoiceLog.log.info("interruption: began, capture paused and playback stopped")
+            isInterrupted = true
             stopPlayback()
             // Upstream `toggleRecording(false)`: the lane stays up, the mic stops feeding.
             setVoiceProcessingInputMuted(true)
         case .ended:
+            isInterrupted = false
             // Only resume when the system says so (call ended and media was playing).
             if options.contains(.shouldResume) {
                 VoiceLog.log.info("interruption: ended with shouldResume, resuming the lane")
+                // The lane can be stopped while the interruption is up. Reactivating the
+                // session in that case would leave `.playAndRecord` active with no capture.
+                guard isCapturing else { return }
                 Task { [weak self] in
                     guard let self else { return }
                     do {
@@ -420,7 +443,12 @@ final class VoiceAudioEngine {
                         self.onInterruption()
                         return
                     }
-                    guard self.isCapturing else { return }
+                    guard self.isCapturing else {
+                        // `stopCapture()` ran while the session was reactivating: hand the
+                        // session straight back instead of leaving it active with no capture.
+                        self.deactivateSession()
+                        return
+                    }
                     self.resumeCaptureAfterInterruption()
                 }
             } else {
@@ -526,6 +554,9 @@ final class VoiceAudioEngine {
             let nsError = error as NSError
             VoiceLog.log.error(
                 "playback: engine unavailable — \(nsError.domain, privacy: .public) \(nsError.code): \(nsError.localizedDescription, privacy: .public)")
+            // Ack it failed and drop it: leaving it at the head would replay stale speech once
+            // the engine comes back (notably after an interruption resume) and ack it twice.
+            playbackQueue.removeFirst()
             next.completion(false)
             return
         }
