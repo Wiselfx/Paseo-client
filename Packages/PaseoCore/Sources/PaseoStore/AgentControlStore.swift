@@ -67,13 +67,16 @@ public final class AgentControlStore {
     }
 
     /// Forces the daemon to re-probe provider availability, then reloads the catalogue.
-    public func refreshCatalog(cwd: String? = nil) async {
+    /// `providers` limits the probe to the named providers (upstream's `refresh([id])` after an
+    /// add); nil re-probes everything.
+    public func refreshCatalog(cwd: String? = nil, providers: [String]? = nil) async {
         guard isSupported else {
             await loadCatalog(cwd: cwd)
             return
         }
         do {
-            _ = try await client.send(RefreshProvidersSnapshotRequest(cwd: cwd))
+            _ = try await client.send(
+                RefreshProvidersSnapshotRequest(cwd: cwd, providers: providers))
         } catch {
             actionError = message(for: error)
         }

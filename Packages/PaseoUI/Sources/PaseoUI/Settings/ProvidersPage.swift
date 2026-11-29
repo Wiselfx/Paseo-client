@@ -4,9 +4,13 @@ import SwiftUI
 
 /// Settings → Host → Providers: the host's provider catalogue. A row pushes that provider's
 /// detail page; its switch stores the enable flag in the host config (UX-SPEC §5: system-blue
-/// toggles).
+/// toggles). The Add provider row writes a provider from the ACP catalogue and opens its page.
 struct ProvidersPage: View {
     let session: HostSession
+
+    @State private var showAddProvider = false
+    /// Set when Add provider finishes, so the new provider's page opens on top of this list.
+    @State private var addedProviderID: String?
 
     private var catalog: AgentControlStore { session.agentControl }
     private var hostSettings: HostSettingsStore { session.hostSettings }
@@ -55,11 +59,31 @@ struct ProvidersPage: View {
                     .panelRow(Palette.background)
                 }
             }
+            Section {
+                ListRow(title: "Add provider", systemImage: "plus") {
+                    showAddProvider = true
+                }
+                .panelRow()
+                .accessibilityIdentifier("settings.providers.add")
+            } footer: {
+                Text(
+                    "Adding a provider writes it into the host's config; the host then probes it for models."
+                )
+            }
         }
         .inlinePageTitle("Providers")
         .refreshable { await catalog.refreshCatalog() }
         .task {
             if catalog.phase == .idle { await catalog.loadCatalog() }
+        }
+        .navigationDestination(item: $addedProviderID) { providerID in
+            ProviderPage(session: session, providerID: providerID)
+        }
+        .sheet(isPresented: $showAddProvider) {
+            AddProviderSheet(session: session) { providerID in
+                showAddProvider = false
+                addedProviderID = providerID
+            }
         }
     }
 
