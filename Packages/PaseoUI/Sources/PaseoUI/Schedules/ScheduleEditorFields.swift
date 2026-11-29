@@ -23,6 +23,9 @@ struct ScheduleEditorFields: Equatable {
     /// Archive the run's workspace when it finishes. New schedules default on, as upstream
     /// does; a stored schedule without the property also reads as on.
     var archiveOnFinish = true
+    /// Run in the project directory or give each run its own worktree. New schedules default to
+    /// the project directory, as upstream does without a saved preference.
+    var isolation: ScheduleIsolation = .local
 
     /// A new schedule opens on the first workspace and the first ready provider; a stored one
     /// opens on its own values. A cadence that is not cron has no cron or timezone to edit.
@@ -49,6 +52,7 @@ struct ScheduleEditorFields: Equatable {
             modeId = config.modeId ?? ""
             thinkingId = config.thinkingOptionId ?? ""
             archiveOnFinish = config.archiveOnFinish ?? true
+            isolation = config.isolation ?? .local
         } else {
             cwd = ""
             providerId = ""
@@ -91,16 +95,17 @@ struct ScheduleEditorFields: Equatable {
             timezone: trimmedTimezone.isEmpty ? nil : trimmedTimezone)
     }
 
-    /// The `schedule/create` payload for a new schedule. `archiveOnFinish` goes out only on
-    /// hosts that advertise workspace multiplicity; an older daemon ignores the field, so
-    /// sending it there would promise behaviour it does not have.
-    func draft(supportsArchiveOnFinish: Bool) -> ScheduleDraft {
+    /// The `schedule/create` payload for a new schedule. `archiveOnFinish` and `isolation` go
+    /// out only on hosts that advertise workspace multiplicity; an older daemon ignores them,
+    /// so sending them there would promise behaviour it does not have.
+    func draft(supportsWorkspaceOptions: Bool, isolation: ScheduleIsolation) -> ScheduleDraft {
         let config = ScheduleNewAgentConfig(
             provider: providerId, cwd: cwd,
             modeId: modeId.isEmpty ? nil : modeId,
             model: modelId.isEmpty ? nil : modelId,
             thinkingOptionId: thinkingId.isEmpty ? nil : thinkingId,
-            archiveOnFinish: supportsArchiveOnFinish ? archiveOnFinish : nil)
+            archiveOnFinish: supportsWorkspaceOptions ? archiveOnFinish : nil,
+            isolation: supportsWorkspaceOptions ? isolation : nil)
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return ScheduleDraft(
             name: trimmedName.isEmpty ? nil : trimmedName,
@@ -109,9 +114,12 @@ struct ScheduleEditorFields: Equatable {
     }
 
     /// The `schedule/update` payload: only what differs from the stored schedule. A nil stored
-    /// `archiveOnFinish` reads as on, so toggling it back to on stays a no-op.
+    /// `archiveOnFinish` reads as on, so toggling it back to on stays a no-op. `isolation` is
+    /// sent on every save to a host with workspace multiplicity, as upstream does, so a stored
+    /// worktree choice that no longer applies (a non-git project) is corrected to local.
     func edits(
-        for stored: StoredSchedule, hasReadOnlyCadence: Bool, supportsArchiveOnFinish: Bool
+        for stored: StoredSchedule, hasReadOnlyCadence: Bool, supportsWorkspaceOptions: Bool,
+        isolation: ScheduleIsolation
     ) -> ScheduleEdits {
         let initial = stored.summary
         let namePatch = Self.patchString(name, comparedTo: initial.name ?? "")
@@ -137,14 +145,16 @@ struct ScheduleEditorFields: Equatable {
         let modePatch = Self.patchString(modeId, comparedTo: config.modeId ?? "")
         let thinkingPatch = Self.patchString(thinkingId, comparedTo: config.thinkingOptionId ?? "")
         let archiveChanged = archiveOnFinish != (config.archiveOnFinish ?? true)
-        let sendsArchive = supportsArchiveOnFinish && archiveChanged
+        let sendsArchive = supportsWorkspaceOptions && archiveChanged
+        let sendsIsolation = supportsWorkspaceOptions
         if providerChanged || modelPatch != .unchanged || modePatch != .unchanged
-            || thinkingPatch != .unchanged || sendsArchive
+            || thinkingPatch != .unchanged || sendsArchive || sendsIsolation
         {
             newAgentConfig = ScheduleNewAgentConfigUpdate(
                 provider: providerChanged ? providerId : nil,
                 model: modelPatch, modeId: modePatch, thinkingOptionId: thinkingPatch,
-                archiveOnFinish: sendsArchive ? archiveOnFinish : nil)
+                archiveOnFinish: sendsArchive ? archiveOnFinish : nil,
+                isolation: sendsIsolation ? isolation : nil)
         }
 
         return ScheduleEdits(
