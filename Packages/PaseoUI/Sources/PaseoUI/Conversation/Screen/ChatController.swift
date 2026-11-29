@@ -646,7 +646,11 @@ extension EnvironmentValues {
             return true
         }
         if dictation.isListening || dictation.isStarting {
-            dictation.stop(keepingDraft: true)
+            // Upstream's `dictation-cancel` (`state.ts:204-208` -> `cancelDictation`,
+            // `use-dictation.ts:317-348`) discards the streamed partial and keeps the text that
+            // was typed before recording. `stop(keepingDraft: true)` is the *accept* verb and
+            // would commit the partial into the draft; `cancel()` restores `sessionBase`.
+            dictation.cancel()
             return true
         }
         guard store.isRunning, !interruptInFlight else { return false }
