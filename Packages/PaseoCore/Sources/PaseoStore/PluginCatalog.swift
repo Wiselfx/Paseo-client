@@ -233,7 +233,7 @@ public final class PluginCatalog {
             return true
         } catch {
             let message = Self.errorText(error)
-            error = message
+            self.error = message
             // Data on screen wins over a failed refresh; only an empty directory fails.
             phase = index == nil ? .failed(message) : .ready
             return false

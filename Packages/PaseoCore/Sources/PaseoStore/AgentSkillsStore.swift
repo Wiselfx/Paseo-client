@@ -129,7 +129,7 @@ public final class AgentSkillsStore {
         } catch {
             let message = skillsErrorText(error)
             phase = .failed(message)
-            error = message
+            self.error = message
         }
     }
 
@@ -146,7 +146,7 @@ public final class AgentSkillsStore {
             error = nil
             return response.status.state != .notInstalled
         } catch {
-            error = skillsErrorText(error)
+            self.error = skillsErrorText(error)
             return false
         }
     }
@@ -164,7 +164,7 @@ public final class AgentSkillsStore {
             error = nil
             return response.status.state == .notInstalled
         } catch {
-            error = skillsErrorText(error)
+            self.error = skillsErrorText(error)
             return false
         }
     }
