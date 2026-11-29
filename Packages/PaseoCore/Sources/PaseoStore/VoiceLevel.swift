@@ -264,6 +264,17 @@ public final class VoiceUploadCoalescer: @unchecked Sendable {
         return pending.count
     }
 
+    /// Returns the bytes still waiting for the next delivery and clears them, so a capture that
+    /// is stopping can send its last partial interval instead of dropping up to one interval
+    /// (~33 ms) of audio. The delivery clock is left alone: the session is ending.
+    public func flush() -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        let chunk = pending
+        pending = Data()
+        return chunk
+    }
+
     /// Drops anything buffered and restarts the delivery clock (a new capture session).
     public func reset() {
         lock.lock()

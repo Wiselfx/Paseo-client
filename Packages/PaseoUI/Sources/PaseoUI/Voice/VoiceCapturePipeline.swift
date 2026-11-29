@@ -28,6 +28,8 @@ final class VoiceCapturePipeline: @unchecked Sendable {
     // hopping to the main actor per buffer.
     private var frameCount = 0
     private var lastLevelLog: TimeInterval = 0
+    /// Carried onto the PCM flushed at stop, whose level is otherwise no longer computed.
+    private var lastEasedLevel: Double = 0
     /// AEC warm-up: samples arriving before this instant are dropped, and the window is armed
     /// at most once per capture session (`resetWarmupWindow` clears both on each start).
     private var discardUntil: TimeInterval = 0
@@ -65,6 +67,20 @@ final class VoiceCapturePipeline: @unchecked Sendable {
         }
     }
 
+    /// Flushes the coalescer's undelivered PCM and waits for the serial queue to drain, so the
+    /// last interval (~33 ms) of a recording reaches `onChunk` before capture is torn down.
+    /// Synchronous by design: call it only after the tap is removed and the engine stopped, so
+    /// no new buffer can be enqueued behind the barrier, and never from the capture queue.
+    /// Additive for voice mode, whose own stop does not call it.
+    func flushPending() {
+        queue.sync { [weak self] in
+            guard let self else { return }
+            let pcm = self.coalescer.flush()
+            guard !pcm.isEmpty else { return }
+            self.onChunk(self.lastEasedLevel, pcm)
+        }
+    }
+
     /// Called on the audio thread. The engine reuses `buffer` as soon as this returns, so
     /// the samples are copied here; everything else runs on the serial queue.
     func capture(_ buffer: AVAudioPCMBuffer) {
@@ -89,6 +105,7 @@ final class VoiceCapturePipeline: @unchecked Sendable {
         // The bars read this ring from their own display link: the level never hops to the main
         // actor per buffer, and no SwiftUI view is invalidated by one (H1 §3).
         let eased = Double(meter.push(rms: Float(result.level), at: now))
+        lastEasedLevel = eased
         logLevel(rms: result.level, eased: eased, at: now)
         guard let pcm = coalescer.append(result.pcm, at: now) else { return }
         frameCount += 1

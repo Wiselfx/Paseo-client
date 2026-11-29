@@ -173,6 +173,9 @@ extension EnvironmentValues {
         self.onForkAgent = onForkAgent
         self.onOpenAgent = onOpenAgent
         self.actions = ChatActions(store: store)
+        // DV2: dictation streams to the host's STT when it advertises readiness; the
+        // controller falls back to the on-device recognizer otherwise.
+        dictation.host = session
         PaseoPerf.count("ChatController.init")
         configureActions()
     }
@@ -358,6 +361,9 @@ extension EnvironmentValues {
         PaseoPerf.count("ChatController.deinit")
         availabilityTask?.cancel()
         for task in mirrorTasks { task.cancel() }
+        // DV2: a dictation left running when the chat closes must release its daemon stream,
+        // not leave the host's STT session (and the mic) alive.
+        dictation.stop(keepingDraft: true)
         // A dead controller must not resolve another screen's images. The actor hop
         // cannot run synchronously here, so the unregister rides an unstructured task
         // carrying only values (never self).

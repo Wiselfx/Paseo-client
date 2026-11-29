@@ -191,4 +191,17 @@ struct VoiceLevelTests {
         #expect(coalescer.append(Data(), at: 0) == Data())
         #expect(coalescer.append(Data(), at: 0.001) == nil)
     }
+
+    @Test("Stopping flushes the interval still waiting for the next delivery")
+    func coalescerFlush() {
+        let coalescer = VoiceUploadCoalescer()
+        // The first buffer leaves immediately; the next is inside the 33 ms gate.
+        #expect(coalescer.append(Data([1, 2]), at: 0) == Data([1, 2]))
+        #expect(coalescer.append(Data([3, 4]), at: 0.001) == nil)
+        #expect(coalescer.backlogBytes == 2)
+        // A stop flushes the buffered interval instead of dropping it.
+        #expect(coalescer.flush() == Data([3, 4]))
+        #expect(coalescer.backlogBytes == 0)
+        #expect(coalescer.flush() == Data())
+    }
 }
