@@ -167,6 +167,32 @@ public final class WorkspaceDirectory {
         }
     }
 
+    /// Lists the child folder names of `path` on the host. `path` may be `~`, a POSIX absolute
+    /// path or a Windows path; the daemon resolves it against its own home. Throws the daemon's
+    /// own text when it refuses the listing.
+    public func listFolders(in path: String) async throws -> [String] {
+        let target = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else {
+            throw WorkspaceDirectoryListError("Enter a folder path.")
+        }
+        do {
+            let response = try await client.send(
+                FileExplorerRequest(cwd: target, mode: .list, path: "."))
+            guard let directory = response.directory else {
+                throw WorkspaceDirectoryListError(
+                    response.error ?? "The host did not list this folder.")
+            }
+            return directory.entries
+                .filter(\.isDirectory)
+                .map(\.name)
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        } catch let error as WorkspaceDirectoryListError {
+            throw error
+        } catch {
+            throw WorkspaceDirectoryListError(paseoStoreErrorText(error))
+        }
+    }
+
     /// Creates a workspace in `project`. Worktree sources need `features.workspaceMultiplicity`.
     public func createWorkspace(
         in project: WorkspaceProjectDescriptor,
@@ -521,6 +547,13 @@ public final class WorkspaceDirectory {
         workspaces[index].pinnedAt = pinnedAt
         sortWorkspaces()
     }
+}
+
+/// A folder listing refusal carrying the daemon's own text, for the Add project browser.
+public struct WorkspaceDirectoryListError: LocalizedError, Sendable {
+    public var message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
 }
 
 /// A project row plus its workspaces, for a grouped sidebar.

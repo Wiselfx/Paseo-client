@@ -25,6 +25,7 @@ struct AddProjectSheet: View {
     @State private var destination = ""
     @State private var cloneProtocol: GithubCloneProtocol = .https
     @State private var searchTask: Task<Void, Never>?
+    @State private var isBrowsingFolders = false
 
     enum Mode: String, CaseIterable, Identifiable {
         case folder
@@ -138,6 +139,13 @@ struct AddProjectSheet: View {
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
+                RowDivider()
+                ListRow(
+                    title: "Browse folders", systemImage: "folder", accessory: .chevron
+                ) {
+                    isBrowsingFolders = true
+                }
+                .disabled(directory.isAddingProject)
             }
             Text("The host registers an existing folder as a project. Nothing is created on disk.")
                 .font(.paseo(.caption))
@@ -147,6 +155,29 @@ struct AddProjectSheet: View {
                 InlineBanner(.failure, title: actionError)
             }
         }
+        .navigationDestination(isPresented: $isBrowsingFolders) {
+            AddProjectFolderBrowser(
+                directory: directory, startPath: browseStartPath, title: "Choose folder"
+            ) { folder in
+                path = folder
+            }
+        }
+    }
+
+    /// Where the browser opens: the typed path's parent when it is an address, else the default.
+    private var browseStartPath: String {
+        let typed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isOpenableProjectPath(typed) else { return defaultLocation }
+        return parentDirectory(of: typed) ?? typed
+    }
+
+    /// A folder known to exist on the host: a recent project's parent, else the host's home.
+    private var defaultLocation: String {
+        for project in directory.projects {
+            let root = project.projectRootPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parent = parentDirectory(of: root) { return parent }
+        }
+        return "~"
     }
 
 
@@ -433,5 +464,169 @@ struct AddProjectSheet: View {
         }
         return parents
     }
+}
+
+/// A host folder browser for Add project: lists the host's folders under one path and walks into
+/// them. The daemon resolves `~`, POSIX and Windows paths against its own filesystem.
+private struct AddProjectFolderBrowser: View {
+    let directory: WorkspaceDirectory
+    let title: String
+    var onChoose: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var currentPath: String
+    @State private var folders: [String] = []
+    @State private var phase: Phase = .loading
+    @State private var error: String?
+
+    private enum Phase: Equatable { case loading, ready, failed }
+
+    init(
+        directory: WorkspaceDirectory, startPath: String, title: String,
+        onChoose: @escaping (String) -> Void
+    ) {
+        self.directory = directory
+        self.title = title
+        self.onChoose = onChoose
+        _currentPath = State(initialValue: startPath)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.md) {
+                Text(currentPath)
+                    .font(.paseo(.code))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.top, Space.md)
+                switch phase {
+                case .loading:
+                    InlineProgress()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, Space.xl)
+                case .failed:
+                    if let error {
+                        InlineBanner(.failure, title: error)
+                            .padding(.horizontal, Space.lg)
+                    }
+                    if let parent = parentDirectory(of: currentPath) {
+                        RowGroup { parentRow(parent) }
+                            .padding(.horizontal, Space.lg)
+                    }
+                case .ready:
+                    if folders.isEmpty && parentDirectory(of: currentPath) == nil {
+                        Text("No folders here.")
+                            .font(.paseo(.callout))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, Space.xl)
+                    } else {
+                        RowGroup {
+                            if let parent = parentDirectory(of: currentPath) {
+                                parentRow(parent)
+                                if !folders.isEmpty { RowDivider() }
+                            }
+                            ForEach(folders.indices, id: \.self) { index in
+                                ListRow(
+                                    title: folders[index], systemImage: "folder",
+                                    accessory: .chevron
+                                ) {
+                                    currentPath = joinDirectoryPath(currentPath, folders[index])
+                                }
+                                if index < folders.count - 1 { RowDivider() }
+                            }
+                        }
+                        .padding(.horizontal, Space.lg)
+                    }
+                }
+            }
+            .padding(.bottom, Space.lg)
+        }
+        .navigationTitle(title)
+        .toolbarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Use this folder") {
+                    onChoose(currentPath)
+                    dismiss()
+                }
+                .disabled(phase != .ready)
+            }
+        }
+        .task(id: currentPath) {
+            await load()
+        }
+    }
+
+    private func parentRow(_ parent: String) -> some View {
+        ListRow(title: "..", systemImage: "arrow.up.left", accessory: .chevron) {
+            currentPath = parent
+        }
+    }
+
+    @MainActor private func load() async {
+        phase = .loading
+        error = nil
+        do {
+            let names = try await directory.listFolders(in: currentPath)
+            guard !Task.isCancelled else { return }
+            folders = names
+            phase = .ready
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+            phase = .failed
+        }
+    }
+}
+
+/// Whether `path` is an address the daemon can open: POSIX absolute, `~`, a Windows drive root or
+/// a UNC share. Mirrors upstream `isOpenableProjectPath`.
+private func isOpenableProjectPath(_ path: String) -> Bool {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") || trimmed.hasPrefix("\\\\") {
+        return true
+    }
+    return trimmed.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
+}
+
+/// The folder that holds `path`. A root keeps its separator: `C:\repo` gives `C:\`, `.` is not a
+/// share root. Mirrors upstream `parentDirectory`.
+private func parentDirectory(of path: String) -> String? {
+    var trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    while trimmed.count > 1, trimmed.hasSuffix("/") || trimmed.hasSuffix("\\") {
+        trimmed.removeLast()
+    }
+    // A share root (\\server\share) has no parent folder.
+    if trimmed.hasPrefix("\\\\") {
+        let parts = trimmed.dropFirst(2).split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        if parts.count == 2 { return nil }
+    }
+    guard let separator = trimmed.lastIndex(where: { $0 == "/" || $0 == "\\" }) else {
+        return nil
+    }
+    let parent = String(trimmed[..<separator])
+    if parent.isEmpty || isDriveRoot(parent) {
+        return String(trimmed[...separator])
+    }
+    return parent
+}
+
+private func isDriveRoot(_ path: String) -> Bool {
+    guard path.count == 2, path.last == ":" else { return false }
+    return path.first?.isLetter == true
+}
+
+/// Joins a parent directory and a child name with the parent's separator. Mirrors upstream
+/// `joinDirectoryPath`.
+private func joinDirectoryPath(_ parent: String, _ name: String) -> String {
+    let separator = parent.contains("\\") && !parent.contains("/") ? "\\" : "/"
+    var base = parent
+    while base.hasSuffix("/") || base.hasSuffix("\\") { base.removeLast() }
+    return base + separator + name
 }
 #endif
