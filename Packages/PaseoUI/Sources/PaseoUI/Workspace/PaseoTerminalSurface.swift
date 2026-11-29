@@ -19,6 +19,30 @@ final class PaseoTerminalSurface: TerminalView {
     private var observingInputModes = false
     private var layoutChosen = false
 
+    /// Opens the pane's find bar on Command+F.
+    ///
+    /// SwiftTerm ignores Command chords (its `pressesBegan` drops them), and iOS has no system
+    /// Find for a terminal, so this shortcut would otherwise do nothing. Control+F is left
+    /// alone: it still reaches the shell, which is upstream's policy on iOS too
+    /// (`getShortcutOs()` reports "mac" for native iOS, so Ctrl+F is the shell's page-down).
+    var onFindRequest: (() -> Void)?
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        for press in presses {
+            guard let key = press.key,
+                key.charactersIgnoringModifiers.lowercased() == "f",
+                key.modifierFlags.contains(.command),
+                !key.modifierFlags.contains(.control),
+                !key.modifierFlags.contains(.alternate),
+                !key.modifierFlags.contains(.shift),
+                let request = onFindRequest
+            else { continue }
+            request()
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, !triedMetal else { return }

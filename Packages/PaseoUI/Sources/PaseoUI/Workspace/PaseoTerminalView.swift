@@ -5,29 +5,13 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// A SwiftTerm `TerminalView` wired to `TerminalsStore`.
+/// The terminal page's emulator, plus the pane's find bar.
 ///
-/// The store delivers an ordered byte stream per terminal (`AsyncStream<TerminalOutput>`);
-/// this view resets the emulator on `.replayBegin`, feeds the ANSI bytes through SwiftTerm's
-/// incremental parser, and reports keystrokes and resizes back through the store. While a
-/// replay is parsing, generated replies (cursor-position reports and friends) are dropped so
-/// the daemon does not receive phantom answers to its own snapshot queries.
-///
-/// Live output is coalesced to one `feed` per display frame, the way upstream's coalescer is a
-/// leading+trailing throttle (`terminal-performance.md`, "Coalescers are leading+trailing
-/// throttles"): the first chunk after an idle frame reaches the parser synchronously, the rest of
-/// a burst waits for the next tick.
-///
-/// API used from SwiftTerm (checkout of 1.99.3): `TerminalView(frame:font:)` (iOS designated
-/// init), `terminalDelegate`, `feed(byteArray:)`, `resetToInitialState()`,
-/// `nativeForegroundColor`/`nativeBackgroundColor`, `changeScrollback(_:)`,
-/// `sendKeyUp/Down/Left/Right`, `requestOpenLink(source:request:)` (link detection is on by
-/// default), and the `TerminalViewDelegate` protocol (`sizeChanged`, `setTerminalTitle`,
-/// `hostCurrentDirectoryUpdate`, `send`, `scrolled`, `rangeChanged`; the rest have defaults).
-struct PaseoTerminalView: UIViewRepresentable {
-    typealias UIViewType = TerminalView
-    typealias Coordinator = PaseoTerminalCoordinator
-
+/// The emulator fills the frame; when Command+F opens find, the bar floats over the top-trailing
+/// corner so the grid and the PTY size never change (upstream keeps Find out of the layout for the
+/// same reason). Each retained terminal owns its own session, so a tab switch keeps that tab's
+/// query without showing it on the visible one.
+struct PaseoTerminalView: View {
     let store: TerminalsStore
     let terminalId: String?
     /// Whether this terminal is the one on screen. Only the visible terminal claims the PTY
@@ -47,12 +31,113 @@ struct PaseoTerminalView: UIViewRepresentable {
     /// Called when the key bar's upload-row cancel button is tapped.
     var onCancelUpload: (() -> Void)? = nil
 
+    @State private var find = TerminalFindModel()
+
+    // Explicit because the private `@State` above would otherwise make the synthesized memberwise
+    // initializer private, and `TerminalStageEntry` lives in another file.
+    init(
+        store: TerminalsStore,
+        terminalId: String?,
+        isVisible: Bool,
+        onExit: @escaping (String?) -> Void = { _ in },
+        onOutput: @escaping () -> Void = {},
+        onOpenLink: @escaping (TerminalLinkTarget) -> Void = { _ in },
+        upload: TerminalUploadSnapshot? = nil,
+        onAttach: (() -> Void)? = nil,
+        onCancelUpload: (() -> Void)? = nil
+    ) {
+        self.store = store
+        self.terminalId = terminalId
+        self.isVisible = isVisible
+        self.onExit = onExit
+        self.onOutput = onOutput
+        self.onOpenLink = onOpenLink
+        self.upload = upload
+        self.onAttach = onAttach
+        self.onCancelUpload = onCancelUpload
+    }
+
+    var body: some View {
+        PaseoTerminalEmulatorView(
+            store: store,
+            terminalId: terminalId,
+            isVisible: isVisible,
+            find: find,
+            onExit: onExit,
+            onOutput: onOutput,
+            onOpenLink: onOpenLink,
+            upload: upload,
+            onAttach: onAttach,
+            onCancelUpload: onCancelUpload)
+        .overlay(alignment: .topTrailing) {
+            if find.isOpen {
+                TerminalFindBar(model: find)
+                    // Upstream floats a 340 pt widget (`FIND_WIDGET_WIDTH`); without a cap the
+                    // flexible field would take the whole terminal width.
+                    .frame(maxWidth: 340)
+                    .padding(Space.sm)
+            }
+        }
+        // A hidden retained tab keeps its query, but its field must not keep the keyboard: the
+        // visible terminal takes it back when the tab switch completes.
+        .onChange(of: isVisible) { _, visible in
+            if !visible { find.dismissFocus() }
+        }
+    }
+}
+
+/// A SwiftTerm `TerminalView` wired to `TerminalsStore`.
+///
+/// The store delivers an ordered byte stream per terminal (`AsyncStream<TerminalOutput>`);
+/// this view resets the emulator on `.replayBegin`, feeds the ANSI bytes through SwiftTerm's
+/// incremental parser, and reports keystrokes and resizes back through the store. While a
+/// replay is parsing, generated replies (cursor-position reports and friends) are dropped so
+/// the daemon does not receive phantom answers to its own snapshot queries.
+///
+/// Live output is coalesced to one `feed` per display frame, the way upstream's coalescer is a
+/// leading+trailing throttle (`terminal-performance.md`, "Coalescers are leading+trailing
+/// throttles"): the first chunk after an idle frame reaches the parser synchronously, the rest of
+/// a burst waits for the next tick.
+///
+/// API used from SwiftTerm (checkout of 1.99.3): `TerminalView(frame:font:)` (iOS designated
+/// init), `terminalDelegate`, `feed(byteArray:)`, `resetToInitialState()`,
+/// `nativeForegroundColor`/`nativeBackgroundColor`, `changeScrollback(_:)`,
+/// `sendKeyUp/Down/Left/Right`, `requestOpenLink(source:request:)` (link detection is on by
+/// default), and the `TerminalViewDelegate` protocol (`sizeChanged`, `setTerminalTitle`,
+/// `hostCurrentDirectoryUpdate`, `send`, `scrolled`, `rangeChanged`; the rest have defaults).
+/// Find uses SwiftTerm's search extension: `findNext`/`findPrevious`, `searchMatchSummary`,
+/// `clearSearch`, and `highlightsAllSearchMatches` with its match colours.
+struct PaseoTerminalEmulatorView: UIViewRepresentable {
+    typealias UIViewType = TerminalView
+    typealias Coordinator = PaseoTerminalCoordinator
+
+    let store: TerminalsStore
+    let terminalId: String?
+    /// Whether this terminal is the one on screen. Only the visible terminal claims the PTY
+    /// size; the retained hidden ones keep their streams but follow with `update`.
+    let isVisible: Bool
+    /// The pane's find session; the emulator is the view it searches.
+    let find: TerminalFindModel
+    /// Called when the daemon detaches the stream. A non-nil error means observation failed and
+    /// the process may still be running; nil means it ended cleanly.
+    var onExit: (String?) -> Void = { _ in }
+    /// Called after live output arrives, at most once per `activityInterval` per terminal.
+    var onOutput: () -> Void = {}
+    /// A link tap in the terminal; the page routes it (open the file, open the URL, …).
+    var onOpenLink: (TerminalLinkTarget) -> Void = { _ in }
+    /// The in-flight T14 upload shown in the key bar's progress row, or nil when idle.
+    var upload: TerminalUploadSnapshot? = nil
+    /// Called when the key bar's paperclip is tapped.
+    var onAttach: (() -> Void)? = nil
+    /// Called when the key bar's upload-row cancel button is tapped.
+    var onCancelUpload: (() -> Void)? = nil
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
     func makeUIView(context: Context) -> TerminalView {
-        let view: TerminalView = PaseoTerminalSurface(frame: .zero, font: PaseoTerminalFont.current())
+        let view = PaseoTerminalSurface(frame: .zero, font: PaseoTerminalFont.current())
         view.terminalDelegate = context.coordinator
         // SwiftUI owns the geometry: the frame already sits inside the safe area and above the
         // keyboard and key bar. The emulator's own automatic inset counted the overlapping safe
@@ -68,11 +153,17 @@ struct PaseoTerminalView: UIViewRepresentable {
         PaseoTerminalBackground.apply(to: view, coordinator: context.coordinator)
         let backgroundTraits: [UITrait] = [UITraitUserInterfaceStyle.self, PureBlackTrait.self]
         view.registerForTraitChanges(backgroundTraits) {
-            [weak coordinator = context.coordinator] (view: TerminalView, _: UITraitCollection) in
+            [weak coordinator = context.coordinator] (view: PaseoTerminalSurface, _: UITraitCollection) in
             guard let coordinator else { return }
             PaseoTerminalBackground.apply(to: view, coordinator: coordinator)
         }
         context.coordinator.view = view
+        // Command+F opens the pane's find bar. SwiftTerm drops Command chords, so without this
+        // the shortcut would do nothing; Control+F still reaches the shell, which is upstream's
+        // policy on iOS too (`getShortcutOs()` is "mac" on native iOS).
+        let findModel = find
+        findModel.view = view
+        view.onFindRequest = { findModel.open() }
         // The virtual key bar replaces SwiftTerm's built-in one: our keys, our haptics. Built once
         // here, never in `updateUIView`: rebuilding it would drop the keyboard's accessory view
         // and make the bar jump.
@@ -100,6 +191,7 @@ struct PaseoTerminalView: UIViewRepresentable {
         coordinator.teardown()
     }
 }
+
 /// Classifies link text from SwiftTerm's implicit detector (and explicit OSC 8 payloads).
 /// Paths win when the text contains a slash (or `~`): `Sources/Foo.swift:42` and
 /// `/abs/path:42:3` open the viewer; scheme URLs go to Safari.
