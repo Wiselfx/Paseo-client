@@ -536,6 +536,9 @@ final class AppModel {
             }
             let session = HostSession(client: connection)
             connections[saved.id] = connection
+            // A direct row learns its daemon id here too, so deep links resolve a host the user
+            // never explicitly switched to.
+            savedHosts.learnServerID(saved.id, serverID: serverInfo.serverId)
             fleet.attach(
                 session, id: saved.id, label: saved.label, serverID: serverInfo.serverId,
                 asPrimary: false)
