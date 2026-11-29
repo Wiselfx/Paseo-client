@@ -318,6 +318,38 @@ struct HostSettingsStoreTests {
         #expect(session.hostSettings.phase == .ready)
     }
 
+    @Test func pushPreferencesAreAttachedOnlyOnCapableDaemons() async throws {
+        let client = FakeDaemonClient()
+        let store = HostSettingsStore(client: client)
+        var info = try Fixtures.serverInfo()
+        info.features = [:]
+        store.serverInfoChanged(info)
+        #expect(!store.supportsPushNotificationPreferences)
+
+        var preferences = NotificationPreferences.default
+        preferences.events.agentFinished = true
+
+        await store.registerPushToken("token-legacy", preferences: preferences)
+        let legacySent = await eventually {
+            client.messages.contains { ($0 as? RegisterPushToken)?.token == "token-legacy" }
+        }
+        #expect(legacySent)
+        let legacy = client.messages.compactMap { $0 as? RegisterPushToken }.last
+        #expect(legacy?.preferences == nil, "an old daemon must not receive the payload")
+
+        info.features = ["pushNotificationPreferences": .bool(true)]
+        store.serverInfoChanged(info)
+        #expect(store.supportsPushNotificationPreferences)
+
+        await store.registerPushToken("token-prefs", preferences: preferences)
+        let capableSent = await eventually {
+            client.messages.contains { ($0 as? RegisterPushToken)?.token == "token-prefs" }
+        }
+        #expect(capableSent)
+        let capable = client.messages.compactMap { $0 as? RegisterPushToken }.last
+        #expect(capable?.preferences == preferences)
+    }
+
     // MARK: Helpers
 
     private func heartbeats(_ client: FakeDaemonClient) -> [ClientHeartbeat] {
