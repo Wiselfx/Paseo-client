@@ -55,6 +55,7 @@ struct SettingsRoot: View {
                     routeRow(.projects, value: projectCountLine, identifier: "settings.route.projects")
                     routeRow(
                         .providers, value: providersSummary, identifier: "settings.route.providers")
+                    routeRow(.plugins, identifier: "settings.route.plugins")
                 } header: {
                     PageSectionHeader("Host")
                 }
@@ -126,6 +127,8 @@ struct SettingsRoot: View {
         case .project(let id): ProjectPage(session: session, projectID: id)
         case .providers: ProvidersPage(session: session)
         case .provider(let id): ProviderPage(session: session, providerID: id)
+        case .plugins: PluginGalleryPage(session: session)
+        case .pluginListing(let id): PluginListingPage(session: session, listingID: id)
         case .about: AboutPage(session: session)
         case .diagnostics: DiagnosticsPage(session: session)
         case .help: HelpPage(session: session)
