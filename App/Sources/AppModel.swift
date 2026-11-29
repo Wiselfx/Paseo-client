@@ -320,6 +320,7 @@ final class AppModel {
                 session, id: savedID, label: savedHosts.host(savedID)?.label ?? defaultLabel,
                 serverID: serverInfo.serverId, asPrimary: true)
             currentHostID = savedID
+            reconcileFleet()
             refreshHostContext()
             // First successful connection completes the first-run welcome.
             defaults.set(true, forKey: Keys.welcomeCompleted)
@@ -464,6 +465,43 @@ final class AppModel {
         fleet.detach(id)
     }
 
+    /// After any connect, a saved row may have merged into another row for the same daemon (a
+    /// direct row folding into its relay row), leaving fleet hosts and sockets no saved row owns.
+    /// Upstream keeps one runtime per daemon (`serverId:agentId`), so keep at most one live host
+    /// per saved id and per daemon id, drop the rest, and let the shell follow the fleet when its
+    /// session was one of the dropped ones.
+    private func reconcileFleet() {
+        let savedIDs = Set(savedHosts.allHosts.map(\.id))
+        for host in fleet.hosts where !savedIDs.contains(host.id) {
+            detachFleetHost(host.id)
+        }
+
+        var seenServerIDs: Set<String> = []
+        // `orderedHosts` puts the primary first — the connection just made — so the duplicate
+        // detached is the stale row, not the session the user is now looking at.
+        for host in fleet.orderedHosts {
+            guard let serverID = host.serverID ?? fleet.session(for: host.id)?.serverInfo?.serverId
+            else { continue }
+            if !seenServerIDs.insert(serverID).inserted {
+                detachFleetHost(host.id)
+            }
+        }
+
+        // A merged-away row's socket is not in the fleet any more; close it too.
+        for id in Array(connections.keys) where fleet.session(for: id) == nil {
+            connections.removeValue(forKey: id)?.disconnect()
+        }
+
+        guard let current = currentHostID, fleet.session(for: current) == nil else { return }
+        currentHostID = fleet.primaryHostID
+        connection = fleet.primaryHostID.flatMap { connections[$0] }
+        if let primary = fleet.primaryHostID, let session = fleet.session(for: primary) {
+            phase = .connected(session)
+            watchAgentDirectory(session: session)
+        }
+        refreshHostContext()
+    }
+
     /// Danger zone (M16): forgets the saved endpoint + Keychain secret, then if it was the
     /// connected host, switches to another connected host (or connects one) instead of tearing
     /// every other host down.
@@ -515,7 +553,11 @@ final class AppModel {
     private func startBackgroundConnects() {
         guard fleet.primary != nil, savedHosts.allHosts.count > 1 else { return }
         for saved in savedHosts.allHosts
-        where saved.id != currentHostID && fleet.session(for: saved.id) == nil {
+        where saved.id != currentHostID && fleet.session(for: saved.id) == nil
+            // One session per daemon: a second saved row for a daemon that is already live
+            // (two direct rows, or a row whose merge has not run yet) must not connect again.
+            && !(saved.daemonServerID.map { fleet.hasHost(serverID: $0) } ?? false)
+        {
             startBackgroundConnect(saved)
         }
     }
@@ -544,8 +586,12 @@ final class AppModel {
     /// retried on the next foreground; it never replaces the shell and never asks for a password.
     private func connectBackgroundHost(_ saved: SavedHost, generation: Int) async {
         guard !Task.isCancelled, generation == connectionGeneration,
-            fleet.session(for: saved.id) == nil,
-            let prepared = Self.endpoint(for: saved, secrets: relaySecrets, pins: pins)
+            fleet.session(for: saved.id) == nil
+        else { return }
+        // Another row for the same daemon is already live: connecting again would attach a
+        // second session for one daemon.
+        if let serverID = saved.daemonServerID, fleet.hasHost(serverID: serverID) { return }
+        guard let prepared = Self.endpoint(for: saved, secrets: relaySecrets, pins: pins)
         else {
             if fleet.session(for: saved.id) == nil, !Task.isCancelled,
                 generation == connectionGeneration
@@ -576,6 +622,7 @@ final class AppModel {
             fleet.attach(
                 session, id: saved.id, label: saved.label, serverID: serverInfo.serverId,
                 asPrimary: false)
+            reconcileFleet()
             await session.start()
         } catch let error as ConnectionError {
             connection.disconnect()

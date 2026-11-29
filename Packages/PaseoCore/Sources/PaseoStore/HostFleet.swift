@@ -153,10 +153,23 @@ public final class HostFleet {
     // MARK: Mutating
 
     /// Adds or replaces one host's session. Replacing keeps the host's primary status.
+    ///
+    /// One daemon is one session (upstream keys `serverId:agentId`). A saved-row merge can leave
+    /// two host rows naming the same daemon; the session passed here is the one just connected,
+    /// so it wins and any other host for that daemon is detached first.
     public func attach(
         _ session: HostSession, id: UUID, label: String, serverID: String?,
         asPrimary: Bool
     ) {
+        if let serverID {
+            for other in hosts
+            where other.id != id
+                && (other.serverID == serverID
+                    || sessions[other.id]?.serverInfo?.serverId == serverID)
+            {
+                detach(other.id)
+            }
+        }
         if let index = hosts.firstIndex(where: { $0.id == id }) {
             hosts[index].label = label
             if let serverID { hosts[index].serverID = serverID }
