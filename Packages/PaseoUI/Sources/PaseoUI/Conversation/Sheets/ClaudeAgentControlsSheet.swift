@@ -23,7 +23,7 @@ struct ClaudeAgentControlsSheet: View {
 
     private var models: [AgentModelDefinition] {
         guard let providerId else { return [] }
-        return session.agentControl.models(forProvider: providerId)
+        return session.agentControl.modelsShownFirst(forProvider: providerId)
     }
 
     /// The provider entry the daemon reported for this agent's provider, if the catalogue holds it.

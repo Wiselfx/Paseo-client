@@ -26,7 +26,7 @@ struct DraftControlsSheet: View {
 
     private var models: [AgentModelDefinition] {
         guard let providerId = draft.providerId else { return [] }
-        return catalog.models(forProvider: providerId)
+        return catalog.modelsShownFirst(forProvider: providerId)
     }
 
     private var thinkingOptions: [ProviderThinkingOption] {

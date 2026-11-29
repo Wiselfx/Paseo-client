@@ -72,6 +72,9 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
     /// The page that helps users set up and troubleshoot this provider.
     public var docsUrl: String?
     public var defaultModeId: String?
+    /// The user's shown-model ids, overlaid on the snapshot by the daemon. Absent when the host
+    /// does not advertise `providerShownModels` or nothing is picked.
+    public var shownModels: [String]?
 
     public var id: String { provider }
 
@@ -82,7 +85,8 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
         provider: String, status: ProviderStatus, enabled: Bool = true, source: String? = nil,
         error: String? = nil, models: [AgentModelDefinition]? = nil, modes: [AgentMode]? = nil,
         fetchedAt: String? = nil, label: String? = nil, description: String? = nil,
-        iconSvg: String? = nil, docsUrl: String? = nil, defaultModeId: String? = nil
+        iconSvg: String? = nil, docsUrl: String? = nil, defaultModeId: String? = nil,
+        shownModels: [String]? = nil
     ) {
         self.provider = provider
         self.status = status
@@ -97,11 +101,12 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
         self.iconSvg = iconSvg
         self.docsUrl = docsUrl
         self.defaultModeId = defaultModeId
+        self.shownModels = shownModels
     }
 
     private enum K: String, CodingKey {
         case provider, status, enabled, source, error, models, modes, fetchedAt, label, description
-        case iconSvg, docsUrl, defaultModeId
+        case iconSvg, docsUrl, defaultModeId, shownModels
     }
 
     public init(from decoder: Decoder) throws {
@@ -120,6 +125,7 @@ public struct ProviderSnapshotEntry: Sendable, Hashable, Decodable, Identifiable
         iconSvg = try c.decodeIfPresent(String.self, forKey: .iconSvg)
         docsUrl = try c.decodeIfPresent(String.self, forKey: .docsUrl)
         defaultModeId = try c.decodeIfPresent(String.self, forKey: .defaultModeId)
+        shownModels = try? c.decodeIfPresent([String].self, forKey: .shownModels)
     }
 }
 

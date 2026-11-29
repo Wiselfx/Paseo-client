@@ -80,7 +80,8 @@ public struct DaemonProviderModel: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// One provider's mutable daemon config. `enabled` is the provider enable switch used by the
-/// host settings screen; `additionalModels` are user-added custom models.
+/// host settings screen; `additionalModels` are user-added custom models; `shownModels` are the
+/// model ids the user picked to list first in pickers.
 public struct DaemonProviderConfig: Decodable, Sendable, Hashable {
     public var enabled: Bool?
     public var additionalModels: [DaemonProviderModel]?
@@ -88,18 +89,23 @@ public struct DaemonProviderConfig: Decodable, Sendable, Hashable {
     /// overrides an existing provider; the remove gate uses it to tell a config-owned derived
     /// provider from a plugin, which is managed separately.
     public var extends: String?
+    /// Model ids, in the order the user checked them. Empty or absent means show every model.
+    public var shownModels: [String]?
     /// Provider-specific Paseo tool policy; kept raw because its shape is provider-owned.
     public var paseoTools: JSONValue?
 
-    private enum K: String, CodingKey { case enabled, additionalModels, extends, paseoTools }
+    private enum K: String, CodingKey {
+        case enabled, additionalModels, extends, shownModels, paseoTools
+    }
 
     public init(
         enabled: Bool? = nil, additionalModels: [DaemonProviderModel]? = nil,
-        extends: String? = nil, paseoTools: JSONValue? = nil
+        extends: String? = nil, shownModels: [String]? = nil, paseoTools: JSONValue? = nil
     ) {
         self.enabled = enabled
         self.additionalModels = additionalModels
         self.extends = extends
+        self.shownModels = shownModels
         self.paseoTools = paseoTools
     }
 
@@ -108,6 +114,7 @@ public struct DaemonProviderConfig: Decodable, Sendable, Hashable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
         additionalModels = try? c.decodeIfPresent([DaemonProviderModel].self, forKey: .additionalModels)
         extends = try? c.decodeIfPresent(String.self, forKey: .extends)
+        shownModels = try? c.decodeIfPresent([String].self, forKey: .shownModels)
         paseoTools = try? c.decodeIfPresent(JSONValue.self, forKey: .paseoTools)
     }
 }
@@ -272,6 +279,7 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
     public struct Provider: Encodable, Sendable, Equatable {
         public var enabled: Bool?
         public var additionalModels: [DaemonProviderModel]?
+        public var shownModels: [String]?
         public var paseoTools: JSONValue?
         /// A catalogue provider is written as an ACP definition: `extends` selects the adapter,
         /// and `label`, `description`, `command`, `env` and `params` configure it. The daemon's
@@ -287,12 +295,14 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
 
         public init(
             enabled: Bool? = nil, additionalModels: [DaemonProviderModel]? = nil,
-            paseoTools: JSONValue? = nil, extends: String? = nil, label: String? = nil,
+            shownModels: [String]? = nil, paseoTools: JSONValue? = nil,
+            extends: String? = nil, label: String? = nil,
             description: String? = nil, command: [String]? = nil,
             env: [String: String]? = nil, params: JSONValue? = nil
         ) {
             self.enabled = enabled
             self.additionalModels = additionalModels
+            self.shownModels = shownModels
             self.paseoTools = paseoTools
             self.extends = extends
             self.label = label

@@ -43,7 +43,9 @@ struct ProviderDetailSheet: View {
                 ProviderStatusSection(session: session, providerID: providerID)
                 ProviderInstallationSection(session: session, providerID: providerID)
                 ProviderDiagnosticSection(diagnostic: diagnostic, docsURL: docsURL)
-                DiscoveredModelsSection(models: discoveredModels, emptyText: emptyDiscoveredText)
+                DiscoveredModelsSection(
+                    session: session, providerID: providerID,
+                    models: discoveredModels, emptyText: emptyDiscoveredText)
                 CustomModelsSection(session: session, providerID: providerID)
                 if canRemove || removing {
                     ProviderDangerZone(

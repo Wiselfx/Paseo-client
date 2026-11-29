@@ -33,6 +33,10 @@ public final class HostSettingsStore {
     // Capability flags, read once per `server_info`.
     /// `features.agentProfiles`: old daemons silently drop the key when saving config.
     public private(set) var supportsProfiles = false
+    /// `features.providerShownModels` (daemon v0.18.1): the daemon accepts and overlays
+    /// `shownModels`, so the curation checkboxes are meaningful. Upstream gates on the same
+    /// feature (`COMPAT(providerShownModels)`).
+    public private(set) var supportsShownModels = false
     /// `features.pushTokenRevocation`: only capable daemons accept `push.unregister.request`.
     public private(set) var supportsPushTokenRevocation = false
     /// `features.pushNotificationPreferences`: only capable daemons keep per-device preferences
@@ -178,6 +182,12 @@ public final class HostSettingsStore {
     /// The user's custom models for one provider, from `config.providers[id].additionalModels`.
     public func additionalModels(for provider: String) -> [DaemonProviderModel] {
         config?.providers[provider]?.additionalModels ?? []
+    }
+
+    /// The model ids the user picked to list first in pickers, from
+    /// `config.providers[id].shownModels`. Empty means every model shows.
+    public func shownModels(for provider: String) -> [String] {
+        config?.providers[provider]?.shownModels ?? []
     }
 
     /// The result of the last `providerDiagnostic(_:)` call for a provider, keyed by provider id.
@@ -882,6 +892,7 @@ public final class HostSettingsStore {
     /// whose update path invalidates commands the same way).
     internal func serverInfoChanged(_ info: ServerInfo?) {
         supportsProfiles = info?.hasFeature("agentProfiles") ?? false
+        supportsShownModels = info?.hasFeature("providerShownModels") ?? false
         supportsPushTokenRevocation = info?.hasFeature("pushTokenRevocation") ?? false
         supportsPushNotificationPreferences = info?.hasFeature("pushNotificationPreferences") ?? false
         supportsDaemonDiagnostics = info?.hasFeature("daemonDiagnostics") ?? false
