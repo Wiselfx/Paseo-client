@@ -17,6 +17,7 @@ struct ShellRootsKey: Equatable {
     let reduceMotion: Bool
     let codeSizeStep: Int
     let pureBlack: Bool
+    let themeChoice: ClaudeAppearance
     let accent: ClaudeAccent
     let hostSwitch: ObjectIdentifier?
 }

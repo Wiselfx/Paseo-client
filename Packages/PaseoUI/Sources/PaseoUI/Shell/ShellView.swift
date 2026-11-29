@@ -52,6 +52,7 @@ public struct ShellView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.codeSizeStep) private var codeSizeStep
     @Environment(\.pureBlack) private var pureBlack
+    @Environment(\.themeChoice) private var themeChoice
     @Environment(\.accent) private var accent
     @Environment(\.hostSwitch) private var hostSwitch
     @Environment(\.notificationActions) private var notificationActions
@@ -144,6 +145,7 @@ public struct ShellView: View {
                 .environment(\.hostSwitch, hostSwitch)
                 .environment(\.codeSizeStep, codeSizeStep)
                 .environment(\.pureBlack, pureBlack)
+                .environment(\.themeChoice, themeChoice)
                 // Same reason as `pureBlack`: a hosting controller built inside the shell does
                 // not inherit the app's SwiftUI environment, so the accent must be re-applied to
                 // every subtree or the bridged trait would write its default (E2 §2.2).
@@ -170,7 +172,8 @@ public struct ShellView: View {
             directoryLoaded: session.workspaceDirectory.hasLoaded,
             directoryFailed: session.workspaceDirectory.error != nil,
             dynamicTypeSize: dynamicTypeSize, reduceMotion: reduceMotion,
-            codeSizeStep: codeSizeStep, pureBlack: pureBlack, accent: accent,
+            codeSizeStep: codeSizeStep, pureBlack: pureBlack, themeChoice: themeChoice,
+            accent: accent,
             hostSwitch: hostSwitch.map { ObjectIdentifier($0) })
     }
 

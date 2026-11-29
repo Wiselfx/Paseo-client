@@ -140,6 +140,9 @@ struct RootView: View {
         .dynamicTypeSize(dynamicTypeSize.shifted(by: contentStep))
         .environment(\.codeSizeStep, codeStep)
         .environment(\.pureBlack, pureBlack)
+        // The variant surfaces (Zinc, Midnight, Claude, Ghostty) are a bridged UIKit trait like
+        // Pure black, so every view and presented sheet repaints in place (H4 §3).
+        .environment(\.themeChoice, appearanceChoice)
         .environment(\.accent, ClaudeAccent(rawValue: accent) ?? .paseo)
         // Light / Dark / Pure black / System is a window trait, not a SwiftUI preference: the
         // Settings sheet is its own hosting controller and has to follow while it is open (H4 §3).

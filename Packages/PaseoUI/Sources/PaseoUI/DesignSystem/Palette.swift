@@ -5,11 +5,18 @@ import UIKit
 
 extension UITraitCollection {
     var pureBlack: Bool { self[PureBlackTrait.self] }
+    var themeChoice: ClaudeAppearance { self[ThemeChoiceTrait.self] }
 }
 extension EnvironmentValues {
     public var pureBlack: Bool {
         get { self[PureBlackKey.self] }
         set { self[PureBlackKey.self] = newValue }
+    }
+    /// The selected theme variant. Read by the palette through the bridged UIKit trait, so a
+    /// switch redraws live (`ClaudeAppearance`, `ThemeChoiceTrait`).
+    public var themeChoice: ClaudeAppearance {
+        get { self[ThemeChoiceKey.self] }
+        set { self[ThemeChoiceKey.self] = newValue }
     }
 }
 extension UITraitCollection {
@@ -24,43 +31,91 @@ extension EnvironmentValues {
 /// The app's palette (ClaudeUI's tokens extended with the DSH turn tokens; see
 /// `docs/research/08-dsh-live-observation.md` §5, which overrides doc 06).
 enum Palette {
-    /// The chat canvas: #151515 in dark, #FCFCFB in light (OCU §12.4, §12.5).
-    static let background = Color(uiColor: UIColor { traits in
-        if traits[PureBlackTrait.self] {
-            return UIColor(white: 0, alpha: 1)
+    /// The dark-surface variants the appearance picker offers, plus Light and Pure black.
+    /// Values follow `packages/app/src/styles/theme.ts` so picking Zinc, Midnight, Claude or
+    /// Ghostty repaints the surfaces, ink and code canvas — not only the picker's ring.
+    private struct ThemeTint: @unchecked Sendable {
+        let background: UIColor
+        let sidebar: UIColor
+        let panel: UIColor
+        let composer: UIColor
+        let codeSurface: UIColor
+        let ink: UIColor
+        let secondaryInk: UIColor
+        let tertiaryInk: UIColor
+        let captionInk: UIColor
+
+        static func colour(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> UIColor {
+            UIColor(
+                red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255,
+                alpha: 1)
         }
-        return traits.userInterfaceStyle == .dark
-            ? UIColor(red: 21 / 255, green: 21 / 255, blue: 21 / 255, alpha: 1)
-            : UIColor(red: 252 / 255, green: 252 / 255, blue: 251 / 255, alpha: 1)
-    })
+
+        static let light = ThemeTint(
+            background: colour(252, 252, 251), sidebar: colour(244, 243, 239), panel: .white,
+            composer: UIColor(white: 0.99, alpha: 1), codeSurface: .white,
+            ink: colour(11, 11, 11), secondaryInk: colour(82, 81, 78),
+            tertiaryInk: colour(137, 135, 129), captionInk: colour(178, 172, 173))
+        static let dark = ThemeTint(
+            background: colour(21, 21, 21), sidebar: colour(11, 11, 11),
+            panel: colour(26, 26, 25), composer: colour(32, 32, 31),
+            codeSurface: colour(33, 33, 33), ink: colour(240, 239, 236),
+            secondaryInk: colour(195, 194, 183), tertiaryInk: colour(137, 135, 129),
+            captionInk: colour(119, 111, 113))
+        static let pureBlack = ThemeTint(
+            background: .black, sidebar: colour(7, 7, 7), panel: colour(15, 15, 15),
+            composer: colour(18, 18, 18), codeSurface: colour(17, 17, 17),
+            ink: colour(240, 239, 236), secondaryInk: colour(195, 194, 183),
+            tertiaryInk: colour(137, 135, 129), captionInk: colour(119, 111, 113))
+        static let zinc = ThemeTint(
+            background: colour(24, 24, 27), sidebar: colour(19, 19, 22),
+            panel: colour(31, 31, 34), composer: colour(39, 39, 42),
+            codeSurface: colour(31, 31, 34), ink: colour(250, 250, 250),
+            secondaryInk: colour(161, 161, 170), tertiaryInk: colour(113, 113, 122),
+            captionInk: colour(113, 113, 122))
+        static let midnight = ThemeTint(
+            background: colour(22, 24, 32), sidebar: colour(18, 20, 32),
+            panel: colour(28, 30, 39), composer: colour(37, 39, 49),
+            codeSurface: colour(28, 30, 39), ink: colour(250, 250, 250),
+            secondaryInk: colour(154, 157, 176), tertiaryInk: colour(107, 110, 130),
+            captionInk: colour(107, 110, 130))
+        static let claude = ThemeTint(
+            background: colour(31, 31, 30), sidebar: colour(26, 25, 24),
+            panel: colour(38, 37, 35), composer: colour(47, 45, 43),
+            codeSurface: colour(38, 37, 35), ink: colour(250, 250, 250),
+            secondaryInk: colour(173, 169, 165), tertiaryInk: colour(120, 116, 111),
+            captionInk: colour(120, 116, 111))
+        static let ghostty = ThemeTint(
+            background: colour(40, 44, 52), sidebar: colour(33, 37, 45),
+            panel: colour(47, 51, 61), composer: colour(56, 60, 72),
+            codeSurface: colour(47, 51, 61), ink: colour(250, 250, 250),
+            secondaryInk: colour(200, 204, 216), tertiaryInk: colour(160, 164, 178),
+            captionInk: colour(160, 164, 178))
+    }
+
+    /// Resolves the tint for the traits a dynamic colour is drawn with. Light follows the light
+    /// palette whatever the variant says; a dark scheme picks the selected variant.
+    private static func tint(_ traits: UITraitCollection) -> ThemeTint {
+        if traits.pureBlack || traits.themeChoice == .pureBlack { return .pureBlack }
+        guard traits.userInterfaceStyle == .dark else { return .light }
+        switch traits.themeChoice {
+        case .zinc: return .zinc
+        case .midnight: return .midnight
+        case .claude: return .claude
+        case .ghostty: return .ghostty
+        case .system, .light, .dark, .pureBlack: return .dark
+        }
+    }
+
+    /// The chat canvas: #151515 in dark, #FCFCFB in light (OCU §12.4, §12.5).
+    static let background = Color(uiColor: UIColor { tint($0).background })
     /// The sidebar's canvas, one step below the chat: #0B0B0B in dark, #F4F3EF in light
     /// (Claude's sidebar; OCU §12.4, §12.5).
-    static let sidebar = Color(uiColor: UIColor { traits in
-        if traits[PureBlackTrait.self] {
-            return UIColor(white: 7 / 255, alpha: 1)
-        }
-        return traits.userInterfaceStyle == .dark
-            ? UIColor(red: 11 / 255, green: 11 / 255, blue: 11 / 255, alpha: 1)
-            : UIColor(red: 244 / 255, green: 243 / 255, blue: 239 / 255, alpha: 1)
-    })
+    static let sidebar = Color(uiColor: UIColor { tint($0).sidebar })
     /// Cards: #FFFFFF in light, #1A1A19 in dark (OCU §12.4).
-    static let panel = Color(uiColor: UIColor { traits in
-        if traits[PureBlackTrait.self] {
-            return UIColor(white: 15 / 255, alpha: 1)
-        }
-        return traits.userInterfaceStyle == .dark
-            ? UIColor(red: 26 / 255, green: 26 / 255, blue: 25 / 255, alpha: 1)
-            : UIColor(white: 1, alpha: 1)
-    })
+    static let panel = Color(uiColor: UIColor { tint($0).panel })
     /// A lifted gray composer card, #20201F in dark (OCU §12.4).
-    static let composer = Color(uiColor: UIColor { traits in
-        if traits[PureBlackTrait.self] {
-            return UIColor(white: 18 / 255, alpha: 1)
-        }
-        return traits.userInterfaceStyle == .dark
-            ? UIColor(red: 32 / 255, green: 32 / 255, blue: 31 / 255, alpha: 1)
-            : UIColor(white: 0.99, alpha: 1)
-    })
+    static let composer = Color(uiColor: UIColor { tint($0).composer })
     static let composerBorder = Color(
         uiColor: UIColor {
             $0.userInterfaceStyle == .dark
@@ -130,12 +185,7 @@ enum Palette {
     // MARK: DSH tokens
 
     /// The ink the whole app paints text with: #0B0B0B light / #F0EFEC dark (OCU §12.1).
-    static let ink = Color(
-        uiColor: UIColor {
-            $0.userInterfaceStyle == .dark
-                ? UIColor(red: 240 / 255, green: 239 / 255, blue: 236 / 255, alpha: 1)
-                : UIColor(red: 11 / 255, green: 11 / 255, blue: 11 / 255, alpha: 1)
-        })
+    static let ink = Color(uiColor: UIColor { tint($0).ink })
     /// The prose link colour, the accent blue: #184F95 light / #6DA7EC dark (OCU §12.2).
     static let proseLink = Color(
         uiColor: UIColor {
@@ -144,14 +194,7 @@ enum Palette {
                 : UIColor(red: 24 / 255, green: 79 / 255, blue: 149 / 255, alpha: 1)
         })
     /// The code-block surface: #FFFFFF light / #212121 dark (`--dsw-alias-markdown-code-block`).
-    static let codeSurface = Color(uiColor: UIColor { traits in
-        if traits[PureBlackTrait.self] {
-            return UIColor(white: 17 / 255, alpha: 1)
-        }
-        return traits.userInterfaceStyle == .dark
-            ? UIColor(red: 33 / 255, green: 33 / 255, blue: 33 / 255, alpha: 1)
-            : UIColor(white: 1, alpha: 1)
-    })
+    static let codeSurface = Color(uiColor: UIColor { tint($0).codeSurface })
     /// `--dsh-claude-inline-code-bg`: rgba(6,6,6,0.05) light / rgba(255,255,255,0.05) dark.
     static let inlineCodeFill = Color(
         uiColor: UIColor {
@@ -167,21 +210,11 @@ enum Palette {
                 : UIColor(red: 20 / 255, green: 20 / 255, blue: 19 / 255, alpha: 0.04)
         })
     /// Secondary label: #52514E light / #C3C2B7 dark (OCU §12.1).
-    static let secondaryInk = Color(
-        uiColor: UIColor {
-            $0.userInterfaceStyle == .dark
-                ? UIColor(red: 195 / 255, green: 194 / 255, blue: 183 / 255, alpha: 1)
-                : UIColor(red: 82 / 255, green: 81 / 255, blue: 78 / 255, alpha: 1)
-        })
-    /// Tertiary label: #898781 in both modes (OCU §12.1).
-    static let tertiaryInk = Color(red: 137 / 255, green: 135 / 255, blue: 129 / 255)
+    static let secondaryInk = Color(uiColor: UIColor { tint($0).secondaryInk })
+    /// Tertiary label: #898781 in both modes (OCU §12.1); variants use their muted ink.
+    static let tertiaryInk = Color(uiColor: UIColor { tint($0).tertiaryInk })
     /// `--dsw-alias-label-caption`: #B2ACAD / #776F71.
-    static let captionInk = Color(
-        uiColor: UIColor {
-            $0.userInterfaceStyle == .dark
-                ? UIColor(red: 0.467, green: 0.435, blue: 0.443, alpha: 1)
-                : UIColor(red: 0.698, green: 0.675, blue: 0.678, alpha: 1)
-        })
+    static let captionInk = Color(uiColor: UIColor { tint($0).captionInk })
     /// 10 % black in light / 10 % white in dark, drawn at 0.5 pt (OCU §12.6).
     static let divider = Color(
         uiColor: UIColor {
@@ -315,12 +348,5 @@ enum Palette {
     static let selection = Color.blue
     /// Switch and toggle tint.
     static let toggleTint = Color.blue
-
-    /// The appearance swatches the picker draws (Settings and `WelcomeView` share them).
-    enum Swatch {
-        static let light = Color(white: 0.97)
-        static let dark = Color(white: 0.08)
-        static let pureBlack = Color(white: 0)
-    }
 }
 #endif
