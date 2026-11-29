@@ -124,7 +124,7 @@ public final class HostFleet {
         // Parse each timestamp once, not twice per comparison (upstream does the same:
         // use-aggregated-agents.ts:128 sorts on a precomputed date and a running flag).
         let dated = rows.map { (row: $0, date: PaseoDate.parse($0.agent.updatedAt)) }
-        return dated.sorted { left, right in
+        let sorted = dated.sorted { left, right in
             let leftRunning = left.row.agent.status == .running
             let rightRunning = right.row.agent.status == .running
             if leftRunning != rightRunning { return leftRunning }
@@ -138,7 +138,8 @@ public final class HostFleet {
             default:
                 return left.row.id < right.row.id
             }
-        }.map(\.row)
+        }
+        return sorted.map { $0.row }
     }
 
     // MARK: Mutating
