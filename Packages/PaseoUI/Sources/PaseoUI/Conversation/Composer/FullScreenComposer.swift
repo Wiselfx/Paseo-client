@@ -1,12 +1,35 @@
 #if canImport(UIKit)
-import SwiftUI
 import PaseoStore
+import SwiftUI
 
 /// M8b: the full-height draft editor for long drafts. Shares the composer's draft binding; same
 /// Sans as the composer at 17 pt. Done keeps the draft; Send sends it.
+///
+/// CP41 (absorbs DV14): the full-screen chrome carries the composer's dictation mic and its
+/// voice-mode entry. Both **leave full screen before they start** — upstream `input.tsx`
+/// `startDictationIfAvailableImpl` and `toggleRealtimeVoiceImpl` call `exitFullscreen()` first —
+/// because the dictation overlay and the voice bar live on the inline card, so the control that
+/// was chosen is on screen when it starts. `VoiceControls` is built by `ComposerView`, which owns
+/// the start and runs it from the cover's `onDismiss`.
 struct FullScreenComposer: View {
+    /// The inline composer's dictation and voice-mode entry, surfaced in the full-screen chrome.
+    /// A host that has neither (a preview) leaves it empty and gets Done and Send only.
+    struct VoiceControls {
+        /// The dictation mic is offered. The inline composer hides it while realtime voice owns
+        /// the mic (a second capture owner would take the session from under the lane).
+        var showsMic = false
+        var isDictating = false
+        var onStopDictation: () -> Void = {}
+        /// Leaves full screen; `ComposerView` starts dictation from the cover's `onDismiss`.
+        var onRequestDictation: () -> Void = {}
+        /// Voice mode can start: the host offers it, the draft is empty, no turn is running.
+        var showsVoiceEntry = false
+        var onRequestVoice: () -> Void = {}
+    }
+
     @Binding var draft: String
     let isRunning: Bool
+    var voiceControls = VoiceControls()
     let onSend: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -38,7 +61,16 @@ struct FullScreenComposer: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done", systemImage: "checkmark", action: dismissKeepingDraft)
                     }
-                    ToolbarItem(placement: .confirmationAction) {
+                    // The mic and the voice entry sit next to Send, on the text rail's trailing
+                    // edge. They are toolbar items, not a hand-built row, so they survive the
+                    // keyboard, Dynamic Type and the window.
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if voiceControls.showsMic {
+                            micButton
+                        }
+                        if voiceControls.showsVoiceEntry {
+                            voiceEntryButton
+                        }
                         Button(
                             isRunning ? "Send and steer" : "Send", systemImage: "arrow.up",
                             action: sendAndDismiss
@@ -50,6 +82,36 @@ struct FullScreenComposer: View {
         }
         .foregroundStyle(Palette.ink)
         .onAppear { focused = true }
+    }
+
+    /// Upstream `handleVoicePress`: an active dictation stops in place; otherwise the mic leaves
+    /// full screen and starts dictation under the cover (`startDictationIfAvailableImpl`).
+    private var micButton: some View {
+        Button {
+            if voiceControls.isDictating {
+                voiceControls.onStopDictation()
+            } else {
+                voiceControls.onRequestDictation()
+                dismiss()
+            }
+        } label: {
+            Image(systemName: voiceControls.isDictating ? "mic.fill" : "mic")
+        }
+        .accessibilityLabel(voiceControls.isDictating ? "Stop dictation" : "Dictate")
+        .accessibilityIdentifier("composer.fullscreen.dictate")
+    }
+
+    /// The inline composer's trailing voice entry (its primary disc while the draft is empty).
+    /// Starting voice leaves full screen first, like the mic: the voice bar is on the inline card.
+    private var voiceEntryButton: some View {
+        Button {
+            voiceControls.onRequestVoice()
+            dismiss()
+        } label: {
+            Image(systemName: "waveform")
+        }
+        .accessibilityLabel("Enable Voice mode")
+        .accessibilityIdentifier("composer.fullscreen.voice")
     }
 
     private func sendAndDismiss() {
