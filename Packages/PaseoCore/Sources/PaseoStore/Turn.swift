@@ -139,7 +139,13 @@ private struct TurnDraft {
         }
 
         switch row.item {
-        case .reasoning, .toolCall:
+        case .reasoning:
+            workRows.append(row)
+        case .toolCall(let call):
+            // A pending plan is owned by the approval UI (upstream `projection.ts:27-37`);
+            // showing it here too would double the proposal. The row stays in `rows`, so
+            // once it settles the card appears at its original position.
+            if case .plan = call.detail, call.status == .running { return }
             workRows.append(row)
         case .assistantMessage:
             flushWork()

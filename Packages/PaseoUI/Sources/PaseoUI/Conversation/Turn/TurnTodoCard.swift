@@ -7,7 +7,7 @@ import SwiftUI
 // NOTE: The todo/plan tool calls of a turn become one state, replaced in place as
 // updates arrive (`Turn.state`). One card per turn: the latest snapshot while work
 // runs (expanded), a one-line summary when everything is done. The list reuses
-// `ClaudeTodoCard`; the plan reuses the tool detail's text style.
+// `ClaudeTodoCard`; the plan renders through `PlanCard` with its history outcome.
 
 /// One turn's todo/plan state. Values only (R-2): no closures, interaction state is
 /// not part of identity.
@@ -94,12 +94,7 @@ struct TurnTodoCard: View, Equatable {
                 ClaudeTodoCard(list: TimelineItem.TodoList(items: todos))
             }
             if let plan = state.plan {
-                PaseoCard(content:
-                    Text(plan)
-                        .font(.paseo(.callout))
-                        .foregroundStyle(Palette.ink)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading))
+                PlanCard(text: plan, outcome: state.planOutcome)
             }
             Button {
                 withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {

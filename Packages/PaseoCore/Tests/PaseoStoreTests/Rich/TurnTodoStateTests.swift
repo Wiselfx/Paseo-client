@@ -15,11 +15,16 @@ struct TurnTodoStateTests {
             timestamp: "2026-01-01T00:00:00Z", seqStart: seq, seqEnd: seq)
     }
 
-    private func planRow(id: String, turnId: String = "t1", seq: Int, text: String) -> TimelineRow {
-        TimelineRow(
+    private func planRow(
+        id: String, turnId: String = "t1", seq: Int, text: String,
+        status: ToolCall.Status = .completed, approved: Bool? = nil
+    ) -> TimelineRow {
+        let metadata = approved.map { JSONValue.object(["approved": .bool($0)]) }
+        return TimelineRow(
             id: id, turnId: turnId,
             item: .toolCall(ToolCall(
-                callId: id, name: "ExitPlanMode", status: .completed, detail: .plan(text: text))),
+                callId: id, name: "ExitPlanMode", status: status,
+                detail: .plan(text: text), error: nil, metadata: metadata)),
             timestamp: "2026-01-01T00:00:00Z", seqStart: seq, seqEnd: seq)
     }
 
@@ -78,6 +83,24 @@ struct TurnTodoStateTests {
         #expect(state?.plan == "second")
         #expect(state?.todos?.count == 1)
         #expect(state?.isComplete == false)
+    }
+
+    @Test("the latest plan carries its resolution")
+    func latestPlanCarriesOutcome() {
+        let rejected = turn([
+            planRow(id: "p1", seq: 1, text: "first", approved: true),
+            planRow(id: "p2", seq: 2, text: "second", approved: false),
+        ]).todoState
+        #expect(rejected?.plan == "second")
+        #expect(rejected?.planOutcome == .rejected)
+
+        // A running plan belongs to the approval UI, not the turn's work list, so it never
+        // reaches the todo/plan state (upstream `projection.ts:27-37`).
+        let pending = turn([planRow(id: "p3", seq: 3, text: "third", status: .running)]).todoState
+        #expect(pending == nil)
+
+        let canceled = turn([planRow(id: "p4", seq: 4, text: "fourth", status: .canceled)]).todoState
+        #expect(canceled?.planOutcome == .canceled)
     }
 
     @Test("the state updates on the running turn")

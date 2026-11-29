@@ -33,14 +33,14 @@ struct ClaudePermissionCard: View {
                 PermissionQuestionCard(
                     form: form, request: request, pendingTitle: pendingTitle,
                     responseError: responseError, onAnswer: answer)
-            } else if isPlan {
-                PermissionPlanCard(request: request, pendingTitle: pendingTitle, onAnswer: answer)
-                    .padding(Space.md)
-                    .background(Palette.panel, in: .rect(cornerRadius: Radius.lg))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Palette.cardBorder, lineWidth: 1)
-                    }
+            } else if isPlan, let planText = PermissionPlanCard.planMarkdown(for: request) {
+                // The plan card draws its own chrome (`PlanCard`); a second wrapper would double it.
+                PermissionPlanCard(
+                    request: request, planText: planText, pendingTitle: pendingTitle,
+                    onAnswer: answer)
             } else {
+                // A plan request with no plan text falls back to the generic card, as upstream
+                // does (`view.tsx:1683-1691`).
                 PermissionToolCard(request: request, pendingTitle: pendingTitle, onAnswer: answer)
                     .padding(Space.md)
                     .background(Palette.panel, in: .rect(cornerRadius: Radius.lg))
