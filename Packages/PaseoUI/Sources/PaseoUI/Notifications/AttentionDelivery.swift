@@ -21,7 +21,7 @@ struct AttentionDelivery: ViewModifier {
 
     /// Drains queued attention intents and hands them to the notification layer. Runs on every
     /// change, on appear, and when the app returns to the foreground.
-    private func deliverNow() {
+    @MainActor private func deliverNow() {
         let intents = session.attention.drain()
         guard !intents.isEmpty else { return }
         // Sound cues (M12): foreground only, and AttentionCenter already dropped the agent the
