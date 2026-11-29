@@ -41,6 +41,7 @@ struct SearchResultRow: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Space.md)
+        .accessibilityAddTraits(row.choiceSelected ? .isSelected : [])
         .accessibilityIdentifier("search.row.\(row.id)")
     }
 
@@ -69,6 +70,10 @@ struct SearchResultRow: View {
             Image(systemName: hostExpanded ? "chevron.up" : "chevron.down")
                 .font(.glyph(.small, weight: .semibold))
                 .foregroundStyle(Palette.tertiaryInk)
+        } else if row.kind == .choice, row.choiceSelected {
+            Image(systemName: "checkmark")
+                .font(.glyph(.small, weight: .semibold))
+                .foregroundStyle(Palette.secondaryInk)
         } else {
             Color.clear
         }

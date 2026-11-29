@@ -9,7 +9,9 @@ import UIKit
 /// debounced at 100 ms, and workspace activity is folded into one dictionary per agents change so
 /// neither a comparator nor a row's status dot ever scans the agent list.
 @MainActor @Observable final class SearchModel {
-    enum ResultKind: Equatable { case agent, workspace, project, file, action, hostEntry }
+    enum ResultKind: Equatable {
+        case agent, workspace, project, file, action, hostEntry, choice, grouping
+    }
 
     /// One flattened row in the results list; carries everything needed to render and act.
     struct Result: Identifiable {
@@ -25,6 +27,35 @@ import UIKit
         let fileRow: MentionIndexRow?
         let action: CommandAction?
         let hostEntry: HostSwitchEntry?
+        /// Set on a `choice` row: what picking it does to the open agent.
+        var choice: ChoiceAction? = nil
+        /// The choice is already the agent's current value; picking it is a no-op.
+        var choiceSelected = false
+        /// Set on a `grouping` row: the sidebar grouping mode picking it switches to.
+        var groupingTarget: SidebarGrouping? = nil
+    }
+
+    /// One query-only choice for the open agent, built from the provider catalogue.
+    struct ChoiceGroup {
+        let header: String
+        let keywords: String
+        let choices: [Choice]
+    }
+
+    struct Choice: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String?
+        let symbol: String
+        let selected: Bool
+        let keywords: String
+        let action: ChoiceAction
+    }
+
+    enum ChoiceAction: Equatable {
+        case model(String)
+        case thinking(String)
+        case mode(String)
     }
 
     struct Section: Identifiable {
@@ -55,6 +86,8 @@ import UIKit
     private var actions: [CommandAction] = []
     private var hostEntries: [HostSwitchEntry] = []
     private var hostExpanded = false
+    private var choiceGroups: [ChoiceGroup] = []
+    private var grouping: SidebarGrouping = .project
 
     /// Derived lookups, rebuilt with the inputs, never per section build.
     private var activityByWorkspace: [String: WorkspaceActivity] = [:]
@@ -86,7 +119,9 @@ import UIKit
         hostEntries: [HostSwitchEntry],
         hostExpanded: Bool,
         providerLabels: [String: String],
-        fileWorkspaceID: String?
+        fileWorkspaceID: String?,
+        choiceGroups: [ChoiceGroup] = [],
+        grouping: SidebarGrouping = .project
     ) {
         self.agents = agents
         self.workspaces = workspaces
@@ -98,6 +133,8 @@ import UIKit
         self.hostExpanded = hostExpanded
         self.providerLabels = providerLabels
         self.fileWorkspaceID = fileWorkspaceID
+        self.choiceGroups = choiceGroups
+        self.grouping = grouping
         rebuildLookups()
         rebuild()
     }
@@ -166,6 +203,7 @@ import UIKit
         }
         let actionRows = buildActionRows()
         if !actionRows.isEmpty { out.append(Section(header: "Actions", rows: actionRows)) }
+        out.append(contentsOf: buildChoiceSections())
         sections = out
         flatRows = out.flatMap(\.rows)
     }
@@ -276,7 +314,57 @@ import UIKit
                     fileRow: nil, action: nil, hostEntry: entry)
             }
         }
+        if !q.isEmpty, let row = groupingRow {
+            rows.append(row)
+        }
         return rows
+    }
+
+    /// The sidebar grouping toggle. Like upstream, it always names the mode you are not in, so
+    /// with two modes it can never read as a no-op; it is query-only, leaving the empty field's
+    /// row list unchanged.
+    private var groupingRow: Result? {
+        let target: SidebarGrouping = grouping == .project ? .date : .project
+        let title = "Group by \(target.title.lowercased())"
+        let keywords = "group grouping sort sidebar project date"
+        guard matches(trimmedQuery, fields: [title, keywords]) else { return nil }
+        return Result(
+            id: "action.toggleGrouping", kind: .grouping, title: title, subtitle: nil,
+            symbol: target == .project ? "square.grid.2x2" : "calendar",
+            dot: nil, archived: false, agent: nil, workspace: nil, fileRow: nil,
+            action: nil, hostEntry: nil, groupingTarget: target)
+    }
+
+    /// The open agent's model, thinking and mode choices as query-only sections. An empty query
+    /// keeps the palette's default list: these groups would otherwise crowd it out.
+    private func buildChoiceSections() -> [Section] {
+        let q = trimmedQuery
+        guard !q.isEmpty else { return [] }
+        return choiceGroups.compactMap { group -> Section? in
+            let rows = group.choices.compactMap { choice -> Result? in
+                let fields = [
+                    group.header, choice.title, choice.subtitle ?? "", group.keywords,
+                    choice.keywords,
+                ]
+                guard matches(q, fields: fields) else { return nil }
+                return Result(
+                    id: choice.id, kind: .choice, title: choice.title,
+                    subtitle: choice.subtitle, symbol: choice.symbol, dot: nil,
+                    archived: false, agent: nil, workspace: nil, fileRow: nil,
+                    action: nil, hostEntry: nil, choice: choice.action,
+                    choiceSelected: choice.selected)
+            }
+            return rows.isEmpty ? nil : Section(header: group.header, rows: rows)
+        }
+    }
+
+    /// Every whitespace-separated query token must appear in some field, mirroring upstream's
+    /// per-token scoring so `opus plan` finds a row whose label and keyword split the tokens.
+    private func matches(_ q: String, fields: [String]) -> Bool {
+        let tokens = q.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !tokens.isEmpty else { return true }
+        let haystack = fields.joined(separator: "\n").lowercased()
+        return tokens.allSatisfy { haystack.contains($0) }
     }
 
     // MARK: Rows
@@ -396,6 +484,79 @@ import UIKit
         return (title?.isEmpty == false ? title : nil) ?? "New agent"
     }
 }
+extension SearchModel {
+    /// The open agent's model, thinking and mode choices, built from the provider catalogue for
+    /// this agent's provider. Mirrors upstream's agent-control contributions: only that provider's
+    /// models, thinking levels only when there is a real choice, and modes without the planning
+    /// mode (which upstream exposes as its own Plan toggle).
+    static func makeChoiceGroups(agent: AgentSnapshot, catalog: AgentControlStore) -> [ChoiceGroup] {
+        let providerId = agent.provider
+        let providerLabel = catalog.provider(providerId)?.label ?? providerId
+
+        let modelChoices = catalog.models(forProvider: providerId)
+            .filter { !$0.id.isEmpty }
+            .map { model in
+                Choice(
+                    id: "choice.model.\(model.id)",
+                    title: model.label.isEmpty ? model.id : model.label,
+                    subtitle: providerLabel, symbol: "cpu", selected: agent.model == model.id,
+                    keywords: model.id, action: .model(model.id))
+            }
+
+        let thinkingModelId = agent.model ?? catalog.defaultModel(forProvider: providerId)?.id
+        let thinkingOptions =
+            thinkingModelId.map { catalog.thinkingOptions(forProvider: providerId, modelId: $0) }
+            ?? []
+        let selectedThinking = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
+        let thinkingChoices: [Choice] =
+            thinkingOptions.count > 1
+            ? thinkingOptions.map { option in
+                Choice(
+                    id: "choice.thinking.\(option.id)", title: option.label,
+                    subtitle: option.description, symbol: "sparkles",
+                    selected: option.id == selectedThinking, keywords: "",
+                    action: .thinking(option.id))
+            } : []
+
+        let modes =
+            agent.availableModes.isEmpty
+            ? catalog.modes(forProvider: providerId) : agent.availableModes
+        let modeChoices = modes.filter { !Self.isPlanningMode($0) }.map { mode in
+            Choice(
+                id: "choice.mode.\(mode.id)", title: mode.label, subtitle: mode.description,
+                symbol: "shield", selected: mode.id == agent.currentModeId, keywords: "",
+                action: .mode(mode.id))
+        }
+
+        var groups: [ChoiceGroup] = []
+        if !modelChoices.isEmpty {
+            groups.append(
+                ChoiceGroup(
+                    header: "Model", keywords: "switch model change model set model select model",
+                    choices: modelChoices))
+        }
+        if !thinkingChoices.isEmpty {
+            groups.append(
+                ChoiceGroup(
+                    header: "Thinking", keywords: "reasoning effort thinking think",
+                    choices: thinkingChoices))
+        }
+        if !modeChoices.isEmpty {
+            groups.append(
+                ChoiceGroup(
+                    header: "Mode", keywords: "access permission approval mode",
+                    choices: modeChoices))
+        }
+        return groups
+    }
+
+    /// Upstream excludes planning modes from the Mode group; it has no `colorTier` on the wire,
+    /// so the id is the only signal we have (`policy.ts: isPlanningAgentMode`).
+    static func isPlanningMode(_ mode: AgentMode) -> Bool {
+        mode.id == "plan" || mode.id.hasSuffix("#plan")
+    }
+}
+
 extension SearchModel {
     /// One command the search sheet can run.
     enum CommandAction: String, CaseIterable {
