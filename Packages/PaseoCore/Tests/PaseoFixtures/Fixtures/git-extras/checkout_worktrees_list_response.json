@@ -1,0 +1,27 @@
+{
+  "type": "session",
+  "message": {
+    "type": "checkout.worktrees.list.response",
+    "payload": {
+      "cwd": "/tmp/fixture-git/scratch-repo",
+      "worktrees": [
+        {
+          "path": "/tmp/fixture-git/scratch-repo",
+          "branchName": "main",
+          "head": "0123abcd",
+          "createdAt": "2026-11-01T10:00:00.000Z",
+          "containsCwd": true
+        },
+        {
+          "path": "/tmp/fixture-git/scratch-repo-review",
+          "branchName": null,
+          "head": "4567ef01",
+          "createdAt": "2026-11-02T10:00:00.000Z",
+          "containsCwd": false
+        }
+      ],
+      "error": null,
+      "requestId": "wt-1"
+    }
+  }
+}

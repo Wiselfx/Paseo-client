@@ -54,6 +54,12 @@ public final class WorkspaceDirectory {
     public private(set) var supportsWorkspaceArchiveUndo = false
     /// `features.workspaceRecovery`: inspect/restore RPCs exist (added in v0.1.105).
     public private(set) var supportsWorkspaceRecovery = false
+    /// `features.checkoutWorktreeList`: `checkout.worktrees.list.request` exists (added after
+    /// v0.16.2). The New-workspace Existing worktree choice is hidden without it.
+    public private(set) var supportsCheckoutWorktreeList = false
+    /// `features.worktreeRefActions`: the New-worktree action can switch between branch-off and
+    /// checkout over the wire (added after v0.16.2). Without it, branches branch off.
+    public private(set) var supportsWorktreeRefActions = false
 
     /// Snapshot of the last optimistically-archived workspace, kept for `undoArchive`. One at a
     /// time: a newer archive overwrites it.
@@ -205,6 +211,39 @@ public final class WorkspaceDirectory {
         }
     }
 
+    /// Every git worktree of `project`'s repository, whoever created it. Empty when the daemon has
+    /// no `checkout.worktrees.list.request` (`features.checkoutWorktreeList`, older than v0.16.2).
+    ///
+    /// The New-workspace sheet lists these for its Existing worktree choice. The project
+    /// directory's own worktree is included with `containsCwd`; the sheet leaves it out.
+    ///
+    /// This is a read: a failure returns empty and stays quiet. It never writes `actionError`,
+    /// which other screens render as a mutation failure, and upstream's query errors are silent.
+    public func worktrees(in project: WorkspaceProjectDescriptor) async -> [CheckoutWorktree] {
+        guard supportsCheckoutWorktreeList else { return [] }
+        do {
+            let response = try await client.send(
+                CheckoutWorktreesListRequest(cwd: project.projectRootPath))
+            return response.worktrees
+        } catch {
+            return []
+        }
+    }
+
+    /// The branches the host can start a worktree from, for the New-workspace ref field. A read
+    /// like `worktrees(in:)`: failures return empty without touching `actionError`.
+    public func branchSuggestions(
+        in project: WorkspaceProjectDescriptor, limit: Int = 100
+    ) async -> [BranchSuggestion] {
+        do {
+            let response = try await client.send(
+                BranchSuggestionsRequest(cwd: project.projectRootPath, limit: limit))
+            return response.suggestions
+        } catch {
+            return []
+        }
+    }
+
     /// Renames a workspace. `title` nil or empty clears the override.
     public func renameWorkspace(_ workspaceId: String, title: String?) async -> Bool {
         do {
@@ -343,6 +382,8 @@ public final class WorkspaceDirectory {
         supportsWorkspaceBaseBranch = serverInfo?.hasFeature("workspaceBaseBranch") ?? false
         supportsWorkspaceArchiveUndo = serverInfo?.hasFeature("workspaceArchiveUndo") ?? false
         supportsWorkspaceRecovery = serverInfo?.hasFeature("workspaceRecovery") ?? false
+        supportsCheckoutWorktreeList = serverInfo?.hasFeature("checkoutWorktreeList") ?? false
+        supportsWorktreeRefActions = serverInfo?.hasFeature("worktreeRefActions") ?? false
     }
 
     /// Mirrors an assignment RPC's answer into the workspace descriptors, so the sidebar shows

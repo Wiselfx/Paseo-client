@@ -1,13 +1,19 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 import SwiftUI
 import UIKit
 
 /// The full new-workspace sheet in ClaudeUI's sheet chrome: pick a project (defaulting to the
-/// selected workspace's project), an optional name, isolation (Local vs New worktree), the base
-/// branch to fork from (free text, current branch prefilled — the store exposes branch
-/// suggestions only per checkout, which this sheet does not have), and an optional first prompt,
-/// which creates an agent in the new workspace right away with the catalogue's provider defaults.
+/// selected workspace's project), an optional name, isolation (project directory, a new worktree
+/// or an existing worktree), the worktree action and branch to start from, and an optional first
+/// prompt, which creates an agent in the new workspace right away with the catalogue's provider
+/// defaults.
+///
+/// Upstream: `packages/app/src/screens/new-workspace/form/index.tsx` and
+/// `existing-worktrees.ts` (GT15, GT17). An existing worktree is a local workspace at that path,
+/// not a third wire isolation. Checking out a branch another worktree holds moves to that
+/// worktree, because git keeps a branch in one worktree at a time.
 struct ClaudeNewWorkspaceSheet: View {
     let session: HostSession
     let defaultProjectId: String?
@@ -18,20 +24,46 @@ struct ClaudeNewWorkspaceSheet: View {
     @State private var projectId: String?
     @State private var name = ""
     @State private var isolation: Isolation = .worktree
+    @State private var worktreeAction: WorktreeAction = .branchOff
     @State private var baseBranchText = ""
+    @State private var worktrees: [CheckoutWorktree] = []
+    @State private var selectedWorktreePath: String?
+    @State private var branchOptions: [BranchSuggestion] = []
+    @State private var isLoadingWorktrees = false
     @State private var prompt = ""
     @State private var busyStep: BusyStep?
+    /// A held branch at Create: said under the form instead of letting the daemon cut
+    /// "<branch>-1" (upstream `BranchInWorktreeError`).
+    @State private var checkoutConflict: String?
 
-    enum Isolation: String, CaseIterable, Identifiable {
+    enum Isolation: String, Identifiable {
         case local
         case worktree
+        case existingWorktree
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .local: "Local"
+            case .local: "Project directory"
             case .worktree: "New worktree"
+            case .existingWorktree: "Existing worktree"
+            }
+        }
+    }
+
+    /// What a new worktree does with the picked branch: start a new branch from it, or work on
+    /// that branch itself. Upstream `RefAction`; gated on `features.worktreeRefActions`.
+    enum WorktreeAction: String, CaseIterable, Identifiable {
+        case branchOff
+        case checkout
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .branchOff: "Branch off"
+            case .checkout: "Check out"
             }
         }
     }
@@ -73,6 +105,47 @@ struct ClaudeNewWorkspaceSheet: View {
         return workspaces.compactMap(\.branch).first ?? "main"
     }
 
+    /// The isolation choices that can apply: an existing worktree only when the host lists
+    /// worktrees and there is one to reuse. Upstream leaves the option out, not disabled.
+    private var isolationOptions: [Isolation] {
+        guard directory.supportsWorkspaceCreate else { return [.local] }
+        if directory.supportsCheckoutWorktreeList, !existingWorktrees.isEmpty {
+            return [.local, .worktree, .existingWorktree]
+        }
+        return [.local, .worktree]
+    }
+
+    /// Every git worktree except the project directory itself, newest first (upstream
+    /// `useExistingWorktrees`).
+    private var existingWorktrees: [CheckoutWorktree] {
+        worktrees
+            .filter { !$0.containsCwd }
+            .sorted { ($0.createdAtDate ?? .distantPast) > ($1.createdAtDate ?? .distantPast) }
+    }
+
+    private var selectedWorktree: CheckoutWorktree? {
+        existingWorktrees.first { $0.path == selectedWorktreePath }
+    }
+
+    /// The branch as git names it: the sheet's field may carry a full ref.
+    private var checkedOutBranchName: String {
+        Self.branchName(fromRef: baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The worktree that already holds `baseBranchText`, when checking it out would collide.
+    private var branchHolder: CheckoutWorktree? {
+        guard worktreeAction == .checkout, !checkedOutBranchName.isEmpty else { return nil }
+        return worktrees.first { $0.branchName == checkedOutBranchName }
+    }
+
+    private var worktreeListKey: String {
+        "\(selectedProjectId)|\(directory.supportsCheckoutWorktreeList)"
+    }
+
+    private var branchListKey: String {
+        "\(selectedProjectId)|\(isolation.rawValue)"
+    }
+
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -84,13 +157,22 @@ struct ClaudeNewWorkspaceSheet: View {
     /// Any field the user touched: the sheet asks before discarding.
     private var isDirty: Bool {
         !trimmedName.isEmpty || !trimmedPrompt.isEmpty || isolation != .worktree
-            || projectId != nil || baseBranchText != currentBranch
+            || worktreeAction != .branchOff || projectId != nil
+            || baseBranchText != currentBranch
     }
 
     private var canCreate: Bool {
         guard busyStep == nil, selectedProject != nil else { return false }
-        if isolation == .worktree { return directory.supportsWorkspaceCreate }
-        return true
+        switch isolation {
+        case .local:
+            return true
+        case .existingWorktree:
+            return selectedWorktree != nil
+        case .worktree:
+            guard directory.supportsWorkspaceCreate else { return false }
+            // Checking out needs a branch name; branching off falls back to the current branch.
+            return worktreeAction == .branchOff || !checkedOutBranchName.isEmpty
+        }
     }
 
     var body: some View {
@@ -148,7 +230,13 @@ struct ClaudeNewWorkspaceSheet: View {
                     if isolation == .worktree {
                         baseBranchSection
                     }
+                    if isolation == .existingWorktree {
+                        existingWorktreeSection
+                    }
                     promptSection
+                    if let checkoutConflict {
+                        InlineBanner(.failure, title: checkoutConflict)
+                    }
                     if let error = directory.actionError {
                         InlineBanner(.failure, title: error)
                     }
@@ -167,6 +255,25 @@ struct ClaudeNewWorkspaceSheet: View {
         }
         .onChange(of: selectedProjectId) { _, _ in
             baseBranchText = currentBranch
+            selectedWorktreePath = nil
+        }
+        .task(id: worktreeListKey) {
+            await loadWorktrees()
+        }
+        .task(id: branchListKey) {
+            await loadBranches()
+        }
+        .onChange(of: isolation) { _, _ in
+            checkoutConflict = nil
+            if isolation == .existingWorktree, selectedWorktreePath == nil {
+                selectedWorktreePath = existingWorktrees.first?.path
+            }
+        }
+        .onChange(of: baseBranchText) { _, _ in
+            checkoutConflict = nil
+        }
+        .onChange(of: worktreeAction) { _, _ in
+            checkoutConflict = nil
         }
     }
 
@@ -176,35 +283,20 @@ struct ClaudeNewWorkspaceSheet: View {
                 .font(.paseo(.footnote, weight: .medium))
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
-            HStack(spacing: 2) {
-                ForEach(Isolation.allCases) { option in
-                    Button {
-                        guard option == .local || directory.supportsWorkspaceCreate else { return }
-                        Haptics.selection()
-                        isolation = option
-                    } label: {
-                        Text(option.title)
-                            .font(.paseo(.callout, weight: isolation == option ? .medium : .regular))
-                            .foregroundStyle(
-                                isolation == option ? Palette.background : Palette.ink)
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 32)
-                            .background(
-                                isolation == option ? Palette.ink : Color.clear, in: .capsule)
-                            .opacity(
-                                option == .worktree && !directory.supportsWorkspaceCreate ? 0.4 : 1)
-                            // The capsule stays 32 pt; the tap target around it is 44.
-                            .frame(minHeight: 44)
-                            .contentShape(.rect)
+            RowGroup {
+                HStack(spacing: 12) {
+                    Spacer(minLength: 8)
+                    Picker("Isolation", selection: $isolation) {
+                        ForEach(isolationOptions) { option in
+                            Text(option.title).tag(option)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isolation == option ? .isSelected : [])
-                    .disabled(option == .worktree && !directory.supportsWorkspaceCreate)
-                    .accessibilityLabel(option.title)
+                    .pickerStyle(.menu)
+                    .font(.paseo(.callout))
                 }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
             }
-            .padding(3)
-            .background(Palette.chip, in: .capsule)
             if !directory.supportsWorkspaceCreate {
                 Text("This host can't create worktrees; new sessions open the project root.")
                     .font(.paseo(.caption))
@@ -216,12 +308,30 @@ struct ClaudeNewWorkspaceSheet: View {
 
     private var baseBranchSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Branch off")
+            Text("Worktree")
                 .font(.paseo(.footnote, weight: .medium))
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
             RowGroup {
-                HStack(spacing: 12) {
+                if directory.supportsWorktreeRefActions {
+                    HStack(spacing: 12) {
+                        Text("Action")
+                            .font(.paseo(.body))
+                            .accessibilityHidden(true)
+                        Spacer(minLength: 8)
+                        Picker("Action", selection: $worktreeAction) {
+                            ForEach(WorktreeAction.allCases) { action in
+                                Text(action.title).tag(action)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .font(.paseo(.callout))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                    RowDivider()
+                }
+                HStack(spacing: 8) {
                     Text("Branch")
                         .font(.paseo(.body))
                         .accessibilityHidden(true)
@@ -234,11 +344,74 @@ struct ClaudeNewWorkspaceSheet: View {
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    if !branchOptions.isEmpty {
+                        Menu("Choose a branch", systemImage: "chevron.up.chevron.down") {
+                            ForEach(branchOptions) { branch in
+                                Button(branch.name) { chooseBranch(branch.name) }
+                            }
+                        }
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("newWorkspace.branchSuggestions")
+                    }
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
             }
-            Text("The new worktree forks from this branch. The host reports no branch list here; type one.")
+            Text(branchCaption)
+                .font(.paseo(.caption))
+                .foregroundStyle(Palette.captionInk)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private var branchCaption: String {
+        if worktreeAction == .checkout {
+            return "The worktree checks this branch out. Git keeps a branch in one worktree at a "
+                + "time, so a branch another worktree holds opens that worktree."
+        }
+        return "The new worktree forks from this branch."
+    }
+
+    private var existingWorktreeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Existing worktree")
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(Palette.secondaryInk)
+                .padding(.leading, 4)
+            RowGroup {
+                HStack(spacing: 12) {
+                    Spacer(minLength: 8)
+                    if isLoadingWorktrees && existingWorktrees.isEmpty {
+                        InlineProgress()
+                    } else if existingWorktrees.isEmpty {
+                        Text("No worktrees")
+                            .font(.paseo(.callout))
+                            .foregroundStyle(Palette.secondaryInk)
+                    } else {
+                        Picker("Worktree", selection: $selectedWorktreePath) {
+                            ForEach(existingWorktrees) { worktree in
+                                Text(worktree.displayName).tag(Optional(worktree.path))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .font(.paseo(.callout))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+            }
+            if let selectedWorktree {
+                Text(selectedWorktree.path)
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.captionInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 4)
+            }
+            Text(
+                "Runs a local workspace in a git worktree Paseo did not create. "
+                    + "Paseo never removes it."
+            )
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.captionInk)
                 .padding(.horizontal, 4)
@@ -272,18 +445,47 @@ struct ClaudeNewWorkspaceSheet: View {
 
     private func create() {
         guard let project = selectedProject else { return }
+        checkoutConflict = nil
         let title = trimmedName.isEmpty ? nil : trimmedName
         let prompt = trimmedPrompt
         let source: NewWorkspaceSource
         switch isolation {
         case .local:
             source = .local
+        case .existingWorktree:
+            guard let worktree = selectedWorktree else { return }
+            // An existing worktree is a local workspace at its path, not a wire isolation.
+            source = .directory(path: worktree.path)
         case .worktree:
-            let typed = baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let base = typed.isEmpty ? currentBranch : typed
-            let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
-            let branchName = branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
-            source = .branchOff(baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
+            if let holder = branchHolder {
+                // Git keeps a branch in one worktree at a time; the daemon would silently cut
+                // "<branch>-1". Say where it is, as upstream's BranchInWorktreeError does.
+                if holder.containsCwd {
+                    checkoutConflict =
+                        "\(checkedOutBranchName) is already checked out in the project directory. "
+                        + "Pick another branch, or use Project directory."
+                } else {
+                    // Upstream `BranchInWorktreeError` names the worktree's path; the branch is
+                    // already the subject of the sentence.
+                    checkoutConflict =
+                        "\(checkedOutBranchName) is already checked out in "
+                        + "\(holder.path). Pick another branch, or use Existing worktree."
+                }
+                return
+            }
+            if worktreeAction == .checkout {
+                let refName = checkedOutBranchName
+                guard !refName.isEmpty else { return }
+                source = .checkout(refName: refName)
+            } else {
+                let typed = baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let base = typed.isEmpty ? currentBranch : typed
+                let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
+                let branchName =
+                    branchSlug(trimmedName) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
+                source = .branchOff(
+                    baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
+            }
         }
         busyStep = .workspace
         Task {
@@ -305,6 +507,83 @@ struct ClaudeNewWorkspaceSheet: View {
             onCreated(agentId, message)
             dismiss()
         }
+    }
+
+    // MARK: Worktree and branch lists
+
+    /// Loads the project's git worktrees for the Existing worktree choice. Omitted on hosts
+    /// without `features.checkoutWorktreeList`, and on a project that is not a git checkout.
+    private func loadWorktrees() async {
+        guard directory.supportsCheckoutWorktreeList, let project = selectedProject,
+            project.projectKind == .git
+        else {
+            isLoadingWorktrees = false
+            worktrees = []
+            selectedWorktreePath = nil
+            return
+        }
+        isLoadingWorktrees = true
+        let loaded = await directory.worktrees(in: project)
+        guard !Task.isCancelled else { return }
+        isLoadingWorktrees = false
+        worktrees = loaded
+        if !existingWorktrees.contains(where: { $0.path == selectedWorktreePath }) {
+            selectedWorktreePath = existingWorktrees.first?.path
+        }
+        if isolation == .existingWorktree, existingWorktrees.isEmpty {
+            isolation = .worktree
+        }
+    }
+
+    /// Loads branch names for the ref menu. `branch_suggestions_request` predates the worktree
+    /// ref actions, so the plain branch-off flow gets suggestions on older hosts too; a project
+    /// that is not a git checkout has none to offer.
+    private func loadBranches() async {
+        guard isolation == .worktree, let project = selectedProject,
+            project.projectKind == .git
+        else {
+            branchOptions = []
+            return
+        }
+        let loaded = await directory.branchSuggestions(in: project)
+        guard !Task.isCancelled else { return }
+        // branchDetails can name the same branch twice (local and remote); a menu row is one name.
+        var seen = Set<String>()
+        branchOptions = loaded.filter { seen.insert($0.name).inserted }
+    }
+
+    /// Picks a branch from the menu. Only a pick moves to the worktree that holds it; typing does
+    /// not, so a branch name that starts with a held one ("main", then "main-fix") stays typable.
+    private func chooseBranch(_ name: String) {
+        baseBranchText = name
+        applyBranchHolderIfNeeded()
+    }
+
+    /// Checking out a branch that a worktree already holds moves to that worktree (upstream
+    /// `chooseRef`): git keeps a branch in one worktree at a time, and a silent `<branch>-1`
+    /// copy is worse than the choice changing under the user.
+    private func applyBranchHolderIfNeeded() {
+        guard isolation == .worktree, let holder = branchHolder else { return }
+        if holder.containsCwd {
+            isolation = .local
+        } else {
+            selectedWorktreePath = holder.path
+            isolation = .existingWorktree
+        }
+    }
+
+    /// The branch a ref names: `refs/heads/main` and `refs/remotes/origin/main` both read `main`.
+    /// A checkout works on the local branch, so a remote row and a local row are one choice.
+    private static func branchName(fromRef ref: String) -> String {
+        if ref.hasPrefix("refs/heads/") {
+            return String(ref.dropFirst("refs/heads/".count))
+        }
+        if ref.hasPrefix("refs/remotes/") {
+            let rest = ref.dropFirst("refs/remotes/".count)
+            return rest.split(separator: "/", maxSplits: 1).last.map { String($0) }
+                ?? String(rest)
+        }
+        return ref
     }
 
     /// Provider defaults as the new-agent sheet computes them: the first ready provider, its
@@ -343,6 +622,15 @@ struct ClaudeNewWorkspaceSheet: View {
         slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
         if slug.isEmpty { return nil }
         return String(slug.prefix(40))
+    }
+}
+
+private extension CheckoutWorktree {
+    /// The branch it has checked out, or its directory name when HEAD is detached
+    /// (upstream `directoryNameOf`).
+    var displayName: String {
+        if let branchName, !branchName.isEmpty { return branchName }
+        return URL(fileURLWithPath: path).lastPathComponent
     }
 }
 #endif
