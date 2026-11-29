@@ -84,7 +84,10 @@ copies or mutates a session's stores.
 ### Sidebar aggregation
 
 When more than one host is connected, `PaseoSidebar` renders `SidebarAllHostsAgents` above the
-single-host directory:
+single-host directory. We do not add upstream's `__all_hosts__` sentinel to
+`HostSwitchContext`: its entries are saved-host UUIDs, and the All-hosts surface here is a
+section, not a selectable saved host (the sentinel fits upstream's history/command-center
+filters, SA40).
 
 - Rows come from `HostFleet.aggregatedAgents` (running first, newest `updatedAt` next, ties by
   `"<hostID>:<agentID>"` for a stable order).
