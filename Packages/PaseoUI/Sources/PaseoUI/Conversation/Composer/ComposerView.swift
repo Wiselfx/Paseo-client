@@ -80,6 +80,9 @@ struct ComposerView: View {
     /// and `expandHideLines` (H3 §2), so a word wrapping at the threshold cannot flicker the
     /// control and re-flow the text on consecutive keystrokes.
     @State private var expandVisible = false
+    /// A send is waiting for the daemon dictation's final transcript (DV2). A second tap must
+    /// not queue a second send behind the same finish.
+    @State private var sendAfterDictationPending = false
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
@@ -167,6 +170,7 @@ struct ComposerView: View {
         }
         .onAppear {
             guard isDraft else { return }
+            draftDictation.host = draftHost
             draftDictation.onDraft = { text = $0 }
         }
         .onDisappear {
@@ -351,10 +355,17 @@ struct ComposerView: View {
                 DictationOverlay(
                     dictation: dictation,
                     onCancel: { dictation.cancel() },
-                    onAccept: { dictation.stop(keepingDraft: true) },
+                    // DV2: daemon dictation has no transcript until the host answers the
+                    // finish, so accept (and accept-and-send) wait for it. The on-device path
+                    // returns immediately.
+                    onAccept: {
+                        Task { @MainActor in await dictation.finish(keepingDraft: true) }
+                    },
                     onAcceptAndSend: {
-                        dictation.stop(keepingDraft: true)
-                        send()
+                        Task { @MainActor in
+                            await dictation.finish(keepingDraft: true)
+                            send()
+                        }
                     })
             } else {
                 if composerExpanded, !trayItems.isEmpty {
@@ -728,6 +739,22 @@ struct ComposerView: View {
 
     private func send(behavior: String? = nil) {
         focused = false
+        // DV2: a daemon dictation has not produced its final transcript yet. Send only after
+        // it arrives, so the bubble carries the daemon's text rather than the live partial.
+        if let dictation = activeDictation, dictation.waitsForDaemonFinalBeforeSend {
+            guard !sendAfterDictationPending else { return }
+            sendAfterDictationPending = true
+            Task { @MainActor in
+                await dictation.finish(keepingDraft: true)
+                sendAfterDictationPending = false
+                sendNow(behavior: behavior)
+            }
+            return
+        }
+        sendNow(behavior: behavior)
+    }
+
+    private func sendNow(behavior: String? = nil) {
         if let draft = draftSession {
             guard canSend else { return }
             draftDictation.stop(keepingDraft: true)
