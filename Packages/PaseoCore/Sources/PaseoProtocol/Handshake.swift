@@ -176,6 +176,10 @@ public struct HelloRejected: Decodable, Sendable, Error {
 public struct ServerInfo: Decodable, Sendable, Hashable {
     public var serverId: String
     public var hostname: String?
+    /// Best-effort hardware kind detected by the daemon (`"laptop"`, `"mini"`, `"cloud"`, …),
+    /// used by the Auto host icon. Loose optional string so unknown future kinds stay parseable
+    /// (upstream `ServerInfoSchema.machineKind`, messages.ts:4057-4059).
+    public var machineKind: String?
     public var version: String?
     public var protocolVersion: Int?
     public var permissions: [String]?

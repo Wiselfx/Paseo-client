@@ -374,6 +374,21 @@ final class AppModel {
         hostContext.addHost = { [weak self] in self?.addHost() }
         hostContext.forgetHost = { [weak self] id in self?.removeHost(id) }
         hostContext.renameHost = { [weak self] id, label in self?.renameSavedHost(id, label: label) }
+        hostContext.setHostColor = { [weak self] id, color in
+            guard let self else { return }
+            self.savedHosts.setColor(id, color: color)
+            self.refreshHostContext()
+        }
+        hostContext.setHostIcon = { [weak self] id, icon in
+            guard let self else { return }
+            self.savedHosts.setIcon(id, icon: icon)
+            self.refreshHostContext()
+        }
+        hostContext.setHostBadgeDisplay = { [weak self] id, display in
+            guard let self else { return }
+            self.savedHosts.setBadgeDisplay(id, display: display)
+            self.refreshHostContext()
+        }
     }
 
     private func refreshHostContext() {

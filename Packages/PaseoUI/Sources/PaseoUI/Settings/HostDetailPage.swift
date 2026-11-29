@@ -2,14 +2,13 @@
 import PaseoStore
 import SwiftUI
 
-/// One saved host: rename, the endpoint details and remove. `Back` returns to the list.
+/// One saved host: its appearance, the endpoint details and remove. `Back` returns to the list.
 struct HostDetailPage: View {
+    let session: HostSession
     let hostID: UUID
 
     @Environment(\.hostSwitch) private var context
 
-    @State private var renameText = ""
-    @State private var renaming = false
     @State private var confirmRemove = false
 
     private var host: HostSwitchEntry? {
@@ -19,18 +18,9 @@ struct HostDetailPage: View {
     var body: some View {
         PageList {
             if let host {
-                Section {
-                    ListRow(title: "Name", accessory: ListRow.Accessory.value(host.label))
-                        .panelRow()
-                    ListRow(title: "Rename") {
-                        renameText = host.label
-                        renaming = true
-                    }
-                    .panelRow()
-                    .accessibilityIdentifier("settings.hosts.rename")
-                } header: {
-                    Text("Label")
-                }
+                HostAppearanceSection(
+                    host: host,
+                    detectedMachineKind: host.isCurrent ? session.serverInfo?.machineKind : nil)
                 Section {
                     ListRow(title: "Endpoint", accessory: ListRow.Accessory.value(host.urlLine))
                         .panelRow()
@@ -74,16 +64,6 @@ struct HostDetailPage: View {
             }
         }
         .inlinePageTitle(host?.label ?? "Host")
-        .alert("Rename host", isPresented: $renaming) {
-            TextField("Label", text: $renameText)
-                .textInputAutocapitalization(.words)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                context?.renameHost(hostID, trimmed)
-            }
-        }
     }
 
     private func connectionKind(_ host: HostSwitchEntry) -> String {

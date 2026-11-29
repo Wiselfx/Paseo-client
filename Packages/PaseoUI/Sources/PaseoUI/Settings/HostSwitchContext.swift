@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import Foundation
 import Observation
+import PaseoStore
 import SwiftUI
 
 /// The saved daemons and what to do with them, injected by the app so the sidebar footer and
@@ -13,6 +14,11 @@ public final class HostSwitchContext {
     public var addHost: () -> Void = {}
     public var forgetHost: (UUID) -> Void = { _ in }
     public var renameHost: (UUID, String) -> Void = { _, _ in }
+    /// Per-host appearance writers. Each persists on this device and republishes `hosts`.
+    public var setHostColor: (UUID, HostColor) -> Void = { _, _ in }
+    /// `nil` selects Auto, which also clears any stored raw icon name.
+    public var setHostIcon: (UUID, HostIcon?) -> Void = { _, _ in }
+    public var setHostBadgeDisplay: (UUID, HostBadgeDisplay) -> Void = { _, _ in }
 
     public init() {}
 

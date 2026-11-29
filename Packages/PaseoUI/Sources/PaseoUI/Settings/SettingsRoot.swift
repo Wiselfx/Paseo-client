@@ -115,7 +115,7 @@ struct SettingsRoot: View {
         case .terminal: TerminalPage()
         case .overview: OverviewPage(session: session)
         case .hosts: HostsPage(session: session)
-        case .hostDetail(let id): HostDetailPage(hostID: id)
+        case .hostDetail(let id): HostDetailPage(session: session, hostID: id)
         case .pairDevice: PairDevicePage(session: session)
         case .agents: AgentsPage(session: session)
         case .metadata: MetadataPage(session: session)

@@ -32,6 +32,9 @@ public enum SavedHostMerge {
         var merged = relay
         merged.directURL = direct.url
         merged.lastConnectedAt = later(relay.lastConnectedAt, direct.lastConnectedAt)
+        // Appearance is per-host, and the same person set it on both rows. An untouched relay
+        // row adopts the direct row's choices instead of silently resetting them on merge.
+        if merged.appearance == HostAppearance() { merged.appearance = direct.appearance }
         let directLabel = direct.label.trimmingCharacters(in: .whitespacesAndNewlines)
         if let serverID = relay.serverID, relay.label == serverID, !directLabel.isEmpty {
             merged.label = directLabel

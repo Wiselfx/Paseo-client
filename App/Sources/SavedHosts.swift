@@ -62,7 +62,7 @@ final class SavedHosts {
                     id: $0.id, label: $0.label,
                     urlLine: $0.isRelay ? ($0.relayEndpoint ?? $0.url) : $0.url,
                     lastConnectedAt: $0.lastConnectedAt, isCurrent: $0.id == current,
-                    isRelay: $0.isRelay)
+                    isRelay: $0.isRelay, appearance: $0.appearance)
             }
     }
 
@@ -196,6 +196,34 @@ final class SavedHosts {
 
     func forget(_ id: UUID) {
         hosts.removeAll { $0.id == id }
+        persist()
+    }
+
+    // MARK: Appearance
+
+    /// Per-device presentation only: nothing here reaches the daemon.
+    func setColor(_ id: UUID, color: HostColor) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }),
+            hosts[index].appearance.color != color
+        else { return }
+        hosts[index].appearance.color = color
+        persist()
+    }
+
+    /// `nil` is Auto and clears any stored raw icon name (upstream keeps the field absent then).
+    func setIcon(_ id: UUID, icon: HostIcon?) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }),
+            hosts[index].appearance.icon != icon?.rawValue
+        else { return }
+        hosts[index].appearance.icon = icon?.rawValue
+        persist()
+    }
+
+    func setBadgeDisplay(_ id: UUID, display: HostBadgeDisplay) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }),
+            hosts[index].appearance.badgeDisplay != display
+        else { return }
+        hosts[index].appearance.badgeDisplay = display
         persist()
     }
 
