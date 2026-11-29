@@ -9,6 +9,8 @@ struct PanelRoot: View {
     let workspaceId: String?
     let currentAgentId: String?
     let initialTerminalId: String?
+    /// Scene-local "show this page" request, cleared by the panel after it applies it.
+    @Binding var pageRequest: WorkspacePanel.Page?
     let onSelectAgent: (String) -> Void
     let onNewAgent: (WorkspaceDescriptor) -> Void
     let mentionInChat: ChatMentionAction
@@ -21,7 +23,8 @@ struct PanelRoot: View {
             onSelectAgent: onSelectAgent,
             onNewAgent: onNewAgent,
             mentionInChat: mentionInChat,
-            initialTerminalId: initialTerminalId)
+            initialTerminalId: initialTerminalId,
+            pageRequest: $pageRequest)
     }
 }
 #endif

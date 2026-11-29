@@ -8,7 +8,9 @@ struct ClaudeTodoCard: View {
     let list: TimelineItem.TodoList
 
 
-    private var completed: Int { list.items.count { $0.completed } }
+    /// `Todo.isCompleted`, the same rule the composer's task pill uses, so the pill and this
+    /// card's header cannot disagree for a provider that sets the status without the flag.
+    private var completed: Int { list.items.count { $0.isCompleted } }
 
     var body: some View {
         ClaudeCard {
@@ -25,12 +27,17 @@ struct ClaudeTodoCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         Image(systemName: symbol(for: todo))
                             .font(.glyph(.small))
-                            .foregroundStyle(todo.completed ? Palette.successInk : Palette.secondaryInk)
+                            .foregroundStyle(
+                                todo.isCompleted ? Palette.successInk
+                                    : Palette.secondaryInk)
                             .accessibilityHidden(true)
-                        Text(todo.status == "in_progress" ? (todo.activeForm ?? todo.text) : todo.text)
+                        Text(
+                            !todo.isCompleted && todo.status == "in_progress"
+                                ? (todo.activeForm ?? todo.text) : todo.text
+                        )
                             .font(.paseo(.callout))
-                            .foregroundStyle(todo.completed ? Palette.secondaryInk : Palette.ink)
-                            .strikethrough(todo.completed, color: Palette.tertiaryInk)
+                            .foregroundStyle(todo.isCompleted ? Palette.secondaryInk : Palette.ink)
+                            .strikethrough(todo.isCompleted, color: Palette.tertiaryInk)
                     }
                     // The state shows as an icon, colour and strikethrough; VoiceOver hears it here.
                     .accessibilityElement(children: .combine)
@@ -42,12 +49,12 @@ struct ClaudeTodoCard: View {
     }
 
     private func state(of todo: TimelineItem.TodoList.Todo) -> LocalizedStringKey {
-        if todo.completed { return "Completed" }
+        if todo.isCompleted { return "Completed" }
         return todo.status == "in_progress" ? "In progress" : "Not started"
     }
 
     private func symbol(for todo: TimelineItem.TodoList.Todo) -> String {
-        if todo.completed { return "checkmark.circle.fill" }
+        if todo.isCompleted { return "checkmark.circle.fill" }
         return todo.status == "in_progress" ? "circle.dotted" : "circle"
     }
 }

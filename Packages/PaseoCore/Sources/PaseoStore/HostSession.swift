@@ -1358,17 +1358,22 @@ public final class ConversationStore: Identifiable {
             sendOutcomeUnknown = false
         }
         turns = turnBuilder.turns(from: timeline.rows, activeTurnId: activeTurnId)
-        var latestTasks: [TimelineItem.TodoList.Todo]?
-        for turn in turns.reversed() {
-            if let todos = turn.todoState?.todos {
-                latestTasks = todos
-                break
-            }
-        }
+        let latestTasks = Self.latestTasks(in: turns)
         if latestTasks != currentTasks { currentTasks = latestTasks }
         // The chat outline is stale whenever the newest prompt moves (a turn started, a page
         // arrived, the timeline was replaced). Upstream's `latestPromptSeq` effect.
         promptOutline.timelineChanged(epoch: timeline.epoch, latestPromptSeq: latestPromptSeq)
+    }
+
+    /// The agent's current task list: the newest loaded turn carrying a todo snapshot. Turns
+    /// without one are skipped (a plan-only turn has a `todoState` but no `todos`), while an empty
+    /// snapshot is a real answer and clears the list. Upstream `latestTasksFromStream` +
+    /// `updateAgentTasks` (`session-store.ts`) pick the same snapshot.
+    nonisolated static func latestTasks(in turns: [Turn]) -> [TimelineItem.TodoList.Todo]? {
+        for turn in turns.reversed() {
+            if let todos = turn.todoState?.todos { return todos }
+        }
+        return nil
     }
 
     /// The newest prompt row on the wire, cached by `TimelineState` so this is O(1).

@@ -90,6 +90,9 @@ public enum TimelineItem: Sendable, Hashable, Decodable {
             /// `pending`, `in_progress`, `completed`.
             public var status: String?
             public var activeForm: String?
+            /// The one completion rule: providers may set the status without the flag, so both
+            /// count (upstream `types/stream.ts:1441` does the same).
+            public var isCompleted: Bool { completed || status == "completed" }
         }
     }
 

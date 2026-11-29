@@ -11,9 +11,7 @@ struct AgentTaskTrackPill: View {
 
     @State private var showPanel = false
 
-    private var completed: Int {
-        tasks.count { $0.completed || $0.status == "completed" }
-    }
+    private var completed: Int { tasks.count { $0.isCompleted } }
     /// "3/7 tasks", the header's wording upstream (`message.todo.tasksProgress`).
     private var label: String {
         "\(PaseoFormat.integer(completed))/\(PaseoFormat.integer(tasks.count)) tasks"
@@ -32,10 +30,6 @@ struct AgentTaskTrackPill: View {
                         .accessibilityHidden(true)
                     Text(label)
                         .lineLimit(1)
-                    Image(systemName: "chevron.up")
-                        .font(.glyph(.small, weight: .semibold))
-                        .foregroundStyle(Palette.tertiaryInk)
-                        .accessibilityHidden(true)
                 })
         }
         .buttonStyle(.plain)
@@ -49,6 +43,10 @@ struct AgentTaskTrackPill: View {
                 ClaudeTodoCard(list: TimelineItem.TodoList(items: tasks))
                     .padding(Space.lg)
             }
+            // Upstream's track panel clamps to 280–620 wide and 440 high
+            // (`PANEL_MIN_WIDTH`/`PANEL_MAX_WIDTH`/`PANEL_MAX_HEIGHT` in `composer/tracks.tsx`);
+            // without the height cap a long list makes a screen-tall iPad popover.
+            .frame(minWidth: 280, idealWidth: 360, maxWidth: 620, maxHeight: 440)
             .presentationCompactAdaptation(.sheet)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)

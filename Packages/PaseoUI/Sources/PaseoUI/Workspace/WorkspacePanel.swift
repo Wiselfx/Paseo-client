@@ -29,10 +29,14 @@ struct WorkspacePanel: View {
     var initialTerminalId: String? = nil
     /// Closes the panel: the header's back chevron (§1.3).
     var onClose: () -> Void
+    /// A scene-local request to show a page (the diff track opens Changes). The panel clears it
+    /// after applying it. Not shared storage: on iPad two windows can show the same workspace, and
+    /// one window's diff pill must not retab the other window's panel.
+    @Binding var pageRequest: Page?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.toast) private var toast
-    @AppStorage private var page: Page
+    @State private var page: Page
     @State private var checkout: CheckoutStore?
     @State private var gitExtras: WorkspaceGitExtras?
     @State private var renamingAgent: AgentSnapshot?
@@ -57,6 +61,7 @@ struct WorkspacePanel: View {
         onNewAgent: @escaping (WorkspaceDescriptor) -> Void,
         mentionInChat: ChatMentionAction? = nil,
         initialTerminalId: String? = nil,
+        pageRequest: Binding<Page?> = .constant(nil),
         onClose: @escaping () -> Void = {}
     ) {
         self.session = session
@@ -66,23 +71,25 @@ struct WorkspacePanel: View {
         self.onNewAgent = onNewAgent
         self.mentionInChat = mentionInChat
         self.initialTerminalId = initialTerminalId
+        _pageRequest = pageRequest
         self.onClose = onClose
-        // The last page is remembered per workspace; a notification tap lands on Terminal.
+        // The last page is remembered per workspace; a notification tap lands on Terminal. The
+        // page is scene state, not `@AppStorage`: two windows may show the same workspace, and
+        // `@AppStorage` would retab both whenever either one changes. The last choice is still
+        // persisted here and read back on the next launch.
+        let key = Self.pageStorageKey(workspaceId: workspace?.id)
+        let remembered = UserDefaults.standard.string(forKey: key).flatMap { Page(rawValue: $0) }
         let initial: Page = initialTerminalId != nil ? .terminal : .agents
-        _page = AppStorage(
-            wrappedValue: initial, Self.pageStorageKey(workspaceId: workspace?.id))
+        _page = State(initialValue: remembered ?? initial)
     }
 
-    /// The per-workspace remembered page's defaults key. One place, because the shell writes the
-    /// key to send an open panel (or the next one) to a page.
+    /// The per-workspace remembered page's defaults key.
     static func pageStorageKey(workspaceId: String?) -> String {
         "paseo.panel.page.\(workspaceId ?? "none")"
     }
 
-    /// Sends the panel, open or next opened, to `page` for this workspace. The panel's
-    /// `@AppStorage` follows the defaults write, so a visible panel switches tabs in place.
-    static func requestPage(_ page: Page, workspaceId: String?) {
-        UserDefaults.standard.set(page.rawValue, forKey: pageStorageKey(workspaceId: workspaceId))
+    private func rememberPage() {
+        UserDefaults.standard.set(page.rawValue, forKey: Self.pageStorageKey(workspaceId: workspace?.id))
     }
 
     enum Page: String, CaseIterable {
@@ -135,6 +142,12 @@ struct WorkspacePanel: View {
         .environment(\.workspaceGitExtras, gitExtras)
         .onChange(of: initialTerminalId) { _, terminalId in
             if terminalId != nil { page = .terminal }
+        }
+        .onChange(of: page) { rememberPage() }
+        .onChange(of: pageRequest) { _, request in
+            guard let request else { return }
+            page = request
+            pageRequest = nil
         }
         // A closed panel reopens with its chrome.
         .onChange(of: isPanelVisible) { _, visible in
