@@ -15,10 +15,15 @@ extension ConversationStore {
     ///
     /// Returns the send's id (generated when `clientId` is nil): the caller keys
     /// this device's sent-image thumbnails by it (Phase C §9.5).
+    ///
+    /// `restoringDraftOnFailure` is false for a caller that restores the message somewhere else
+    /// (the composer queue puts it back in the queue), so the rollback does not also copy its
+    /// text into the draft.
     @discardableResult
     public func sendWithAttachments(
         _ text: String, images: [ImageAttachment] = [], attachments: [AgentAttachment] = [],
-        behavior: String? = nil, clientId: String? = nil
+        behavior: String? = nil, clientId: String? = nil,
+        restoringDraftOnFailure: Bool = true
     ) async -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty || !attachments.isEmpty, let client else { return nil }
@@ -45,10 +50,13 @@ extension ConversationStore {
             } else {
                 rollBackSend(
                     clientId: clientId, text: trimmed,
-                    error: response.error ?? "The daemon rejected the message.")
+                    error: response.error ?? "The daemon rejected the message.",
+                    restoringDraft: restoringDraftOnFailure)
             }
         } catch {
-            rollBackSend(clientId: clientId, text: trimmed, error: conversationErrorText(error))
+            rollBackSend(
+                clientId: clientId, text: trimmed, error: conversationErrorText(error),
+                restoringDraft: restoringDraftOnFailure)
         }
         // Refused or failed: the pending bubble is rolled back, so no images.
         return nil

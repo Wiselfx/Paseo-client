@@ -55,6 +55,32 @@ import Testing
         #expect(queue.messages.map(\.text) == ["a", "c"])
     }
 
+    @Test func restorePutsAFailedSendBackAtTheFront() {
+        var queue = MessageQueue()
+        queue.enqueue("first", attachments: [file])
+        queue.enqueue("second")
+        // "Send now" on the second message takes it out before the send.
+        let taken = queue.take(queue.messages[1].id)
+        #expect(taken?.text == "second")
+        queue.restore(taken!)
+        #expect(queue.messages.map(\.text) == ["second", "first"])
+        // Restoring the same message twice keeps one row.
+        queue.restore(taken!)
+        #expect(queue.messages.map(\.text) == ["second", "first"])
+    }
+
+    @Test func restoreKeepsAttachmentsAndDoesNotTouchTheSendGuard() {
+        var queue = MessageQueue()
+        queue.enqueue("with file", attachments: [file])
+        queue.enqueue("flushing")
+        let taken = queue.take(queue.messages[0].id)
+        _ = queue.dequeueNext(isIdle: true) // the flush's send is in flight
+        queue.restore(taken!)
+        #expect(queue.messages.map(\.text) == ["with file"])
+        #expect(queue.messages.first?.attachments == [file])
+        #expect(queue.isSending)
+    }
+
     @Test func removeDeletes() {
         var queue = MessageQueue()
         queue.enqueue("a")

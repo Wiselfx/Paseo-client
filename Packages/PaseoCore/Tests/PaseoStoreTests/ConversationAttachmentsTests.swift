@@ -103,4 +103,27 @@ struct ConversationAttachmentsTests {
         #expect(store.draft == "see attached")
         #expect(store.actionError == "too large")
     }
+
+    /// A send the queue owns restores itself: a rejected send must not copy its text into the
+    /// reader's draft (`sendQueuedNow` passes this, then re-queues the message).
+    @Test func aRejectedSendCanLeaveTheDraftAloneForTheQueueToRestore() async throws {
+        let client = FakeDaemonClient()
+        client.onFetchAgents { _ in try Load.agents() }
+        client.onFetchTimeline { _ in try Load.page() }
+        client.onSetSubscription { _ in try Load.subscription() }
+        client.onSendMessage { _ in
+            try JSONDecoder().decode(
+                SendAgentMessageRequest.Response.self,
+                from: Data(
+                    #"{"requestId":"r","agentId":"agent-1","accepted":false,"error":"too large"}"#.utf8))
+        }
+        let store = ConversationStore(agentId: "agent-1", client: client)
+        store.draft = "my own unsent text"
+
+        await store.sendWithAttachments("queued text", restoringDraftOnFailure: false)
+
+        #expect(!store.timeline.rows.contains { $0.isPending })
+        #expect(store.draft == "my own unsent text")
+        #expect(store.actionError == "too large")
+    }
 }

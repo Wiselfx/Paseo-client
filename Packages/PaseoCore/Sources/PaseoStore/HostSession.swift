@@ -1311,10 +1311,16 @@ public final class ConversationStore: Identifiable {
         }
     }
 
-    internal func rollBackSend(clientId: String, text: String, error: String) {
+    /// Withdraws a send the daemon refused or that failed, and reports the error. Normally the
+    /// text goes back into an empty draft so it is not lost; a caller that restores the message
+    /// itself (the composer queue's "send now") passes `restoringDraft: false` so it is not
+    /// restored twice.
+    internal func rollBackSend(
+        clientId: String, text: String, error: String, restoringDraft: Bool = true
+    ) {
         timeline.removePendingUserMessage(clientMessageId: clientId)
         updateTurns()
-        if draft.isEmpty { draft = text }
+        if restoringDraft, draft.isEmpty { draft = text }
         actionError = error
     }
 
