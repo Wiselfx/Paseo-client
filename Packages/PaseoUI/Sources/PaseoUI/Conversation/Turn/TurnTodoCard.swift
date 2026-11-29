@@ -94,12 +94,7 @@ struct TurnTodoCard: View, Equatable {
                 ClaudeTodoCard(list: TimelineItem.TodoList(items: todos))
             }
             if let plan = state.plan {
-                PaseoCard(content:
-                    Text(plan)
-                        .font(.paseo(.callout))
-                        .foregroundStyle(Palette.ink)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading))
+                PlanCard(text: plan, outcome: state.planOutcome)
             }
             Button {
                 withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {

@@ -134,6 +134,10 @@ public struct ToolCall: Sendable, Hashable, Decodable {
     /// ordinary tool calls and on old payloads. When present with event `message`, the
     /// timeline renders this call as a user message (see TimelineState).
     public var agentMessage: TimelineItem.AgentMessage? = nil
+    /// Upstream `protocol/src/agent-types.ts:362` (`ToolCallBase.metadata?`). Open-ended, and
+    /// absent on most calls. The one key this client reads is `approved` on a plan call
+    /// (`app/src/tool-calls/presentation.ts:89-95`).
+    public var metadata: JSONValue? = nil
 
     public enum Status: Sendable, Hashable, Decodable {
         case running, completed, failed, canceled

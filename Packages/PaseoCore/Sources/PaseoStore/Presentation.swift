@@ -1,6 +1,32 @@
 import Foundation
 import PaseoProtocol
 
+/// How a plan reads in history: an open proposal, or the resolution it reached.
+/// Upstream `PlanOutcome` (`app/src/components/plan-card.tsx:11`).
+public enum PlanOutcome: Sendable, Equatable {
+    case pending, approved, rejected, canceled
+}
+
+extension ToolCall {
+    /// A plan's resolution, from its status and the daemon's `metadata.approved` flag.
+    /// Upstream `resolvePlanOutcome` (`app/src/tool-calls/presentation.ts:89-95`).
+    ///
+    /// The daemon rewrites a rejected plan to `completed` with `approved: false` and keeps a
+    /// canceled one `canceled`; a running plan is the pending proposal. One event may carry a
+    /// plan detail on a non-plan tool, so callers must check the detail before reading this.
+    public var planOutcome: PlanOutcome? {
+        if status == .canceled { return .canceled }
+        if let approved = metadata?["approved"] {
+            switch approved {
+            case .bool(let value): return value ? .approved : .rejected
+            default: break
+            }
+        }
+        if status == .running { return .pending }
+        return nil
+    }
+}
+
 /// How a tool call reads in a collapsed row: `Bash · ls -la`, `Read · convert.py`.
 /// Display decisions live here (testable on Linux), not in views.
 public struct ToolCallPresentation: Sendable, Equatable {
@@ -11,6 +37,8 @@ public struct ToolCallPresentation: Sendable, Equatable {
     /// SF Symbol name.
     public var symbol: String
     public var status: Status
+    /// A plan call's resolution; nil for every other detail and for an unresolved history plan.
+    public var planOutcome: PlanOutcome?
 
     public init(_ call: ToolCall) {
         status = switch call.status {
@@ -46,6 +74,11 @@ public struct ToolCallPresentation: Sendable, Equatable {
             title = Self.humanize(call.name); subtitle = nil; symbol = "wrench.and.screwdriver"
         }
         if subtitle?.isEmpty == true { subtitle = nil }
+        if case .plan = call.detail {
+            planOutcome = call.planOutcome
+        } else {
+            planOutcome = nil
+        }
     }
 
     static func firstLine(_ text: String) -> String {

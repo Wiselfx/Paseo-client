@@ -29,14 +29,19 @@ public struct TurnTodoState: Sendable, Equatable {
     public var todos: [TimelineItem.TodoList.Todo]?
     /// The latest plan text. Nil when the turn never presented a plan.
     public var plan: String?
+    /// The latest plan's resolution: pending while proposed, then approved, rejected or canceled.
+    /// Nil when the turn never presented a plan, or the plan's history predates the flag.
+    public var planOutcome: PlanOutcome?
     /// Every todo completed (and at least one): the card collapses to one line.
     public var isComplete: Bool
 
     public init(
-        todos: [TimelineItem.TodoList.Todo]? = nil, plan: String? = nil, isComplete: Bool = false
+        todos: [TimelineItem.TodoList.Todo]? = nil, plan: String? = nil,
+        planOutcome: PlanOutcome? = nil, isComplete: Bool = false
     ) {
         self.todos = todos
         self.plan = plan
+        self.planOutcome = planOutcome
         self.isComplete = isComplete
     }
 
@@ -46,6 +51,7 @@ public struct TurnTodoState: Sendable, Equatable {
     public static func reduce(turn: Turn) -> TurnTodoState? {
         var todos: [TimelineItem.TodoList.Todo]?
         var plan: String?
+        var planOutcome: PlanOutcome?
         for segment in turn.segments {
             switch segment {
             case .todo(let row):
@@ -53,7 +59,10 @@ public struct TurnTodoState: Sendable, Equatable {
             case .work(let group):
                 for row in group.rows {
                     guard case .toolCall(let call) = row.item else { continue }
-                    if case .plan(let text) = call.detail { plan = text }
+                    if case .plan(let text) = call.detail {
+                        plan = text
+                        planOutcome = call.planOutcome
+                    }
                 }
             default:
                 break
@@ -61,6 +70,7 @@ public struct TurnTodoState: Sendable, Equatable {
         }
         guard todos != nil || plan != nil else { return nil }
         let complete = todos.map { !$0.isEmpty && $0.allSatisfy(\.completed) } ?? false
-        return TurnTodoState(todos: todos, plan: plan, isComplete: complete)
+        return TurnTodoState(
+            todos: todos, plan: plan, planOutcome: planOutcome, isComplete: complete)
     }
 }
