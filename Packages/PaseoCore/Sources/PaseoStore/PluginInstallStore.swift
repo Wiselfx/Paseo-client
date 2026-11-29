@@ -56,6 +56,12 @@ public final class PluginInstallStore {
     public private(set) var operations: [String: Operation] = [:]
     /// Plugin IDs currently being removed.
     public private(set) var removingPluginIDs: Set<String> = []
+    /// Plugin IDs with an enable or disable running. A second toggle on the same row is ignored.
+    public private(set) var togglingPluginIDs: Set<String> = []
+    /// The last failure turning plugins on or off for the whole host.
+    public private(set) var pluginsEnabledError: String?
+    /// A global plugin switch write is in flight.
+    public private(set) var isSavingPluginsEnabled = false
     /// The reviewed update previews, including outcomes that are not an update.
     public private(set) var previews: [PluginUpdatePreview] = []
     public private(set) var updatesError: String?
@@ -263,6 +269,58 @@ public final class PluginInstallStore {
             actionError = Self.errorText(error)
             return false
         }
+    }
+
+    // MARK: - Enable switches
+
+    public func isToggling(_ pluginID: String) -> Bool {
+        togglingPluginIDs.contains(pluginID)
+    }
+
+    public func clearPluginsEnabledError() {
+        pluginsEnabledError = nil
+    }
+
+    /// `plugin.enable` / `plugin.disable`: turns one configured plugin on or off. The daemon
+    /// answers the row as it now sees it, which replaces the list entry so every screen agrees.
+    /// Upstream shows no toast here: the switch already shows the result.
+    @discardableResult
+    public func setEnabled(_ enabled: Bool, pluginID: String) async -> Bool {
+        guard !togglingPluginIDs.contains(pluginID) else { return false }
+        togglingPluginIDs.insert(pluginID)
+        defer { togglingPluginIDs.remove(pluginID) }
+        do {
+            let plugin: PluginListItem
+            if enabled {
+                plugin = try await client.send(PluginEnableRequest(pluginId: pluginID)).plugin
+            } else {
+                plugin = try await client.send(PluginDisableRequest(pluginId: pluginID)).plugin
+            }
+            upsert(plugin)
+            actionError = nil
+            return true
+        } catch {
+            actionError = Self.errorText(error)
+            return false
+        }
+    }
+
+    /// The host-wide plugin switch (`set_daemon_config_request` with `pluginsEnabled`). Plugins
+    /// are off unless the user turns them on here; this never enables them on its own.
+    @discardableResult
+    public func setPluginsEnabled(_ enabled: Bool) async -> Bool {
+        guard !isSavingPluginsEnabled else { return false }
+        isSavingPluginsEnabled = true
+        defer { isSavingPluginsEnabled = false }
+        var patch = DaemonConfigPatch()
+        patch.pluginsEnabled = enabled
+        let saved = await hostSettings.save(patch)
+        if saved {
+            pluginsEnabledError = nil
+        } else {
+            pluginsEnabledError = hostSettings.error ?? "Couldn't change the plugin switch."
+        }
+        return saved
     }
 
     // MARK: - Updates

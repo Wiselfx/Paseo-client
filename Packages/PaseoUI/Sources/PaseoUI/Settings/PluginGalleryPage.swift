@@ -4,9 +4,9 @@ import PaseoProtocol
 import PaseoStore
 import SwiftUI
 
-/// Settings → Host → Plugins: the host's plugin directory (SN23). The daemon proxies its
-/// configured registry, so a host with a private registry shows that registry; this client never
-/// fetches one itself.
+/// Settings → Host → Plugins: the host's plugin directory (SN23) and the on/off switches for the
+/// host and for every installed plugin (SN25). The daemon proxies its configured registry, so a
+/// host with a private registry shows that registry; this client never fetches one itself.
 ///
 /// Browse lists the maintainer's featured listings, then the directory filtered by a search
 /// query, a category and a sort. Opening a listing pushes `PluginListingPage`.
@@ -45,6 +45,7 @@ struct PluginGalleryPage: View {
         PageList {
             statusSection
             if isConnected, canManage {
+                PluginsGlobalSwitchSection(session: session)
                 manageSection
             }
             if isConnected, isSupported, let index = catalog.index {
@@ -137,7 +138,9 @@ struct PluginGalleryPage: View {
                             plugin: plugin,
                             operation: install.operation(for: plugin.id),
                             isRemoving: install.isRemoving(plugin.id),
+                            isToggling: install.isToggling(plugin.id),
                             updatePreview: install.updatePreview(for: plugin.id),
+                            onToggle: { enabled in toggle(plugin, enabled: enabled) },
                             onUpdate: applyUpdate,
                             onRemove: {
                                 removalTarget = plugin
@@ -199,6 +202,12 @@ struct PluginGalleryPage: View {
         if await install.remove(plugin.id) {
             toast?.show("Removed \(plugin.displayName)")
         }
+    }
+
+    /// A plugin switch sends no toast on success; the row it answers with is the feedback.
+    private func toggle(_ plugin: PluginListItem, enabled: Bool) {
+        Haptics.selection()
+        Task { await install.setEnabled(enabled, pluginID: plugin.id) }
     }
 
     /// Featured cards only when nothing narrows the list, as upstream does.
@@ -625,7 +634,9 @@ private struct PluginInstalledRow: View {
     let plugin: PluginListItem
     let operation: PluginInstallStore.Operation?
     let isRemoving: Bool
+    let isToggling: Bool
     let updatePreview: PluginUpdatePreview?
+    let onToggle: (Bool) -> Void
     let onUpdate: (PluginUpdatePreview) -> Void
     let onRemove: () -> Void
 
@@ -671,12 +682,18 @@ private struct PluginInstalledRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            PluginEnabledSwitch(
+                plugin: plugin,
+                isToggling: isToggling,
+                isLocked: isRemoving,
+                onToggle: onToggle
+            )
             if let updatePreview {
                 Button(updateRunning ? "Updating…" : (updateFailed ? "Retry update" : "Update")) {
                     onUpdate(updatePreview)
                 }
                 .buttonStyle(.paseoSecondary)
-                .disabled(updateRunning)
+                .disabled(updateRunning || isToggling)
                 .accessibilityLabel("Update \(plugin.displayName)")
             }
             Menu {
@@ -688,7 +705,7 @@ private struct PluginInstalledRow: View {
                     .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                     .contentShape(.rect)
             }
-            .disabled(isRemoving)
+            .disabled(isRemoving || isToggling)
             .accessibilityLabel("More actions for \(plugin.displayName)")
         }
         .padding(.horizontal, Space.lg)
