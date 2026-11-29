@@ -54,7 +54,7 @@ struct UsagePage: View {
             ListRow(
                 title: "Usage tracking",
                 subtitle: "The host collects plan usage from its providers",
-                accessory: ListRow.Accessory.toggle(usageTrackingBinding))
+                accessory: ListRow.Accessory.toggle(usageTrackingBinding()))
                 .panelRow()
                 .disabled(hostSettings.isSaving || hostSettings.config == nil)
                 .accessibilityIdentifier("settings.config.Usage tracking")
