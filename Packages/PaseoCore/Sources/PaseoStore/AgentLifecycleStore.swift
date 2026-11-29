@@ -20,6 +20,10 @@ public final class AgentLifecycleStore {
     public private(set) var phase: LoadPhase = .idle
     /// Everything the source reported, newest first: live and archived mixed.
     public private(set) var entries: [AgentSnapshot] = []
+    /// Project placement per agent id, from the same history pages. The archived-workspace list
+    /// reads the workspace name and checkout branch from here; `HostSession.projects` only covers
+    /// live rows.
+    public private(set) var placements: [String: ProjectPlacement] = [:]
     public private(set) var error: String?
     public private(set) var nextCursor: String?
     public private(set) var hasMore = false
@@ -41,6 +45,7 @@ public final class AgentLifecycleStore {
         do {
             let response = try await client.send(FetchAgentHistoryRequest(page: .init(limit: 50)))
             entries = response.entries.map(\.agent)
+            placements = Self.placements(from: response.entries)
             nextCursor = response.pageInfo.nextCursor
             hasMore = response.pageInfo.hasMore
             phase = .ready
@@ -62,10 +67,36 @@ public final class AgentLifecycleStore {
             let existing = Set(entries.map(\.id))
             let incoming = response.entries.map(\.agent).filter { !existing.contains($0.id) }
             entries += incoming
+            for entry in response.entries where placements[entry.agent.id] == nil {
+                if let project = entry.project { placements[entry.agent.id] = project }
+            }
             nextCursor = response.pageInfo.nextCursor
             hasMore = response.pageInfo.hasMore
         } catch let caught {
             error = paseoStoreErrorText(caught)
+        }
+    }
+
+    /// One page of the host's history search, with each agent's project placement.
+    ///
+    /// Search runs on the host, which forgives typos (`FetchAgentHistoryRequest.search`); hosts
+    /// that predate it ignore the field, so the caller filters the page itself. Does not touch
+    /// `entries`: the History screen's pages and the command center's query stay independent, and
+    /// a failed search is nil — a keystroke is no place for an error banner.
+    public func searchHistory(
+        _ query: String, limit: Int = FetchAgentsRequest.maxPageLimit
+    ) async -> (agents: [AgentSnapshot], placements: [String: ProjectPlacement])? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (agents: [], placements: [:]) }
+        do {
+            let response = try await client.send(
+                FetchAgentHistoryRequest(search: trimmed, page: .init(limit: limit)))
+            return (
+                agents: response.entries.map(\.agent),
+                placements: Self.placements(from: response.entries)
+            )
+        } catch {
+            return nil
         }
     }
 
@@ -113,6 +144,7 @@ public final class AgentLifecycleStore {
         do {
             _ = try await client.send(DeleteAgentRequest(agentId: agentId))
             entries.removeAll { $0.id == agentId }
+            placements.removeValue(forKey: agentId)
             actionError = nil
             return true
         } catch let caught {
@@ -185,6 +217,18 @@ public final class AgentLifecycleStore {
             actionError = paseoStoreErrorText(caught)
             return false
         }
+    }
+
+    /// Project placement per agent id from one history page. Agents the daemon placed nowhere
+    /// (a loose session, for example) have no entry.
+    private static func placements(
+        from entries: [FetchAgentsRequest.Response.Entry]
+    ) -> [String: ProjectPlacement] {
+        var placements: [String: ProjectPlacement] = [:]
+        for entry in entries {
+            if let project = entry.project { placements[entry.agent.id] = project }
+        }
+        return placements
     }
 
     private func patch(_ agentId: String, _ mutate: (inout AgentSnapshot) -> Void) {

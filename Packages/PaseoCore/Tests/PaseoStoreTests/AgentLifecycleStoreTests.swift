@@ -97,6 +97,9 @@ struct AgentLifecycleStoreTests {
 
         #expect(store.phase == .ready)
         #expect(store.entries.map(\.id) == ["00000000-0000-0000-0000-000000000002"])
+        let placement = store.placements["00000000-0000-0000-0000-000000000002"]
+        #expect(placement?.workspaceName == "Reply with ready")
+        #expect(placement?.checkout?.currentBranch == "main")
         #expect(store.hasMore)
         #expect(store.nextCursor == page.pageInfo.nextCursor)
         #expect(store.error == nil)

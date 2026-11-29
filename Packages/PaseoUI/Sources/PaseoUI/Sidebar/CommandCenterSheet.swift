@@ -42,6 +42,13 @@ struct CommandCenterSheet: View {
     /// A screen this sheet opened: History, Schedules and Usage are always reachable here.
     @State private var screen: Screen?
     @State private var hostExpanded = false
+    /// The host's history search for the settled query, newest archive first. Empty without a
+    /// query: the archived list is a search result, not a browsing surface (upstream SA20).
+    @State private var archivedWorkspaces: [ArchivedWorkspace] = []
+    /// The query those results answer, and whether the host matched it itself. A previous query's
+    /// rows stand in while the next search runs, but must still match that query on their own.
+    @State private var archivedQuery = ""
+    @State private var archivedMatchedByHost = false
 
     enum Screen: String, Identifiable {
         case history
@@ -95,9 +102,26 @@ struct CommandCenterSheet: View {
             selectedIndex = 0
         }
         .task(id: query) {
-            // 100 ms debounce: the sections are rebuilt once per settled query.
+            // 100 ms debounce: the sections are rebuilt once per settled query. The host's
+            // history search takes a further 100 ms (upstream's 200 ms), so typing does not
+            // spend one round trip per keystroke.
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                archivedWorkspaces = []
+                archivedMatchedByHost = false
+                archivedQuery = ""
+            } else {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                let result = await searchArchivedWorkspaces(trimmed)
+                guard !Task.isCancelled else { return }
+                archivedWorkspaces = result.workspaces
+                archivedMatchedByHost = result.matchedByHost
+                archivedQuery = trimmed
+            }
+            refresh()
             model.setQuery(query)
             selectedIndex = 0
         }
@@ -219,8 +243,11 @@ struct CommandCenterSheet: View {
             guard let agent = row.agent else { return }
             openAgent(agent)
         case .workspace:
-            guard let workspace = row.workspace else { return }
-            openWorkspace(workspace)
+            if let archived = row.archivedWorkspace {
+                restoreArchivedWorkspace(archived)
+            } else if let workspace = row.workspace {
+                openWorkspace(workspace)
+            }
         case .project:
             if let workspace = row.workspace {
                 openWorkspace(workspace)
@@ -282,6 +309,58 @@ struct CommandCenterSheet: View {
             return
         }
         onNewAgent(workspace)
+    }
+
+    /// Restores a workspace the user found in the archived results, then opens its newest agent.
+    /// The daemon's restore brings the workspace's archived agents back too; the explicit
+    /// unarchive covers a host that restores the workspace but still reports its agent archived,
+    /// so the chat has a live agent to open.
+    private func restoreArchivedWorkspace(_ archived: ArchivedWorkspace) {
+        Task {
+            let directory = session.workspaceDirectory
+            guard await directory.restoreArchivedWorkspace(archived.workspaceId) else {
+                showToast(directory.actionError ?? "Couldn't restore the workspace.")
+                return
+            }
+            await directory.reload()
+            await session.refreshAgents()
+            await session.agentLifecycle.load()
+            let refreshed = session.agentLifecycle.entries
+                .filter { $0.workspaceId == archived.workspaceId }
+                .max { SearchModel.recency($0) < SearchModel.recency($1) }
+            // The search page that found the workspace may not be the first history page the
+            // store reloads, so fall back to the agent the row carried.
+            guard let agentId = refreshed?.id ?? archived.agents.first?.id else { return }
+            if refreshed?.archivedAt != nil || refreshed == nil {
+                _ = await session.agentLifecycle.unarchive(agentId: agentId)
+                await session.refreshAgents()
+            }
+            onOpenAgent(agentId)
+        }
+    }
+
+    /// The host's history search folded into archived workspaces. Hosts that predate the search
+    /// feature, and a failed query, fall back to the history already loaded, so a query still
+    /// shows what is known locally.
+    private func searchArchivedWorkspaces(
+        _ query: String
+    ) async -> (workspaces: [ArchivedWorkspace], matchedByHost: Bool) {
+        let activeIds = Set(session.workspaceDirectory.workspaces.map(\.id))
+        if session.serverInfo?.hasFeature("agentHistorySearch") == true,
+            let result = await session.agentLifecycle.searchHistory(query)
+        {
+            return (
+                groupArchivedWorkspaces(
+                    entries: result.agents, placements: result.placements,
+                    activeWorkspaceIds: activeIds),
+                true)
+        }
+        return (
+            groupArchivedWorkspaces(
+                entries: session.agentLifecycle.entries,
+                placements: session.agentLifecycle.placements,
+                activeWorkspaceIds: activeIds),
+            false)
     }
 
     private func run(_ action: SearchModel.CommandAction) {
@@ -358,6 +437,9 @@ struct CommandCenterSheet: View {
             agents: session.agents,
             workspaces: session.workspaceDirectory.workspaces,
             projects: session.workspaceDirectory.projects,
+            archivedWorkspaces: archivedWorkspaces,
+            archivedMatchedByHost: archivedMatchedByHost
+                && archivedQuery == query.trimmingCharacters(in: .whitespacesAndNewlines),
             files: mentionIndex,
             isLoadingFiles: mentionIndex.isBuilding,
             actions: actionList,

@@ -401,6 +401,59 @@ struct WorkspaceMutationsTests {
         #expect(directory.workspace(id: workspace.id) != nil)
     }
 
+    // MARK: Restore an archived workspace
+
+    @Test func restoreArchivedWorkspaceSendsArchiveUndo() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: ["workspaceArchiveUndo": true]))
+        let workspace = try Load.sandboxWorkspace()
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: true,
+                error: nil)
+        }
+
+        let restored = await directory.restoreArchivedWorkspace(workspace.id)
+
+        #expect(restored)
+        #expect(directory.actionError == nil)
+        let sent = try #require(client.requests(WorkspaceArchiveUndoRequest.self).first)
+        #expect(sent.workspaceId == workspace.id)
+    }
+
+    @Test func restoreArchivedWorkspaceIsGatedOnTheFeature() async throws {
+        let client = FakeDaemonClient()
+        let directory = WorkspaceDirectory(client: client)
+        directory.update(serverInfo: try serverInfo(features: [:]))
+
+        let restored = await directory.restoreArchivedWorkspace("wks_fixture")
+
+        #expect(!restored)
+        #expect(directory.actionError != nil)
+        #expect(client.requests(WorkspaceArchiveUndoRequest.self).isEmpty)
+    }
+
+    @Test func restoreArchivedWorkspaceSurfacesTheDaemonError() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: ["workspaceArchiveUndo": true]))
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: false,
+                error: "workspace no longer known")
+        }
+
+        let restored = await directory.restoreArchivedWorkspace("wks_gone")
+
+        #expect(!restored)
+        #expect(directory.actionError == "workspace no longer known")
+    }
+
     // MARK: Fixtures
 
     @Test func mutationFixturesDecode() throws {
