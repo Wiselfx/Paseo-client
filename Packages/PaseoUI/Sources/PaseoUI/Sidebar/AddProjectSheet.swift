@@ -24,12 +24,11 @@ struct AddProjectSheet: View {
     @State private var searchState: SearchState = .idle
     @State private var selected: CloneChoice?
     @State private var cloneLocation = ""
-    @State private var isBrowsingCloneLocation = false
     @State private var searchTask: Task<Void, Never>?
-    @State private var isBrowsingFolders = false
     @State private var folderName = ""
     @State private var location = ""
-    @State private var isBrowsingLocation = false
+    /// The one folder browser the sheet can push; each tab opens it for its own path.
+    @State private var browserDestination: BrowserDestination?
 
     enum Mode: String, CaseIterable, Identifiable {
         case folder
@@ -52,49 +51,11 @@ struct AddProjectSheet: View {
         case failed(String)
     }
 
-    /// A row in the Clone tab: a search result or something the user typed (a Git URL, or
-    /// `owner/repo` at one of the two protocols). Mirrors upstream `GithubRepositoryChoice`.
-    private struct CloneChoice: Identifiable, Equatable, Sendable {
-        let id: String
-        let nameWithOwner: String
-        let cloneURL: String
-        let cloneProtocol: GithubCloneProtocol?
-        let description: String?
-        let visibility: GithubRepositoryVisibility?
-        let updatedAt: String?
-
-        init(repository: GithubRepository) {
-            id = "repo:\(repository.id)"
-            nameWithOwner = repository.nameWithOwner
-            cloneURL = repository.cloneUrl
-            cloneProtocol = nil
-            description = repository.description
-            visibility = repository.visibility
-            updatedAt = repository.updatedAt
-        }
-
-        init(
-            id: String, nameWithOwner: String, cloneURL: String,
-            cloneProtocol: GithubCloneProtocol?, description: String?,
-            visibility: GithubRepositoryVisibility?, updatedAt: String?
-        ) {
-            self.id = id
-            self.nameWithOwner = nameWithOwner
-            self.cloneURL = cloneURL
-            self.cloneProtocol = cloneProtocol
-            self.description = description
-            self.visibility = visibility
-            self.updatedAt = updatedAt
-        }
-
-        var title: String {
-            guard let cloneProtocol else { return nameWithOwner }
-            return "\(nameWithOwner) via \(cloneProtocol.rawValue.uppercased())"
-        }
-
-        var accessibilityLabel: String { "\(title), select" }
-
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    /// The folder browser the sheet pushes, and which tab's path its choice fills.
+    private enum BrowserDestination: Hashable {
+        case existingFolder
+        case newFolderLocation
+        case cloneLocation
     }
 
     private var directory: WorkspaceDirectory { session.workspaceDirectory }
@@ -116,6 +77,24 @@ struct AddProjectSheet: View {
                 .padding(.bottom, Space.lg)
             }
             .scrollIndicators(.hidden)
+            .navigationDestination(item: $browserDestination) { destination in
+                switch destination {
+                case .existingFolder:
+                    AddProjectFolderBrowser(
+                        directory: directory, startPath: browseStartPath, title: "Choose folder"
+                    ) { path = $0 }
+                case .newFolderLocation:
+                    AddProjectFolderBrowser(
+                        directory: directory, startPath: locationStartPath,
+                        title: "Choose location"
+                    ) { location = $0 }
+                case .cloneLocation:
+                    AddProjectFolderBrowser(
+                        directory: directory, startPath: cloneLocationStartPath,
+                        title: "Choose location"
+                    ) { cloneLocation = $0 }
+                }
+            }
         }
     }
 
@@ -211,7 +190,7 @@ struct AddProjectSheet: View {
                 ListRow(
                     title: "Browse folders", systemImage: "folder", accessory: .chevron
                 ) {
-                    isBrowsingFolders = true
+                    browserDestination = .existingFolder
                 }
                 .disabled(directory.isAddingProject)
             }
@@ -221,13 +200,6 @@ struct AddProjectSheet: View {
                 .padding(.leading, 4)
             if let actionError = directory.actionError {
                 InlineBanner(.failure, title: actionError)
-            }
-        }
-        .navigationDestination(isPresented: $isBrowsingFolders) {
-            AddProjectFolderBrowser(
-                directory: directory, startPath: browseStartPath, title: "Choose folder"
-            ) { folder in
-                path = folder
             }
         }
     }
@@ -275,7 +247,7 @@ struct AddProjectSheet: View {
                 .frame(minHeight: 52)
                 RowDivider()
                 Button {
-                    isBrowsingLocation = true
+                    browserDestination = .newFolderLocation
                 } label: {
                     HStack(spacing: 12) {
                         Text("Location")
@@ -315,13 +287,6 @@ struct AddProjectSheet: View {
             }
             if let actionError = directory.actionError {
                 InlineBanner(.failure, title: actionError)
-            }
-        }
-        .navigationDestination(isPresented: $isBrowsingLocation) {
-            AddProjectFolderBrowser(
-                directory: directory, startPath: locationStartPath, title: "Choose location"
-            ) { chosen in
-                location = chosen
             }
         }
     }
@@ -414,6 +379,8 @@ struct AddProjectSheet: View {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .onChange(of: search) { _, query in
+                // A new query invalidates the picked repository (upstream `setAddProjectQuery`).
+                selected = nil
                 if canSearch { scheduleSearch(query) }
             }
             if searchState == .searching {
@@ -552,7 +519,7 @@ struct AddProjectSheet: View {
             }
             RowGroup {
                 Button {
-                    isBrowsingCloneLocation = true
+                    browserDestination = .cloneLocation
                 } label: {
                     HStack(spacing: 12) {
                         Text("Location")
@@ -582,13 +549,6 @@ struct AddProjectSheet: View {
                 .padding(.leading, 4)
             if let actionError = directory.actionError {
                 InlineBanner(.failure, title: actionError)
-            }
-        }
-        .navigationDestination(isPresented: $isBrowsingCloneLocation) {
-            AddProjectFolderBrowser(
-                directory: directory, startPath: cloneLocationStartPath, title: "Choose location"
-            ) { chosen in
-                cloneLocation = chosen
             }
         }
     }
@@ -671,18 +631,18 @@ struct AddProjectSheet: View {
         }
     }
 
-    /// The rows the Clone tab offers: what the query itself names first, then search results.
+    /// The rows the Clone tab offers, mirroring upstream `buildCloneChoices`: an exact search hit
+    /// for the query comes first and suppresses the typed rows; otherwise the typed rows come
+    /// first and the search results follow.
     private var cloneChoices: [CloneChoice] {
-        let manual = manualCloneChoices(search)
+        let normalized = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let found = results.map(CloneChoice.init(repository:))
-        guard !manual.isEmpty else { return found }
-        // The typed repository is already on screen; do not list the same answer twice.
-        let names = Set(manual.map { $0.nameWithOwner.lowercased() })
-        let urls = Set(manual.map { $0.cloneURL.lowercased() })
-        return manual + found.filter {
-            !names.contains($0.nameWithOwner.lowercased())
-                && !urls.contains($0.cloneURL.lowercased())
+        let exact = found.filter {
+            $0.nameWithOwner.lowercased() == normalized
+                || $0.cloneURL.lowercased() == normalized
         }
+        guard exact.isEmpty else { return exact + found.filter { !exact.contains($0) } }
+        return manualCloneChoices(search) + found
     }
 
     /// A pasted Git URL, or `owner/repo` once per protocol. Mirrors upstream
@@ -709,246 +669,4 @@ struct AddProjectSheet: View {
     }
 }
 
-/// A host folder browser for Add project: lists the host's folders under one path and walks into
-/// them. The daemon resolves `~`, POSIX and Windows paths against its own filesystem.
-private struct AddProjectFolderBrowser: View {
-    let directory: WorkspaceDirectory
-    let title: String
-    var onChoose: (String) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var currentPath: String
-    @State private var folders: [String] = []
-    @State private var phase: Phase = .loading
-    @State private var error: String?
-
-    private enum Phase: Equatable { case loading, ready, failed }
-
-    init(
-        directory: WorkspaceDirectory, startPath: String, title: String,
-        onChoose: @escaping (String) -> Void
-    ) {
-        self.directory = directory
-        self.title = title
-        self.onChoose = onChoose
-        _currentPath = State(initialValue: startPath)
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Space.md) {
-                Text(currentPath)
-                    .font(.paseo(.code))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Space.lg)
-                    .padding(.top, Space.md)
-                switch phase {
-                case .loading:
-                    InlineProgress()
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, Space.xl)
-                case .failed:
-                    if let error {
-                        InlineBanner(.failure, title: error)
-                            .padding(.horizontal, Space.lg)
-                    }
-                    if let parent = parentDirectory(of: currentPath) {
-                        RowGroup { parentRow(parent) }
-                            .padding(.horizontal, Space.lg)
-                    }
-                case .ready:
-                    if folders.isEmpty && parentDirectory(of: currentPath) == nil {
-                        Text("No folders here.")
-                            .font(.paseo(.callout))
-                            .foregroundStyle(Palette.secondaryInk)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, Space.xl)
-                    } else {
-                        RowGroup {
-                            if let parent = parentDirectory(of: currentPath) {
-                                parentRow(parent)
-                                if !folders.isEmpty { RowDivider() }
-                            }
-                            ForEach(folders.indices, id: \.self) { index in
-                                ListRow(
-                                    title: folders[index], systemImage: "folder",
-                                    accessory: .chevron
-                                ) {
-                                    currentPath = joinDirectoryPath(currentPath, folders[index])
-                                }
-                                if index < folders.count - 1 { RowDivider() }
-                            }
-                        }
-                        .padding(.horizontal, Space.lg)
-                    }
-                }
-            }
-            .padding(.bottom, Space.lg)
-        }
-        .navigationTitle(title)
-        .toolbarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Use this folder") {
-                    onChoose(currentPath)
-                    dismiss()
-                }
-                .disabled(phase != .ready)
-            }
-        }
-        .task(id: currentPath) {
-            await load()
-        }
-    }
-
-    private func parentRow(_ parent: String) -> some View {
-        ListRow(title: "..", systemImage: "arrow.up.left", accessory: .chevron) {
-            currentPath = parent
-        }
-    }
-
-    @MainActor private func load() async {
-        phase = .loading
-        error = nil
-        do {
-            let names = try await directory.listFolders(in: currentPath)
-            guard !Task.isCancelled else { return }
-            folders = names
-            phase = .ready
-        } catch {
-            guard !Task.isCancelled else { return }
-            self.error = error.localizedDescription
-            phase = .failed
-        }
-    }
-}
-
-/// Whether `path` is an address the daemon can open: POSIX absolute, `~`, a Windows drive root or
-/// a UNC share. Mirrors upstream `isOpenableProjectPath`.
-private func isOpenableProjectPath(_ path: String) -> Bool {
-    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return false }
-    if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") || trimmed.hasPrefix("\\\\") {
-        return true
-    }
-    return trimmed.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
-}
-
-/// The folder that holds `path`. A root keeps its separator: `C:\repo` gives `C:\`, `.` is not a
-/// share root. Mirrors upstream `parentDirectory`.
-private func parentDirectory(of path: String) -> String? {
-    var trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-    while trimmed.count > 1, trimmed.hasSuffix("/") || trimmed.hasSuffix("\\") {
-        trimmed.removeLast()
-    }
-    if trimmed == "/" || trimmed == "\\" { return nil }
-    // A share root (\\server\share) has no parent folder.
-    if trimmed.hasPrefix("\\\\") {
-        let parts = trimmed.dropFirst(2).split(whereSeparator: { $0 == "/" || $0 == "\\" })
-        if parts.count == 2 { return nil }
-    }
-    guard let separator = trimmed.lastIndex(where: { $0 == "/" || $0 == "\\" }) else {
-        return nil
-    }
-    let parent = String(trimmed[..<separator])
-    if parent.isEmpty || isDriveRoot(parent) {
-        return String(trimmed[...separator])
-    }
-    return parent
-}
-
-private func isDriveRoot(_ path: String) -> Bool {
-    guard path.count == 2, path.last == ":" else { return false }
-    return path.first?.isLetter == true
-}
-
-/// Joins a parent directory and a child name with the parent's separator. Mirrors upstream
-/// `joinDirectoryPath`.
-private func joinDirectoryPath(_ parent: String, _ name: String) -> String {
-    let separator = parent.contains("\\") && !parent.contains("/") ? "\\" : "/"
-    var base = parent
-    while base.hasSuffix("/") || base.hasSuffix("\\") { base.removeLast() }
-    return base + separator + name
-}
-
-/// Why a typed folder name cannot be created; nil when it is empty or valid. Mirrors upstream
-/// `validateNewFolderName`, which the daemon enforces again.
-private func validateNewFolderName(_ name: String) -> String? {
-    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty || trimmed == "." || trimmed == ".." { return "Enter a folder name" }
-    if trimmed.contains("/") || trimmed.contains("\\") {
-        return "Use a name without slashes"
-    }
-    if trimmed.range(of: #"^[A-Za-z]:"#, options: .regularExpression) != nil {
-        return "Use a name without a drive letter"
-    }
-    return nil
-}
-
-/// Whether the text is already a complete Git remote (a URL or scp address) rather than
-/// `owner/repo` shorthand that still needs a protocol. Mirrors upstream `isCompleteGitRemote`.
-private func isCompleteGitRemote(_ remote: String) -> Bool {
-    let trimmed = remote.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return false }
-    if !trimmed.contains("://") {
-        return trimmed.range(of: #"^[^@]+@[^:\s]+:.+$"#, options: .regularExpression) != nil
-    }
-    guard
-        let components = URLComponents(string: trimmed),
-        let scheme = components.scheme?.lowercased(),
-        ["https", "http", "ssh"].contains(scheme),
-        let host = components.host, !host.isEmpty
-    else { return false }
-    let path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    return !path.isEmpty
-}
-
-/// The owner/repo (or bare repository name) a pasted remote names, for the row title.
-private func remoteDisplayName(_ remote: String) -> String {
-    let path: String
-    if let schemeRange = remote.range(of: "://") {
-        let afterScheme = remote[schemeRange.upperBound...]
-        if let slash = afterScheme.firstIndex(of: "/") {
-            path = String(afterScheme[slash...])
-        } else {
-            path = remote
-        }
-    } else if let colon = remote.firstIndex(of: ":") {
-        path = String(remote[remote.index(after: colon)...])
-    } else {
-        path = remote
-    }
-    let segments = path.split(whereSeparator: { $0 == "/" }).map(String.init)
-        .filter { !$0.isEmpty }
-    if segments.count >= 2 {
-        let owner = segments[segments.count - 2]
-        var name = segments[segments.count - 1]
-        if name.hasSuffix(".git") { name.removeLast(4) }
-        if !owner.isEmpty && !name.isEmpty { return "\(owner)/\(name)" }
-    }
-    var name = pathBaseName(path)
-    if name.hasSuffix(".git") { name.removeLast(4) }
-    return name.isEmpty ? pathBaseName(remote) : name
-}
-
-/// The last path component, treating `/` and `\` as separators.
-private func pathBaseName(_ path: String) -> String {
-    var trimmed = path
-    while trimmed.hasSuffix("/") || trimmed.hasSuffix("\\") { trimmed.removeLast() }
-    guard let index = trimmed.lastIndex(where: { $0 == "/" || $0 == "\\" }) else {
-        return trimmed
-    }
-    return String(trimmed[trimmed.index(after: index)...])
-}
-
-/// The folder a clone checks out into: the last path component without a trailing `.git`, as the
-/// host names it. Mirrors upstream `checkoutName`.
-private func checkoutName(for nameWithOwner: String) -> String {
-    var name = pathBaseName(nameWithOwner)
-    if name.hasSuffix(".git") { name.removeLast(4) }
-    return name
-}
 #endif

@@ -205,6 +205,11 @@ public final class WorkspaceDirectory {
     /// Lists the child folder names of `path` on the host. `path` may be `~`, a POSIX absolute
     /// path or a Windows path; the daemon resolves it against its own home. Throws the daemon's
     /// own text when it refuses the listing.
+    ///
+    /// The daemon labels a symlink as a file (`file-explorer/service.ts` classifies with
+    /// `dirent.isDirectory()`), so a folder reached through a link is not listed here. The Add
+    /// project browser also accepts a typed path, so a linked folder can be entered by its own
+    /// address.
     public func listFolders(in path: String) async throws -> [String] {
         let target = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else {
