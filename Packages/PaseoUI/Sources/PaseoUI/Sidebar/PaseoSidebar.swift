@@ -56,6 +56,8 @@ struct PaseoSidebar: View {
     var archive: WorkspaceArchiveActions { state.archive }
     @AppStorage(PaseoSettingsKeys.yourName) private var name = ""
     @AppStorage("paseo.sidebar.sort") var sidebarSort: SidebarSort = .activity
+    /// Whether a row's title is the workspace title or its branch (SA6). Default: the title.
+    @AppStorage("paseo.sidebar.titleSource") var sidebarTitleSource: SidebarTitleSource = .title
     @AppStorage("paseo.sidebar.showBranch") var showBranch = true
     @AppStorage("paseo.sidebar.showDiffStats") var showDiffStats = true
     @AppStorage("paseo.sidebar.showPRBadge") var showPRBadge = true

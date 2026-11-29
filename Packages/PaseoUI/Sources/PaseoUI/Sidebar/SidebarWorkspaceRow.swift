@@ -133,7 +133,7 @@ extension PaseoSidebar {
         let dots = scriptDots(workspace)
         return SidebarRowModel(
             workspace: workspace,
-            title: workspaceTitle(workspace),
+            title: sidebarPrimaryTitle(workspace),
             statusKind: workspaceStatusKind(workspace, agents: rowAgents),
             selected: rowAgents.contains { $0.id == selectedAgentId },
             attention: rowAgents.contains { $0.requiresAttention == true } || manuallyUnread,
@@ -189,7 +189,29 @@ extension PaseoSidebar {
         derivations.agentsByWorkspace[workspace.id] ?? []
     }
 
-    /// One line: the workspace title, or the branch when there is no title.
+    /// The row's primary label per the title-source preference (SA6), mirroring upstream
+    /// `resolveSidebarWorkspacePrimaryLabel`: the workspace title/name in title mode, the branch
+    /// (falling back to the name) in branch mode. The workspace's `name` already carries any
+    /// title override, so a nil `title` is not a reason to fall back to the branch here.
+    func sidebarPrimaryTitle(_ workspace: WorkspaceDescriptor) -> String {
+        let name = workspace.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch sidebarTitleSource {
+        case .title:
+            if let title = workspace.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !title.isEmpty
+            {
+                return title
+            }
+            return name.isEmpty ? workspaceTitle(workspace) : workspace.name
+        case .branch:
+            if let branch = workspace.branch, !branch.isEmpty { return branch }
+            return name.isEmpty ? workspaceTitle(workspace) : workspace.name
+        }
+    }
+
+    /// One line: the workspace title, or the branch when there is no title. Kept for the
+    /// name-defined sorts and status grouping, which order by the workspace's own name rather
+    /// than by what the title-source preference currently draws.
     func workspaceTitle(_ workspace: WorkspaceDescriptor) -> String {
         if let title = workspace.title,
             !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

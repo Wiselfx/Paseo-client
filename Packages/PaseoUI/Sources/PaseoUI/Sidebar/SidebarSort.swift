@@ -138,6 +138,15 @@ extension PaseoSidebar {
                 }
                 Divider()
             }
+            Picker(
+                "Title",
+                selection: $sidebarTitleSource
+            ) {
+                ForEach(SidebarTitleSource.allCases) { source in
+                    Text(source.label).tag(source)
+                }
+            }
+            Divider()
             Toggle("Show branch", isOn: $showBranch).tint(Palette.toggleTint)
             Toggle("Show diff stats", isOn: $showDiffStats).tint(Palette.toggleTint)
             Toggle("Show PR badge", isOn: $showPRBadge).tint(Palette.toggleTint)
