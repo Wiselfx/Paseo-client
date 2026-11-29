@@ -20,6 +20,9 @@ struct ScheduleEditorFields: Equatable {
     var modelId = ""
     var modeId = ""
     var thinkingId = ""
+    /// Archive the run's workspace when it finishes. New schedules default on, as upstream
+    /// does; a stored schedule without the property also reads as on.
+    var archiveOnFinish = true
 
     /// A new schedule opens on the first workspace and the first ready provider; a stored one
     /// opens on its own values. A cadence that is not cron has no cron or timezone to edit.
@@ -45,6 +48,7 @@ struct ScheduleEditorFields: Equatable {
             modelId = config.model ?? ""
             modeId = config.modeId ?? ""
             thinkingId = config.thinkingOptionId ?? ""
+            archiveOnFinish = config.archiveOnFinish ?? true
         } else {
             cwd = ""
             providerId = ""
@@ -87,13 +91,16 @@ struct ScheduleEditorFields: Equatable {
             timezone: trimmedTimezone.isEmpty ? nil : trimmedTimezone)
     }
 
-    /// The `schedule/create` payload for a new schedule.
-    var draft: ScheduleDraft {
+    /// The `schedule/create` payload for a new schedule. `archiveOnFinish` goes out only on
+    /// hosts that advertise workspace multiplicity; an older daemon ignores the field, so
+    /// sending it there would promise behaviour it does not have.
+    func draft(supportsArchiveOnFinish: Bool) -> ScheduleDraft {
         let config = ScheduleNewAgentConfig(
             provider: providerId, cwd: cwd,
             modeId: modeId.isEmpty ? nil : modeId,
             model: modelId.isEmpty ? nil : modelId,
-            thinkingOptionId: thinkingId.isEmpty ? nil : thinkingId)
+            thinkingOptionId: thinkingId.isEmpty ? nil : thinkingId,
+            archiveOnFinish: supportsArchiveOnFinish ? archiveOnFinish : nil)
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return ScheduleDraft(
             name: trimmedName.isEmpty ? nil : trimmedName,
@@ -101,8 +108,11 @@ struct ScheduleEditorFields: Equatable {
             maxRuns: maxRuns)
     }
 
-    /// The `schedule/update` payload: only what differs from the stored schedule.
-    func edits(for stored: StoredSchedule, hasReadOnlyCadence: Bool) -> ScheduleEdits {
+    /// The `schedule/update` payload: only what differs from the stored schedule. A nil stored
+    /// `archiveOnFinish` reads as on, so toggling it back to on stays a no-op.
+    func edits(
+        for stored: StoredSchedule, hasReadOnlyCadence: Bool, supportsArchiveOnFinish: Bool
+    ) -> ScheduleEdits {
         let initial = stored.summary
         let namePatch = Self.patchString(name, comparedTo: initial.name ?? "")
         let promptEdit = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -126,12 +136,15 @@ struct ScheduleEditorFields: Equatable {
         let modelPatch = Self.patchString(modelId, comparedTo: config.model ?? "")
         let modePatch = Self.patchString(modeId, comparedTo: config.modeId ?? "")
         let thinkingPatch = Self.patchString(thinkingId, comparedTo: config.thinkingOptionId ?? "")
+        let archiveChanged = archiveOnFinish != (config.archiveOnFinish ?? true)
+        let sendsArchive = supportsArchiveOnFinish && archiveChanged
         if providerChanged || modelPatch != .unchanged || modePatch != .unchanged
-            || thinkingPatch != .unchanged
+            || thinkingPatch != .unchanged || sendsArchive
         {
             newAgentConfig = ScheduleNewAgentConfigUpdate(
                 provider: providerChanged ? providerId : nil,
-                model: modelPatch, modeId: modePatch, thinkingOptionId: thinkingPatch)
+                model: modelPatch, modeId: modePatch, thinkingOptionId: thinkingPatch,
+                archiveOnFinish: sendsArchive ? archiveOnFinish : nil)
         }
 
         return ScheduleEdits(

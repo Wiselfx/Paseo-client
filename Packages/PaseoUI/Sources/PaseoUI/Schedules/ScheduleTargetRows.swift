@@ -22,9 +22,8 @@ struct ScheduleTargetRows: View {
                     value: thinkingLabel(
                         provider: config.provider, model: config.model, thinking: config.thinkingOptionId))
             }
-            if config.archiveOnFinish == true {
-                ScheduleInfoRow("Archive on finish", value: "On")
-            }
+            ScheduleInfoRow(
+                "Archive on finish", value: config.archiveOnFinish == false ? "Off" : "On")
         } else {
             let agentId = summary.target.agentId
             ScheduleInfoRow(

@@ -37,6 +37,9 @@ struct ScheduleEditorPage: View {
         session.workspaceDirectory.groups.flatMap(\.workspaces)
     }
     private var isHeartbeat: Bool { seed.isHeartbeat }
+    /// Upstream hides archive-on-finish (and omits it from payloads) on hosts without
+    /// workspace multiplicity: an old daemon ignores the field, so the switch would lie.
+    private var supportsArchiveOnFinish: Bool { session.workspaceDirectory.supportsWorkspaceCreate }
     var catalog: AgentControlStore { session.agentControl }
 
     init(session: HostSession, seed: ClaudeSchedulesView.EditorSeed) {
@@ -119,6 +122,13 @@ struct ScheduleEditorPage: View {
                 } header: {
                     Text("Agent")
                 }
+                if supportsArchiveOnFinish, !fields.cwd.isEmpty {
+                    Section {
+                        archiveOnFinishRow
+                    } header: {
+                        Text("Run")
+                    }
+                }
             }
             if let actionError = schedules.actionError {
                 Section {
@@ -160,6 +170,32 @@ struct ScheduleEditorPage: View {
                 await catalog.loadCatalog(cwd: nil)
             }
         }
+    }
+
+    private var archiveOnFinishRow: some View {
+        HStack(spacing: Space.md) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Archive on finish")
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                Text("Archive this run's workspace when it finishes.")
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("", isOn: $fields.archiveOnFinish)
+                .labelsHidden()
+                .tint(Palette.toggleTint)
+                .accessibilityLabel("Archive on finish")
+                .accessibilityHint("Archives this run's workspace when it finishes.")
+                .accessibilityIdentifier("schedule.archiveOnFinish")
+        }
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
+        .frame(minHeight: 44)
+        .panelRow()
     }
 
     private var saveButton: some View {
@@ -306,7 +342,9 @@ struct ScheduleEditorPage: View {
         isSaving = true
         if let stored = seed.stored {
             Task {
-                let edits = fields.edits(for: stored, hasReadOnlyCadence: readOnlyCadence != nil)
+                let edits = fields.edits(
+                    for: stored, hasReadOnlyCadence: readOnlyCadence != nil,
+                    supportsArchiveOnFinish: supportsArchiveOnFinish)
                 if await schedules.update(stored.id, edits) {
                     toast?.show("Saved")
                     isSaving = false
@@ -318,7 +356,9 @@ struct ScheduleEditorPage: View {
             }
         } else {
             Task {
-                if await schedules.create(fields.draft) != nil {
+                let created = await schedules.create(
+                    fields.draft(supportsArchiveOnFinish: supportsArchiveOnFinish))
+                if created != nil {
                     toast?.show("Schedule created")
                     isSaving = false
                     Haptics.success()
