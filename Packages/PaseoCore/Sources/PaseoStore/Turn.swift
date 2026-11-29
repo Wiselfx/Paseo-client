@@ -26,6 +26,10 @@ public struct Turn: Sendable, Equatable, Identifiable {
     /// An O(rows) scan with no parsing, so it runs on every rebuild — including the
     /// running tail — and the card updates live.
     public var todoState: TurnTodoState? = nil
+    /// The provider's label/value stats for this turn (CH20), stamped on the footer anchor row:
+    /// the turn's last assistant message, else its last tool call. Empty when the provider
+    /// reported none, which hides the footer's stats button.
+    public var turnMetrics: [AgentMetric] = []
 
     public enum Phase: Sendable, Equatable {
         case running
@@ -181,7 +185,24 @@ private struct TurnDraft {
         // event, so parsing its diffs here would cost O(diff size) per token on main.
         finished.changeSummary = isRunning ? nil : TurnChangeSummary.summarize(turn: finished)
         finished.todoState = TurnTodoState.reduce(turn: finished)
+        // Read from the anchor row unconditionally: the footer only draws on a finished turn,
+        // and a snapshot applied later in the same turn event can briefly flip the phase back.
+        finished.turnMetrics = footerAnchorMetrics()
         return finished
+    }
+
+    /// The completed turn's metrics live on its footer anchor, so a turn shows the stats of the
+    /// row the daemon stamped — the same one the live event stamps (upstream
+    /// `timeline/turn-metrics.ts:23-39`). The last assistant message wins over a trailing tool
+    /// call; a tool-call-only turn uses its last tool call.
+    private func footerAnchorMetrics() -> [AgentMetric] {
+        if let assistant = rows.last(where: { row in
+            if case .assistantMessage = row.item { true } else { false }
+        }) {
+            return assistant.turnMetrics
+        }
+        if let last = rows.last, case .toolCall = last.item { return last.turnMetrics }
+        return []
     }
 }
 

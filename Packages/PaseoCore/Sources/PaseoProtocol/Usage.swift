@@ -73,6 +73,55 @@ public struct AgentUsage: Sendable, Hashable, Codable {
     }
 }
 
+// MARK: - Provider metrics (session and turn label/value rows)
+
+/// `AgentMetricToneSchema` (`messages.ts:529`). A provider-owned tone word; unknown values decode
+/// as `.unknown` so a newer daemon never breaks a timeline page or turn event.
+public enum AgentMetricTone: Sendable, Hashable, Codable {
+    case `default`, ok, warning, danger
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "default": self = .default
+        case "ok": self = .ok
+        case "warning": self = .warning
+        case "danger": self = .danger
+        default: self = .unknown(raw)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wireValue)
+    }
+
+    public var wireValue: String {
+        switch self {
+        case .default: "default"
+        case .ok: "ok"
+        case .warning: "warning"
+        case .danger: "danger"
+        case .unknown(let raw): raw
+        }
+    }
+}
+
+/// `AgentMetricSchema`: one provider-owned label/value row. The provider formats `value` and
+/// chooses the tone; clients render both as given (`protocol/src/agent-types.ts:236-240`).
+public struct AgentMetric: Sendable, Hashable, Codable {
+    public var label: String
+    public var value: String
+    public var tone: AgentMetricTone?
+
+    public init(label: String, value: String, tone: AgentMetricTone? = nil) {
+        self.label = label
+        self.value = value
+        self.tone = tone
+    }
+}
+
 // MARK: - Provider usage (host-side plan quotas)
 
 /// `ProviderUsageToneSchema`. Unknown values decode as `.unknown`.

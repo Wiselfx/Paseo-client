@@ -16,10 +16,15 @@ public struct TimelineRow: Sendable, Hashable, Identifiable {
     public var seqEnd: Int
     /// A user message we showed before the daemon confirmed it.
     public var isPending: Bool
+    /// The turn's provider-reported stats, on the footer anchor row only: the turn's last
+    /// assistant message, else its last tool call (upstream `timeline/turn-metrics.ts:23`).
+    /// Empty when the provider reported nothing.
+    public var turnMetrics: [AgentMetric]
 
-    public init(id: String, turnId: String?, item: TimelineItem, timestamp: String, seqStart: Int, seqEnd: Int, isPending: Bool = false) {
+    public init(id: String, turnId: String?, item: TimelineItem, timestamp: String, seqStart: Int, seqEnd: Int, isPending: Bool = false, turnMetrics: [AgentMetric] = []) {
         self.id = id; self.turnId = turnId; self.item = item; self.timestamp = timestamp
         self.seqStart = seqStart; self.seqEnd = seqEnd; self.isPending = isPending
+        self.turnMetrics = turnMetrics
     }
 }
 
@@ -211,6 +216,70 @@ public struct TimelineState: Sendable, Equatable {
         // Removal can drop a row anywhere in the index map: recompute it.
         rebuildDigest()
     }
+
+    /// Puts a completed turn's provider metrics on its footer anchor: the turn's last assistant
+    /// message, else its last tool call (upstream `timeline/turn-metrics.ts:23-39`). Returns true
+    /// when a row changed, so the caller can rebuild the turns once.
+    @discardableResult
+    mutating func stampTurnMetrics(_ metrics: [AgentMetric], turnId: String?) -> Bool {
+        guard !metrics.isEmpty, let index = Self.turnFooterAnchorIndex(in: rows, turnId: turnId),
+            rows[index].turnMetrics != metrics
+        else { return false }
+        rows[index].turnMetrics = metrics
+        rowsVersion += 1
+        return true
+    }
+
+    /// The row a completed turn's footer hangs on. A turn with any assistant message anchors on
+    /// its last one, even when tool calls follow; a turn with none anchors on its final tool call.
+    /// The walk stops at a response boundary exactly like upstream
+    /// `timeline/turn-metrics.ts:23-39` (`continuesResponse`).
+    private static func turnFooterAnchorIndex(in rows: [TimelineRow], turnId: String?) -> Int? {
+        guard let last = lastRowIndex(ofTurn: turnId, in: rows) else { return nil }
+        var index = last
+        while index >= 0 {
+            if index < last, !continuesResponse(rows[index], rows[index + 1]) { break }
+            if case .assistantMessage = rows[index].item { return index }
+            index -= 1
+        }
+        if case .toolCall = rows[last].item { return last }
+        return nil
+    }
+
+    private static func lastRowIndex(ofTurn turnId: String?, in rows: [TimelineRow]) -> Int? {
+        guard let tail = rows.indices.last else { return nil }
+        guard let turnId else { return tail }
+        if let index = rows.lastIndex(where: { $0.turnId == turnId }) { return index }
+        // Rows from daemons without turn ids belong to the trailing turn; a tail owned by another
+        // turn means this turn wrote no rows in the loaded window.
+        return rows[tail].turnId == nil ? tail : nil
+    }
+
+    /// `continuesTimelineTurn` (`protocol/src/timeline-turn.ts:2-11`): canonical ids must match;
+    /// without one on either side, only a non-trigger row continues the turn.
+    private static func continuesResponse(_ previous: TimelineRow, _ next: TimelineRow) -> Bool {
+        if let previousId = previous.turnId, let nextId = next.turnId {
+            return previousId == nextId
+        }
+        return !isTurnTrigger(next.item)
+    }
+
+    private static func isTurnTrigger(_ item: TimelineItem) -> Bool {
+        switch item {
+        case .userMessage:
+            return true
+        case .toolCall(let call):
+            return deliveredPromptToolNames.contains(call.name)
+        default:
+            return false
+        }
+    }
+
+    /// `timeline-turn.ts:15-22`: tool calls the daemon projects from prompts it delivered.
+    private static let deliveredPromptToolNames: Set<String> = [
+        "heartbeat", "agent_message", "agent_finished", "agent_errored",
+        "agent_needs_permission", "agent_closed",
+    ]
 
     private mutating func merge(item: TimelineItem, turnId: String?, seq: Int, timestamp: String) {
         switch item {
@@ -464,7 +533,10 @@ public struct TimelineState: Sendable, Equatable {
         } else {
             id = "seq:\(entry.seqStart)"
         }
-        return TimelineRow(id: id, turnId: entry.turnId, item: Self.presentedItem(entry.item), timestamp: entry.timestamp, seqStart: entry.seqStart, seqEnd: entry.seqEnd, isPending: false)
+        return TimelineRow(
+            id: id, turnId: entry.turnId, item: Self.presentedItem(entry.item),
+            timestamp: entry.timestamp, seqStart: entry.seqStart, seqEnd: entry.seqEnd,
+            isPending: false, turnMetrics: entry.turnMetrics ?? [])
     }
 
     /// Presentation projection (upstream `app/src/agent-stream/presentation.ts:88-103`): an

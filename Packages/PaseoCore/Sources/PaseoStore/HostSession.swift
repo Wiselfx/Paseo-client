@@ -1133,8 +1133,14 @@ public final class ConversationStore: Identifiable {
             freezeOpenUsage()
             openUsageTurnID = turnId
 
-        case .turnCompleted(let turnId, let usage):
+        case .turnCompleted(let turnId, let usage, let metrics):
+            // Stamp before the phase flips: the footer anchor is already in the timeline because
+            // `HostSession` flushes buffered deltas before a lifecycle event, so one turn rebuild
+            // picks up both the finished phase and the stats.
+            let stamped = timeline.stampTurnMetrics(metrics ?? [], turnId: turnId)
+            let wasActive = activeTurnId
             setActiveTurn(nil)
+            if stamped, wasActive == nil { updateTurns() }
             if let usage {
                 applyContextWindow(usage)
                 recordTurnUsage(turnId: turnId, provider: agent?.provider, usage: usage)

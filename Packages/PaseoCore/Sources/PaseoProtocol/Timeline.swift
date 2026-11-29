@@ -230,6 +230,9 @@ public struct TimelineEntry: Sendable, Hashable, Decodable {
     public var timestamp: String
     public var seqStart: Int
     public var seqEnd: Int
+    /// Set on the row that carries the turn footer: the turn's last assistant message, else its
+    /// last tool call (`messages.ts:5262`). Optional, so old daemons send nothing.
+    public var turnMetrics: [AgentMetric]?
 }
 
 public struct TimelineCursor: Sendable, Hashable, Codable {
