@@ -34,6 +34,10 @@ struct UserActivityWiring: ViewModifier {
                 // M15: voice mode stops cleanly in the background (mic + wake lock off).
                 controller.voiceEngineIfCreated?.stopCapture()
                 if controller.session.voiceSession.isVoiceMode {
+                    // DV28: the composer lowers the wake lock when the lane reaches
+                    // `.disabled`, but view updates can be deferred while the scene is
+                    // inactive, so clear it here as well for the lane stopped below.
+                    UIApplication.shared.isIdleTimerDisabled = false
                     Task { await controller.session.voiceSession.stop() }
                 }
             }

@@ -36,6 +36,9 @@ struct ComposerVoiceWiring: ViewModifier {
                     }
                     // Same reason: capture is started from the same place the callbacks are
                     // bound, so a composer opened on a live lane still records (D2 §4).
+                    // DV28: a composer opened on a lane that is already up takes the wake lock
+                    // too; the lane owns it from `.starting` to `.disabled`.
+                    if voice.phase != .disabled { setKeepAwake(true) }
                     if voice.isVoiceMode { await startCapture() }
                 }
                 .onChange(of: voice.lastPlaybackError) { _, message in
@@ -62,6 +65,12 @@ struct ComposerVoiceWiring: ViewModifier {
                 .onChange(of: voice.phase) { _, phase in
                     VoiceLog.log.info(
                         "lane phase: \(String(describing: phase), privacy: .public)")
+                    // DV28: upstream holds one keep-awake tag (`paseo:voice`) from `startVoice`
+                    // until `stopVoice`/`performLocalStop`, so the screen stays awake through
+                    // `.starting`, `.waiting`, `.playing` and `.stopping` alike. Clearing it on
+                    // every non-listening phase let auto-lock put the app in the background
+                    // mid-turn, which ends voice.
+                    setKeepAwake(phase != .disabled)
                     switch phase {
                     // Only `.listening` needs a capture start: the engine keeps recording through
                     // `.waiting` and `.playing` (the daemon needs the mic for barge-in), so a
@@ -71,7 +80,6 @@ struct ComposerVoiceWiring: ViewModifier {
                         Task { await startCapture() }
                     default:
                         controller.voiceEngineIfCreated?.stopCapture()
-                        UIApplication.shared.isIdleTimerDisabled = false
                     }
                 }
                 .onChange(of: voice.nextAudioChunk) { _, chunk in
@@ -107,7 +115,7 @@ struct ComposerVoiceWiring: ViewModifier {
                     Task { await voice.stop() }
                     controller.voiceEngineIfCreated?.stopThinkingTone()
                     controller.voiceEngineIfCreated?.stopCapture()
-                    UIApplication.shared.isIdleTimerDisabled = false
+                    setKeepAwake(false)
                 }
         }
 
@@ -125,6 +133,14 @@ struct ComposerVoiceWiring: ViewModifier {
             }
         }
 
+        /// DV28: one wake lock for the whole lane, like upstream's `paseo:voice` keep-awake
+        /// tag: raised when the session starts and lowered when it stops, never per phase.
+        /// The guard keeps a phase change that doesn't move it off the UIKit property.
+        private func setKeepAwake(_ on: Bool) {
+            guard UIApplication.shared.isIdleTimerDisabled != on else { return }
+            UIApplication.shared.isIdleTimerDisabled = on
+        }
+
         private func startCapture() async {
             guard voice.isVoiceMode else { return }
             bind()
@@ -139,7 +155,6 @@ struct ComposerVoiceWiring: ViewModifier {
                     controller.voiceEngine.stopCapture()
                     return
                 }
-                UIApplication.shared.isIdleTimerDisabled = true
             } catch {
                 controller.showToast(error.localizedDescription)
                 await voice.stop()
