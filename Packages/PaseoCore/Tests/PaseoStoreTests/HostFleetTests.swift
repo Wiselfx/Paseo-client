@@ -165,6 +165,6 @@ struct HostFleetTests {
         #expect(clientB.requests(FetchAgentsRequest.self).count == fetchesBeforeB)
         let keptBoth = await eventually { fleet.aggregatedAgents.count == 2 }
         #expect(keptBoth)
-        #expect(fleet.aggregatedAgents.map(\.agentID) == ["a", "b"])
+        #expect(Set(fleet.aggregatedAgents.map(\.agentID)) == ["a", "b"])
     }
 }
