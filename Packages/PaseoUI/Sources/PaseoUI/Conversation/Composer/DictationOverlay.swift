@@ -48,9 +48,14 @@ struct DictationOverlay: View {
             actionButton(
                 "pencil", label: "Insert transcription",
                 identifier: "composer.dictation.insert", action: onAccept)
+            // Enter confirms and sends while dictation is live (upstream
+            // `message-input-dictation-confirm-enter`). It is scoped to this button, so a normal
+            // Return in the field still types a newline.
             actionButton(
                 "arrow.up", label: "Insert transcription and send",
-                identifier: "composer.dictation.insertAndSend", action: onAcceptAndSend)
+                identifier: "composer.dictation.insertAndSend",
+                shortcut: KeyboardShortcut(.return, modifiers: []),
+                action: onAcceptAndSend)
         }
         .frame(height: ComposerMetrics.hitSize)
         .padding(.horizontal, -ComposerMetrics.controlOverhang)
@@ -65,7 +70,9 @@ struct DictationOverlay: View {
     }
 
     private func actionButton(
-        _ symbol: String, label: String, identifier: String, action: @escaping () -> Void
+        _ symbol: String, label: String, identifier: String,
+        shortcut: KeyboardShortcut? = nil,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
@@ -77,6 +84,7 @@ struct DictationOverlay: View {
                 .contentShape(.rect)
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+        .keyboardShortcut(shortcut)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }

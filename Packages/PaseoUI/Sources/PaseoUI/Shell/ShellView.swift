@@ -35,6 +35,8 @@ public struct ShellView: View {
     /// Set by a deep link's `open-project` route; the sidebar presents its Add project sheet.
     @State private var addProjectRequested = false
     @State private var composerFocusRequested = false
+    /// The keyboard-shortcuts sheet (⌘?).
+    @State private var showShortcuts = false
     /// The drawer bridge. A class held by `@State`: the container moves the surfaces, so nothing
     /// here changes while a finger is down.
     @State private var drawer = ShellDrawer()
@@ -77,6 +79,9 @@ public struct ShellView: View {
             // so toggling it re-evaluates the modifier alone and not the shell's body.
             .modifier(ShellStatusBarHiding(drawer: drawer))
             .toastHost(toastCenter)
+            .sheet(isPresented: $showShortcuts) {
+                KeyboardShortcutsSheet()
+            }
             .background {
                 ShellSessionWatcher(
                     session: session,
@@ -120,6 +125,8 @@ public struct ShellView: View {
     /// so the launch skeleton stays up until the home is decided.
     private func shellDidAppear() {
         drawer.onNewSession = { openNewSession(workspaceId: nil) }
+        drawer.onFocusComposer = { focusComposer() }
+        drawer.onShowShortcuts = { showShortcuts = true }
         mentionAction.perform = { mentionInChat($0) }
         session.hostSettings.startPresence(
             focusedAgentId: selectedAgentId, appVisible: scenePhase == .active)
@@ -281,6 +288,15 @@ public struct ShellView: View {
         if text.isEmpty { return mention }
         if text.hasSuffix(" ") || text.hasSuffix("\n") { return text + mention }
         return text + " " + mention
+    }
+
+    // MARK: Keyboard
+
+    /// ⌘L: make the composer the surface on screen and focus it. The focus itself is the
+    /// environment's one-shot request, which the mounted composer consumes and resets.
+    private func focusComposer() {
+        drawer.close()
+        composerFocusRequested = true
     }
 
     // MARK: Reactions

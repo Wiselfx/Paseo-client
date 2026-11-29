@@ -79,6 +79,7 @@ struct ComposerView: View {
     @State private var expandVisible = false
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
+    @Environment(\.shellDrawer) private var drawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
     /// The one-time tip about touch-and-hold queueing has been shown.
@@ -155,10 +156,14 @@ struct ComposerView: View {
             draftTray.restoreStash()
         }
         .onAppear {
+            installComposerKeyboard()
             guard isDraft else { return }
             draftDictation.onDraft = { text = $0 }
         }
         .onDisappear {
+            if let owner = keyboardOwner {
+                drawer?.removeComposerActions(owner: owner)
+            }
             guard isDraft else { return }
             draftDictation.stop(keepingDraft: true)
         }
@@ -896,14 +901,65 @@ struct ComposerView: View {
         controller.attachmentStore.addForge(attachment, to: store.agentId, store: store)
     }
 
+    // MARK: Keyboard
+
+    /// The stable object the drawer compares when the composer installs or removes its dictation
+    /// and voice chords: the conversation's controller, or the draft itself.
+    private var keyboardOwner: AnyObject? {
+        if let controller { return controller }
+        return draftSession
+    }
+
+    /// ⌘D and ⇧⌘D belong to the composer that is on screen (upstream's `message-input.action`
+    /// bindings), so the composer hands the shell their handlers while it is mounted.
+    private func installComposerKeyboard() {
+        guard let drawer, let owner = keyboardOwner else { return }
+        drawer.installComposerActions(
+            owner: owner,
+            ShellDrawer.ComposerKeyboardActions(
+                toggleDictation: { self.toggleDictationShortcut() },
+                toggleVoice: { self.toggleVoiceShortcut() }))
+    }
+
+    /// ⌘D (upstream `dictation-toggle`): start dictation, or confirm the transcript and send it.
+    private func toggleDictationShortcut() -> Bool {
+        guard let dictation = activeDictation, !voiceActiveForAgent, voice?.phase != .starting
+        else { return false }
+        if dictation.isListening {
+            dictation.stop(keepingDraft: true)
+            send()
+        } else {
+            dictation.toggle(currentDraft: text)
+        }
+        return true
+    }
+
+    /// ⇧⌘D (upstream `voice-toggle`): start voice mode, or stop it when it is already live. The
+    /// primary button's tap is the mute toggle (`handleVoicePress`); this chord is start/stop.
+    private func toggleVoiceShortcut() -> Bool {
+        guard let store, let voice, controller != nil else { return false }
+        if voice.isVoiceMode(for: store.agentId) {
+            Task { _ = await voice.stop() }
+            return true
+        }
+        startVoiceMode()
+        return true
+    }
+
     // MARK: Voice
 
     private func toggleVoiceMode() {
-        guard let store, let controller, let voice else { return }
+        guard let store, let voice else { return }
         if voice.isVoiceMode(for: store.agentId) {
             voice.setMuted(!voice.isMuted)
             return
         }
+        startVoiceMode()
+    }
+
+    /// Starts the realtime lane for the open agent, with the same refusals as the tap.
+    private func startVoiceMode() {
+        guard let store, let controller, let voice else { return }
         if store.isRunning {
             controller.showToast("Interrupt the agent before starting voice mode")
             return

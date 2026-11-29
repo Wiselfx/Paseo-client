@@ -546,6 +546,18 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
                 title: "New session", action: #selector(newSessionCommand), input: "n",
                 modifierFlags: .command),
             UIKeyCommand(
+                title: "Focus message input", action: #selector(focusComposerCommand), input: "l",
+                modifierFlags: .command),
+            UIKeyCommand(
+                title: "Start/stop dictation", action: #selector(dictationCommand), input: "d",
+                modifierFlags: .command),
+            UIKeyCommand(
+                title: "Toggle voice mode", action: #selector(voiceCommand), input: "d",
+                modifierFlags: [.command, .shift]),
+            UIKeyCommand(
+                title: "Show keyboard shortcuts", action: #selector(shortcutsCommand),
+                input: "?", modifierFlags: .command),
+            UIKeyCommand(
                 title: "Show sidebar", action: #selector(toggleSidebarCommand), input: "\\",
                 modifierFlags: .command),
             UIKeyCommand(
@@ -562,6 +574,27 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
 
     @objc private func newSessionCommand() {
         drawer.onNewSession?()
+    }
+
+    /// ⌘L: focus the composer (upstream `message-input-focus-cmd-l-mac`).
+    @objc private func focusComposerCommand() {
+        drawer.onFocusComposer?()
+    }
+
+    /// ⌘D: start or stop dictation (upstream `message-input-dictation-toggle-cmd-d-mac`).
+    @objc private func dictationCommand() {
+        _ = drawer.composerActions?.toggleDictation()
+    }
+
+    /// ⇧⌘D: start or stop realtime voice (upstream `message-input-voice-toggle-cmd-shift-d-mac`).
+    @objc private func voiceCommand() {
+        _ = drawer.composerActions?.toggleVoice()
+    }
+
+    /// ⌘?: the shortcuts cheat sheet (upstream `shortcuts-dialog-toggle-question-mark`, bound to
+    /// `Shift+?` there; the command is added so a text field can still type `?`).
+    @objc private func shortcutsCommand() {
+        drawer.onShowShortcuts?()
     }
 
     @objc private func toggleSidebarCommand() {
