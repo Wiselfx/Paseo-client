@@ -134,7 +134,11 @@ struct RootView: View {
                 .onChange(of: scenePhase) { _, phase in
                     handleScenePhase(phase, session: session)
                 }
-
+                // SA47: a failed switch/add-host connect keeps this shell up and reports here.
+                .alert(model.hostConnectFailure?.message ?? "", item: $model.hostConnectFailure) {
+                    _ in
+                    Button("OK", role: .cancel) {}
+                }
             }
         }
         .dynamicTypeSize(dynamicTypeSize.shifted(by: contentStep))
@@ -189,10 +193,6 @@ struct RootView: View {
             handleSpotlight(activity)
         }
         .alert(deepLinkMessage?.message ?? "", item: $deepLinkMessage) { _ in
-            Button("OK", role: .cancel) {}
-        }
-        // SA47: a failed switch/add-host connect keeps the current shell up and reports here.
-        .alert(model.hostConnectFailure?.message ?? "", item: $model.hostConnectFailure) { _ in
             Button("OK", role: .cancel) {}
         }
         .onChange(of: model.relayPasswordRequest) { _, request in
