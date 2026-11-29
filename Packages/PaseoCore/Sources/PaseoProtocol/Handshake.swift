@@ -53,9 +53,13 @@ public enum ClientCapabilities {
     //                                 advertising now would leave silent holes. Advertise after D-020.
     //   plugin_binary_payloads   NO   daemon sends plugin RPC output as binary 0x21, no JSON follows
     //                                 (binary-frames/plugin.ts:11, session.ts:2832); no consumer here.
-    //   background_agents        NO   daemon includes agent-level background agents (session.ts:5939);
-    //                                 AgentSnapshot has no background field, so they would appear as ordinary
-    //                                 agents. Needs a UI decision.
+    //   background_agents        NO   inclusive reads from a source without it resolve to "workspaces"
+    //                                 (session.ts `resolveBackgroundVisibility`: true only with the cap), so
+    //                                 agent-level background agents are not sent today. With it the daemon
+    //                                 sends them too (agent.background, v0.15.0). AgentSnapshot decodes
+    //                                 `background` and the All-hosts fleet filters it defensively, but the
+    //                                 single-host directory/tabs still render those rows as ordinary agents,
+    //                                 so advertising would surface them. Advertise once that filter exists.
     //   browser_host             NO   needs a browser automation host we do not run.
     //   BLOCKED (verified OK, but advertising them changes the pinned set asserted by
     //   OwnedSubscriptionsCapabilityTests:14-27, which this ticket may not edit):

@@ -26,6 +26,45 @@ import PaseoFixtures
         #expect(agent.status == .idle)
     }
 
+    /// The All-hosts list relies on two optional wire keys that only newer daemons send: the
+    /// directory's activity stamp and the agent-level background flag. Prove both decode on
+    /// `AgentSnapshot` through the real response envelope.
+    @Test func agentSnapshotDecodesActivityAndBackgroundKeys() throws {
+        let json = """
+            {
+              "type": "session",
+              "message": {
+                "type": "fetch_agents_response",
+                "payload": {
+                  "requestId": "agents",
+                  "entries": [
+                    {
+                      "agent": {
+                        "id": "agent-background",
+                        "provider": "claude",
+                        "cwd": "/tmp/fixture-sandbox",
+                        "createdAt": "2026-11-01T00:00:00.000Z",
+                        "updatedAt": "2026-11-01T00:01:00.000Z",
+                        "lastActivityAt": "2026-11-02T03:04:05.000Z",
+                        "status": "idle",
+                        "availableModes": [],
+                        "pendingPermissions": [],
+                        "background": true
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+            """
+        let response = try decoder.decode(
+            SessionPayloadEnvelope<FetchAgentsRequest.Response>.self, from: Data(json.utf8)
+        ).payload
+        let agent = try #require(response.entries.first?.agent)
+        #expect(agent.lastActivityAt == "2026-11-02T03:04:05.000Z")
+        #expect(agent.background == true)
+    }
+
     @Test func timelinePage() throws {
         let data = try Fixture.data("fetch_agent_timeline_response")
         let page = try decoder.decode(SessionPayloadEnvelope<FetchAgentTimelineRequest.Response>.self, from: data).payload

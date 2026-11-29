@@ -89,8 +89,8 @@ single-host directory. We do not add upstream's `__all_hosts__` sentinel to
 section, not a selectable saved host (the sentinel fits upstream's history/command-center
 filters, SA40).
 
-- Rows come from `HostFleet.aggregatedAgents` (running first, newest `updatedAt` next, ties by
-  `"<hostID>:<agentID>"` for a stable order).
+- Rows come from `HostFleet.aggregatedAgents` (running first, then
+  `lastActivityAt ?? updatedAt` descending, ties by `"<hostID>:<agentID>"` for a stable order).
 - Every row names its host; a row from another host switches the primary session and routes the
   agent deep link, so the composer always belongs to the agent's own host.
 - With one host the section is absent; the existing directory is unchanged.
@@ -118,9 +118,12 @@ does this with an explicit host chooser on the New-workspace screen.
   new connection becomes primary. The Direct-connection sheet still goes through the standalone
   connect screen and therefore disconnects the fleet; making that form additive is the next small
   change.
-- Archived agents are filtered out of the aggregate. `AgentSnapshot` carries no `background`
-  flag, so an agent the daemon includes from a background workspace cannot be marked hidden yet;
-  that needs one protocol field (upstream `agent.background`, use-aggregated-agents.ts:95).
+- Archived agents are filtered out of the aggregate, and so are agent-level background agents:
+  `AgentSnapshot` decodes the daemon's `background` flag (upstream `agent.background`,
+  use-aggregated-agents.ts:95). The client still does not advertise `background_agents`: the
+  daemon only includes agent-level background agents in inclusive reads for sources with that
+  capability (`resolveBackgroundVisibility`, session.ts), and the single-host directory and tabs
+  do not hide them yet. Until they do, the aggregate's `background == true` filter is defensive.
 - Aggregation is computed from session properties inside the observing view body, so a delta on
   any host invalidates the list; no per-delta copies are cached outside the sessions.
 
@@ -130,8 +133,9 @@ does this with an explicit host chooser on the New-workspace screen.
   recency order, archived exclusion, detach/primary selection, and that one host reconnecting
   resyncs only its own agents.
 - `MultiHostHarnessTests` (PaseoUI, simulator CI): hosts the real `SidebarAllHostsAgents` over two
-  synthetic sessions, counts the rendered row identifiers, measures the section's laid-out
-  height, and times repeated aggregation.
+  synthetic sessions, reads the inert `SidebarAllHostsProbe` row sink (SwiftUI does not build its
+  accessibility tree in a unit-test host, so row identifiers cannot be counted there), measures
+  the section's laid-out height, and times repeated aggregation.
 
 ## Not verifiable here
 
