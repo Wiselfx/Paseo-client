@@ -67,38 +67,6 @@ public enum DaemonUpdatePhase: String, Decodable, Sendable, Equatable {
     case complete
 }
 
-// MARK: - Status
-
-/// Reads the running worker's identity. The update flow reads it before the update and polls it
-/// until a different pid answers.
-public struct DaemonGetStatusRequest: PaseoRequest {
-    public static let type = "daemon.get_status.request"
-    public static let responseType = "daemon.get_status.response"
-    public var requestId = ""
-    /// The daemon need not probe provider CLIs when false; every field is still answered.
-    public var includeProviders: Bool?
-
-    public init(includeProviders: Bool? = nil) {
-        self.includeProviders = includeProviders
-    }
-
-    // Source: messages.ts `DaemonGetStatusResponseSchema`
-    public struct Response: Decodable, Sendable {
-        public var requestId: String
-        public var serverId: String
-        public var version: String?
-        /// The worker process. A restart replaces it, so a changed pid is the replacement signal.
-        public var pid: Int
-
-        public init(requestId: String, serverId: String, version: String?, pid: Int) {
-            self.requestId = requestId
-            self.serverId = serverId
-            self.version = version
-            self.pid = pid
-        }
-    }
-}
-
 // MARK: - Version comparison
 
 /// Upstream's `isVersionMismatch` (`packages/app/src/desktop/updates/desktop-updates.ts:206-227`):
