@@ -20,6 +20,8 @@ struct PlanCard<Footer: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
+    @Environment(\.richActions) private var richActions
+    @Environment(\.toast) private var toast
     @State private var expanded: Bool
 
     init(
@@ -103,9 +105,37 @@ struct PlanCard<Footer: View>: View {
         .paseoFeedback(.selection, trigger: expanded)
     }
 
-    /// Links leave through the environment; the card draws no images or code sheets of its own.
+    /// Links leave through the environment; copy and preview go through the conversation's card
+    /// verbs (`RichActions`), falling straight to the pasteboard in a preview with no host. The
+    /// code block owns only its expand sheet, so these two must be answered here or their
+    /// buttons would be dead (`MarkdownCodeBlock.swift:52-65`).
     private func handleMarkdownAction(_ action: MarkdownAction) {
-        if case .openLink(let url) = action { openURL(url) }
+        switch action {
+        case .openLink(let url):
+            openURL(url)
+        case .copyCode(let code):
+            if let richActions {
+                richActions.copyText(code)
+            } else {
+                Clipboard.copy(code)
+                Haptics.light()
+            }
+            toast?.show("Code copied")
+        case .previewCode(let language, let content):
+            // Only closed html/svg fences offer Preview (`MarkdownCodeBlock.previewLanguage`).
+            switch language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "svg":
+                richActions?.openArtifact(
+                    ArtifactDocument(kind: .svg(source: content), shareImage: nil))
+            case "html":
+                richActions?.openArtifact(
+                    ArtifactDocument(kind: .html(source: content, fileName: nil), shareImage: nil))
+            default:
+                break
+            }
+        default:
+            break
+        }
     }
 }
 

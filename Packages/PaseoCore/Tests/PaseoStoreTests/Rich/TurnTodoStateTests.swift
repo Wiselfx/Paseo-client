@@ -94,8 +94,10 @@ struct TurnTodoStateTests {
         #expect(rejected?.plan == "second")
         #expect(rejected?.planOutcome == .rejected)
 
+        // A running plan belongs to the approval UI, not the turn's work list, so it never
+        // reaches the todo/plan state (upstream `projection.ts:27-37`).
         let pending = turn([planRow(id: "p3", seq: 3, text: "third", status: .running)]).todoState
-        #expect(pending?.planOutcome == .pending)
+        #expect(pending == nil)
 
         let canceled = turn([planRow(id: "p4", seq: 4, text: "fourth", status: .canceled)]).todoState
         #expect(canceled?.planOutcome == .canceled)

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import PaseoProtocol
+@testable import PaseoProtocol
 @testable import PaseoStore
 
 @Suite struct PresentationTests {
@@ -53,12 +53,28 @@ import PaseoProtocol
         #expect(planCall(.canceled, approved: true).planOutcome == .canceled)
     }
 
-    @Test func nonPlanCallsHaveNoPlanOutcome() {
+    @Test func presentationOnlyReportsOutcomesForPlanDetails() {
         let call = ToolCall(
             callId: "b", name: "Bash", status: .running,
             detail: .shell(command: "ls", cwd: nil, output: nil, exitCode: nil), error: nil)
+        // The raw resolver reads only status and metadata; a running call is pending.
         #expect(call.planOutcome == .pending)
         // A running shell is not a plan: the presentation only reads it for a plan detail.
         #expect(ToolCallPresentation(call).planOutcome == nil)
+    }
+
+    /// The `approved` flag must decode from the wire key `metadata`, not just be injected.
+    @Test func metadataApprovedDecodesFromTheWire() throws {
+        let json = #"""
+        {"type":"tool_call","callId":"p","name":"ExitPlanMode","status":"completed",
+         "detail":{"type":"plan","text":"1. Do the thing"},"metadata":{"approved":false}}
+        """#
+        let item = try JSONDecoder().decode(TimelineItem.self, from: Data(json.utf8))
+        guard case .toolCall(let call) = item else {
+            Issue.record("expected a tool call, got \(item)")
+            return
+        }
+        #expect(call.planOutcome == .rejected)
+        #expect(ToolCallPresentation(call).planOutcome == .rejected)
     }
 }

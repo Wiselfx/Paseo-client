@@ -11,6 +11,8 @@ import UIKit
 /// `PlanCard` (`app/src/components/plan-card.tsx`).
 struct PermissionPlanCard: View {
     let request: AgentPermissionRequest
+    /// The plan Markdown, from `planMarkdown(for:)`.
+    let planText: String
     /// The chosen button's title while the daemon confirms.
     let pendingTitle: String?
     /// Reports the chosen answer to the parent, which sends it.
@@ -19,8 +21,9 @@ struct PermissionPlanCard: View {
     private var answering: Bool { pendingTitle != nil }
 
     /// Upstream `planMarkdown`: the daemon's `metadata.planText` first, then the raw
-    /// `input.plan`. A request that carries neither still reads as a plan.
-    private var planText: String {
+    /// `input.plan`. Nil when a plan request carries neither: upstream then shows the generic
+    /// permission card instead of a `PlanCard` (`view.tsx:1683-1691`), and so does the caller.
+    static func planMarkdown(for request: AgentPermissionRequest) -> String? {
         if let metadata = request.metadata, let text = metadata["planText"]?.stringValue,
            !text.isEmpty {
             return text
@@ -29,15 +32,13 @@ struct PermissionPlanCard: View {
            !text.isEmpty {
             return text
         }
-        if let description = request.description, !description.isEmpty { return description }
-        return String(localized: "The agent proposed a plan.", bundle: #bundle)
+        return nil
     }
 
-    /// The description rides above the plan unless it is the only text there is.
+    /// Upstream passes `request.description` to `PlanCard` unconditionally; the card renders
+    /// it above the plan body whenever it is non-empty (`plan-card.tsx:76`).
     private var description: String? {
-        guard let description = request.description, !description.isEmpty,
-              description != planText
-        else { return nil }
+        guard let description = request.description, !description.isEmpty else { return nil }
         return description
     }
 
@@ -57,7 +58,9 @@ struct PermissionPlanCard: View {
                 ActionSpec(
                     id: action.id,
                     title: action.label,
-                    variant: action.variant ?? (action.behavior == .deny ? .secondary : .primary),
+                    // Upstream treats only `variant === "primary"` as primary, so an action
+                    // without a variant is muted (`view.tsx:1657`).
+                    variant: action.variant ?? .secondary,
                     response: response(for: action))
             }
         }
@@ -78,8 +81,9 @@ struct PermissionPlanCard: View {
     private func response(for action: AgentPermissionAction) -> AgentPermissionResponse {
         switch action.behavior {
         case .allow: .allowing(selectedActionId: action.id)
-        case .deny: .denying(selectedActionId: action.id, message: "Denied by user")
-        case .unknown: .denying(selectedActionId: action.id)
+        // Upstream sends "Denied by user" for every non-allow behavior, known or not
+        // (`view.tsx:1606-1620`).
+        case .deny, .unknown: .denying(selectedActionId: action.id, message: "Denied by user")
         }
     }
 
@@ -88,15 +92,23 @@ struct PermissionPlanCard: View {
             title: String(localized: "Plan", bundle: #bundle), description: description,
             text: planText, outcome: .pending
         ) {
-            HStack(spacing: 8) {
-                ForEach(actionButtons) { spec in
-                    PermissionAnswerButton(
-                        title: spec.title, variant: spec.variant,
-                        isPending: pendingTitle == spec.title, answering: answering
-                    ) {
-                        onAnswer(spec.title, spec.response)
-                    }
-                }
+            // Upstream stacks its mobile actions and only wraps them on desktop
+            // (`view.tsx:1833-1842`). Keep the familiar row when every title fits at the
+            // current Dynamic Type size, and fall back to a column instead of truncating.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(spacing: 8) { buttons }
+            }
+        }
+    }
+
+    private var buttons: some View {
+        ForEach(actionButtons) { spec in
+            PermissionAnswerButton(
+                title: spec.title, variant: spec.variant,
+                isPending: pendingTitle == spec.title, answering: answering
+            ) {
+                onAnswer(spec.title, spec.response)
             }
         }
     }

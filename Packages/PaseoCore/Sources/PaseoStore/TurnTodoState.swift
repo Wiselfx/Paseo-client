@@ -29,8 +29,9 @@ public struct TurnTodoState: Sendable, Equatable {
     public var todos: [TimelineItem.TodoList.Todo]?
     /// The latest plan text. Nil when the turn never presented a plan.
     public var plan: String?
-    /// The latest plan's resolution: pending while proposed, then approved, rejected or canceled.
-    /// Nil when the turn never presented a plan, or the plan's history predates the flag.
+    /// The latest settled plan's resolution: approved, rejected or canceled. A pending plan is
+    /// owned by the approval UI and never reaches here. Nil when the turn never presented a
+    /// settled plan, or the plan's history predates the `approved` flag.
     public var planOutcome: PlanOutcome?
     /// Every todo completed (and at least one): the card collapses to one line.
     public var isComplete: Bool
