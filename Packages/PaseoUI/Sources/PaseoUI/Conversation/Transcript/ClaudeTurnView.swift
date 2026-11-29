@@ -118,7 +118,10 @@ struct ClaudeTurnView: View {
 
     /// `collapseTurns` trims older finished turns to prompt, outcome line and answer.
     var showsFooter: Bool {
-        guard !isRunning, hasProse || (onFork != nil && finalProse != nil) else { return false }
+        guard
+            !isRunning,
+            hasProse || (onFork != nil && finalProse != nil) || !turn.turnMetrics.isEmpty
+        else { return false }
         return chatDisplayMode != .collapseTurns || isLatestTurn
     }
 
@@ -174,6 +177,10 @@ struct ClaudeTurnView: View {
                         ClaudeForkMenu(allowsWorkspace: canForkWorkspace) { target in
                             await onFork(target, forkTarget)
                         }
+                    }
+                    if !turn.turnMetrics.isEmpty {
+                        // Upstream puts the stats after copy and fork (`turn-footer.tsx:153-190`).
+                        TurnMetricsButton(metrics: turn.turnMetrics)
                     }
                 }
                 .padding(.top, 2)

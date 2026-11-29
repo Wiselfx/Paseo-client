@@ -105,7 +105,7 @@ public struct AgentStreamPayload: Decodable, Sendable {
 
 public enum AgentStreamEvent: Sendable, Decodable {
     case turnStarted(turnId: String?)
-    case turnCompleted(turnId: String?, usage: AgentUsage?)
+    case turnCompleted(turnId: String?, usage: AgentUsage?, metrics: [AgentMetric]?)
     case usageUpdated(provider: String?, usage: AgentUsage?, turnId: String?)
     case turnFailed(turnId: String?, error: String)
     case turnCanceled(turnId: String?, reason: String)
@@ -117,7 +117,7 @@ public enum AgentStreamEvent: Sendable, Decodable {
     case attentionRequired(reason: String)
     case unknown(type: String)
 
-    private enum K: String, CodingKey { case turnId, error, reason, item, request, requestId, provider, usage }
+    private enum K: String, CodingKey { case turnId, error, reason, item, request, requestId, provider, usage, metrics }
 
     public init(from decoder: Decoder) throws {
         let type = try decoder.discriminator()
@@ -125,7 +125,13 @@ public enum AgentStreamEvent: Sendable, Decodable {
         let turnId = try c.decodeIfPresent(String.self, forKey: .turnId)
         switch type {
         case "turn_started": self = .turnStarted(turnId: turnId)
-        case "turn_completed": self = .turnCompleted(turnId: turnId, usage: try c.decodeIfPresent(AgentUsage.self, forKey: .usage))
+        case "turn_completed":
+            self = .turnCompleted(
+                turnId: turnId,
+                usage: try c.decodeIfPresent(AgentUsage.self, forKey: .usage),
+                // Tolerant: an unknown metric tone is a closed set upstream, but a newer daemon
+                // must not make the whole turn event undecodable here.
+                metrics: (try? c.decodeIfPresent([AgentMetric].self, forKey: .metrics)) ?? nil)
         case "usage_updated":
             self = .usageUpdated(
                 provider: try c.decodeIfPresent(String.self, forKey: .provider),

@@ -30,7 +30,7 @@ import Testing
     @Test func turnCompletedEventDecodesUsage() throws {
         let data = try Fixture.usageTurnCompleted()
         let event = try JSONDecoder().decode(AgentStreamEvent.self, from: data)
-        guard case .turnCompleted(let turnId, let usage) = event else {
+        guard case .turnCompleted(let turnId, let usage, _) = event else {
             Issue.record("expected .turnCompleted, got \(event)")
             return
         }
