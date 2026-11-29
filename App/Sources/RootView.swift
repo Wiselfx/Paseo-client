@@ -30,6 +30,9 @@ struct RootView: View {
     @State private var deepLinkTarget: DeepLink?
     /// A plain message for a link we cannot route (unsupported route, unknown host, no hosts).
     @State private var deepLinkMessage: DeepLinkNotice?
+    /// A `paseo://welcome` link arrived before any host is connected: show onboarding even when
+    /// the first-run flag would otherwise have moved on to the connection form.
+    @State private var welcomeRequested = false
 
     /// One deep-link host question. `id` is fresh per request so re-opening the chooser for a
     /// second link always presents.
@@ -88,6 +91,18 @@ struct RootView: View {
             onRenameSaved: { id, label in model.renameSavedHost(id, label: label) })
     }
 
+    /// First run, or a `paseo://welcome` link, shows onboarding before the connection form. The
+    /// link keeps it up even after the first-run flag has been set — but never past a saved host:
+    /// the saved-host list is this app's welcome screen, so a link requested once must not
+    /// resurrect first-run onboarding after a later connection and disconnect.
+    private func showsWelcome(status: ConnectView.Status) -> Bool {
+        guard model.savedHostsSnapshot.isEmpty else { return false }
+        if welcomeRequested { return true }
+        guard !welcomeCompleted else { return false }
+        if case .idle = status { return true }
+        return false
+    }
+
     /// Content size steps the whole shell's Dynamic Type; code size shifts code containers.
     private var contentStep: Int {
         (ClaudeTextScale.Content(rawValue: contentTextSize) ?? .medium).step
@@ -109,7 +124,7 @@ struct RootView: View {
                 if model.showsLaunchSkeleton {
                     // A saved host is connecting: the shell's first frame, never the form (§1).
                     LaunchSkeleton()
-                } else if !welcomeCompleted, model.savedHostsSnapshot.isEmpty, case .idle = status {
+                } else if showsWelcome(status: status) {
                     WelcomeView(
                         onScan: { pairingSheet = .scan },
                         onPaste: { pairingSheet = .paste(error: nil) }
@@ -259,10 +274,26 @@ struct RootView: View {
         switch link {
         case .offer(let offer):
             stagePairing(offer)
+        case .welcome:
+            openWelcome()
         case .unsupported:
             deepLinkMessage = DeepLinkNotice(message: "This link isn't supported on this device.")
-        case .agent, .workspace, .host, .openProject, .newAgent:
+        case .agent, .workspace, .host, .openProject, .newAgent,
+            .schedules, .sessions, .settings, .newWorkspace:
             routeDeepLink(link)
+        }
+    }
+
+    /// `/welcome` is onboarding, not a host-scoped page. Before a host exists it forces the
+    /// welcome screen up; once connected, it goes through the same add-host path as the sidebar's
+    /// Add connection row (`addHost()`), which closes the session first so "Direct connection"
+    /// lands on the connect form instead of returning to the live shell.
+    private func openWelcome() {
+        if case .connected = model.phase {
+            model.addHost()
+        } else if model.savedHostsSnapshot.isEmpty {
+            // With saved hosts the connect form (their list) is this app's welcome screen.
+            welcomeRequested = true
         }
     }
 

@@ -197,21 +197,74 @@ import Testing
                 == .openProject(serverID: nil))
     }
 
-    @Test func recognisesUnsupportedScreens() throws {
-        let cases: [(String, String)] = [
-            ("paseo://h/\(Self.serverID)/sessions", "sessions"),
-            ("paseo://h/\(Self.serverID)/settings", "settings"),
-            ("paseo://h/\(Self.serverID)/plugin/owner.slug/screen", "plugin"),
-            ("paseo://sessions", "sessions"),
-            ("paseo://settings", "settings"),
-            ("paseo://new", "new"),
-            ("paseo://schedules", "schedules"),
-            ("paseo://welcome", "welcome"),
-        ]
-        for (raw, screen) in cases {
-            let link = try #require(DeepLink(string: raw), "expected \(screen)")
-            #expect(link == .unsupported(screen))
+    @Test func parsesScheduleAndHistoryScreens() throws {
+        #expect(
+            try #require(DeepLink(string: "paseo://schedules"))
+                == .schedules(serverID: nil))
+        #expect(
+            try #require(DeepLink(string: "paseo://sessions"))
+                == .sessions(serverID: nil))
+        // Upstream's legacy host routes still redirect to these screens.
+        #expect(
+            try #require(DeepLink(string: "paseo://h/\(Self.serverID)/sessions"))
+                == .sessions(serverID: Self.serverID))
+        let schedules = try #require(DeepLink(string: "paseo://schedules"))
+        #expect(schedules.isNavigation)
+        #expect(schedules.targetServerID == nil)
+    }
+
+    @Test func parsesSettingsAndWelcomeScreens() throws {
+        #expect(
+            try #require(DeepLink(string: "paseo://settings"))
+                == .settings(serverID: nil))
+        #expect(
+            try #require(DeepLink(string: "paseo://h/\(Self.serverID)/settings"))
+                == .settings(serverID: Self.serverID))
+        let settings = try #require(DeepLink(string: "paseo://settings"))
+        #expect(settings.isNavigation)
+        #expect(settings.targetServerID == nil)
+
+        // Welcome is onboarding, not a host-scoped page: RootView handles it itself.
+        let welcome = try #require(DeepLink(string: "paseo://welcome"))
+        #expect(welcome == .welcome)
+        #expect(!welcome.isNavigation)
+        #expect(welcome.targetServerID == nil)
+    }
+
+    @Test func parsesNewWorkspaceContext() throws {
+        #expect(
+            try #require(DeepLink(string: "paseo://new"))
+                == .newWorkspace(serverID: nil, projectID: nil, name: nil))
+        #expect(
+            try #require(
+                DeepLink(
+                    string:
+                        "paseo://new?serverId=srv_B&projectId=project-1&name=My%20Project"
+                ))
+                == .newWorkspace(
+                    serverID: "srv_B", projectID: "project-1", name: "My Project"))
+        // `dir` (source-directory placement) and `draftId` (a draft-editing session's prompt) have
+        // no equivalent in our New-workspace sheet, so they are deferred; they must not break it.
+        #expect(
+            try #require(
+                DeepLink(string: "paseo://new?dir=%2Frepo&draftId=draft-1&projectId=p1"))
+                == .newWorkspace(serverID: nil, projectID: "p1", name: nil))
+
+        let link = try #require(DeepLink(string: "paseo://new?serverId=srv_B"))
+        #expect(link.isNavigation)
+        #expect(link.targetServerID == "srv_B")
+    }
+
+    @Test func pluginSurfacesRemainUnsupported() throws {
+        // Deferred by the plugin policy: the app never renders plugin-provided surfaces.
+        for raw in [
+            "paseo://h/\(Self.serverID)/plugin/owner.slug/screen",
+            "paseo://plugin",
+        ] {
+            let link = try #require(DeepLink(string: raw))
+            #expect(link == .unsupported("plugin"))
             #expect(link.isNavigation == false)
+            #expect(link.targetServerID == nil)
         }
     }
 

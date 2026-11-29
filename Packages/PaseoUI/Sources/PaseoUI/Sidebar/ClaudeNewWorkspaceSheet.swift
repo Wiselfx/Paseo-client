@@ -23,6 +23,8 @@ import UIKit
 struct ClaudeNewWorkspaceSheet: View {
     let session: HostSession
     let defaultProjectId: String?
+    /// A `/new?name=` link's workspace name; typed over by the user in the Name field.
+    var initialName: String? = nil
     /// `agentId` when a first prompt produced an agent; `message` carries a toast line for
     /// partial failures (e.g. the workspace was created but the agent couldn't start).
     var onCreated: (String?, String?) -> Void
@@ -350,6 +352,8 @@ struct ClaudeNewWorkspaceSheet: View {
         .onAppear {
             baseBranchText = currentBranch
             if !canCreateWorktree { isolation = .local }
+            if let initialName, name.isEmpty { name = initialName }
+            if !directory.supportsWorkspaceCreate { isolation = .local }
         }
         .onChange(of: selectedProjectId) { _, _ in
             baseBranchText = currentBranch

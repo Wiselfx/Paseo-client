@@ -35,6 +35,11 @@ public struct ShellView: View {
     /// A page the panel should show (the chat's diff track opens Changes). Scene-local, one
     /// shot: the panel clears it after applying it.
     @State private var panelPageRequest: WorkspacePanel.Page?
+    /// A `?open=file:` workspace link waiting for the panel; a fresh request each time.
+    @State private var panelFileRequest: WorkspacePanelFileRequest?
+    /// The screen a `paseo://` link asked for. Presented from the shell rather than the sidebar
+    /// so a cold launch can open it before the drawer has ever been on screen.
+    @State private var deepLinkSheet: DeepLinkSheet?
     /// Set by a deep link's `open-project` route; the sidebar presents its Add project sheet.
     @State private var addProjectRequested = false
     @State private var composerFocusRequested = false
@@ -60,6 +65,28 @@ public struct ShellView: View {
     /// A workspace link that arrived before the directory hydrated: missing-or-not needs the
     /// loaded list, so the link is replayed when it lands.
     @State private var pendingWorkspaceLink: PendingWorkspaceLink?
+
+    /// One sheet a `paseo://` link asked for. Context rides along so the sheet opens scoped:
+    /// New workspace's project and name, the workspace whose setup was linked.
+    private enum DeepLinkSheet: Identifiable {
+        case schedules
+        case sessions
+        /// `hostSection`: a legacy `/h/<id>/settings` link lands on the host's settings page,
+        /// as upstream's compat redirect does, not on the roots.
+        case settings(hostSection: Bool)
+        case newWorkspace(projectID: String?, name: String?)
+        case setup(workspaceId: String)
+
+        var id: String {
+            switch self {
+            case .schedules: "schedules"
+            case .sessions: "sessions"
+            case .settings(let hostSection): "settings.\(hostSection)"
+            case .newWorkspace(let projectID, let name): "new.\(projectID ?? "").\(name ?? "")"
+            case .setup(let workspaceId): "setup.\(workspaceId)"
+            }
+        }
+    }
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -98,6 +125,13 @@ public struct ShellView: View {
             .toastHost(toastCenter)
             .sheet(isPresented: $showShortcuts) {
                 KeyboardShortcutsSheet()
+            }
+            .sheet(item: $deepLinkSheet) { sheet in
+                // Sheets presented from the shell (not from a root) must be given the same
+                // environment the roots apply, or their toast/drawer actions are silently inert.
+                deepLinkSheetContent(sheet)
+                    .environment(\.toast, toastCenter)
+                    .environment(\.shellDrawer, drawer)
             }
             .background {
                 ShellSessionWatcher(
@@ -203,7 +237,8 @@ public struct ShellView: View {
             session: ObjectIdentifier(session), selectedAgentId: selectedAgentId,
             conversation: conversation.map { ObjectIdentifier($0) },
             draft: draft.map { ObjectIdentifier($0) }, homeSettled: homeSettled,
-            panelTerminalId: panelTerminalId, workspaceId: currentWorkspaceId,
+            panelTerminalId: panelTerminalId, panelFileRequest: panelFileRequest,
+            workspaceId: currentWorkspaceId,
             directoryLoaded: session.workspaceDirectory.hasLoaded,
             directoryFailed: session.workspaceDirectory.error != nil,
             dynamicTypeSize: dynamicTypeSize, reduceMotion: reduceMotion,
@@ -292,6 +327,8 @@ public struct ShellView: View {
                 currentAgentId: selectedAgentId,
                 initialTerminalId: panelTerminalId,
                 pageRequest: $panelPageRequest,
+                fileRequest: panelFileRequest,
+                onFileRequestConsumed: { panelFileRequest = nil },
                 onSelectAgent: { id in
                     select(id)
                     drawer.close()
@@ -449,12 +486,7 @@ public struct ShellView: View {
             drawer.close()
             select(agentId)
         case .workspace(_, let workspaceId, let open):
-            drawer.close()
-            guard session.workspaceDirectory.hasLoaded else {
-                pendingWorkspaceLink = PendingWorkspaceLink(workspaceId: workspaceId, open: open)
-                return
-            }
-            openWorkspaceLink(workspaceId, open: open)
+            openWorkspace(workspaceId, intent: open)
         case .host:
             drawer.close()
             if selectedAgentId == nil, let first = session.agents.first { select(first.id) }
@@ -469,45 +501,138 @@ public struct ShellView: View {
             drawer.close()
             openNewSession(workspaceId: workspaceID)
             composerFocusRequested = true
-        case .offer, .unsupported:
-            // Offers go through RootView's pairing sheet; unsupported routes get a message there.
+        case .schedules:
+            drawer.close()
+            deepLinkSheet = .schedules
+        case .sessions:
+            drawer.close()
+            deepLinkSheet = .sessions
+        case .settings(let serverID):
+            drawer.close()
+            deepLinkSheet = .settings(hostSection: serverID != nil)
+        case .newWorkspace(_, let projectID, let name):
+            drawer.close()
+            deepLinkSheet = .newWorkspace(projectID: projectID, name: name)
+        case .welcome, .offer, .unsupported:
+            // Welcome is RootView's onboarding; offers and unsupported routes never reach here.
             break
         }
     }
 
-    /// Opens one workspace link once the directory is hydrated. A workspace missing from the
-    /// directory is archived or gone; an agent-open link asks the host whether the workspace can
-    /// be recovered before the link dead-ends. `Upstream: workspace-screen.tsx`
-    /// (`shouldInspectWorkspaceRecovery`: only an agent open target inspects).
-    private func openWorkspaceLink(_ workspaceId: String, open: WorkspaceOpenIntent?) {
+    /// Presents the recovery sheet for a linked workspace the directory no longer lists. Only the
+    /// agent-open intent inspects upstream; the other intents fall back to the sidebar first.
+    private func presentWorkspaceRecovery(_ workspaceId: String) {
+        guard recoveryTarget?.workspaceId != workspaceId else { return }
+        recoveryTarget = WorkspaceRecoveryTarget(workspaceId: workspaceId)
+    }
+    /// A workspace route's one-shot `?open=` intent (upstream `getOpenIntentTarget`): `agent`
+    /// selects, `draft` starts that draft, `terminal` opens the panel's Terminal, `file` its
+    /// Files page on a path, `setup` the setup sheet. A workspace with no agent gets a draft so
+    /// the panel has a workspace to show; a plain workspace link keeps opening the sidebar.
+    private func openWorkspace(_ workspaceId: String, intent: WorkspaceOpenIntent?) {
+        drawer.close()
+        // Every intent below acts on the workspace descriptor, which the directory supplies. A
+        // link that arrives while it is still loading is replayed once it has loaded instead of
+        // creating a workspace-less draft (cold launch is the common deep-link case). If the
+        // load has already failed, apply the link anyway rather than deferring it indefinitely.
+        if intent != nil, !session.workspaceDirectory.hasLoaded,
+            session.workspaceDirectory.error == nil
+        {
+            pendingWorkspaceLink = PendingWorkspaceLink(workspaceId: workspaceId, open: intent)
+            return
+        }
+        applyWorkspaceIntent(workspaceId, intent: intent)
+    }
+
+    private func applyWorkspaceIntent(_ workspaceId: String, intent: WorkspaceOpenIntent?) {
+        // Also reached from the deferred replay, where the link arrived while the drawer was
+        // still free to be opened by the user.
+        drawer.close()
+        // A workspace missing from the loaded directory is archived or gone. An agent-open link
+        // asks the host whether the workspace can be recovered before the link dead-ends; the
+        // other intents have nothing live to act on, so the sidebar is the way back.
         if session.workspaceDirectory.workspace(id: workspaceId) == nil {
-            if case .agent = open {
+            if case .agent = intent {
                 presentWorkspaceRecovery(workspaceId)
             } else {
-                // Nothing live to show the other intents in; the sidebar is the way back.
                 drawer.open(.sidebar)
             }
             return
         }
-        if case .agent(let agentId) = open {
+        switch intent {
+        case .some(.agent(let agentId)):
             select(agentId)
             return
+        case .some(.draft(let draftId)):
+            // Upstream treats the literal id `new` as a sentinel and mints a fresh draft
+            // (`prepare-workspace-tab.ts`, `getPreparedTarget`); otherwise every later
+            // `draft:new` link would restore the first link's saved text.
+            let trimmed = draftId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let id = trimmed == "new" ? DraftSession.makeDraftId() : draftId
+            openNewSession(workspaceId: workspaceId, draftId: id)
+            return
+        default:
+            break
         }
-        guard let agent = session.agents.first(where: { $0.workspaceId == workspaceId }) else {
+
+        if let agent = session.agents.first(where: { $0.workspaceId == workspaceId }) {
+            select(agent.id, closeDrawer: false)
+        } else if intent == nil {
             // No agent to show yet: the workspace still exists in the sidebar.
             drawer.open(.sidebar)
             return
+        } else {
+            openNewSession(workspaceId: workspaceId, userInitiated: false)
         }
-        select(agent.id, closeDrawer: false)
-        if case .terminal(let terminalId) = open {
+
+        switch intent {
+        case .some(.terminal(let terminalId)):
             panelTerminalId = terminalId
             drawer.open(.panel)
+        case .some(.file(let path)):
+            // Write the saved location first: the Files page opens it on its first mount, and
+            // the request switches the panel's page (and covers an already-open Files page).
+            WorkspaceFilesLocation.setStack([], openFile: path, in: workspaceId)
+            panelFileRequest = WorkspacePanelFileRequest(path: path)
+            drawer.open(.panel)
+        case .some(.setup(let setupWorkspaceId)):
+            deepLinkSheet = .setup(workspaceId: setupWorkspaceId)
+        default:
+            break
         }
     }
 
-    private func presentWorkspaceRecovery(_ workspaceId: String) {
-        guard recoveryTarget?.workspaceId != workspaceId else { return }
-        recoveryTarget = WorkspaceRecoveryTarget(workspaceId: workspaceId)
+    /// The sheets a link can ask for. Schedules and Settings reuse the sidebar's own screens;
+    /// History is upstream's `/sessions`; New workspace is `/new`, project and name included.
+    @ViewBuilder private func deepLinkSheetContent(_ sheet: DeepLinkSheet) -> some View {
+        switch sheet {
+        case .schedules:
+            ClaudeSchedulesView(session: session)
+        case .sessions:
+            ClaudeHistoryView(
+                session: session,
+                onClose: { deepLinkSheet = nil },
+                onOpenAgent: { agentId in
+                    deepLinkSheet = nil
+                    select(agentId)
+                })
+        case .settings(let hostSection):
+            SettingsRoot(
+                session: session, onDisconnect: onDisconnect,
+                initialRoute: hostSection ? .overview : nil)
+        case .newWorkspace(let projectID, let name):
+            ClaudeNewWorkspaceSheet(
+                session: session, defaultProjectId: projectID, initialName: name
+            ) { agentId, message in
+                deepLinkSheet = nil
+                if let agentId { select(agentId) }
+                if let message { toastCenter.show(message) }
+            }
+        case .setup(let workspaceId):
+            if let workspace = session.workspaceDirectory.workspace(id: workspaceId) {
+                WorkspaceSetupSheet(session: session, workspace: workspace)
+            }
+        }
     }
 
     private func select(_ agentId: String, closeDrawer: Bool = true) {
@@ -609,7 +734,7 @@ public struct ShellView: View {
         // restored a draft, which still needs its workspace's `cwd` (or to be dropped).
         let pending = pendingWorkspaceLink
         pendingWorkspaceLink = nil
-        if let pending { openWorkspaceLink(pending.workspaceId, open: pending.open) }
+        if let pending { applyWorkspaceIntent(pending.workspaceId, intent: pending.open) }
         if pending == nil, selectedAgentId == nil, draft == nil {
             restoreStartupScreen()
             return
@@ -664,7 +789,9 @@ public struct ShellView: View {
     /// The draft system's one entry point: the sidebar's "New session" pill and each workspace's
     /// `+` (both `onNewSession(workspaceId:)`), the panel's Agents tab, the composer's menu, the
     /// command center and the deep links all land here.
-    private func openNewSession(workspaceId: String?, userInitiated: Bool = true) {
+    private func openNewSession(
+        workspaceId: String?, userInitiated: Bool = true, draftId: String? = nil
+    ) {
         let directory = session.workspaceDirectory
         let onScreen = conversation?.agent?.workspaceId
         let resolved =
@@ -679,7 +806,12 @@ public struct ShellView: View {
             // the sidebar stops marking a row as current.
             selectedAgentId = nil
             conversation = nil
-            if let current = draft, current.workspaceId == resolved?.id,
+            // A link's draft keeps its id: reopening the same one restores its text.
+            if let draftId, let current = draft, current.draftId == draftId {
+                reusedDraft = true
+                return
+            }
+            if draftId == nil, let current = draft, current.workspaceId == resolved?.id,
                 current.pendingPrompt == nil
             {
                 reusedDraft = true
@@ -691,7 +823,7 @@ public struct ShellView: View {
             // (§2.2), so there is still somewhere to go.
             draft = DraftSession(
                 workspaceId: resolved?.id, cwd: resolved?.cwd ?? "", preferences: preferences,
-                drafts: .shared)
+                draftId: draftId, drafts: .shared)
         }
         if !reusedDraft { rememberScreen() }
     }

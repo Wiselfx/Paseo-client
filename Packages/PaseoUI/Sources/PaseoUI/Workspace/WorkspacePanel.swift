@@ -28,6 +28,12 @@ struct WorkspacePanel: View {
     var mentionInChat: ChatMentionAction?
     /// A terminal to select when the panel reaches the Terminal page (notification tap).
     var initialTerminalId: String? = nil
+    /// A one-shot `?open=file:` request: switch to Files and show that file.
+    var fileRequest: WorkspacePanelFileRequest? = nil
+    /// Clears `fileRequest` as soon as it has been applied. The shell has already written the
+    /// saved Files location, so the page still opens the file; a stale request never re-selects
+    /// Files after the user left it.
+    var onFileRequestConsumed: (() -> Void)? = nil
     /// Closes the panel: the header's back chevron (§1.3).
     var onClose: () -> Void
     /// A scene-local request to show a page (the diff track opens Changes). The panel clears it
@@ -63,6 +69,8 @@ struct WorkspacePanel: View {
         mentionInChat: ChatMentionAction? = nil,
         initialTerminalId: String? = nil,
         pageRequest: Binding<Page?> = .constant(nil),
+        fileRequest: WorkspacePanelFileRequest? = nil,
+        onFileRequestConsumed: (() -> Void)? = nil,
         onClose: @escaping () -> Void = {}
     ) {
         self.session = session
@@ -73,6 +81,8 @@ struct WorkspacePanel: View {
         self.mentionInChat = mentionInChat
         self.initialTerminalId = initialTerminalId
         _pageRequest = pageRequest
+        self.fileRequest = fileRequest
+        self.onFileRequestConsumed = onFileRequestConsumed
         self.onClose = onClose
         // The last page is remembered per workspace; a notification tap lands on Terminal. The
         // page is scene state, not `@AppStorage`: two windows may show the same workspace, and
@@ -177,6 +187,18 @@ struct WorkspacePanel: View {
                 let requested = Page(rawValue: raw)
             else { return }
             page = requested
+        }
+        // A workspace `?open=file:` link lands on Files; the page opens the file from the saved
+        // location the shell wrote before requesting it. The request is cleared as soon as it is
+        // applied (upstream consumes the `open` param after reading it), so a panel rebuilt while
+        // open cannot re-select Files later.
+        .onChange(of: fileRequest) { _, request in
+            applyFileRequest(request)
+        }
+        .onAppear {
+            // Roots can be rebuilt with the request already set (a cold launch).
+            applyFileRequest(fileRequest)
+        }
         }
         // A closed panel reopens with its chrome.
         .onChange(of: isPanelVisible) { _, visible in
@@ -388,6 +410,15 @@ struct WorkspacePanel: View {
         }
     }
 
+    /// Switches to Files for a `?open=file:` request and consumes it. The file itself comes from
+    /// the saved Files location the shell wrote before sending the request, so clearing it here
+    /// loses nothing and keeps it from re-applying on a later panel rebuild.
+    private func applyFileRequest(_ request: WorkspacePanelFileRequest?) {
+        guard request != nil else { return }
+        page = .files
+        onFileRequestConsumed?()
+    }
+
     @ViewBuilder private var dismissableContent: some View {
         if isPanelVisible {
             PanelPage {
@@ -535,7 +566,7 @@ struct WorkspacePanel: View {
 
     @ViewBuilder private var filesPage: some View {
         if let checkout {
-            WorkspaceFilesView(checkout: checkout)
+            WorkspaceFilesView(checkout: checkout, initialFile: fileRequest?.path)
         } else {
             loadingPage
         }

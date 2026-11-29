@@ -10,6 +10,7 @@ struct ShellRootsKey: Equatable {
     let draft: ObjectIdentifier?
     let homeSettled: Bool
     let panelTerminalId: String?
+    let panelFileRequest: WorkspacePanelFileRequest?
     let workspaceId: String?
     let directoryLoaded: Bool
     let directoryFailed: Bool

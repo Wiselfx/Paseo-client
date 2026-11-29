@@ -11,6 +11,10 @@ struct PanelRoot: View {
     let initialTerminalId: String?
     /// Scene-local "show this page" request, cleared by the panel after it applies it.
     @Binding var pageRequest: WorkspacePanel.Page?
+    /// A one-shot Files request from a workspace `?open=file:` link.
+    let fileRequest: WorkspacePanelFileRequest?
+    /// Clears the request as soon as the panel applies it.
+    let onFileRequestConsumed: () -> Void
     let onSelectAgent: (String) -> Void
     let onNewAgent: (WorkspaceDescriptor) -> Void
     let mentionInChat: ChatMentionAction
@@ -24,7 +28,9 @@ struct PanelRoot: View {
             onNewAgent: onNewAgent,
             mentionInChat: mentionInChat,
             initialTerminalId: initialTerminalId,
-            pageRequest: $pageRequest)
+            pageRequest: $pageRequest,
+            fileRequest: fileRequest,
+            onFileRequestConsumed: onFileRequestConsumed)
     }
 }
 #endif

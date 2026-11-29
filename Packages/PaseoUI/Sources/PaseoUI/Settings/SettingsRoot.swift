@@ -12,6 +12,9 @@ import SwiftUI
 struct SettingsRoot: View {
     let session: HostSession
     var onDisconnect: () -> Void
+    /// A legacy `/h/<serverID>/settings` link lands on the host's settings page (upstream's
+    /// compat redirect goes to `/settings/hosts/<id>/daemon`); the root is pushed once on open.
+    let initialRoute: SettingsRoute?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.hostSwitch) private var hostSwitch
@@ -28,6 +31,8 @@ struct SettingsRoot: View {
     @State private var remoteSession: HostSession?
     @State private var remoteSessionHostID: UUID?
     @State private var scopeFailed = false
+    /// The route a link pushed, if any. Non-nil on the first mount opens that page.
+    @State private var pushedInitialRoute: SettingsRoute?
 
     // MARK: Host scope
 
@@ -86,6 +91,16 @@ struct SettingsRoot: View {
     /// closing the scoped host's connection.
     private var disconnectTitle: String {
         isScopedToRemote ? "Disconnect from \(liveHostLabel)" : "Disconnect"
+    }
+
+    init(
+        session: HostSession, onDisconnect: @escaping () -> Void,
+        initialRoute: SettingsRoute? = nil
+    ) {
+        self.session = session
+        self.onDisconnect = onDisconnect
+        self.initialRoute = initialRoute
+        _pushedInitialRoute = State(initialValue: initialRoute)
     }
 
     var body: some View {
@@ -202,6 +217,10 @@ struct SettingsRoot: View {
                 }
             }
             .navigationDestination(for: SettingsRoute.self) { route in
+                destination(route)
+            }
+            // A deep link's page on top of the root; nil on every normal open.
+            .navigationDestination(item: $pushedInitialRoute) { route in
                 destination(route)
             }
         }

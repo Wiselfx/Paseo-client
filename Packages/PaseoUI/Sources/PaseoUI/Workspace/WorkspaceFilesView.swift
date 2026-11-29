@@ -8,6 +8,9 @@ import UIKit
 /// folders, so the system back button and the edge swipe pop one level at a time.
 struct WorkspaceFilesView: View {
     let checkout: CheckoutStore
+    /// A `?open=file:` link's path while the panel is already on Files; the page's first mount
+    /// reads the saved location instead, so a stale request never reopens a closed file.
+    var initialFile: String?
 
     /// Restored from `WorkspaceFilesLocation`, so the page reopens where it was left.
     @State private var path: [FilePathItem]
@@ -23,11 +26,14 @@ struct WorkspaceFilesView: View {
 
     private var files: WorkspaceFiles { checkout.files }
 
-    init(checkout: CheckoutStore) {
+    init(checkout: CheckoutStore, initialFile: String? = nil) {
         self.checkout = checkout
+        self.initialFile = initialFile
         let saved = WorkspaceFilesLocation.load(checkout.workspaceId)
         _path = State(initialValue: saved.stack.map(FilePathItem.init(path:)))
-        _openFile = State(initialValue: saved.openFile)
+        // A link's own path wins on the first mount; the shell has already written it to the
+        // saved location too, so this only covers a mount that outruns that write.
+        _openFile = State(initialValue: initialFile ?? saved.openFile)
     }
 
     var body: some View {
@@ -68,6 +74,11 @@ struct WorkspaceFilesView: View {
         }
         .onChange(of: filter.query) { _, _ in
             syncDrawerBack()
+        }
+        // A workspace `?open=file:` link can arrive while this page is already on screen.
+        .onChange(of: initialFile) { _, file in
+            guard let file, file != openFile else { return }
+            openFile = file
         }
         .onDisappear {
             shellDrawer?.panelHandlesBack = false
