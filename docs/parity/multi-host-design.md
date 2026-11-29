@@ -127,8 +127,8 @@ does this with an explicit host chooser on the New-workspace screen.
   recency order, archived exclusion, detach/primary selection, and that one host reconnecting
   resyncs only its own agents.
 - `MultiHostHarnessTests` (PaseoUI, simulator CI): hosts the real `SidebarAllHostsAgents` over two
-  synthetic sessions, counts rendered host rows and their laid-out frames, and times repeated
-  aggregation.
+  synthetic sessions, counts the rendered row identifiers, measures the section's laid-out
+  height, and times repeated aggregation.
 
 ## Not verifiable here
 
