@@ -24,6 +24,47 @@ import XCTest
 /// It does not start `AVAudioEngine` capture: a simulator test host has no microphone
 /// usage description, so touching the input would abort the test host. Echo, AEC and
 /// barge-in need a device run.
+/// The probe sink runs on the capture queue as well as the main actor.
+private final class VoiceProbeRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [VoiceProbe.Event] = []
+
+    func record(_ event: VoiceProbe.Event) {
+        lock.lock()
+        events.append(event)
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        events.removeAll()
+        lock.unlock()
+    }
+
+    func snapshot() -> [VoiceProbe.Event] {
+        lock.lock()
+        defer { lock.unlock() }
+        return events
+    }
+}
+
+private final class VoiceDeliveryLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [(at: TimeInterval, bytes: Int)] = []
+
+    func record(at: TimeInterval, bytes: Int) {
+        lock.lock()
+        samples.append((at, bytes))
+        lock.unlock()
+    }
+
+    var all: [(at: TimeInterval, bytes: Int)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples
+    }
+}
+
 @MainActor
 final class VoiceStartupHarnessTests: XCTestCase {
     private struct Measurement {
@@ -39,47 +80,6 @@ final class VoiceStartupHarnessTests: XCTestCase {
         var events: [(kind: String, at: TimeInterval)]
     }
 
-    /// The probe sink runs on the capture queue as well as the main actor.
-    private final class Recorder: @unchecked Sendable {
-        private let lock = NSLock()
-        private var events: [VoiceProbe.Event] = []
-
-        func record(_ event: VoiceProbe.Event) {
-            lock.lock()
-            events.append(event)
-            lock.unlock()
-        }
-
-        func clear() {
-            lock.lock()
-            events.removeAll()
-            lock.unlock()
-        }
-
-        func snapshot() -> [VoiceProbe.Event] {
-            lock.lock()
-            defer { lock.unlock() }
-            return events
-        }
-    }
-
-    private final class DeliveryLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private var samples: [(at: TimeInterval, bytes: Int)] = []
-
-        func record(at: TimeInterval, bytes: Int) {
-            lock.lock()
-            samples.append((at, bytes))
-            lock.unlock()
-        }
-
-        var all: [(at: TimeInterval, bytes: Int)] {
-            lock.lock()
-            defer { lock.unlock() }
-            return samples
-        }
-    }
-
     private static let feedFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)
 
@@ -90,7 +90,7 @@ final class VoiceStartupHarnessTests: XCTestCase {
         try FileManager.default.createDirectory(
             atPath: outDirectory, withIntermediateDirectories: true)
 
-        let recorder = Recorder()
+        let recorder = VoiceProbeRecorder()
         VoiceProbe.sink = { event in recorder.record(event) }
         defer { VoiceProbe.sink = nil }
 
@@ -135,7 +135,7 @@ final class VoiceStartupHarnessTests: XCTestCase {
     // MARK: Dictation
 
     private func measureDictationWait(
-        recorder: Recorder
+        recorder: VoiceProbeRecorder
     ) async -> (measurements: [Measurement], events: ScenarioEvents) {
         recorder.clear()
         let started = Date.now.timeIntervalSince1970
@@ -236,12 +236,12 @@ final class VoiceStartupHarnessTests: XCTestCase {
     // MARK: AEC warm-up
 
     private func measureWarmup(
-        recorder: Recorder
+        recorder: VoiceProbeRecorder
     ) async -> (measurements: [Measurement], events: ScenarioEvents) {
         recorder.clear()
         let started = Date.now.timeIntervalSince1970
         let meter = AudioLevelMeter(band: .voiceChat, buffer: LiveWaveformBuffer())
-        let deliveries = DeliveryLog()
+        let deliveries = VoiceDeliveryLog()
         let pipeline = VoiceCapturePipeline(meter: meter) { _, pcm in
             deliveries.record(at: Date.now.timeIntervalSince1970, bytes: pcm.count)
         }
@@ -253,9 +253,10 @@ final class VoiceStartupHarnessTests: XCTestCase {
         var didSame = false
         var didRestart = false
 
-        // 5.4 s of 16 kHz input at 16 ms: long enough for the first 2 s window, a later
-        // reply arm in the same capture (no reset), and a later reply after a restart.
-        let end = t0 + 5.4
+        // 6 s of 16 kHz input at 16 ms: long enough for the first 2 s window, a later
+        // reply arm in the same capture (no reset), and a later reply after a restart
+        // (armed at 3.4 s, so its window ends at 5.4 s; keep feeding past it).
+        let end = t0 + 6.0
         while Date.now.timeIntervalSince1970 < end {
             let now = Date.now.timeIntervalSince1970
             if !didSame, now >= t0 + 2.6 {
