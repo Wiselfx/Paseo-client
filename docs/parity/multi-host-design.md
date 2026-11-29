@@ -115,8 +115,9 @@ does this with an explicit host chooser on the New-workspace screen.
   new connection becomes primary. The Direct-connection sheet still goes through the standalone
   connect screen and therefore disconnects the fleet; making that form additive is the next small
   change.
-- Archived agents are filtered out of the aggregate. Background/hidden workspace agents are not
-  included until the daemon advertises them.
+- Archived agents are filtered out of the aggregate. `AgentSnapshot` carries no `background`
+  flag, so an agent the daemon includes from a background workspace cannot be marked hidden yet;
+  that needs one protocol field (upstream `agent.background`, use-aggregated-agents.ts:95).
 - Aggregation is computed from session properties inside the observing view body, so a delta on
   any host invalidates the list; no per-delta copies are cached outside the sessions.
 
