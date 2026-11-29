@@ -90,20 +90,30 @@ struct ClaudeRevealProse: View {
     private final class PieceMemo {
         var source: String?
         var home: String?
+        /// CH29: the split depends on whether the path pre-pass yields tokens to references.
+        var enablesReferences = false
         var refs: [PieceRef] = []
         /// The open piece's last parse while the turn streams (never stored in the shared cache).
         var tailText: String?
         var tailHome: String?
+        var tailReferences: InlineReferenceContext?
         var tailDocument: MarkdownDocumentModel?
     }
     @State private var memo = PieceMemo()
 
     private func pieceRefs(_ source: String) -> [PieceRef] {
         let home = richActions?.homeDirectory
-        if memo.source == source, memo.home == home { return memo.refs }
-        let refs = computePieceRefs(source, home: home)
+        let references = richActions?.inlineReferences
+        let enablesReferences = references?.enablesForgeReferences == true
+        if memo.source == source, memo.home == home,
+            memo.enablesReferences == enablesReferences
+        {
+            return memo.refs
+        }
+        let refs = computePieceRefs(source, home: home, references: references)
         memo.source = source
         memo.home = home
+        memo.enablesReferences = enablesReferences
         memo.refs = refs
         return refs
     }
@@ -112,20 +122,30 @@ struct ClaudeRevealProse: View {
     /// parsed for this view only, so its partial copies never evict settled messages.
     private func document(_ text: String, open: Bool) -> MarkdownDocumentModel {
         let home = richActions?.homeDirectory
-        guard open else { return .cached(text, home: home) }
-        if memo.tailText == text, memo.tailHome == home, let document = memo.tailDocument {
+        // CH29: forge shorthand and `/command` links resolve from the conversation's workspace
+        // and command list. Read in the leaf body, like `home` (R-1).
+        let references = richActions?.inlineReferences
+        guard open else { return .cached(text, home: home, references: references) }
+        if memo.tailText == text, memo.tailHome == home,
+            memo.tailReferences == references, let document = memo.tailDocument
+        {
             return document
         }
-        let document = MarkdownDocumentModel.transient(text, home: home)
+        let document = MarkdownDocumentModel.transient(
+            text, home: home, references: references)
         memo.tailText = text
         memo.tailHome = home
+        memo.tailReferences = references
         memo.tailDocument = document
         return document
     }
 
-    private func computePieceRefs(_ source: String, home: String?) -> [PieceRef] {
+    private func computePieceRefs(
+        _ source: String, home: String?, references: InlineReferenceContext?
+    ) -> [PieceRef] {
         let raw = PaseoPerf.measure("rich.pieces") {
-            RichPiecesCache.pieces(source, home: home, transient: isLive)
+            RichPiecesCache.pieces(
+                source, home: home, references: references, transient: isLive)
         }
         var refs: [PieceRef] = []
         var offset = 0

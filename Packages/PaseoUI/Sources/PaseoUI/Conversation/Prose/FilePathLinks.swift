@@ -137,8 +137,16 @@ enum FilePathLinks {
     /// links) with a `paseo-file:` markdown link whose display text is the path itself — the same
     /// shape as upstream's `linkifyLocalPaths`. Path matches are conservative (a final path part
     /// with a dotted extension); `@` is stripped for the target.
-    static func linkified(markdown: String) -> String {
+    ///
+    /// `references`: with forge shorthand enabled, a token that is part of a reference
+    /// (`acme/util.ts#3`) is left alone — upstream puts the reference alternative ahead of path
+    /// recognition, and the parse turns the whole token into an issue link. Without it the token
+    /// stays a file link, as before.
+    static func linkified(
+        markdown: String, references: InlineReferenceContext? = nil
+    ) -> String {
         guard let pathRegex else { return markdown }
+        let linksReferences = references?.enablesForgeReferences == true
         let ns = markdown as NSString
         let full = NSRange(location: 0, length: ns.length)
         let protected = protectedRanges(of: markdown)
@@ -148,6 +156,12 @@ enum FilePathLinks {
         for match in pathRegex.matches(in: markdown, range: full) {
             if match.range.location < cursor { continue }
             if protected.contains(where: { NSIntersectionRange($0, match.range).length != 0 }) {
+                continue
+            }
+            if linksReferences, let references,
+                InlineReferenceLinks.matches(
+                    at: match.range.location, in: markdown, context: references)
+            {
                 continue
             }
             let token = ns.substring(with: match.range)
@@ -170,18 +184,29 @@ enum FilePathLinks {
     /// Linkifying is pure: four regex passes over the whole answer, ~0.7 ms per 8 k-char message,
     /// and SwiftUI asks for it on every body evaluation — not only when the text changed. Pieces
     /// are small and stable, so the LRU holds the recent ones at a bounded cost.
-    static func linkifiedForProse(_ markdown: String) -> String {
-        if let cached = linkifiedCache.value(for: markdown) { return cached }
-        let result = linkified(markdown: markdown)
-        linkifiedCache.setValue(result, for: markdown)
+    static func linkifiedForProse(
+        _ markdown: String, references: InlineReferenceContext? = nil
+    ) -> String {
+        let key = LinkifiedKey(
+            source: markdown, enablesReferences: references?.enablesForgeReferences == true)
+        if let cached = linkifiedCache.value(for: key) { return cached }
+        let result = linkified(markdown: markdown, references: references)
+        linkifiedCache.setValue(result, for: key)
         return result
     }
 
+    /// What the pre-pass output depends on: the source, plus whether a forge reference may
+    /// claim a token (only then does a path candidate yield).
+    private struct LinkifiedKey: Hashable {
+        let source: String
+        let enablesReferences: Bool
+    }
+
     /// Thread-safe cache, reached through `linkifiedForProse`.
-    private static let linkifiedCache = ProseCache<String, String>(
+    private static let linkifiedCache = ProseCache<LinkifiedKey, String>(
         budget: 4 * 1024 * 1024,
         countLimit: 512,
-        cost: { source, linked in source.utf8.count + linked.utf8.count })
+        cost: { key, linked in key.source.utf8.count + linked.utf8.count })
 
     /// Fenced code blocks, inline code spans and authored links — path candidates never linkify
     /// inside them.

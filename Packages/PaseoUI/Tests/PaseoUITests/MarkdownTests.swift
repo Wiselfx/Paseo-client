@@ -189,3 +189,161 @@ import Testing
             .paragraph([.text("*not emphasis* and -- literal")])
         ])
 }
+
+// MARK: - CH29: forge shorthand and agent command links
+
+@Test func markdownLinksGitHubForgeShorthandAgainstTheRemote() {
+    let references = InlineReferenceContext(
+        forge: "github", remoteURL: "git@github.com:getpaseo/paseo.git")
+    let doc = MarkdownDocumentModel(
+        source: "Fixed in #12, see acme/tools#4.", home: nil, references: references)
+    #expect(
+        doc.blocks == [
+            .paragraph([
+                .text("Fixed in "),
+                .link(
+                    destination: "https://github.com/getpaseo/paseo/issues/12",
+                    children: [.text("#12")]),
+                .text(", see "),
+                .link(
+                    destination: "https://github.com/acme/tools/issues/4",
+                    children: [.text("acme/tools#4")]),
+                .text("."),
+            ])
+        ])
+}
+
+@Test func markdownLeavesForgeShorthandPlainInCodeAndAuthoredLinks() {
+    let references = InlineReferenceContext(remoteURL: "git@github.com:acme/repo.git")
+    let doc = MarkdownDocumentModel(
+        source: "`#12` and [#13](https://example.com) and #14", home: nil,
+        references: references)
+    #expect(
+        doc.blocks == [
+            .paragraph([
+                .code("#12"),
+                .text(" and "),
+                .link(destination: "https://example.com", children: [.text("#13")]),
+                .text(" and "),
+                .link(
+                    destination: "https://github.com/acme/repo/issues/14",
+                    children: [.text("#14")]),
+            ])
+        ])
+}
+
+@Test func markdownLinksForgeShorthandInsideEmphasis() {
+    let references = InlineReferenceContext(remoteURL: "git@github.com:acme/repo.git")
+    let doc = MarkdownDocumentModel(
+        source: "**Fixes #7**", home: nil, references: references)
+    #expect(
+        doc.blocks == [
+            .paragraph([
+                .strong([
+                    .text("Fixes "),
+                    .link(
+                        destination: "https://github.com/acme/repo/issues/7",
+                        children: [.text("#7")]),
+                ])
+            ])
+        ])
+}
+
+@Test func markdownLinksKnownCommandsFromInlineCodeAndAuthoredLinks() {
+    let references = InlineReferenceContext(commandNames: ["code-review"])
+    let doc = MarkdownDocumentModel(
+        source: "Run `/code-review` or [review](/code-review); `/unknown` stays.", home: nil,
+        references: references)
+    guard case .paragraph(let content) = doc.blocks.first else {
+        Issue.record("Expected one paragraph")
+        return
+    }
+    let inlineCommand = content.first { inline in
+        if case .link(let destination, let children) = inline {
+            return destination == MarkdownAction.command("/code-review").presentationURL?.absoluteString
+                && children == [.code("/code-review")]
+        }
+        return false
+    }
+    #expect(inlineCommand != nil)
+    #expect(content.contains(.link(destination: "/code-review", children: [.text("review")])))
+    #expect(content.contains(.code("/unknown")))
+}
+
+@Test func markdownCommandLinksBeatTheLocalFileRewrite() {
+    let references = InlineReferenceContext(commandNames: ["code-review"])
+    let doc = MarkdownDocumentModel(
+        source: "[review](/code-review)", home: "/tmp/workspace", references: references)
+    #expect(
+        doc.blocks == [
+            .paragraph([.link(destination: "/code-review", children: [.text("review")])])
+        ])
+    // Without the command name the same destination stays the historical local-file link.
+    let plain = MarkdownDocumentModel(source: "[review](/code-review)", home: "/tmp/workspace")
+    guard case .paragraph(let content) = plain.blocks.first,
+        let first = content.first, case .link(let destination, _) = first
+    else {
+        Issue.record("Expected a link")
+        return
+    }
+    #expect(destination.hasPrefix("paseo-file://"))
+}
+
+@Test func markdownForgeShorthandNeedsAGitHubRemote() {
+    // A non-GitHub forge keeps `#12` plain, and no remote means no shorthand either.
+    let gitlab = InlineReferenceContext(
+        forge: "gitlab", remoteURL: "git@gitlab.com:g/p.git")
+    #expect(
+        MarkdownDocumentModel(source: "#12", home: nil, references: gitlab).blocks == [
+            .paragraph([.text("#12")])
+        ])
+    #expect(
+        MarkdownDocumentModel(
+            source: "#12", home: nil,
+            references: InlineReferenceContext(remoteURL: "/tmp/repo.git")
+        ).blocks == [.paragraph([.text("#12")])])
+}
+
+@Test func prosePathPrePassYieldsADottedCrossRepoReferenceToTheParser() {
+    let references = InlineReferenceContext(remoteURL: "git@github.com:getpaseo/paseo.git")
+    let pieces = richPieces("See acme/util.ts#3.", home: nil, references: references)
+    guard pieces.count == 1, case .markdown(let chunk) = pieces[0] else {
+        Issue.record("Expected one Markdown chunk")
+        return
+    }
+    // The pre-pass must not wrap `acme/util.ts`, which would split the reference and leave
+    // `#3` resolving against the wrong repository.
+    #expect(!chunk.contains("paseo-file://"))
+    #expect(
+        MarkdownDocumentModel(source: chunk, home: nil, references: references).blocks == [
+            .paragraph([
+                .text("See "),
+                .link(
+                    destination: "https://github.com/acme/util.ts/issues/3",
+                    children: [.text("acme/util.ts#3")]),
+                .text("."),
+            ])
+        ])
+    // Without forge references the token keeps the historical file link.
+    let plain = richPieces("See acme/util.ts#3.", home: nil)
+    guard plain.count == 1, case .markdown(let plainChunk) = plain[0] else {
+        Issue.record("Expected one plain chunk")
+        return
+    }
+    #expect(plainChunk.contains("paseo-file://"))
+}
+
+@Test func markdownLinkifiesBareURLsInsideEmphasis() {
+    let doc = MarkdownDocumentModel(source: "**see https://swift.org/blog/**")
+    #expect(
+        doc.blocks == [
+            .paragraph([
+                .strong([
+                    .text("see "),
+                    .link(
+                        destination: "https://swift.org/blog/",
+                        children: [.text("https://swift.org/blog/")]),
+                ])
+            ])
+        ])
+}

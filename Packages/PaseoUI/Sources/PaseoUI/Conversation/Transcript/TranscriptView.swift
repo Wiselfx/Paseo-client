@@ -97,7 +97,9 @@ struct TranscriptView: View {
         // first render (`ProseWarmup`).
         .task(id: store.turns.isEmpty) {
             guard !store.turns.isEmpty else { return }
-            ProseWarmup.startForOpen(store: store, limit: Self.warmupTurns)
+            ProseWarmup.startForOpen(
+                store: store, references: controller.richActions.inlineReferences,
+                limit: Self.warmupTurns)
         }
         // Opening the conversation is deliberate focus: refresh the track list now (list events
         // aren't replayed), exactly like a reconnect does.

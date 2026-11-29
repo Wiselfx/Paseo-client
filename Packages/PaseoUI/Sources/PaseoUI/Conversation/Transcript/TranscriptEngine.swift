@@ -1366,7 +1366,9 @@ extension TranscriptEngine: UICollectionViewDataSource, UICollectionViewDataSour
             }
         }
         guard !texts.isEmpty else { return }
-        ProseWarmup.startForMessages(texts, home: store?.agent?.cwd)
+        ProseWarmup.startForMessages(
+            texts, home: store?.agent?.cwd,
+            references: controller?.richActions.inlineReferences)
     }
 }
 extension TranscriptEngine: UICollectionViewDelegate, UIGestureRecognizerDelegate {

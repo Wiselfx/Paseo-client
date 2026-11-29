@@ -225,6 +225,7 @@ extension EnvironmentValues {
             await self?.forkInto(target, boundary: nil)
         }
         startHomeDirectoryMirror()
+        startInlineReferencesMirror()
         richActions.openFile = { [weak self] path in
             self?.openFileViewer(at: path)
         }
@@ -421,6 +422,42 @@ extension EnvironmentValues {
                     if self.richActions.homeDirectory != cwd { self.richActions.homeDirectory = cwd }
                 }
             })
+    }
+
+    /// Mirrors the workspace remote and the agent's command names into prose (CH29): forge
+    /// shorthand and `/command` links resolve from one small value, and the mirror follows the
+    /// workspace, the checkout's remote and the slash-command list like the other card values
+    /// (R-1). Nil when neither applies, so the common open parse is the plain one.
+    private func startInlineReferencesMirror() {
+        syncInlineReferences()
+        mirrorTasks.append(
+            Task { @MainActor [weak self] in
+                for await _ in Observations({ [weak self] in self?.inlineReferenceContext() }) {
+                    guard let self else { return }
+                    self.syncInlineReferences()
+                }
+            })
+    }
+
+    private func syncInlineReferences() {
+        let context = inlineReferenceContext()
+        if richActions.inlineReferences != context { richActions.inlineReferences = context }
+    }
+
+    private func inlineReferenceContext() -> InlineReferenceContext? {
+        var remote: String?
+        var forge: String?
+        if let workspaceId = store.agent?.workspaceId,
+            let descriptor = session.workspaceDirectory.workspace(id: workspaceId)
+        {
+            remote = descriptor.gitRuntime?.remoteUrl
+            forge = descriptor.forge
+        }
+        // The checkout status carries the remote too (and it can land after the descriptor).
+        if remote == nil { remote = currentCheckout?.status?.remoteUrl }
+        let names = Set(slashCommands.map(\.name))
+        guard remote != nil || !names.isEmpty else { return nil }
+        return InlineReferenceContext(forge: forge, remoteURL: remote, commandNames: names)
     }
 
     /// Mirrors the provider subagents into the cards by tool call id (C4 §9.4): one
@@ -1138,6 +1175,8 @@ extension EnvironmentValues {
         slashCommands = loaded
         slashError = session.hostSettings.commandError(for: store.agentId)
         slashState = .ready
+        // CH29: the command list is half of the prose link context.
+        syncInlineReferences()
     }
 
     /// The query while the draft is exactly one slash-command token, else nil.
@@ -1211,6 +1250,27 @@ extension EnvironmentValues {
         // alive until the archive finishes.
         Task { await archiveNow() }
         return true
+    }
+
+    /// The full token (`/code-review`) when a prose link's destination is exactly a loaded
+    /// command, else nil (upstream `matchCommandLink`: root-relative, complete name).
+    private func slashCommandToken(for url: URL) -> String? {
+        let raw = url.absoluteString
+        guard raw.hasPrefix("/") else { return nil }
+        return slashCommands.contains(where: { "/" + $0.name == raw }) ? raw : nil
+    }
+
+    /// Inserts a command link's token into the draft (upstream `CommandHints.insert`); the
+    /// slash menu sets the same token. Whatever the user had typed is kept, and the composer
+    /// takes focus so typing can continue (upstream `insertCommand`).
+    private func insertSlashCommand(_ token: String) {
+        let command = token.hasPrefix("/") ? token : "/" + token
+        let current = store.draft
+        // Upstream: a separating space only when the draft has text that does not already end in
+        // whitespace; a whitespace-only draft is kept rather than trimmed.
+        let separator = current.isEmpty || current.last?.isWhitespace == true ? "" : " "
+        store.draft = current + separator + command + " "
+        focusComposer?()
     }
 
     /// The composer's placeholder: the generic upstream string, in both modes.
@@ -1337,7 +1397,15 @@ extension EnvironmentValues {
     func handleMarkdown(_ action: MarkdownAction) {
         switch action {
         case .openLink(let url):
-            openURLFromEnvironment?(url)
+            // CH29: `[text](/command)` inserts the command instead of opening a URL. Upstream
+            // `matchCommandLink` only treats a root-relative link with a loaded name as one.
+            if let token = slashCommandToken(for: url) {
+                insertSlashCommand(token)
+            } else {
+                openURLFromEnvironment?(url)
+            }
+        case .command(let token):
+            insertSlashCommand(token)
         case .copyCode(let code):
             Clipboard.copy(code)
             Haptics.light()
@@ -1389,6 +1457,11 @@ extension EnvironmentValues {
 
     /// Set by `ChatScreen` from `@Environment(\.openURL)`.
     var openURLFromEnvironment: ((URL) -> Void)?
+
+    /// Focuses the composer (caret at its end). Wired by `ChatInputWiring` from the composer's
+    /// focus binding; nil until that view appears. CH29: a tapped prose command link inserts the
+    /// token and focuses, as upstream's `ComposerEditingSession.insertCommand` does.
+    var focusComposer: (() -> Void)?
 
     /// Reads an inline image through `WorkspaceFiles.fetch` (never `read`, which writes the Files
     /// page's visible state) and decodes it off main at display resolution. Cached by

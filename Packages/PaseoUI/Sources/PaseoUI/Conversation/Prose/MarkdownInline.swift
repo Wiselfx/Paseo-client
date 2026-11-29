@@ -32,12 +32,40 @@ extension MarkdownInline {
     }
 
     /// The children a node contributes: one inline for most nodes, but plain text that
-    /// carries bare URLs contributes `.text` + `.link` pieces, so callers flat-map.
+    /// carries bare URLs or forge references contributes more pieces, so callers flat-map.
     static func convertList(_ node: any Markup, context: MarkdownInlineContext) -> [MarkdownInline] {
         switch convert(node, context: context) {
-        case .text(let text): return context.linkingBareURLs ? bareURLPieces(text) : [.text(text)]
+        case .text(let text): return textPieces(text, context: context)
         case let inline: return [inline]
         }
+    }
+
+    /// Plain text becomes `.text` + `.link` pieces for bare URLs (J2 §3) and forge shorthand
+    /// (CH29). Neither runs inside an authored link, and neither runs inside inline code (a
+    /// different node).
+    static func textPieces(_ text: String, context: MarkdownInlineContext) -> [MarkdownInline] {
+        var pieces: [MarkdownInline]
+        if !context.isInsideLink, let references = context.references {
+            pieces = InlineReferenceLinks.textPieces(text, context: references)
+        } else {
+            pieces = [.text(text)]
+        }
+        guard context.linkingBareURLs, !context.isInsideLink else { return pieces }
+        return pieces.flatMap { piece -> [MarkdownInline] in
+            guard case .text(let value) = piece else { return [piece] }
+            return bareURLPieces(value)
+        }
+    }
+
+    /// An inline code span naming a loaded command becomes the composer-insert link; anything
+    /// else stays code (CH29, upstream `collectInlineCodePaths` + `matchCommandLink`).
+    static func commandOrCode(_ code: String, context: MarkdownInlineContext) -> MarkdownInline {
+        if !context.isInsideLink, let references = context.references,
+            let link = InlineReferenceLinks.commandLink(code, context: references)
+        {
+            return link
+        }
+        return .code(code)
     }
 
     /// J2 §3: swift-markdown has no GFM autolink, so `https://swift.org/blog/` in a
@@ -66,19 +94,22 @@ extension MarkdownInline {
         case let n as Markdown.Text: .text(n.string)
         case is SoftBreak: .softBreak
         case is LineBreak: .hardBreak
-        case let n as InlineCode: .code(n.code)
-        case let n as Emphasis: .emphasis(n.children.map { convert($0, context: context) })
-        case let n as Strong: .strong(n.children.map { convert($0, context: context) })
-        case let n as Strikethrough: .strikethrough(n.children.map { convert($0, context: context) })
+        case let n as InlineCode: commandOrCode(n.code, context: context)
+        // Emphasised text carries the same bare URLs and forge references as plain text.
+        case let n as Emphasis: .emphasis(n.children.flatMap { convertList($0, context: context) })
+        case let n as Strong: .strong(n.children.flatMap { convertList($0, context: context) })
+        case let n as Strikethrough:
+            .strikethrough(n.children.flatMap { convertList($0, context: context) })
         case let n as Markdown.Link:
             .link(
-                destination: context.destination(n.destination ?? ""),
-                children: n.children.map { convert($0, context: context) })
+                destination: context.linkDestination(n.destination ?? ""),
+                children: n.children.map { convert($0, context: context.whenInsideLink) })
         case let n as Markdown.Image:
             .image(
                 .init(
                     source: context.imageSource(n.source ?? ""), title: n.title,
-                    alt: n.children.map { convert($0, context: context) }.map(\.plainText).joined()))
+                    alt: n.children.map { convert($0, context: context.whenInsideLink) }
+                        .map(\.plainText).joined()))
         case let n as InlineHTML: .unsupported(kind: .html, source: n.rawHTML)
         default: .unsupported(kind: .other, source: node.format())
         }

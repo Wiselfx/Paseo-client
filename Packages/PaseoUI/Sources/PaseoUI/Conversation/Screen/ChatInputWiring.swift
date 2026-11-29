@@ -41,6 +41,8 @@ struct ChatInputWiring: ViewModifier {
                 controller.seedSavedDraft()
                 controller.displayScale = displayScale
                 controller.dictation.onDraft = { [store] text in store.draft = text }
+                // CH29: a tapped prose command link inserts its token and focuses the field.
+                controller.focusComposer = { focused = true }
             }
             .onChange(of: displayScale) { _, scale in controller.displayScale = scale }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in

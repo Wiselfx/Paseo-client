@@ -45,7 +45,9 @@ extension RichContentBlock {
 /// `home` is the agent's working directory (J2): markdown images `![alt](~/a.png)` that
 /// sat in a paragraph with anything else now render as images, and text the reader sees
 /// gets links for bare URLs (item 3). Nil keeps today's behaviour.
-func richPieces(_ source: String, home: String? = nil) -> [RichPiece] {
+func richPieces(
+    _ source: String, home: String? = nil, references: InlineReferenceContext? = nil
+) -> [RichPiece] {
     // A ```markdown sample with code blocks inside stays one block (`MarkdownFenceNesting`).
     let source = MarkdownFenceNesting.normalized(source)
     var pieces: [RichPiece] = []
@@ -172,7 +174,7 @@ func richPieces(_ source: String, home: String? = nil) -> [RichPiece] {
             pieces.append(.file(path: filePath, utf16Length: unit.utf16.count))
             continue
         }
-        let linked = FilePathLinks.linkifiedForProse(unit)
+        let linked = FilePathLinks.linkifiedForProse(unit, references: references)
         let blocks = RichContentCache.detect(linked)
         // A sole image unit joins the gallery run when only blank text separates it
         // from the previous one (G7). Remote images arrive as blocks here; a sole
