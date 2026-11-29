@@ -47,18 +47,12 @@ struct WorkspaceChangesView: View {
         _collapsedFolders = State(
             initialValue: WorkspaceChangesView.readCollapsedFolders(
                 workspaceId: checkout.workspaceId))
+        _compare = AppStorage(
+            wrappedValue: ChangesCompare.uncommitted, Self.compareKey(checkout.workspaceId))
     }
 
     @Environment(\.toast) private var toast
     @Environment(\.openURL) private var openURL
-
-    init(session: HostSession, checkout: CheckoutStore, agentId: String? = nil) {
-        self.session = session
-        self.checkout = checkout
-        self.agentId = agentId
-        _compare = AppStorage(
-            wrappedValue: ChangesCompare.uncommitted, Self.compareKey(checkout.workspaceId))
-    }
 
     /// The key the comparison is remembered under for one workspace.
     private static func compareKey(_ workspaceId: String) -> String {
