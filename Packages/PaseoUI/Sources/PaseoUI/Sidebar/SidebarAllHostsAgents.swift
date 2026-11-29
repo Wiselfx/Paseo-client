@@ -53,7 +53,7 @@ struct SidebarAllHostsAgents: View {
     }
 
     /// Hands the rows to the simulator harness when one is attached (nil in the app).
-    private func recordRows(_ agents: [AggregatedAgent]) {
+    @MainActor private func recordRows(_ agents: [AggregatedAgent]) {
         guard let sink = SidebarAllHostsProbe.renderedRows else { return }
         sink(
             agents.map { row in
