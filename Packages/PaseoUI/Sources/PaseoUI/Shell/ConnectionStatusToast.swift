@@ -11,7 +11,8 @@ struct ConnectionStatusToast: View {
     let session: HostSession
     let toast: ToastCenter
 
-    @Environment(\.scenePhase) private var scenePhase
+    /// SA47: background hosts wake with the primary. Nil outside the app.
+    @Environment(\.hostSwitch) private var hostSwitch
 
     private enum Phase: Equatable {
         case connected
@@ -34,9 +35,6 @@ struct ConnectionStatusToast: View {
             .accessibilityHidden(true)
             .task(id: phase) { await drive(phase) }
             .task { await watchNetwork() }
-            .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active { session.reconnectNow() }
-            }
             .onDisappear { toast.setStatus(nil) }
     }
 
@@ -67,8 +65,18 @@ struct ConnectionStatusToast: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }
-                session.reconnectNow()
+                reconnectAllHosts()
             }
+        }
+    }
+
+    /// One nudge for the whole fleet when the app knows it, or for this session outside the app
+    /// (previews, the package harness).
+    private func reconnectAllHosts() {
+        if let hostSwitch {
+            hostSwitch.reconnectAll()
+        } else {
+            session.reconnectNow()
         }
     }
 
@@ -76,7 +84,7 @@ struct ConnectionStatusToast: View {
     private func watchNetwork() async {
         let monitor = NetworkPathMonitor()
         monitor.onChange = { _, _, _, offline in
-            if !offline { session.reconnectNow() }
+            if !offline { reconnectAllHosts() }
         }
         // Lives as long as this view; cancellation ends the sleep and releases the monitor.
         while !Task.isCancelled {

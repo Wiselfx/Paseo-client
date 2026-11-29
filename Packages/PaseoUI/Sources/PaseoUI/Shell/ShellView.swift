@@ -96,6 +96,7 @@ public struct ShellView: View {
     @Environment(\.themeChoice) private var themeChoice
     @Environment(\.accent) private var accent
     @Environment(\.hostSwitch) private var hostSwitch
+    @Environment(\.hostFleet) private var hostFleet
     @Environment(\.notificationActions) private var notificationActions
 
     public init(
@@ -212,6 +213,7 @@ public struct ShellView: View {
                 .environment(\.shellDrawer, drawer)
                 .environment(\.toast, toastCenter)
                 .environment(\.hostSwitch, hostSwitch)
+                .environment(\.hostFleet, hostFleet)
                 .environment(\.codeSizeStep, codeSizeStep)
                 .environment(\.pureBlack, pureBlack)
                 .environment(\.themeChoice, themeChoice)

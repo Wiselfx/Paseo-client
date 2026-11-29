@@ -336,7 +336,7 @@ struct SettingsRoot: View {
         case .general: GeneralPage(session: session)
         case .sidebar: SidebarPage()
         case .terminal: TerminalPage(session: session)
-        case .hosts: HostsPage(session: session)
+        case .hosts: HostsPage()
         case .hostDetail(let id): HostDetailPage(session: session, hostID: id)
         default:
             if let activeSession {
