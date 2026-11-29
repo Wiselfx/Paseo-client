@@ -113,7 +113,7 @@ final class StatusLineHarnessTests: XCTestCase {
                             height, first, accuracy: 0.5,
                             "\(testCase.name) at \(key): row is \(height) pt, the short row is \(first) pt")
                     }
-                    rows.append(Row(name: "\(testCase.name) | \(key)", phrase: phrase, heights: heights))
+                    rows.append(Row(name: "\(testCase.name), \(key)", phrase: phrase, heights: heights))
                 }
 
                 // The control: the same row with the raw command and no line limit, as it used to be.
@@ -174,6 +174,8 @@ final class StatusLineHarnessTests: XCTestCase {
 
     private static func host<Content: View>(_ content: Content, width: Double, margin: Double = 16) -> Hosted {
         let controller = UIHostingController(rootView: content.padding(.horizontal, margin))
+        // The window's own safe area (about 62 pt at the top without a scene) is not the row's.
+        controller.safeAreaRegions = []
         let frame = CGRect(x: 0, y: 0, width: width, height: 400)
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {

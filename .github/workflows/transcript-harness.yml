@@ -140,6 +140,9 @@ jobs:
             echo "::error::Neither PaseoUI-Package nor PaseoUI is listed by xcodebuild -list"
             exit 1
           fi
+          # One or several space-separated TestTarget/TestClass[/TestMethod] identifiers.
+          ONLY_TESTING_ARGS=""
+          for T in $ONLY_TESTING; do ONLY_TESTING_ARGS="$ONLY_TESTING_ARGS -only-testing:$T"; done
           STATUS=1
           for S in $CANDIDATES; do
             echo "::notice::xcodebuild test -scheme $S"
@@ -153,7 +156,7 @@ jobs:
               -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \
               -resultBundlePath "$XCRESULT" \
               -parallel-testing-enabled NO \
-              -only-testing:"$ONLY_TESTING" \
+              $ONLY_TESTING_ARGS \
               -skipPackagePluginValidation \
               -skipMacroValidation \
               CODE_SIGNING_ALLOWED=NO \
