@@ -54,6 +54,8 @@ struct WorkspaceFileViewer: View {
     @State private var pendingExit: ExitAction?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
+    @AppStorage(ClaudeSyntaxTheme.storageKey) private var syntaxTheme =
+        ClaudeSyntaxTheme.defaultValue.rawValue
     /// The viewer's laid-out size, read once per resize (not per scroll frame). Image decoding
     /// and syntax bounds derive from it; no `UIScreen` lookup.
     @State private var stageSize: CGSize = .zero
@@ -61,6 +63,9 @@ struct WorkspaceFileViewer: View {
 
     private var files: WorkspaceFiles { checkout.files }
     private var fileName: String { WorkspaceFileFormat.lastComponent(relPath) }
+    private var syntaxChoice: ClaudeSyntaxTheme {
+        ClaudeSyntaxTheme(rawValue: syntaxTheme) ?? .defaultValue
+    }
     private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mdwn", "mdx"]
     private static let htmlExtensions: Set<String> = ["html", "htm"]
 
@@ -123,6 +128,7 @@ struct WorkspaceFileViewer: View {
             path: file.path,
             revision: file.revision ?? file.modifiedAt,
             dark: colorScheme == .dark,
+            syntaxTheme: syntaxChoice,
             pixelBudget: budget)
     }
 
@@ -285,7 +291,7 @@ struct WorkspaceFileViewer: View {
         // `.task(id:)` fires again then, so this returns instead of decoding twice.
         guard let key = renderKey else { return }
         let language = language(for: file.path)
-        let theme: ClaudeCodeSyntaxTheme = colorScheme == .dark ? .dark : .light
+        let theme = syntaxChoice.resolved(dark: colorScheme == .dark)
         let maxPixel = max(key.pixelBudget, 512)
         let model = await FileRenderModel.make(
             file: file, language: language, theme: theme, maxPixel: maxPixel)

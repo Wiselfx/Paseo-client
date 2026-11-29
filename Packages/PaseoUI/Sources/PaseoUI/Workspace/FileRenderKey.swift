@@ -14,6 +14,9 @@ struct FileRenderKey: Hashable {
     let path: String
     let revision: String
     let dark: Bool
+    /// The user's syntax theme; a change re-highlights a text file. (An image open at that moment
+    /// re-decodes too, which is rare and cheap compared with a stale highlight.)
+    let syntaxTheme: ClaudeSyntaxTheme
     /// The largest edge, in pixels, that `DecodedFile` downscales a raster image to. Zero for every
     /// other kind, which never reads it, so their key is the same at any viewer size.
     let pixelBudget: Int

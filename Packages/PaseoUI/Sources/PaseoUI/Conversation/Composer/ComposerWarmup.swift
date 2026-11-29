@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Foundation
 import UIKit
 
 /// Touches, once and at idle, what the first composer / new-session / code-block appearance would
@@ -19,11 +20,14 @@ enum ComposerWarmup {
             PaseoPerf.measure("warm.composer") { warmComposerField() }
             try? await Task.sleep(for: .milliseconds(300))
             PaseoPerf.measure("warm.symbols") { warmSymbols() }
-            // Off main: the actor builds one engine per theme on first use.
+            // Off main: the actor builds one engine per theme on first use. Warm the user's
+            // chosen syntax theme in both schemes, so a later appearance switch is free too.
+            let raw = UserDefaults.standard.string(forKey: ClaudeSyntaxTheme.storageKey) ?? ""
+            let choice = ClaudeSyntaxTheme(rawValue: raw) ?? .defaultValue
             _ = await CodeHighlighter.shared.highlight(
-                "let a = 1", language: "swift", theme: .dark)
+                "let a = 1", language: "swift", theme: choice.resolved(dark: true))
             _ = await CodeHighlighter.shared.highlight(
-                "let a = 1", language: "swift", theme: .light)
+                "let a = 1", language: "swift", theme: choice.resolved(dark: false))
         }
     }
 
