@@ -67,6 +67,9 @@ public final class HostSession {
     public let importSession: ImportSessionStore
     /// Forge issue/PR search for the composer's attach picker (M12).
     public let forgeSearch: ForgeSearchStore
+    /// Daemon dictation stream senders (DV2). The chat and draft composers each own one; the
+    /// session broadcasts the daemon's `dictation_stream_*` pushes to them.
+    let dictationStreams: DictationStreamDispatcher
 
     /// Assembles the daemon's streamed file reads (`FileBegin`/`FileChunk…`/`FileEnd`), keyed by
     /// request id. One per connection: every checkout's file store registers its reads here, and
@@ -96,6 +99,30 @@ public final class HostSession {
             break
         }
     }
+
+    // MARK: Dictation streaming (DV2)
+
+    /// Whether the daemon advertises dictation readiness (`capabilities.voice.dictation`,
+    /// usable only when enabled with an empty reason). Dictation falls back to the on-device
+    /// recognizer when this is false.
+    public var isDaemonDictationReady: Bool {
+        serverInfo?.capabilities?.voice?.dictation.isUsable == true
+    }
+
+    /// One composer's daemon dictation sender. Reused across recordings; registered so the
+    /// session can route `dictation_stream_*` pushes and connection changes to it.
+    public func makeDictationStreamSender() -> DictationStreamSender {
+        let sender = DictationStreamSender(
+            client: client,
+            isConnected: { [weak self] in
+                guard let self else { return false }
+                if case .connected = self.connection { return true }
+                return false
+            })
+        dictationStreams.register(sender)
+        return sender
+    }
+
     private var conversations: [String: ConversationStore] = [:]
     /// Parsed `updatedAt` per agent id, kept in step with `agents`, so the sort comparator and the
     /// binary-search insertion never parse a date string.
@@ -118,6 +145,7 @@ public final class HostSession {
     /// so it can show login errors before this exists).
     public init(client: any DaemonClient) {
         self.client = client
+        self.dictationStreams = DictationStreamDispatcher()
         self.binaryFileReads = BinaryFileReads()
         self.terminals = TerminalsStore(client: client)
         self.hostUsage = HostUsageStore(client: client)
@@ -342,6 +370,11 @@ public final class HostSession {
 
     private func handle(state: ConnectionState) async {
         connection = state
+        if case .connected = state {
+            dictationStreams.connectionChanged(isConnected: true)
+        } else {
+            dictationStreams.connectionChanged(isConnected: false)
+        }
         await terminals.handle(connection: state)
         switch state {
         case .connected(let info):
@@ -606,6 +639,44 @@ public final class HostSession {
                 SessionPayloadEnvelope<VoiceInputStatePayload>.self, from: raw
             ).payload {
                 voiceSession.handleVoiceInputState(payload)
+            }
+        case "dictation_stream_ack":
+            if let payload = try? decoder.decode(
+                SessionPayloadEnvelope<DictationStreamAckPayload>.self, from: raw
+            ).payload {
+                dictationStreams.dispatch(
+                    .ack(dictationId: payload.dictationId, ackSeq: payload.ackSeq))
+            }
+        case "dictation_stream_finish_accepted":
+            if let payload = try? decoder.decode(
+                SessionPayloadEnvelope<DictationStreamFinishAcceptedPayload>.self, from: raw
+            ).payload {
+                dictationStreams.dispatch(
+                    .finishAccepted(
+                        dictationId: payload.dictationId, timeoutMs: payload.timeoutMs))
+            }
+        case "dictation_stream_partial":
+            if let payload = try? decoder.decode(
+                SessionPayloadEnvelope<DictationStreamPartialPayload>.self, from: raw
+            ).payload {
+                dictationStreams.dispatch(
+                    .partial(dictationId: payload.dictationId, text: payload.text))
+            }
+        case "dictation_stream_final":
+            if let payload = try? decoder.decode(
+                SessionPayloadEnvelope<DictationStreamFinalPayload>.self, from: raw
+            ).payload {
+                dictationStreams.dispatch(
+                    .final(dictationId: payload.dictationId, text: payload.text))
+            }
+        case "dictation_stream_error":
+            if let payload = try? decoder.decode(
+                SessionPayloadEnvelope<DictationStreamErrorPayload>.self, from: raw
+            ).payload {
+                dictationStreams.dispatch(
+                    .error(
+                        dictationId: payload.dictationId, error: payload.error,
+                        retryable: payload.retryable))
             }
         default:
             break
