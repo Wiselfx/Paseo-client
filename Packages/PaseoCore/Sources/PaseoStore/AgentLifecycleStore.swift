@@ -69,6 +69,29 @@ public final class AgentLifecycleStore {
         }
     }
 
+    /// One page of the host's history search, with each agent's project placement.
+    ///
+    /// Search runs on the host, which forgives typos (`FetchAgentHistoryRequest.search`); callers
+    /// gate on the `agentHistorySearch` feature so a host that predates it is never asked. Does
+    /// not touch `entries`: the History screen's pages and the command center's query stay
+    /// independent, and a failed search is nil — a keystroke is no place for an error banner.
+    public func searchHistory(
+        _ query: String, limit: Int = FetchAgentsRequest.maxPageLimit
+    ) async -> (agents: [AgentSnapshot], placements: [String: ProjectPlacement])? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (agents: [], placements: [:]) }
+        do {
+            let response = try await client.send(
+                FetchAgentHistoryRequest(search: trimmed, page: .init(limit: limit)))
+            return (
+                agents: response.entries.map(\.agent),
+                placements: Self.placements(from: response.entries)
+            )
+        } catch {
+            return nil
+        }
+    }
+
     /// Brings an archived agent back to life (`refresh_agent_request`, the upstream unarchive).
     /// The entry is flipped to live locally.
     @discardableResult
@@ -185,6 +208,18 @@ public final class AgentLifecycleStore {
             actionError = paseoStoreErrorText(caught)
             return false
         }
+    }
+
+    /// Project placement per agent id from one history page. Agents the daemon placed nowhere
+    /// (a loose session, for example) have no entry.
+    private static func placements(
+        from entries: [FetchAgentsRequest.Response.Entry]
+    ) -> [String: ProjectPlacement] {
+        var placements: [String: ProjectPlacement] = [:]
+        for entry in entries {
+            if let project = entry.project { placements[entry.agent.id] = project }
+        }
+        return placements
     }
 
     private func patch(_ agentId: String, _ mutate: (inout AgentSnapshot) -> Void) {

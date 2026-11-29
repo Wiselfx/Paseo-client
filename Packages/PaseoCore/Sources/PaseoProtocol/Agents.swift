@@ -97,6 +97,17 @@ public struct ProjectPlacement: Sendable, Hashable, Decodable {
     public var projectKey: String
     public var projectName: String
     public var workspaceName: String?
+    /// Where the workspace lives on disk. Optional: older payloads omit it, and the
+    /// archived-workspace search falls back to the agent's `cwd` when it is missing.
+    public var checkout: ProjectCheckout?
+
+    /// The checkout fields the archived-workspace list reads: the project is a git checkout and
+    /// its current branch. Source: `ProjectCheckoutLitePayloadSchema` (messages.ts:4444-4514).
+    public struct ProjectCheckout: Sendable, Hashable, Decodable {
+        public var cwd: String?
+        public var isGit: Bool?
+        public var currentBranch: String?
+    }
 }
 
 public struct FetchAgentsRequest: PaseoRequest {

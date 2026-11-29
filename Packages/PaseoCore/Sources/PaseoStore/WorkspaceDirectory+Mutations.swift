@@ -156,19 +156,44 @@ extension WorkspaceDirectory {
             setActionError("This daemon cannot undo archives.")
             return false
         }
+        return await sendArchiveRestore(workspaceId, rejection: "The archive could not be undone.")
+    }
+
+    /// Restores an archived workspace the user picked from search, not only the one the Undo toast
+    /// holds. The daemon treats this as an archive undo: it cancels an in-flight archive, otherwise
+    /// restores the workspace record and the archived agents that archive took down (recreating a
+    /// worktree whose folder is gone). The restored row arrives on the `workspace_update` push, or
+    /// from the snapshot when this is the archive the client still holds.
+    @discardableResult
+    public func restoreArchivedWorkspace(_ workspaceId: String) async -> Bool {
+        guard supportsWorkspaceArchiveUndo else {
+            setActionError("This daemon cannot restore archived workspaces.")
+            return false
+        }
+        return await sendArchiveRestore(
+            workspaceId, rejection: "The workspace could not be restored.")
+    }
+
+    /// Sends the archive-undo/restore request shared by Undo and the archived-workspace search, and
+    /// puts the local snapshot back when it is this row. One helper, so the two entry points cannot
+    /// drift.
+    private func sendArchiveRestore(_ workspaceId: String, rejection: String) async -> Bool {
         do {
-            let response = try await client.send(WorkspaceArchiveUndoRequest(workspaceId: workspaceId))
+            let response = try await client.send(
+                WorkspaceArchiveUndoRequest(workspaceId: workspaceId))
             guard response.accepted else {
-                setActionError(response.error ?? "The archive could not be undone.")
+                setActionError(response.error ?? rejection)
                 return false
             }
-            if let snapshot = lastArchiveSnapshot,
-                snapshot.id == workspaceId,
-                !workspaces.contains(where: { $0.id == workspaceId })
-            {
-                restoreWorkspace(snapshot)
+            if let snapshot = lastArchiveSnapshot, snapshot.id == workspaceId {
+                if !workspaces.contains(where: { $0.id == workspaceId }) {
+                    restoreWorkspace(snapshot)
+                }
+                // A snapshot for this workspace is spent whether or not it was needed: the
+                // daemon's push may already have re-added the row. A snapshot for another
+                // workspace (a search restore never holds one) is left alone.
+                lastArchiveSnapshot = nil
             }
-            lastArchiveSnapshot = nil
             setActionError(nil)
             return true
         } catch {

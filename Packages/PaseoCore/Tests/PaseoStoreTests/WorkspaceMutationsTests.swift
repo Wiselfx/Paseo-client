@@ -518,6 +518,95 @@ struct WorkspaceMutationsTests {
         #expect(directory.workspace(id: workspace.id) != nil)
     }
 
+    @Test func undoClearsTheSnapshotWhenThePushReAddedTheRowFirst() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: [
+            "workspaceArchiveUndo": true,
+        ]))
+        let workspace = try Load.sandboxWorkspace()
+        directory.apply(.upsert(workspace, seq: nil))
+
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+        _ = await directory.archiveWorkspaceWithUndo(workspace.id)
+        #expect(directory.lastArchiveSnapshot != nil)
+
+        // The daemon's `workspace_update` re-adds the row before the undo returns, so the
+        // snapshot is not used — but it must not outlive the undo either.
+        directory.apply(.upsert(workspace, seq: nil))
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: true,
+                error: nil)
+        }
+
+        let undone = await directory.undoArchive(workspace.id)
+
+        #expect(undone)
+        #expect(directory.lastArchiveSnapshot == nil)
+    }
+
+    // MARK: Restore an archived workspace
+
+    @Test func restoreArchivedWorkspaceSendsArchiveUndo() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: ["workspaceArchiveUndo": true]))
+        let workspace = try Load.sandboxWorkspace()
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: true,
+                error: nil)
+        }
+
+        let restored = await directory.restoreArchivedWorkspace(workspace.id)
+
+        #expect(restored)
+        #expect(directory.actionError == nil)
+        let sent = try #require(client.requests(WorkspaceArchiveUndoRequest.self).first)
+        #expect(sent.workspaceId == workspace.id)
+    }
+
+    @Test func restoreArchivedWorkspaceIsGatedOnTheFeature() async throws {
+        let client = FakeDaemonClient()
+        let directory = WorkspaceDirectory(client: client)
+        directory.update(serverInfo: try serverInfo(features: [:]))
+
+        let restored = await directory.restoreArchivedWorkspace("wks_fixture")
+
+        #expect(!restored)
+        #expect(directory.actionError != nil)
+        #expect(client.requests(WorkspaceArchiveUndoRequest.self).isEmpty)
+    }
+
+    @Test func restoreArchivedWorkspaceSurfacesTheDaemonError() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: ["workspaceArchiveUndo": true]))
+
+        client.on(WorkspaceArchiveUndoRequest.self) { request in
+            WorkspaceArchiveUndoRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                accepted: false,
+                error: "workspace no longer known")
+        }
+
+        let restored = await directory.restoreArchivedWorkspace("wks_gone")
+
+        #expect(!restored)
+        #expect(directory.actionError == "workspace no longer known")
+    }
+
     // MARK: Fixtures
 
     @Test func mutationFixturesDecode() throws {

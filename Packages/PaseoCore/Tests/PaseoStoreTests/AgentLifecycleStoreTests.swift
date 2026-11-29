@@ -102,6 +102,25 @@ struct AgentLifecycleStoreTests {
         #expect(store.error == nil)
     }
 
+    @Test func searchHistorySendsTheQueryAndReturnsPlacements() async throws {
+        let page = try historyPayload("history_page1")
+        let client = FakeDaemonClient()
+        client.on(FetchAgentHistoryRequest.self) { _ in page }
+        let store = AgentLifecycleStore(client: client)
+
+        let searched = await store.searchHistory("Reply")
+        let result = try #require(searched)
+
+        #expect(result.agents.map(\.id) == ["00000000-0000-0000-0000-000000000002"])
+        let placement = result.placements["00000000-0000-0000-0000-000000000002"]
+        #expect(placement?.workspaceName == "Reply with ready")
+        #expect(placement?.checkout?.currentBranch == "main")
+        // The history pages the screen loaded are left alone.
+        #expect(store.entries.isEmpty)
+        let sent = try #require(client.requests(FetchAgentHistoryRequest.self).first)
+        #expect(sent.search == "Reply")
+    }
+
     @Test func loadMoreAppendsAndDeduplicates() async throws {
         let page1 = try historyPayload("history_page1")
         let page2 = try historyPayload("history_page2")

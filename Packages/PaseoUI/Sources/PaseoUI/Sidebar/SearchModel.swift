@@ -22,6 +22,10 @@ import UIKit
         let archived: Bool
         let agent: AgentSnapshot?
         let workspace: WorkspaceDescriptor?
+        /// Set on an archived-workspace row; `workspace` is nil because the directory no longer
+        /// lists it. Activating the row restores it when the host can, then opens its newest
+        /// agent; otherwise it opens that agent directly.
+        let archivedWorkspace: ArchivedWorkspace?
         let fileRow: MentionIndexRow?
         let action: CommandAction?
         let hostEntry: HostSwitchEntry?
@@ -50,6 +54,13 @@ import UIKit
     private var agents: [AgentSnapshot] = []
     private var workspaces: [WorkspaceDescriptor] = []
     private var projects: [WorkspaceProjectDescriptor] = []
+    /// Archived workspaces for the current query, newest archive first. Replaced by the sheet
+    /// after each debounced host search; empty without a query.
+    private var archivedWorkspaces: [ArchivedWorkspace] = []
+    /// True when the host matched `archivedWorkspaces` itself, so its typo-tolerant matches stand
+    /// even where the row does not locally contain the query. False while a previous query's
+    /// results stand in for the next one; those must still match the query on their own.
+    private var archivedMatchedByHost = false
     private var files: MentionIndex?
     private var isLoadingFiles = false
     private var actions: [CommandAction] = []
@@ -80,6 +91,8 @@ import UIKit
         agents: [AgentSnapshot],
         workspaces: [WorkspaceDescriptor],
         projects: [WorkspaceProjectDescriptor],
+        archivedWorkspaces: [ArchivedWorkspace],
+        archivedMatchedByHost: Bool,
         files: MentionIndex?,
         isLoadingFiles: Bool,
         actions: [CommandAction],
@@ -91,6 +104,8 @@ import UIKit
         self.agents = agents
         self.workspaces = workspaces
         self.projects = projects
+        self.archivedWorkspaces = archivedWorkspaces
+        self.archivedMatchedByHost = archivedMatchedByHost
         self.files = files
         self.isLoadingFiles = isLoadingFiles
         self.actions = actions
@@ -154,7 +169,7 @@ import UIKit
             // An empty query shows the same rows under "Recents".
             out.append(Section(header: trimmedQuery.isEmpty ? "Recents" : "Agents", rows: agentRows))
         }
-        let workspaceRows = buildWorkspaceRows()
+        let workspaceRows = buildWorkspaceRows() + buildArchivedWorkspaceRows()
         if !workspaceRows.isEmpty { out.append(Section(header: "Workspaces", rows: workspaceRows)) }
         let projectRows = buildProjectRows()
         if !projectRows.isEmpty { out.append(Section(header: "Projects", rows: projectRows)) }
@@ -220,6 +235,20 @@ import UIKit
             .map { workspaceRow($0.workspace) }
     }
 
+    /// Archived matches, after the active ones, like upstream's command center. Only a query shows
+    /// them: the archived list is a search result, not a browsing surface.
+    private func buildArchivedWorkspaceRows() -> [Result] {
+        let q = trimmedQuery
+        guard !q.isEmpty else { return [] }
+        let activeIds = Set(workspaces.map(\.id))
+        return archivedWorkspaces
+            .filter {
+                !activeIds.contains($0.workspaceId) && (archivedMatchedByHost || $0.matches(q))
+            }
+            .prefix(5)
+            .map(archivedWorkspaceRow)
+    }
+
     private func buildProjectRows() -> [Result] {
         let q = trimmedQuery
         guard !q.isEmpty else { return [] }
@@ -252,7 +281,7 @@ import UIKit
                     title: (mentionRow.path as NSString).lastPathComponent,
                     subtitle: mentionRow.path, symbol: "doc",
                     dot: nil, archived: false, agent: nil, workspace: nil,
-                    fileRow: mentionRow, action: nil, hostEntry: nil)
+                    archivedWorkspace: nil, fileRow: mentionRow, action: nil, hostEntry: nil)
             }
     }
 
@@ -273,7 +302,7 @@ import UIKit
                     title: entry.label, subtitle: nil,
                     symbol: entry.isCurrent ? "checkmark.circle.fill" : "desktopcomputer",
                     dot: nil, archived: false, agent: nil, workspace: nil,
-                    fileRow: nil, action: nil, hostEntry: entry)
+                    archivedWorkspace: nil, fileRow: nil, action: nil, hostEntry: entry)
             }
         }
         return rows
@@ -291,7 +320,8 @@ import UIKit
             id: "agent.\(agent.id)", kind: .agent, title: title,
             subtitle: subtitle.isEmpty ? nil : subtitle, symbol: nil,
             dot: agentDot(agent), archived: agent.archivedAt != nil,
-            agent: agent, workspace: nil, fileRow: nil, action: nil, hostEntry: nil)
+            agent: agent, workspace: nil, archivedWorkspace: nil,
+            fileRow: nil, action: nil, hostEntry: nil)
     }
 
     private func workspaceRow(_ workspace: WorkspaceDescriptor) -> Result {
@@ -305,8 +335,24 @@ import UIKit
         return Result(
             id: "ws.\(workspace.id)", kind: .workspace, title: workspaceTitle(workspace),
             subtitle: meta, symbol: nil, dot: workspaceDot(workspace),
-            archived: false, agent: nil, workspace: workspace, fileRow: nil,
-            action: nil, hostEntry: nil)
+            archived: false, agent: nil, workspace: workspace, archivedWorkspace: nil,
+            fileRow: nil, action: nil, hostEntry: nil)
+    }
+
+    /// An archived workspace found by search. No status dot: an archived workspace runs nothing;
+    /// the subtitle carries the archive time, as upstream's row does.
+    private func archivedWorkspaceRow(_ workspace: ArchivedWorkspace) -> Result {
+        var meta = workspace.projectName ?? ""
+        if let branch = workspace.branch, !branch.isEmpty {
+            meta += meta.isEmpty ? branch : " · \(branch)"
+        }
+        let archivedAgo = PaseoFormat.relative(workspace.archivedAt)
+        meta += meta.isEmpty ? archivedAgo : " · \(archivedAgo)"
+        return Result(
+            id: "archived-ws.\(workspace.workspaceId)", kind: .workspace,
+            title: workspace.name, subtitle: meta.isEmpty ? nil : meta, symbol: "archivebox",
+            dot: nil, archived: true, agent: nil, workspace: nil,
+            archivedWorkspace: workspace, fileRow: nil, action: nil, hostEntry: nil)
     }
 
     private func projectRow(_ project: WorkspaceProjectDescriptor) -> Result {
@@ -318,7 +364,7 @@ import UIKit
             title: project.projectCustomName ?? project.projectDisplayName,
             subtitle: project.projectRootPath, symbol: "folder",
             dot: nil, archived: false, agent: nil, workspace: newest,
-            fileRow: nil, action: nil, hostEntry: nil)
+            archivedWorkspace: nil, fileRow: nil, action: nil, hostEntry: nil)
     }
 
     private func actionRow(_ action: CommandAction) -> Result {
@@ -326,7 +372,7 @@ import UIKit
             id: "action.\(action.rawValue)", kind: .action,
             title: action.title, subtitle: nil, symbol: action.symbol,
             dot: nil, archived: false, agent: nil, workspace: nil,
-            fileRow: nil, action: action, hostEntry: nil)
+            archivedWorkspace: nil, fileRow: nil, action: action, hostEntry: nil)
     }
 
     // MARK: Dots

@@ -42,6 +42,13 @@ struct CommandCenterSheet: View {
     /// A screen this sheet opened: History, Schedules and Usage are always reachable here.
     @State private var screen: Screen?
     @State private var hostExpanded = false
+    /// The host's history search for the settled query, newest archive first. Empty without a
+    /// query: the archived list is a search result, not a browsing surface (upstream SA20).
+    @State private var archivedWorkspaces: [ArchivedWorkspace] = []
+    /// The query those results answer, and whether the host matched it itself. A previous query's
+    /// rows stand in while the next search runs, but must still match that query on their own.
+    @State private var archivedQuery = ""
+    @State private var archivedMatchedByHost = false
 
     enum Screen: String, Identifiable {
         case history
@@ -95,9 +102,26 @@ struct CommandCenterSheet: View {
             selectedIndex = 0
         }
         .task(id: query) {
-            // 100 ms debounce: the sections are rebuilt once per settled query.
+            // 100 ms debounce: the sections are rebuilt once per settled query. The host's
+            // history search takes a further 100 ms (upstream's 200 ms), so typing does not
+            // spend one round trip per keystroke.
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                archivedWorkspaces = []
+                archivedMatchedByHost = false
+                archivedQuery = ""
+            } else {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                let result = await searchArchivedWorkspaces(trimmed)
+                guard !Task.isCancelled else { return }
+                archivedWorkspaces = result.workspaces
+                archivedMatchedByHost = result.matchedByHost
+                archivedQuery = trimmed
+            }
+            refresh()
             model.setQuery(query)
             selectedIndex = 0
         }
@@ -219,8 +243,11 @@ struct CommandCenterSheet: View {
             guard let agent = row.agent else { return }
             openAgent(agent)
         case .workspace:
-            guard let workspace = row.workspace else { return }
-            openWorkspace(workspace)
+            if let archived = row.archivedWorkspace {
+                openArchivedWorkspace(archived)
+            } else if let workspace = row.workspace {
+                openWorkspace(workspace)
+            }
         case .project:
             if let workspace = row.workspace {
                 openWorkspace(workspace)
@@ -248,12 +275,10 @@ struct CommandCenterSheet: View {
             return
         }
         Task {
-            if await session.agentLifecycle.unarchive(agentId: agent.id) {
-                await session.refreshAgents()
-                onOpenAgent(agent.id)
-            } else {
-                showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
+            if await openArchivedAgent(agent.id) {
+                return
             }
+            showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
         }
     }
 
@@ -272,16 +297,79 @@ struct CommandCenterSheet: View {
             .max { SearchModel.recency($0) < SearchModel.recency($1) }
         if let archived = archivedNewest {
             Task {
-                if await session.agentLifecycle.unarchive(agentId: archived.id) {
-                    await session.refreshAgents()
-                    onOpenAgent(archived.id)
-                } else {
-                    showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
+                if await openArchivedAgent(archived.id) {
+                    return
                 }
+                showToast(session.agentLifecycle.actionError ?? "Couldn't open the agent.")
             }
             return
         }
         onNewAgent(workspace)
+    }
+
+    /// Unarchives an agent and opens it, false when the daemon refuses.
+    @discardableResult
+    private func openArchivedAgent(_ agentId: String) async -> Bool {
+        guard await session.agentLifecycle.unarchive(agentId: agentId) else { return false }
+        await session.refreshAgents()
+        onOpenAgent(agentId)
+        return true
+    }
+
+    /// Opens a workspace the user found in the archived results. A host that can restore it
+    /// (`workspaceArchiveUndo`) does so first — that brings back the workspace record and the
+    /// agents its archive took down — then opens its newest agent. A host that cannot, or a
+    /// daemon that rejects the restore (a workspace it no longer knows), opens the newest agent
+    /// directly as upstream does; the chat then offers recovery, instead of the row being a dead
+    /// end.
+    private func openArchivedWorkspace(_ archived: ArchivedWorkspace) {
+        Task {
+            let directory = session.workspaceDirectory
+            var restoreError: String?
+            if directory.supportsWorkspaceArchiveUndo {
+                if await directory.restoreArchivedWorkspace(archived.workspaceId) {
+                    await directory.reload()
+                    await session.refreshAgents()
+                    await session.agentLifecycle.load()
+                    let refreshed = session.agentLifecycle.entries
+                        .filter { $0.workspaceId == archived.workspaceId }
+                        .max { SearchModel.recency($0) < SearchModel.recency($1) }
+                    // The search page that found the workspace may not be the first history page
+                    // the store reloads, so fall back to the agent the row carried.
+                    guard let agentId = refreshed?.id ?? archived.agents.first?.id else {
+                        return
+                    }
+                    if refreshed?.archivedAt != nil || refreshed == nil {
+                        _ = await session.agentLifecycle.unarchive(agentId: agentId)
+                        await session.refreshAgents()
+                    }
+                    onOpenAgent(agentId)
+                    return
+                }
+                restoreError = directory.actionError
+            }
+            if let agent = archived.agents.first, await openArchivedAgent(agent.id) {
+                return
+            }
+            showToast(restoreError ?? "Couldn't open the workspace.")
+        }
+    }
+
+    /// The host's history search folded into archived workspaces. Upstream treats this as a host
+    /// search only: a host that predates `agentHistorySearch`, or a failed query, contributes no
+    /// archived rows (a local page would be stale and partial), so a query shows none.
+    private func searchArchivedWorkspaces(
+        _ query: String
+    ) async -> (workspaces: [ArchivedWorkspace], matchedByHost: Bool) {
+        guard session.serverInfo?.hasFeature("agentHistorySearch") == true,
+            let result = await session.agentLifecycle.searchHistory(query)
+        else { return ([], false) }
+        let activeIds = Set(session.workspaceDirectory.workspaces.map(\.id))
+        return (
+            groupArchivedWorkspaces(
+                entries: result.agents, placements: result.placements,
+                activeWorkspaceIds: activeIds),
+            true)
     }
 
     private func run(_ action: SearchModel.CommandAction) {
@@ -358,6 +446,9 @@ struct CommandCenterSheet: View {
             agents: session.agents,
             workspaces: session.workspaceDirectory.workspaces,
             projects: session.workspaceDirectory.projects,
+            archivedWorkspaces: archivedWorkspaces,
+            archivedMatchedByHost: archivedMatchedByHost
+                && archivedQuery == query.trimmingCharacters(in: .whitespacesAndNewlines),
             files: mentionIndex,
             isLoadingFiles: mentionIndex.isBuilding,
             actions: actionList,
