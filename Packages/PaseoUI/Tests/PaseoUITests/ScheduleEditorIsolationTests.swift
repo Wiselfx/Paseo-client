@@ -71,5 +71,64 @@ struct ScheduleEditorIsolationTests {
             isolation: .local)
         #expect(edits.newAgentConfig == nil)
     }
+
+    // MARK: Policy
+
+    private func project(root: String, kind: WorkspaceProjectKind) -> WorkspaceProjectDescriptor {
+        WorkspaceProjectDescriptor(
+            projectId: "p-\(root)", projectDisplayName: "Repo", projectRootPath: root,
+            projectKind: kind)
+    }
+
+    @Test func targetKindUsesTheProjectListWhenNoWorkspaceIsOpen() {
+        // A schedule whose project's workspaces were all archived still appears in `projects`,
+        // and upstream resolves it through its project targets.
+        let kind = ScheduleIsolationPolicy.targetKind(
+            cwd: "/repo", workspaces: [],
+            projects: [project(root: "/repo", kind: .git)])
+        #expect(kind == .git)
+    }
+
+    @Test func targetKindIsNilWhenNoProjectMatches() {
+        let kind = ScheduleIsolationPolicy.targetKind(
+            cwd: "/elsewhere", workspaces: [],
+            projects: [project(root: "/repo", kind: .git)])
+        #expect(kind == nil)
+    }
+
+    @Test func worktreeNeedsGitAndASupportingHost() {
+        let gitProjects = [project(root: "/repo", kind: .git)]
+        #expect(
+            ScheduleIsolationPolicy.canUseWorktree(
+                cwd: "/repo", workspaces: [], projects: gitProjects,
+                supportsWorkspaceOptions: true))
+        #expect(
+            !ScheduleIsolationPolicy.canUseWorktree(
+                cwd: "/repo", workspaces: [], projects: gitProjects,
+                supportsWorkspaceOptions: false))
+        #expect(
+            !ScheduleIsolationPolicy.canUseWorktree(
+                cwd: "/repo", workspaces: [],
+                projects: [project(root: "/repo", kind: .nonGit)],
+                supportsWorkspaceOptions: true))
+    }
+
+    @Test func storedWorktreeIsPreservedUntilTheDirectoryLoads() {
+        #expect(
+            ScheduleIsolationPolicy.effective(
+                stored: .worktree, canUseWorktree: false, hasLoaded: false) == .worktree)
+    }
+
+    @Test func storedWorktreeDowngradesOnceTheDirectoryProvesItUnavailable() {
+        #expect(
+            ScheduleIsolationPolicy.effective(
+                stored: .worktree, canUseWorktree: false, hasLoaded: true) == .local)
+        #expect(
+            ScheduleIsolationPolicy.effective(
+                stored: .worktree, canUseWorktree: true, hasLoaded: true) == .worktree)
+        #expect(
+            ScheduleIsolationPolicy.effective(
+                stored: .local, canUseWorktree: true, hasLoaded: true) == .local)
+    }
 }
 #endif

@@ -43,20 +43,22 @@ struct ScheduleEditorPage: View {
     private var supportsWorkspaceOptions: Bool {
         session.workspaceDirectory.supportsWorkspaceCreate
     }
-    /// Isolation applies only to a git project on a host that can create worktrees. A stored
-    /// worktree choice stays selected, but reads as local when it no longer applies, as upstream
-    /// does once the project and host are known.
+    /// Isolation applies only to a git project on a host that can create worktrees. The project
+    /// list resolves a target whose workspaces are all archived, which the open workspace list
+    /// alone would miss.
     private var canUseWorktreeIsolation: Bool {
-        supportsWorkspaceOptions
-            && workspaces.first(where: { $0.cwd == fields.cwd })?.projectKind == .git
+        ScheduleIsolationPolicy.canUseWorktree(
+            cwd: fields.cwd, workspaces: workspaces,
+            projects: session.workspaceDirectory.projects,
+            supportsWorkspaceOptions: supportsWorkspaceOptions)
     }
     /// What the payload carries. A stored worktree choice is kept until the directory is known,
-    /// so a save during the first load does not downgrade it; once there is a workspace list and
+    /// so a save during the first load does not downgrade it; once the directory is known and
     /// the selected directory is not a git project, it reads as local, as upstream does.
     private var effectiveIsolation: ScheduleIsolation {
-        guard fields.isolation == .worktree else { return .local }
-        if canUseWorktreeIsolation || workspaces.isEmpty { return .worktree }
-        return .local
+        ScheduleIsolationPolicy.effective(
+            stored: fields.isolation, canUseWorktree: canUseWorktreeIsolation,
+            hasLoaded: session.workspaceDirectory.hasLoaded)
     }
     var catalog: AgentControlStore { session.agentControl }
 
