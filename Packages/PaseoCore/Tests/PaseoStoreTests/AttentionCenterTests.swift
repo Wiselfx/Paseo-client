@@ -261,6 +261,94 @@ struct AttentionCenterTests {
         #expect(AttentionNotificationKeys.Event.agentFinished.isEnabled(in: defaults))
     }
 
+    // MARK: Plugin notification preferences (SN18)
+
+    @Test func pluginEntriesUnionInstalledAndMutedIdsSortedWithNames() {
+        // Upstream `collectNotificationPlugins`: installed/configured plugins and muted IDs
+        // unioned by ID, sorted, a display name winning over the bare ID.
+        let entries = AttentionNotificationKeys.Plugin.entries(
+            installed: [
+                (id: "server-pipeline", name: "Server Pipeline"),
+                (id: "shared-plugin", name: "Shared Plugin"),
+                (id: "headless-id-only", name: nil),
+                (id: "shared-plugin", name: nil),
+                (id: "client-only-plugin", name: nil),
+                (id: "  ", name: "blank id is dropped"),
+            ],
+            muted: ["removed-muted-plugin", "server-pipeline"])
+
+        #expect(
+            entries.map(\.id) == [
+                "client-only-plugin", "headless-id-only", "removed-muted-plugin",
+                "server-pipeline", "shared-plugin",
+            ])
+        #expect(
+            entries.map(\.label) == [
+                "client-only-plugin", "headless-id-only", "removed-muted-plugin",
+                "Server Pipeline", "Shared Plugin",
+            ])
+    }
+
+    @Test func pluginPreferencesDefaultOnAndNormalizeSavedMutes() throws {
+        let suiteName = "AttentionCenterTests.pluginNotifications"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(AttentionNotificationKeys.Plugin.isEnabled(in: defaults))
+        #expect(AttentionNotificationKeys.Plugin.muted(in: defaults).isEmpty)
+        #expect(!AttentionNotificationKeys.Plugin.isMuted("ci-plugin", in: defaults))
+
+        AttentionNotificationKeys.Plugin.setMuted(" ci-plugin ", true, in: defaults)
+        #expect(AttentionNotificationKeys.Plugin.muted(in: defaults) == ["ci-plugin"])
+        #expect(AttentionNotificationKeys.Plugin.isMuted("ci-plugin", in: defaults))
+
+        AttentionNotificationKeys.Plugin.setMuted("alerts-plugin", true, in: defaults)
+        #expect(
+            AttentionNotificationKeys.Plugin.muted(in: defaults)
+                == ["alerts-plugin", "ci-plugin"])
+
+        AttentionNotificationKeys.Plugin.setMuted("ci-plugin", false, in: defaults)
+        #expect(AttentionNotificationKeys.Plugin.muted(in: defaults) == ["alerts-plugin"])
+
+        // Whole-list write trims, drops blanks, de-duplicates and sorts, as upstream normalizes.
+        AttentionNotificationKeys.Plugin.setMuted([" b ", "", "a", "a"], in: defaults)
+        #expect(AttentionNotificationKeys.Plugin.muted(in: defaults) == ["a", "b"])
+
+        // A malformed stored value reads as the default empty list.
+        defaults.set("not-an-array", forKey: AttentionNotificationKeys.Plugin.mutedKey)
+        #expect(AttentionNotificationKeys.Plugin.muted(in: defaults).isEmpty)
+
+        AttentionNotificationKeys.Plugin.setEnabled(false, in: defaults)
+        #expect(!AttentionNotificationKeys.Plugin.isEnabled(in: defaults))
+    }
+
+    @Test func pluginDeliveryHonoursMasterPluginSwitchAndMute() throws {
+        let suiteName = "AttentionCenterTests.pluginDelivery"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Upstream `shouldDeliverNotification` for a plugin target: master, then plugin switch,
+        // then the per-plugin mute.
+        #expect(AttentionNotificationKeys.Plugin.shouldDeliver(pluginID: "p", in: defaults))
+
+        AttentionNotificationKeys.Plugin.setMuted("p", true, in: defaults)
+        #expect(!AttentionNotificationKeys.Plugin.shouldDeliver(pluginID: "p", in: defaults))
+        #expect(AttentionNotificationKeys.Plugin.shouldDeliver(pluginID: "q", in: defaults))
+
+        AttentionNotificationKeys.Plugin.setMuted("p", false, in: defaults)
+        AttentionNotificationKeys.Plugin.setEnabled(false, in: defaults)
+        #expect(!AttentionNotificationKeys.Plugin.shouldDeliver(pluginID: "p", in: defaults))
+
+        AttentionNotificationKeys.Plugin.setEnabled(true, in: defaults)
+        defaults.set(false, forKey: AttentionNotificationKeys.enabled)
+        #expect(!AttentionNotificationKeys.Plugin.shouldDeliver(pluginID: "p", in: defaults))
+        #expect(
+            !AttentionNotificationKeys.Plugin.shouldDeliver(
+                pluginID: "p", notificationsEnabled: false, in: defaults))
+    }
+
     @Test func targetUserInfoRoundTrips() throws {
         let agent = AttentionTarget.agent("agent_1", workspaceId: "wks_1")
         let restoredAgent = try #require(AttentionTarget(userInfo: agent.userInfo))

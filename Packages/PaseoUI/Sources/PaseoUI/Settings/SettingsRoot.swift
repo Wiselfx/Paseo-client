@@ -111,7 +111,7 @@ struct SettingsRoot: View {
 
     @ViewBuilder private func destination(_ route: SettingsRoute) -> some View {
         switch route {
-        case .general: GeneralPage()
+        case .general: GeneralPage(session: session)
         case .sidebar: SidebarPage()
         case .terminal: TerminalPage()
         case .overview: OverviewPage(session: session)
