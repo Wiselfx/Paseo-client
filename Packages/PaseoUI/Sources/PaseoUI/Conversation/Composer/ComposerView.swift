@@ -353,9 +353,12 @@ struct ComposerView: View {
 
     private var composerCard: some View {
         VStack(alignment: .leading, spacing: composerExpanded ? ComposerMetrics.fieldRowGap : 0) {
-            // DV8: the overlay also stays up while a daemon stop waits for its final
-            // transcript, holding the field (and send) until the text is in the draft.
-            if let dictation = activeDictation, dictation.isListening || dictation.isProcessing {
+            // DV8/DV9: the overlay also owns the row while a daemon stop waits for its final
+            // transcript and while a recording has failed, so the field, Send and the mic stay
+            // unreachable and Retry/Discard cannot rewrite a draft that has moved on.
+            if let dictation = activeDictation,
+                dictation.isListening || dictation.isProcessing || dictation.failure != nil
+            {
                 DictationOverlay(
                     dictation: dictation,
                     onCancel: { dictation.cancel() },
@@ -365,12 +368,17 @@ struct ComposerView: View {
                     onAccept: {
                         Task { @MainActor in await dictation.finish(keepingDraft: true) }
                     },
+                    // Upstream fires the send from the transcript callback, so a failed finish
+                    // never sends: send only once the transcript has landed.
                     onAcceptAndSend: {
                         Task { @MainActor in
                             await dictation.finish(keepingDraft: true)
+                            guard dictation.failure == nil else { return }
                             send()
                         }
-                    })
+                    },
+                    onRetry: retryDictation,
+                    onDiscard: { dictation.discardFailure() })
             } else {
                 if composerExpanded, !trayItems.isEmpty {
                     ComposerAttachmentTray(
@@ -382,12 +390,6 @@ struct ComposerView: View {
                 }
                 if composerExpanded, activeDictation?.isDenied == true {
                     ComposerDictationDeniedBanner()
-                }
-                if composerExpanded, let failure = activeDictation?.failure {
-                    ComposerDictationFailureBanner(
-                        failure: failure,
-                        onRetry: retryDictation,
-                        onDiscard: { activeDictation?.discardFailure() })
                 }
                 if composerExpanded, let error = errorText {
                     Text(error)
@@ -537,8 +539,8 @@ struct ComposerView: View {
         controller?.composerPrompt ?? "Message, @files, /commands"
     }
 
-    /// The failure banner's retry: a daemon failure replays its buffered audio; anything else
-    /// starts a new recording.
+    /// The overlay's retry: a daemon failure replays its buffered audio; anything else starts a
+    /// new recording.
     private func retryDictation() {
         activeDictation?.retryAfterFailure(currentDraft: text)
     }
@@ -744,6 +746,12 @@ struct ComposerView: View {
 
     private func send(behavior: String? = nil) {
         focused = false
+        // DV9: a live recording owns the composer, so this is reached with a failure only from
+        // a programmatic send. Drop the failed recording without touching the draft first, so
+        // its Retry/Discard can no longer rewrite what is about to be sent.
+        if let dictation = activeDictation, dictation.failure != nil {
+            dictation.abandonFailure()
+        }
         // DV2: a daemon dictation has not produced its final transcript yet. Send only after
         // it arrives, so the bubble carries the daemon's text rather than the live partial.
         if let dictation = activeDictation, dictation.waitsForDaemonFinalBeforeSend {
