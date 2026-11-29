@@ -15,6 +15,12 @@ final class ComposerUITextView: UITextView {
     /// The field's own layout crossed the band (H3 §2). Called from the layout pass, so the write
     /// that follows is deferred one turn by the bridge.
     var onTallChanged: ((Bool) -> Void)?
+    /// The composer's hardware-key chords (upstream `keyboard-shortcuts.ts`: `model-toggle`,
+    /// `effort-cycle`, `mode-cycle`). They live on the field, so they only fire while it is
+    /// editing — upstream's `message-input` focus scope.
+    var onToggleModel: (() -> Void)?
+    var onCycleEffort: (() -> Void)?
+    var onCycleMode: (() -> Void)?
     /// While true, the card's corner expand control is drawn over the field, so the text column
     /// stops short of it (H3 §2).
     var reservesCornerControl = false {
@@ -193,6 +199,57 @@ final class ComposerUITextView: UITextView {
         placeholderLabel.frame = CGRect(x: inset.left, y: inset.top, width: width, height: height)
         // The text is laid out here: `contentSize` is the whole document at the current width.
         evaluateTallness(contentHeight: contentSize.height)
+    }
+
+    // MARK: Keyboard
+
+    /// The composer's run of chords (CP6): ⌘/ the model picker, ⇧⌘/ the next effort level, and
+    /// ⇧⇥ the next agent mode. Registering them on the field keeps them inside upstream's
+    /// `message-input` focus scope. `wantsPriorityOverSystemBehavior` claims ⇧⇥ before the system
+    /// moves focus with it.
+    ///
+    /// Upstream also marks these three `repeat: false`. A `UIKeyCommand` has no per-command
+    /// autorepeat switch, so a held key still repeats here; each repeat is one more cycle.
+    /// The IME guard is in each action: a claimed shortcut must not fire mid-composition.
+    override var keyCommands: [UIKeyCommand]? {
+        var commands = super.keyCommands ?? []
+        commands.append(priorityCommand(
+            "Toggle model picker", #selector(toggleModelCommand), input: "/",
+            modifierFlags: .command))
+        commands.append(priorityCommand(
+            "Cycle effort", #selector(cycleEffortCommand), input: "/",
+            modifierFlags: [.command, .shift]))
+        commands.append(priorityCommand(
+            "Cycle agent mode", #selector(cycleModeCommand), input: "\t",
+            modifierFlags: .shift))
+        return commands
+    }
+
+    private func priorityCommand(
+        _ title: String, _ action: Selector, input: String, modifierFlags: UIKeyModifierFlags
+    ) -> UIKeyCommand {
+        let command = UIKeyCommand(
+            title: title, action: action, input: input, modifierFlags: modifierFlags)
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
+
+    @objc private func toggleModelCommand() {
+        // Upstream ignores claimed shortcuts while an IME composition is active
+        // (`PaseoHardwareKeyboardModule.isComposingText`); acting here would pull the picker
+        // open under a marked range the input method is drawing.
+        guard markedTextRange == nil else { return }
+        onToggleModel?()
+    }
+
+    @objc private func cycleEffortCommand() {
+        guard markedTextRange == nil else { return }
+        onCycleEffort?()
+    }
+
+    @objc private func cycleModeCommand() {
+        guard markedTextRange == nil else { return }
+        onCycleMode?()
     }
 
     // MARK: Paste

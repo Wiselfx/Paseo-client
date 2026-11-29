@@ -38,6 +38,11 @@ public struct ShellView: View {
     /// Set by a deep link's `open-project` route; the sidebar presents its Add project sheet.
     @State private var addProjectRequested = false
     @State private var composerFocusRequested = false
+    /// The keyboard-shortcuts sheet (⇧⌘H, and the Help page).
+    @State private var showShortcuts = false
+    /// The archive flow the shell's ⇧⌘⌫ uses: the same risk check, undo or confirmation the
+    /// sidebar row and the panel offer (`WorkspaceArchiveActions`).
+    @State private var workspaceArchive = WorkspaceArchiveActions()
     /// The drawer bridge. A class held by `@State`: the container moves the surfaces, so nothing
     /// here changes while a finger is down.
     @State private var drawer = ShellDrawer()
@@ -79,7 +84,14 @@ public struct ShellView: View {
             // The terminal's full screen hides the status bar. The flag lives in this modifier,
             // so toggling it re-evaluates the modifier alone and not the shell's body.
             .modifier(ShellStatusBarHiding(drawer: drawer))
+            // Inside `toastHost` so the shared archive flow can show its undo/error toast. The
+            // same confirmations the sidebar row menu and the panel use, so a ⇧⌘⌫ never archives
+            // a worktree with uncommitted work without saying so.
+            .workspaceArchiveDialogs(workspaceArchive, session: session)
             .toastHost(toastCenter)
+            .sheet(isPresented: $showShortcuts) {
+                KeyboardShortcutsSheet()
+            }
             .background {
                 ShellSessionWatcher(
                     session: session,
@@ -123,6 +135,10 @@ public struct ShellView: View {
     /// so the launch skeleton stays up until the home is decided.
     private func shellDidAppear() {
         drawer.onNewSession = { openNewSession(workspaceId: nil) }
+        drawer.onFocusComposer = { focusComposer() }
+        drawer.onShowShortcuts = { showShortcuts = true }
+        drawer.onArchiveWorkspace = { archiveCurrentWorkspace() }
+        drawer.onPinWorkspace = { togglePinCurrentWorkspace() }
         mentionAction.perform = { mentionInChat($0) }
         session.hostSettings.startPresence(
             focusedAgentId: selectedAgentId, appVisible: scenePhase == .active)
@@ -298,6 +314,41 @@ public struct ShellView: View {
         if text.isEmpty { return mention }
         if text.hasSuffix(" ") || text.hasSuffix("\n") { return text + mention }
         return text + " " + mention
+    }
+
+    // MARK: Keyboard
+
+    /// ⌘L: make the composer the surface on screen and focus it. The focus itself is the
+    /// environment's one-shot request, which the mounted composer consumes and resets.
+    private func focusComposer() {
+        drawer.close()
+        composerFocusRequested = true
+    }
+
+    /// The workspace the screen is showing: the conversation's, or the draft's (`currentWorkspaceId`).
+    private func currentWorkspace() -> WorkspaceDescriptor? {
+        guard let id = currentWorkspaceId else { return nil }
+        return session.workspaceDirectory.workspace(id: id)
+    }
+
+    /// ⇧⌘⌫: archive whatever workspace is on screen, through the same flow as the row menu.
+    private func archiveCurrentWorkspace() {
+        guard let workspace = currentWorkspace() else { return }
+        workspaceArchive.request(workspace, session: session, toast: toastCenter)
+    }
+
+    /// ⇧⌘P: pin or unpin whatever workspace is on screen.
+    private func togglePinCurrentWorkspace() {
+        guard let workspace = currentWorkspace(),
+            session.workspaceDirectory.supportsWorkspacePinning
+        else { return }
+        let directory = session.workspaceDirectory
+        Task {
+            let pinned = await directory.setPinned(workspace.id, !workspace.isPinned)
+            if !pinned {
+                toastCenter.show(directory.actionError ?? "Couldn't change the pin.")
+            }
+        }
     }
 
     // MARK: Reactions

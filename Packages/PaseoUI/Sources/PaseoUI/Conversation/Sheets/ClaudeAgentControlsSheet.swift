@@ -76,6 +76,11 @@ struct ClaudeAgentControlsSheet: View {
         .background(Palette.background)
         .foregroundStyle(Palette.ink)
         .paseoFeedback(.selection, trigger: pickPulse)
+        // ⌘/ closes the picker while it is open (upstream's shared toggle:
+        // `use-keyboard-toggle.ts`, `open && searchFocused => toggle`, and
+        // `keyboard-shortcuts.test.ts:348`). The field that opened it is no longer first
+        // responder once the sheet is up, so the sheet owns the second press.
+        .background { dismissShortcut }
         // The root page scrolls, and `.large` is there for accessibility text sizes and short
         // windows where 430 pt cannot hold its rows.
         .presentationDetents([.height(430), .large])
@@ -95,6 +100,16 @@ struct ClaudeAgentControlsSheet: View {
                 }
             }
         }
+    }
+
+    /// A zero-size button that only registers ⌘/. `dismiss()` is the full dismiss, so the chord
+    /// toggles the picker closed from any page, as upstream's toggle does.
+    private var dismissShortcut: some View {
+        Button("Toggle model picker") { dismiss() }
+            .keyboardShortcut("/", modifiers: .command)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var content: some View {

@@ -546,6 +546,24 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
                 title: "New session", action: #selector(newSessionCommand), input: "n",
                 modifierFlags: .command),
             UIKeyCommand(
+                title: "Focus message input", action: #selector(focusComposerCommand), input: "l",
+                modifierFlags: .command),
+            UIKeyCommand(
+                title: "Start/stop dictation", action: #selector(dictationCommand), input: "d",
+                modifierFlags: .command),
+            UIKeyCommand(
+                title: "Toggle voice mode", action: #selector(voiceCommand), input: "d",
+                modifierFlags: [.command, .shift]),
+            UIKeyCommand(
+                title: "Show keyboard shortcuts", action: #selector(shortcutsCommand),
+                input: "h", modifierFlags: [.command, .shift]),
+            UIKeyCommand(
+                title: "Archive workspace", action: #selector(archiveWorkspaceCommand),
+                input: "\u{8}", modifierFlags: [.command, .shift]),
+            UIKeyCommand(
+                title: "Pin chat", action: #selector(pinWorkspaceCommand), input: "p",
+                modifierFlags: [.command, .shift]),
+            UIKeyCommand(
                 title: "Show sidebar", action: #selector(toggleSidebarCommand), input: "\\",
                 modifierFlags: .command),
             UIKeyCommand(
@@ -562,6 +580,53 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
 
     @objc private func newSessionCommand() {
         drawer.onNewSession?()
+    }
+
+    /// ⌘L: focus the composer (upstream `message-input-focus-cmd-l-mac`).
+    @objc private func focusComposerCommand() {
+        drawer.onFocusComposer?()
+    }
+
+    /// A terminal holds the hardware keyboard. Upstream binds ⌘D, ⇧⌘D and the shortcuts sheet
+    /// with `terminal: false` (`keyboard-shortcuts.ts:1197-1241`, `:969-980`), so the shell must
+    /// not start a composer action while one is focused. Requiring the panel surface ignores a
+    /// terminal that kept first-responder status after the panel closed.
+    private var terminalOwnsKeyboard: Bool {
+        guard drawer.state == .panel, let terminal = PaseoTerminalSurface.hardwareKeyboardOwner
+        else { return false }
+        return terminal.window != nil && terminal.window === view.window
+    }
+
+    /// ⌘D: start or stop dictation (upstream `message-input-dictation-toggle-cmd-d-mac`).
+    @objc private func dictationCommand() {
+        guard !terminalOwnsKeyboard else { return }
+        _ = drawer.composerActions?.toggleDictation()
+    }
+
+    /// ⇧⌘D: start or stop realtime voice (upstream `message-input-voice-toggle-cmd-shift-d-mac`).
+    @objc private func voiceCommand() {
+        guard !terminalOwnsKeyboard else { return }
+        _ = drawer.composerActions?.toggleVoice()
+    }
+
+    /// ⇧⌘H: the shortcuts cheat sheet. Upstream opens it with `Shift+?` when focus is not in a
+    /// text field (`shortcuts-dialog-toggle-question-mark`); a bare `?` command would take the
+    /// character away from every field, and ⇧⌘/ is already the composer's effort cycle, so the
+    /// swipe- and Settings-visible page gets its own chord.
+    @objc private func shortcutsCommand() {
+        guard !terminalOwnsKeyboard else { return }
+        drawer.onShowShortcuts?()
+    }
+
+    /// ⇧⌘⌫: archive the workspace on screen (upstream `workspace.archive`). The command carries
+    /// the modifiers, so plain Delete still edits text.
+    @objc private func archiveWorkspaceCommand() {
+        drawer.onArchiveWorkspace?()
+    }
+
+    /// ⇧⌘P: pin or unpin the workspace on screen (upstream `workspace.pin`).
+    @objc private func pinWorkspaceCommand() {
+        drawer.onPinWorkspace?()
     }
 
     @objc private func toggleSidebarCommand() {

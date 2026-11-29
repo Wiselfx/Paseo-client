@@ -2,12 +2,14 @@
 import PaseoStore
 import SwiftUI
 
-/// Settings → About → Help & support: upstream's help menu (hardware-keyboard shortcuts omitted),
-/// with Run diagnostics pushing the Diagnostics page (audit C #10: Help → Diagnostics nests).
+/// Settings → About → Help & support: upstream's help menu, including the hardware-keyboard
+/// shortcuts reference (`KeyboardShortcutsSheet`), with Run diagnostics pushing the Diagnostics
+/// page (audit C #10: Help → Diagnostics nests).
 struct HelpPage: View {
     let session: HostSession
 
     @Environment(\.openURL) private var openURL
+    @State private var showShortcuts = false
 
     private static let changelogURL = "https://raw.githubusercontent.com/getpaseo/paseo/main/CHANGELOG.md"
     private static let githubIssueURL = "https://github.com/getpaseo/paseo/issues/new"
@@ -20,6 +22,11 @@ struct HelpPage: View {
             Section {
                 PageLink(SettingsRoute.diagnostics, title: "Run diagnostics", systemImage: "stethoscope")
                     .accessibilityIdentifier("help.diagnostics")
+                ListRow(title: "Keyboard shortcuts", systemImage: "keyboard", action: {
+                    showShortcuts = true
+                })
+                .panelRow()
+                .accessibilityIdentifier("help.shortcuts")
                 linkRow("What's new", systemImage: "gift", url: Self.changelogURL)
                     .accessibilityIdentifier("help.whatsNew")
             } header: {
@@ -49,6 +56,9 @@ struct HelpPage: View {
             }
         }
         .inlinePageTitle("Help & support")
+        .sheet(isPresented: $showShortcuts) {
+            KeyboardShortcutsSheet()
+        }
     }
 
     private func linkRow(_ title: String, systemImage: String, url: String) -> some View {

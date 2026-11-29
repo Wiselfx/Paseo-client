@@ -30,6 +30,15 @@ final class ShellDrawer {
     var onSearch: (() -> Void)?
     /// A new session, called by ⌘N.
     var onNewSession: (() -> Void)?
+    /// Focuses the composer, called by ⌘L. The request travels as the environment's
+    /// `composerFocusRequested`, so it reaches a conversation and a draft alike.
+    var onFocusComposer: (() -> Void)?
+    /// Presents the keyboard-shortcuts sheet, called by ⇧⌘H (upstream `shortcuts.dialog.toggle`).
+    var onShowShortcuts: (() -> Void)?
+    /// Archives the workspace on screen, called by ⇧⌘⌫ (upstream `workspace.archive`).
+    var onArchiveWorkspace: (() -> Void)?
+    /// Pins or unpins the workspace on screen, called by ⇧⌘P (upstream `workspace.pin`).
+    var onPinWorkspace: (() -> Void)?
     /// Hides or shows the status bar. The panel's hosting controller is a child of the shell's
     /// container, so its own `statusBarHidden` never reaches the window; the shell applies the
     /// flag at its root instead. Set by `ShellStatusBarHiding`.
@@ -43,6 +52,27 @@ final class ShellDrawer {
     /// Who installed `onEscape`: a disappearing conversation clears only its own handler, never a
     /// newer screen's (the shell swaps screens under `.id(agentId)`).
     private weak var escapeOwner: AnyObject?
+
+    /// The composer's dictation and voice chords. The composer owns both, so it installs these
+    /// while it is mounted; the owner check keeps a disappearing composer from clearing a newer
+    /// one's (`KeyboardShortcutsSheet`, `keyboard-shortcuts.ts:1133-1147`).
+    struct ComposerKeyboardActions {
+        var toggleDictation: @MainActor () -> Bool
+        var toggleVoice: @MainActor () -> Bool
+    }
+    private(set) var composerActions: ComposerKeyboardActions?
+    private weak var composerActionsOwner: AnyObject?
+
+    func installComposerActions(owner: AnyObject, _ actions: ComposerKeyboardActions) {
+        composerActionsOwner = owner
+        composerActions = actions
+    }
+
+    func removeComposerActions(owner: AnyObject) {
+        guard composerActionsOwner === owner else { return }
+        composerActionsOwner = nil
+        composerActions = nil
+    }
 
     /// The terminal's full screen asks for the status bar to go (and come back).
     func setStatusBarHidden(_ hidden: Bool) {

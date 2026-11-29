@@ -76,6 +76,13 @@ struct ComposerView: View {
         case dictation
         case voice
     }
+    /// A chord pressed while the full-screen editor covers the composer. The cover is
+    /// dismissed first, then the chord runs from `onDismiss`, so the picker is never asked to
+    /// present from under a cover that is still going away.
+    private enum FullScreenChord {
+        case model, effort, mode, dictation, voice
+    }
+    @State private var pendingFullScreenChord: FullScreenChord?
 
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var showCameraPicker = false
@@ -187,11 +194,17 @@ struct ComposerView: View {
         // per-agent copy instead).
         .task(id: draftReviewSync) { syncDraftReview() }
         .onAppear {
+            installComposerKeyboard()
+            installDraftEscape()
             guard isDraft else { return }
             draftDictation.host = draftHost
             draftDictation.onDraft = { text = $0 }
         }
         .onDisappear {
+            if let owner = keyboardOwner {
+                shellDrawer?.removeComposerActions(owner: owner)
+                if isDraft { shellDrawer?.removeEscapeHandler(owner: owner) }
+            }
             guard isDraft else { return }
             draftDictation.stop(keepingDraft: true)
         }
@@ -464,12 +477,20 @@ struct ComposerView: View {
         }
         .fullScreenCover(
             isPresented: fullScreenComposerBinding,
-            onDismiss: startRequestedFullScreenVoice
+            onDismiss: {
+                startRequestedFullScreenVoice()
+                runPendingFullScreenChord()
+            }
         ) {
             FullScreenComposer(
                 draft: textBinding,
                 isRunning: store?.isRunning ?? false,
-                voiceControls: fullScreenVoiceControls
+                voiceControls: fullScreenVoiceControls,
+                onToggleModel: { exitFullScreen(.model) },
+                onCycleEffort: { exitFullScreen(.effort) },
+                onCycleMode: { exitFullScreen(.mode) },
+                onToggleDictation: { exitFullScreen(.dictation) },
+                onToggleVoice: { exitFullScreen(.voice) }
             ) { send() }
         }
         .modifier(ComposerSheets(
@@ -597,7 +618,10 @@ struct ComposerView: View {
             expandVisible: $expandVisible,
             // The field gives the control its column back while the control is on screen: written
             // only when the control appears or disappears, never per keystroke.
-            reservesCornerControl: expandControlShown
+            reservesCornerControl: expandControlShown,
+            onToggleModel: { toggleModelPicker() },
+            onCycleEffort: { cycleEffort() },
+            onCycleMode: { cycleMode() }
         ) { images in
             attachPastedImages(images)
         }
@@ -1147,14 +1171,171 @@ struct ComposerView: View {
         controller.attachmentStore.addForge(attachment, to: store.agentId, store: store)
     }
 
+    // MARK: Keyboard
+
+    /// The stable object the drawer compares when the composer installs or removes its dictation
+    /// and voice chords: the conversation's controller, or the draft itself.
+    private var keyboardOwner: AnyObject? {
+        if let controller { return controller }
+        return draftSession
+    }
+
+    /// ⌘D and ⇧⌘D belong to the composer that is on screen (upstream's `message-input.action`
+    /// bindings), so the composer hands the shell their handlers while it is mounted.
+    private func installComposerKeyboard() {
+        guard let shellDrawer, let owner = keyboardOwner else { return }
+        shellDrawer.installComposerActions(
+            owner: owner,
+            ShellDrawer.ComposerKeyboardActions(
+                toggleDictation: { self.toggleDictationShortcut() },
+                toggleVoice: { self.toggleVoiceShortcut() }))
+    }
+
+    /// Escape on the draft screen. `ChatScreen` owns the conversation's Escape (full-screen
+    /// exit, dictation, interrupt), but the draft mounts the same composer with no such screen:
+    /// without this, Escape would leave live dictation running behind its own overlay. The
+    /// full-screen editor leaves first, then dictation cancels; anything else falls through to
+    /// the shell's own Escape.
+    private func installDraftEscape() {
+        guard isDraft, let shellDrawer, let draft = draftSession else { return }
+        shellDrawer.installEscapeHandler(owner: draft) {
+            if self.showDraftFullScreen {
+                self.showDraftFullScreen = false
+                return true
+            }
+            guard self.draftDictation.isListening || self.draftDictation.isStarting else {
+                return false
+            }
+            self.draftDictation.stop(keepingDraft: true)
+            return true
+        }
+    }
+
+    /// A chord pressed in the full-screen editor: close the cover and run the chord on
+    /// `onDismiss`. Upstream exits fullscreen before the action too (`composer/input/input.tsx`
+    /// :988 voice, :1014 dictation), and the picker cannot present from under the cover.
+    private func exitFullScreen(_ chord: FullScreenChord) {
+        pendingFullScreenChord = chord
+        fullScreenComposerBinding.wrappedValue = false
+    }
+
+    /// The chord that closed the full-screen editor, now that the cover is gone.
+    private func runPendingFullScreenChord() {
+        guard let chord = pendingFullScreenChord else { return }
+        pendingFullScreenChord = nil
+        switch chord {
+        case .model: toggleModelPicker()
+        case .effort: cycleEffort()
+        case .mode: cycleMode()
+        case .dictation: _ = toggleDictationShortcut()
+        case .voice: _ = toggleVoiceShortcut()
+        }
+    }
+
+    /// ⌘D (upstream `dictation-toggle`): start dictation, or confirm the transcript and send it.
+    private func toggleDictationShortcut() -> Bool {
+        guard let dictation = activeDictation, !voiceActiveForAgent, voice?.phase != .starting
+        else { return false }
+        if dictation.isListening {
+            dictation.stop(keepingDraft: true)
+            send()
+        } else {
+            dictation.toggle(currentDraft: text)
+        }
+        return true
+    }
+
+    /// ⇧⌘D (upstream `voice-toggle`): start voice mode, or stop it when it is already live. The
+    /// primary button's tap is the mute toggle (`handleVoicePress`); this chord is start/stop.
+    private func toggleVoiceShortcut() -> Bool {
+        // Upstream returns while a start/stop is in flight (`input.tsx:985`); the tap's button
+        // is disabled on the same flag (`primaryIsEnabled`), so the chord must not send a
+        // second `SetVoiceModeRequest` either.
+        guard let store, let voice, controller != nil, !voice.isVoiceSwitching else {
+            return false
+        }
+        if voice.isVoiceMode(for: store.agentId) {
+            Task { _ = await voice.stop() }
+            return true
+        }
+        startVoiceMode()
+        return true
+    }
+
+    // MARK: Cycles
+
+    /// ⌘/ (upstream `model-toggle`): opens the model picker — the agent sheet in a conversation,
+    /// the draft's settings sheet before it exists.
+    private func toggleModelPicker() {
+        focused = false
+        if controller != nil {
+            controller?.sheet = .controls
+        } else {
+            showDraftControls = true
+        }
+    }
+
+    /// ⇧⌘/ (upstream `effort-cycle`): advances to the next thinking level shown by the picker.
+    private func cycleEffort() {
+        if let draft = draftSession, let catalog = draftHost?.agentControl {
+            guard let provider = draft.providerId, let modelId = draft.modelId else { return }
+            let ids = catalog.thinkingOptions(forProvider: provider, modelId: modelId).map(\.id)
+            guard let next = Self.nextChoice(ids, current: draft.thinkingOptionId) else { return }
+            draft.selectThinking(next)
+            return
+        }
+        guard let store, let agent = store.agent,
+            let catalog = controller?.session.agentControl, let modelId = agent.model
+        else { return }
+        let current = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
+        let ids = catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId).map(\.id)
+        guard let next = Self.nextChoice(ids, current: current) else { return }
+        Task { await store.setThinking(next) }
+    }
+
+    /// ⇧⇥ (upstream `mode-cycle`): advances to the next agent mode the agent offers.
+    private func cycleMode() {
+        if let draft = draftSession, let catalog = draftHost?.agentControl {
+            guard let provider = draft.providerId else { return }
+            let ids = catalog.modes(forProvider: provider).map(\.id)
+            guard let next = Self.nextChoice(ids, current: draft.modeId) else { return }
+            draft.selectMode(next)
+            return
+        }
+        guard let store, let agent = store.agent,
+            let catalog = controller?.session.agentControl
+        else { return }
+        let modes = agent.availableModes.isEmpty
+            ? catalog.modes(forProvider: agent.provider) : agent.availableModes
+        guard let next = Self.nextChoice(modes.map(\.id), current: agent.currentModeId) else {
+            return
+        }
+        Task { await store.setMode(next) }
+    }
+
+    /// Upstream `resolveNextChoiceId`: the option after the current one, wrapping; with nothing
+    /// selected it starts from the first, so the first press picks the second option. Nil when
+    /// there is nothing to cycle.
+    private static func nextChoice(_ ids: [String], current: String?) -> String? {
+        guard ids.count > 1 else { return nil }
+        let index = current.flatMap { ids.firstIndex(of: $0) } ?? 0
+        return ids[(index + 1) % ids.count]
+    }
+
     // MARK: Voice
 
     private func toggleVoiceMode() {
-        guard let store, let controller, let voice else { return }
+        guard let store, let voice else { return }
         if voice.isVoiceMode(for: store.agentId) {
             voice.setMuted(!voice.isMuted)
             return
         }
+        startVoiceMode()
+    }
+
+    /// Starts the realtime lane for the open agent, with the same refusals as the tap.
+    private func startVoiceMode() {
+        guard let store, let controller, let voice else { return }
         if store.isRunning {
             controller.showToast("Interrupt the agent before starting voice mode")
             return

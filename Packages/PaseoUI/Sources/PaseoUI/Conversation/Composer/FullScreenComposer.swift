@@ -30,6 +30,15 @@ struct FullScreenComposer: View {
     @Binding var draft: String
     let isRunning: Bool
     var voiceControls = VoiceControls()
+    /// The composer's hardware chords (CP6), so they work while this cover is up. Each closes
+    /// the cover first: upstream exits fullscreen before running the action
+    /// (`composer/input/input.tsx:988` voice, `:1014` dictation), and the caller presents the
+    /// picker only after this cover is gone.
+    var onToggleModel: () -> Void = {}
+    var onCycleEffort: () -> Void = {}
+    var onCycleMode: () -> Void = {}
+    var onToggleDictation: () -> Void = {}
+    var onToggleVoice: () -> Void = {}
     let onSend: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -83,6 +92,10 @@ struct FullScreenComposer: View {
                 }
         }
         .foregroundStyle(Palette.ink)
+        // Zero-size, invisible buttons: their only job is to register the chords with the
+        // presented cover, which is the responder surface while it is up. The text editor is a
+        // different view from the composer's `ComposerUITextView`, so it needs its own host.
+        .background { shortcutCommands }
         .onAppear { focused = true }
     }
 
@@ -111,6 +124,24 @@ struct FullScreenComposer: View {
             dismiss()
         }
         .accessibilityIdentifier("composer.fullscreen.voice")
+    }
+
+    private var shortcutCommands: some View {
+        ZStack {
+            Button("Toggle model picker", action: onToggleModel)
+                .keyboardShortcut("/", modifiers: .command)
+            Button("Cycle effort", action: onCycleEffort)
+                .keyboardShortcut("/", modifiers: [.command, .shift])
+            Button("Cycle agent mode", action: onCycleMode)
+                .keyboardShortcut(.tab, modifiers: .shift)
+            Button("Start/stop dictation", action: onToggleDictation)
+                .keyboardShortcut("d", modifiers: .command)
+            Button("Toggle voice mode", action: onToggleVoice)
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     private func sendAndDismiss() {

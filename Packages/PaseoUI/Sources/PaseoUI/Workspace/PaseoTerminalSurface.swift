@@ -9,6 +9,12 @@ import UIKit
 /// the CPU. `setUseMetal` needs the view in a window, so it is enabled on the first attach. A
 /// device without Metal throws, and the view simply keeps the CoreGraphics renderer.
 final class PaseoTerminalSurface: TerminalView {
+    /// The terminal that currently holds the hardware keyboard, if any. The shell reads this to
+    /// keep the composer's ⌘D / ⇧⌘D (and the shortcuts sheet) out of a focused terminal;
+    /// upstream binds all three with `terminal: false`
+    /// (`packages/app/src/keyboard/keyboard-shortcuts.ts:1197-1241`, `:969-980`).
+    static weak var hardwareKeyboardOwner: PaseoTerminalSurface?
+
     private var triedMetal = false
     private var observingInputModes = false
     private var layoutChosen = false
@@ -42,7 +48,15 @@ final class PaseoTerminalSurface: TerminalView {
         // from its context menu while the keyboard is already up, and that must not undo the layout
         // the user just picked.
         if !isFirstResponder { layoutChosen = false }
-        return super.becomeFirstResponder()
+        let became = super.becomeFirstResponder()
+        if became { Self.hardwareKeyboardOwner = self }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned, Self.hardwareKeyboardOwner === self { Self.hardwareKeyboardOwner = nil }
+        return resigned
     }
 
     /// Input-mode changes reach every view, so this acts only while the terminal holds the keyboard.
