@@ -122,6 +122,42 @@ struct HostSettingsWireTests {
         #expect(value["agentProfiles"] == nil)
     }
 
+    @Test func metadataInstructionsDecodeAndPatchWithoutProviders() throws {
+        let json = #"""
+            {
+              "metadataGeneration": {
+                "providers": [{"provider": "claude", "model": "haiku"}],
+                "instructions": "Write in Simplified Chinese."
+              },
+              "autoArchiveAfterMerge": false,
+              "appendSystemPrompt": ""
+            }
+            """#
+        let config = try JSONDecoder().decode(DaemonConfig.self, from: Data(json.utf8))
+        #expect(config.metadataGeneration?.instructions == "Write in Simplified Chinese.")
+        #expect(config.metadataGeneration?.providers.first?.provider == "claude")
+
+        // An older host omits the key; the read model must not invent a value.
+        let old = try JSONDecoder().decode(
+            DaemonConfig.self,
+            from: Data(#"{"metadataGeneration":{"providers":[]},"appendSystemPrompt":""}"#.utf8))
+        #expect(old.metadataGeneration?.instructions == nil)
+
+        // The patch schema keeps instructions and providers independent: setting instructions
+        // alone must not encode `providers` (that would wipe the configured model), and an
+        // empty string is a real value that clears the saved text.
+        var patch = DaemonConfigPatch()
+        patch.metadataGeneration = .init(instructions: "  Write in Simplified Chinese.  ")
+        var value = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(patch))
+        #expect(value["metadataGeneration"]?["instructions"] == .string("  Write in Simplified Chinese.  "))
+        #expect(value["metadataGeneration"]?["providers"] == nil)
+
+        patch.metadataGeneration = .init(instructions: "")
+        value = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(patch))
+        #expect(value["metadataGeneration"]?["instructions"] == .string(""))
+        #expect(value["metadataGeneration"]?["providers"] == nil)
+    }
+
     @Test func heartbeatAlwaysEncodesTheNullableFocusKeys() throws {
         let heartbeat = ClientHeartbeat(
             deviceType: .mobile, focusedAgentId: nil, lastActivityAt: "2026-11-08T12:00:00.000Z",

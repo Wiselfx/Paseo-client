@@ -7,6 +7,8 @@ import SwiftUI
 struct MetadataPage: View {
     let session: HostSession
 
+    @State private var showInstructionsSheet = false
+
     private var hostSettings: HostSettingsStore { session.hostSettings }
 
     private var isAutomatic: Bool {
@@ -15,6 +17,19 @@ struct MetadataPage: View {
 
     private var configuredProviders: [DaemonConfig.StructuredGenerationProvider] {
         session.hostSettings.config?.metadataGeneration?.providers ?? []
+    }
+
+    private var savedInstructions: String {
+        session.hostSettings.config?.metadataGeneration?.instructions ?? ""
+    }
+
+    /// Upstream collapses every run of whitespace so the saved text fits the row's one-line
+    /// summary; an empty instruction shows nothing.
+    private var instructionsSummary: String? {
+        let collapsed = savedInstructions
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return collapsed.isEmpty ? nil : collapsed
     }
 
     private var modelLabel: String {
@@ -52,6 +67,20 @@ struct MetadataPage: View {
                     Text("Model")
                 }
             }
+            // COMPAT(metadataGenerationInstructions): daemon v0.18.0. An older host drops the
+            // field on patch, so the editor stays hidden instead of saving a no-op.
+            if hostSettings.supportsMetadataInstructions {
+                Section {
+                    ListRow(
+                        title: "Instructions",
+                        subtitle: "Applied to all generated metadata on this host",
+                        accessory: .disclosure(instructionsSummary),
+                        action: { showInstructionsSheet = true }
+                    )
+                    .accessibilityIdentifier("settings.metadata.instructions")
+                    .panelRow()
+                }
+            }
             if let error = hostSettings.error {
                 Section {
                     InlineBanner(
@@ -63,6 +92,10 @@ struct MetadataPage: View {
         }
         .inlinePageTitle("Metadata")
         .refreshable { await hostSettings.load() }
+        .sheet(isPresented: $showInstructionsSheet) {
+            MetadataInstructionsSheet(
+                hostSettings: hostSettings, instructions: savedInstructions)
+        }
     }
 
     /// The two modes: Automatic writes an empty provider list; Manual pushes the model picker,

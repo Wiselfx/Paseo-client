@@ -52,6 +52,10 @@ public final class HostSettingsStore {
     public private(set) var supportsIdleRuntimeCleanup = false
     /// `features.resumeOnStartupSetting`: same for `resumeOnStartup`/`resumePrompt` (v0.14.0).
     public private(set) var supportsResumeOnStartup = false
+    /// `features.metadataGenerationInstructions`: only capable daemons keep a host-wide
+    /// instructions field. An older daemon drops it on patch, so the editor stays hidden
+    /// rather than showing a no-op (COMPAT, daemon v0.18.0).
+    public private(set) var supportsMetadataInstructions = false
     /// `features.daemonConfigReload`: only capable daemons answer `daemon.config.reload.request`,
     /// the RPC that reports which saved changes still need a restart.
     public private(set) var supportsConfigReload = false
@@ -806,6 +810,7 @@ public final class HostSettingsStore {
         supportsProviderInstallation = info?.hasFeature("providerInstallation") ?? false
         supportsIdleRuntimeCleanup = info?.hasFeature("idleRuntimeCleanupSetting") ?? false
         supportsResumeOnStartup = info?.hasFeature("resumeOnStartupSetting") ?? false
+        supportsMetadataInstructions = info?.hasFeature("metadataGenerationInstructions") ?? false
         supportsConfigReload = info?.hasFeature("daemonConfigReload") ?? false
         terminalsSurviveRestart = info?.hasFeature("terminalsSurviveRestart") ?? false
         serverID = info?.serverId
