@@ -6,9 +6,10 @@ import UIKit
 /// The agent's title pill and the menu it opens, in PLAN §RH order: jump, find, rename, copy id,
 /// divider, archive. A struct of its own so the header's scroll-hide state does not re-run the
 /// menu or the workspace lookup behind the pill's second line. `Copy resume command` joins the
-/// copy verbs.
+/// copy verbs, and `Stop agent` appears while the agent runs.
 ///
-/// **Reads:** `store.agent?.title`, `store.agent?.workspaceId`, `controller.outlineAvailable`.
+/// **Reads:** `store.agent?.title`, `store.agent?.workspaceId`, `controller.outlineAvailable`,
+/// `store.isRunning`.
 struct ChatTitleMenu: View {
     let store: ConversationStore
     let controller: ChatController
@@ -34,6 +35,11 @@ struct ChatTitleMenu: View {
             }
             Button("Copy agent ID", systemImage: "doc.on.doc") {
                 controller.copyAgentId()
+            }
+            if store.isRunning {
+                Button("Stop agent", systemImage: "stop.circle") {
+                    controller.stopAgent()
+                }
             }
             Divider()
             Button("Archive agent", systemImage: "archivebox", role: .destructive) {

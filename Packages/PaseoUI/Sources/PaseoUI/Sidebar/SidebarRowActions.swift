@@ -65,6 +65,23 @@ final class SidebarRowActions {
         sidebar.showToast("Branch name copied")
     }
 
+    /// Stops every running turn the workspace has (upstream's composer `Stop agent`, reached
+    /// here from the row menu). One toast carries the first failure; the daemon's cancel event
+    /// clears the dots as each turn settles.
+    func stopAgents(_ agentIds: [String]) {
+        guard !agentIds.isEmpty else { return }
+        Haptics.light()
+        Task {
+            var firstError: String?
+            for agentId in agentIds {
+                if let error = await sidebar.session.cancelAgentTurn(agentId), firstError == nil {
+                    firstError = error
+                }
+            }
+            if let firstError { sidebar.showToast(firstError) }
+        }
+    }
+
     func toggleHidden(_ workspace: WorkspaceDescriptor) {
         Haptics.selection()
         sidebar.toggleHiddenFromSidebar(workspace)

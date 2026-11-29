@@ -271,6 +271,18 @@ public final class HostSession {
         if resubscribe { sendSubscription() }
     }
 
+    /// Stops a running agent's turn for a menu outside its conversation (the sidebar's
+    /// `Stop agent`), without opening a `ConversationStore` just to send one request. Returns the
+    /// daemon's error text, or nil when the turn was canceled.
+    public func cancelAgentTurn(_ agentId: String) async -> String? {
+        do {
+            let response = try await client.send(CancelAgentRequest(agentId: agentId))
+            return response.error
+        } catch {
+            return errorText(error)
+        }
+    }
+
     /// Re-fetches the agent list (pull to refresh).
     ///
     /// Pages to the end the way upstream's directory sync does
