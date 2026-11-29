@@ -265,13 +265,21 @@ extension PaseoSidebar {
         return "\(days / 30)mo"
     }
 
-    /// Leading dot aggregated from the workspace's agents: permission → needs input, error →
-    /// failed, running → working, finished-but-unseen → unread. Falls back to the workspace's own
-    /// status bucket when no agent outranks it.
+    /// Leading dot aggregated from the workspace's agents: a pending permission → needs input,
+    /// unread error → failed, running → working, finished-but-unseen → unread. Falls back to the
+    /// workspace's own status bucket when no agent outranks it.
+    ///
+    /// Pending requests count even when the daemon has not (or no longer) flagged the agent as
+    /// unread: upstream `deriveAgentStateBucket` reads `pendingPermissionCount > 0` or the raw
+    /// `attentionReason === "permission"` before anything else.
     func workspaceStatusKind(
         _ workspace: WorkspaceDescriptor, agents: [AgentSnapshot]
     ) -> StatusDot.State {
-        if agents.contains(where: { $0.attention == .permission }) { return .attention }
+        if agents.contains(where: {
+            !$0.pendingPermissions.isEmpty || $0.attentionReason == "permission"
+        }) {
+            return .attention
+        }
         if agents.contains(where: { $0.attention == .error || $0.status == .error }) { return .failed }
         if agents.contains(where: { $0.status == .running }) { return .running }
         if agents.contains(where: { $0.attention == .finished }) { return .unread }
