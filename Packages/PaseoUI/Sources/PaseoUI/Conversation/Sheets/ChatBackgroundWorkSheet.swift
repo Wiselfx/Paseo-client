@@ -16,7 +16,9 @@ struct ChatBackgroundWorkSheet: View {
     var body: some View {
         SheetScaffold("Background work", detents: .mediumLarge) {
             Group {
-                if backgroundWork.items.isEmpty {
+                // A failed initial read leaves the list empty; show the failure and its Retry
+                // rather than claiming there is no background work.
+                if backgroundWork.items.isEmpty && backgroundWork.error == nil {
                     EmptyState(
                         systemImage: "gearshape.2",
                         title: "No background tasks",
@@ -34,7 +36,7 @@ struct ChatBackgroundWorkSheet: View {
                                 }
                             }
                             if let error = backgroundWork.error {
-                                InlineBanner(.failure, title: error)
+                                InlineBanner(.failure, title: error, action: retryAction)
                                     .padding(.horizontal, Space.lg)
                                     .padding(.vertical, 10)
                             }
@@ -74,6 +76,18 @@ struct ChatBackgroundWorkSheet: View {
     private func performStop(_ item: BackgroundWorkItem) {
         // Refusals land in the store's `error`, rendered inline under the list.
         Task { _ = await backgroundWork.stop(itemId: item.id) }
+    }
+
+    /// Retries a failed list or observation read. Upstream recreates a failed observation on
+    /// retry; here a reconnect resubscribes the daemon and reloads the list, so re-reading is
+    /// enough to resume live updates.
+    private func retry() {
+        Task { await backgroundWork.load() }
+    }
+
+    /// The banner action, hidden while a retry is in flight so a second tap cannot race it.
+    private var retryAction: (String, () -> Void)? {
+        backgroundWork.isLoading ? nil : ("Retry", retry)
     }
 }
 #endif
