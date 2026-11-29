@@ -43,6 +43,9 @@ struct MarkdownBlockView: View {
                         topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: Radius.sm,
                         topTrailingRadius: Radius.sm))
                 .accessibilityIdentifier("markdown.quote")
+        case .admonition(let kind, let title, let children):
+            MarkdownAdmonitionView(
+                kind: kind, title: title, blocks: children, path: path, context: context)
         case .list(let start, let items):
             VStack(alignment: .leading, spacing: theme.listSpacing) {
                 ForEach(items.identifiedItems()) { identified in

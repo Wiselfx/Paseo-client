@@ -101,6 +101,34 @@ import Testing
     #expect(MarkdownAction.decodePresentationURL(math.presentationURL!) == math)
     #expect(MarkdownAction.decodePresentationURL(URL(string: "https://example.com")!) == nil)
 }
+@Test func markdownAdmonitionsConsumeTheMarkerAndGenerateATitle() {
+    let doc = MarkdownDocumentModel(source: "> [!NOTE]\n> Heads up\n>\n> - One")
+    #expect(
+        doc.blocks == [
+            .admonition(
+                kind: .note, title: "Note",
+                blocks: [
+                    .paragraph([.text("Heads up")]),
+                    .list(
+                        start: nil,
+                        items: [.init(blocks: [.paragraph([.text("One")])])]),
+                ])
+        ])
+}
+@Test func markdownAdmonitionsTakeACustomTitleAndMatchAnyCase() {
+    let doc = MarkdownDocumentModel(source: "> [!warning] Be careful\n> Body")
+    #expect(
+        doc.blocks == [
+            .admonition(kind: .warning, title: "Be careful", blocks: [.paragraph([.text("Body")])])
+        ])
+    let empty = MarkdownDocumentModel(source: "> [!tip]")
+    #expect(empty.blocks == [.admonition(kind: .tip, title: "Tip", blocks: [])])
+}
+@Test func markdownAdmonitionMarkerOnlyCountsAtTheStartOfAQuote() {
+    let doc = MarkdownDocumentModel(source: "> Hello [!NOTE]")
+    #expect(
+        doc.blocks == [.quote([.paragraph([.text("Hello [!NOTE]")])])])
+}
 @Test func markdownEmptyAndEscapedMarkersRemainLiteral() {
     #expect(MarkdownDocumentModel(source: " \n ").blocks.isEmpty)
     #expect(

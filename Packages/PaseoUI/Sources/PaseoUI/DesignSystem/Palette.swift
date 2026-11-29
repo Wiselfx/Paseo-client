@@ -250,6 +250,14 @@ enum Palette {
                 ? UIColor(red: 0.435, green: 0.749, blue: 0.494, alpha: 1)
                 : UIColor(red: 0.231, green: 0.545, blue: 0.310, alpha: 1)
         })
+    /// The merged / "important" status ink (CH22 admonitions): upstream's `statusMerged`,
+    /// #7347AF light / #A890D5 dark.
+    static let importantInk = Color(
+        uiColor: UIColor {
+            $0.userInterfaceStyle == .dark
+                ? UIColor(red: 168 / 255, green: 144 / 255, blue: 213 / 255, alpha: 1)
+                : UIColor(red: 115 / 255, green: 71 / 255, blue: 175 / 255, alpha: 1)
+        })
 
     // MARK: ANSI terminal colors (G8 C12)
 

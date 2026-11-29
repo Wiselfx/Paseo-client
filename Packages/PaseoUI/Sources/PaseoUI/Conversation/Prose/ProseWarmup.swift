@@ -92,7 +92,8 @@ enum ProseWarmup {
         for block in blocks {
             switch block {
             case .code(let language, let content): code.append((language, content))
-            case .quote(let children): collectCode(children, into: &code)
+            case .quote(let children), .admonition(_, _, let children):
+                collectCode(children, into: &code)
             case .list(_, let items): for item in items { collectCode(item.blocks, into: &code) }
             default: break
             }

@@ -116,6 +116,9 @@ extension MarkdownBlock {
         case .heading(let level, let content):
             hasher.combine("heading"); hasher.combine(level); content.hashStable(into: &hasher)
         case .quote(let children): hasher.combine("quote"); children.hashStable(into: &hasher)
+        case .admonition(let kind, let title, let children):
+            hasher.combine("admonition"); hasher.combine(kind.rawValue); hasher.combine(title)
+            children.hashStable(into: &hasher)
         case .rule: hasher.combine("rule")
         case .list(let start, let items):
             hasher.combine("list"); hasher.combine(start ?? -1); hasher.combine(items.count)
