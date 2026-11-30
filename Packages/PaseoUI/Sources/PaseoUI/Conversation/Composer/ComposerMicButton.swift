@@ -26,10 +26,12 @@ struct ComposerMicButton: View {
             Image(systemName: isListening ? "mic.fill" : "mic")
                 .font(.glyph(.regular, weight: .medium))
                 .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                .composerControlProbe("composer.mic.visual")
                 .foregroundStyle(glyphColor)
                 .background(isListening ? Palette.ink : Palette.chip, in: .circle)
                 .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                 .contentShape(.rect)
+                .composerControlProbe("composer.mic.hit")
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .disabled(!isEnabled)

@@ -20,9 +20,11 @@ struct AttachmentRemoveButton: View {
                 .font(.glyph(.small, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 20, height: 20)
+                .composerControlProbe("composer.attachment.remove.visual")
                 .background(Palette.mediaControl, in: .circle)
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
+                .composerControlProbe("composer.attachment.remove.hit")
         }
         .buttonStyle(.plain)
         .offset(x: 6, y: -6)

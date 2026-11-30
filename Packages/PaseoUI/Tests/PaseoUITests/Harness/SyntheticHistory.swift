@@ -24,7 +24,14 @@ enum SyntheticHistory {
         }
     }
 
-    static func page(turns: Int) throws -> FetchAgentTimelineRequest.Response {
+    /// The agent snapshot a scenario wants beside its timeline. `activeTurnId` makes the store
+    /// report a running turn (the composer's Stop state); `fastMode` shows the Fast chip.
+    struct AgentSeed {
+        var activeTurnId: String? = nil
+        var fastMode = false
+    }
+
+    static func page(turns: Int, agent: AgentSeed? = nil) throws -> FetchAgentTimelineRequest.Response {
         var entries: [[String: Any]] = []
         var seq = firstSeq
         let formatter = ISO8601DateFormatter()
@@ -40,7 +47,7 @@ enum SyntheticHistory {
                 seq += 1
             }
         }
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "requestId": "synthetic-tail", "agentId": agentId, "direction": "tail", "epoch": epoch,
             "reset": false, "staleCursor": false, "gap": false,
             "window": ["minSeq": firstSeq, "maxSeq": seq - 1, "nextSeq": seq],
@@ -48,8 +55,28 @@ enum SyntheticHistory {
             "endCursor": ["epoch": epoch, "seq": seq - 1],
             "hasOlder": false, "hasNewer": false, "entries": entries,
         ]
+        if let agent { payload["agent"] = snapshot(agent, stamp: formatter.string(from: .now)) }
         let data = try JSONSerialization.data(withJSONObject: payload)
         return try JSONDecoder().decode(FetchAgentTimelineRequest.Response.self, from: data)
+    }
+
+    /// A complete `AgentSnapshot` payload: the fields the decoder requires plus the two this
+    /// harness drives (the active turn and the Fast toggle).
+    private static func snapshot(_ seed: AgentSeed, stamp: String) -> [String: Any] {
+        var payload: [String: Any] = [
+            "id": agentId, "provider": "claude", "cwd": "/work/repo",
+            "model": "claude-sonnet-4-5", "title": "Synthetic agent",
+            "status": seed.activeTurnId == nil ? "idle" : "running",
+            "createdAt": stamp, "updatedAt": stamp,
+            "currentModeId": "build", "availableModes": [Any](), "pendingPermissions": [Any](),
+            "features": [
+                ["type": "toggle", "id": "fast_mode", "label": "Fast", "value": seed.fastMode]
+            ],
+        ]
+        if let turnId = seed.activeTurnId {
+            payload["activeTurn"] = ["turnId": turnId, "startedAt": stamp]
+        }
+        return payload
     }
 
     // MARK: Turns

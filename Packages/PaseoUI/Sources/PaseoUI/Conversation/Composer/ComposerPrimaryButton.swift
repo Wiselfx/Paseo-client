@@ -56,8 +56,10 @@ struct ComposerPrimaryButton: View {
             content
         }
         .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+        .composerControlProbe("composer.primary.visual")
         .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
         .contentShape(.rect)
+        .composerControlProbe("composer.primary.hit")
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: state)
     }
 

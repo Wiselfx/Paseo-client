@@ -201,6 +201,9 @@ final class ComposerUITextView: UITextView {
             CGSize(width: width, height: .greatestFiniteMagnitude)
         ).height
         placeholderLabel.frame = CGRect(x: inset.left, y: inset.top, width: width, height: height)
+        if ComposerControlProbe.active {
+            ComposerControlProbe.reportTextLine(convert(placeholderLabel.frame, to: nil))
+        }
         // The text is laid out here: `contentSize` is the whole document at the current width.
         evaluateTallness(contentHeight: contentSize.height)
     }

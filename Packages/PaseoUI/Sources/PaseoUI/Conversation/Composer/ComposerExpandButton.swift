@@ -34,9 +34,11 @@ struct ComposerExpandButton: View {
                     .font(.glyph(.small, weight: .medium))
                     .foregroundStyle(Palette.secondaryInk)
                     .frame(width: ComposerMetrics.expandSize, height: ComposerMetrics.expandSize)
+                    .composerControlProbe("composer.expand.visual")
                     .background(Palette.chip, in: .circle)
                     .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                     .contentShape(.rect)
+                    .composerControlProbe("composer.expand.hit")
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Expand composer")

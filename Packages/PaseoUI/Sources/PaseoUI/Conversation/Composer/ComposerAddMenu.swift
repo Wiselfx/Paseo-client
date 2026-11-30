@@ -45,10 +45,12 @@ struct ComposerAddMenu: View {
             Image(systemName: "plus")
                 .font(.glyph(.regular, weight: .regular))
                 .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                .composerControlProbe("composer.add.visual")
                 .foregroundStyle(Palette.ink)
                 .background(Palette.chip, in: .circle)
                 .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                 .contentShape(.rect)
+                .composerControlProbe("composer.add.hit")
         }
         .accessibilityLabel("Add to agent")
     }

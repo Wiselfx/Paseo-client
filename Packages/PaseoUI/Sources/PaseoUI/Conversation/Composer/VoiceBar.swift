@@ -21,12 +21,14 @@ struct VoiceBar: View {
                 Image(systemName: voice.isMuted ? "mic.slash.fill" : "mic.fill")
                     .font(.glyph(.regular, weight: .medium))
                     .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                    .composerControlProbe("composer.voice.mute.visual")
                     // The glyph on the chip is ink, as everywhere else in the composer: white on the
                     // chip's near-white light fill was invisible. Muted keeps white on the red.
                     .foregroundStyle(voice.isMuted ? Palette.onAccent : Palette.ink)
                     .background(voice.isMuted ? Palette.failureInk : Palette.chip, in: .circle)
                     .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                     .contentShape(.rect)
+                    .composerControlProbe("composer.voice.mute.hit")
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel(voice.isMuted ? "Unmute voice" : "Mute voice")
@@ -50,10 +52,12 @@ struct VoiceBar: View {
                 Image(systemName: "stop.fill")
                     .font(.glyph(.regular, weight: .medium))
                     .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                    .composerControlProbe("composer.voice.stop.visual")
                     .foregroundStyle(.white)
                     .background(Palette.failureInk, in: .circle)
                     .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                     .contentShape(.rect)
+                    .composerControlProbe("composer.voice.stop.hit")
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Stop realtime voice and interrupt turn")

@@ -51,8 +51,10 @@ struct QueueRow: View {
                     .font(.glyph(.small, weight: .medium))
                     .foregroundStyle(Palette.secondaryInk)
                     .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                    .composerControlProbe("composer.queue.edit.visual")
                     .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                     .contentShape(.rect)
+                    .composerControlProbe("composer.queue.edit.hit")
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Edit queued message")
@@ -63,8 +65,10 @@ struct QueueRow: View {
                     .font(.glyph(.small, weight: .semibold))
                     .foregroundStyle(Palette.secondaryInk)
                     .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                    .composerControlProbe("composer.queue.send.visual")
                     .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                     .contentShape(.rect)
+                    .composerControlProbe("composer.queue.send.hit")
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Send queued message now")
