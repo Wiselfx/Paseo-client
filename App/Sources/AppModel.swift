@@ -53,6 +53,12 @@ final class AppModel {
     var pendingDeepLink: DeepLink?
     /// A failed switch/add-host connect, shown by RootView while the current shell stays up.
     var hostConnectFailure: HostConnectFailure?
+    /// Hands drained attention intents to the app's notification layer. Set once at launch by
+    /// `PaseoClientApp`, like the permission handlers; nil in previews and tests.
+    var deliverAttention: (@MainActor ([AttentionIntent]) async -> Void)?
+    /// The scene's foreground state. Background hosts mirror it so their presence heartbeat and
+    /// sound cues follow the app even though only the primary's shell is rendered.
+    private(set) var appIsVisible = true
 
     /// One failed connection attempt for the alert. `Identifiable` so a repeated failure presents.
     struct HostConnectFailure: Identifiable {
@@ -72,6 +78,16 @@ final class AppModel {
     private var connection: DaemonConnection?
     /// One socket per saved host, so the fleet can disconnect everything it owns.
     private var connections: [UUID: DaemonConnection] = [:]
+    /// One drain task per live host the shell is not rendering. The rendered host's delivery
+    /// lives in `HostShellView`; without these, a background host's queued intents would never
+    /// leave its `AttentionCenter`, and its presence heartbeat would never start.
+    private var backgroundSessionServices: [UUID: BackgroundSessionServices] = [:]
+    /// A background host's delivery task plus the session it drains, so a detach can stop the
+    /// presence heartbeat even after the fleet has dropped the session.
+    private struct BackgroundSessionServices {
+        let session: HostSession
+        let task: Task<Void, Never>
+    }
     /// Saved hosts whose background connect is in flight.
     private var connectingHostIDs: Set<UUID> = []
     /// The in-flight background connect per saved host, with a token so a cancelled attempt that
@@ -320,6 +336,9 @@ final class AppModel {
         // the connect screen. Capture what was on screen before the attempt.
         let previousPrimary = fleet.primary
         let previousHostID = fleet.primaryHostID
+        // The shell is replaced (or restored) by the time this returns, so the background hosts'
+        // delivery and presence set is recomputed exactly once for the new rendered session.
+        defer { syncBackgroundSessionServices() }
         phase = .setup(.connecting)
         directoryWatch?.cancel()
         let connection = DaemonConnection(
@@ -434,6 +453,7 @@ final class AppModel {
         backgroundTasks.removeAll()
         connectingHostIDs.removeAll()
         directoryWatch?.cancel()
+        for id in Array(backgroundSessionServices.keys) { stopBackgroundSessionServices(for: id) }
         closeAllSettingsSessions()
         connection?.disconnect()
         for (_, connection) in connections { connection.disconnect() }
@@ -478,6 +498,7 @@ final class AppModel {
         phase = .connected(session)
         watchAgentDirectory(session: session)
         refreshHostContext()
+        syncBackgroundSessionServices()
         startBackgroundConnects()
     }
 
@@ -635,6 +656,7 @@ final class AppModel {
         // A background connect for a host being removed must not attach it later.
         backgroundTasks.removeValue(forKey: id)?.task.cancel()
         connectingHostIDs.remove(id)
+        stopBackgroundSessionServices(for: id)
         connections.removeValue(forKey: id)?.disconnect()
         fleet.detach(id)
     }
@@ -918,6 +940,8 @@ final class AppModel {
                 asPrimary: false)
             reconcileFleet()
             await session.start()
+            // This host is not the rendered shell: give it its own attention drain and presence.
+            syncBackgroundSessionServices()
         } catch let error as ConnectionError {
             connection.disconnect()
             guard !Task.isCancelled, generation == connectionGeneration else { return }
@@ -930,8 +954,71 @@ final class AppModel {
         }
     }
 
+    // MARK: Background host delivery and presence (SA47)
+
+    /// Keeps one delivery task and presence heartbeat per live host the shell is not rendering.
+    /// The rendered session keeps the shell's `AttentionDelivery` and `startPresence` (focused
+    /// agent and scene phase); every other live session gets its own drain and a host-wide,
+    /// unfocused heartbeat here.
+    private func syncBackgroundSessionServices() {
+        let renderedID: UUID? = {
+            if case .connected = phase { return currentHostID }
+            return nil
+        }()
+        for id in Array(backgroundSessionServices.keys) {
+            guard let services = backgroundSessionServices[id] else { continue }
+            let isRendered = id == renderedID
+            let isLive = fleet.session(for: id) != nil
+            guard isRendered || !isLive else { continue }
+            backgroundSessionServices[id] = nil
+            services.task.cancel()
+            // A host that became primary is handed to the shell, which starts its presence with
+            // the focused agent; do not stop it here and race that call.
+            if !isRendered { services.session.hostSettings.stopPresence() }
+        }
+        for id in fleet.sessions.keys where id != renderedID {
+            guard backgroundSessionServices[id] == nil, let session = fleet.session(for: id)
+            else { continue }
+            startBackgroundSessionServices(session, id: id)
+        }
+    }
+
+    private func startBackgroundSessionServices(_ session: HostSession, id: UUID) {
+        session.hostSettings.startPresence(focusedAgentId: nil, appVisible: appIsVisible)
+        session.attention.setFocusedAgent(nil)
+        let task = Task { @MainActor [weak self] in
+            let changes = Observations { session.attention.pending.map(\.id) }
+            for await _ in changes {
+                guard !Task.isCancelled else { return }
+                let intents = session.attention.drain()
+                guard !intents.isEmpty else { continue }
+                // Sound cues are foreground-only, exactly like the rendered shell's delivery.
+                if self?.appIsVisible == true {
+                    SoundCuePlayer.shared.playCues(for: intents)
+                }
+                await self?.deliverAttention?(intents)
+            }
+        }
+        backgroundSessionServices[id] = BackgroundSessionServices(session: session, task: task)
+    }
+
+    private func stopBackgroundSessionServices(for id: UUID) {
+        guard let services = backgroundSessionServices.removeValue(forKey: id) else { return }
+        services.task.cancel()
+        services.session.hostSettings.stopPresence()
+    }
+
+    /// Mirrors the scene phase for hosts the shell does not render. Their presence heartbeat
+    /// keeps running while backgrounded (it sends the visibility change), so only the flag moves.
+    func setAppIsVisible(_ visible: Bool) {
+        guard appIsVisible != visible else { return }
+        appIsVisible = visible
+        for id in backgroundSessionServices.keys {
+            backgroundSessionServices[id]?.session.hostSettings.updateVisibility(visible)
+        }
+    }
+
     /// The endpoint a saved host connects with. Relay rows rebuild the validated offer; direct
-    /// rows read their per-host Keychain password. Nil means the saved row is unreadable.
     private static func endpoint(
         for saved: SavedHost, secrets: SavedHostRelaySecrets, pins: RelayHostPins
     ) -> (endpoint: DaemonEndpoint, offer: ConnectionOffer?)? {

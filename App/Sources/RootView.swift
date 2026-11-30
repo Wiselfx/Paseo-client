@@ -205,6 +205,11 @@ struct RootView: View {
             model.pendingDeepLink = nil
             deepLinkTarget = link
         }
+        // Background hosts keep a presence heartbeat too (SA47): mirror the scene phase for them
+        // even though only the primary's shell observes it.
+        .onChange(of: scenePhase) { _, phase in
+            model.setAppIsVisible(phase == .active)
+        }
         // A Spotlight agent result routes through the same deep-link path (G16):
         // the id carries no host, so the persisted directory resolves it.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
