@@ -748,9 +748,15 @@ final class AppModel {
         }
         savedHosts.removeRoute(routeID, from: hostID)
         refreshHostContext()
-        // The live socket was on the route just removed. Reconnect through the one that
-        // remains (upstream switches routes without dropping the host).
+        // The live socket was on the route just removed. Drop it and dial the route that
+        // remains (upstream switches routes without dropping the host), instead of leaving the
+        // shell connected through a route that no longer exists. The reuse guard in
+        // `connectToSaved` would otherwise see the live session and keep the stale socket.
         if removedLiveRoute, currentHostID == hostID {
+            detachFleetHost(hostID)
+            connection = nil
+            phase = .setup(.connecting)
+            refreshHostContext()
             Task { await connectToSaved(hostID) }
         }
     }
