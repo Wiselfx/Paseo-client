@@ -291,6 +291,22 @@ struct OwnedSubscriptionsTests {
 
     // MARK: Socket-wide events
 
+    @Test func pluginNotificationIsSubscribedOnlyWhenTheDaemonAdvertisesIt() throws {
+        let store = OwnedEventSubscription(client: FakeDaemonClient())
+        var info = try Load.serverInfo()
+
+        // A daemon that speaks owned subscriptions but predates plugin notifications (v0.18.0)
+        // must not be sent the name: its closed event enum rejects the whole request.
+        info.features?["pluginNotifications"] = .bool(false)
+        store.update(serverInfo: info)
+        #expect(!store.events.contains("plugin.notification"))
+        #expect(Set(OwnedEventSubscription.baseEvents).isSubset(of: Set(store.events)))
+
+        info.features?["pluginNotifications"] = .bool(true)
+        store.update(serverInfo: info)
+        #expect(store.events.contains("plugin.notification"))
+    }
+
     @Test func modernSocketSubscribesToTheEventPushesItNoLongerReceives() async throws {
         let client = FakeDaemonClient()
         client.onFetchAgents { _ in try Load.agents() }

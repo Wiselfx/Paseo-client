@@ -30,14 +30,15 @@ public final class OwnedEventSubscription {
         "agent_permission_resolved",
         "script_status_update",
         "terminal_attention_required",
-        "plugin.notification",
         "agent.provider_subagents.update",
         "status.daemon_config_changed",
         "status.plugin_catalog_changed",
     ]
 
-    /// The event names for this connection. `agent.background_work.update` is newer than the
-    /// capability itself, so it is added only when the daemon advertises `agentBackgroundWork`.
+    /// The event names for this connection. Names that shipped after owned subscriptions —
+    /// `agent.background_work.update` (gated on `agentBackgroundWork`) and `plugin.notification`
+    /// (gated on `pluginNotifications`) — are added only when the daemon advertises that feature:
+    /// an older daemon's closed enum rejects the entire request when one name is unknown.
     public private(set) var events = baseEvents
 
     /// True when this connection speaks owned subscriptions (daemon feature + our hello).
@@ -58,6 +59,14 @@ public final class OwnedEventSubscription {
         var events = Self.baseEvents
         if serverInfo?.hasFeature("agentBackgroundWork") == true {
             events.append("agent.background_work.update")
+        }
+        // `plugin.notification` shipped with v0.18.0, after owned subscriptions
+        // (upstream `session-context.tsx` COMPAT(pluginNotifications): subscribe only when the
+        // daemon advertises `pluginNotifications`). A pre-v0.18.0 owned-subscription daemon's
+        // event enum does not know the name and rejects the whole request, so it must not go in
+        // `baseEvents`. Legacy sockets broadcast the event regardless of any subscription.
+        if serverInfo?.hasFeature("pluginNotifications") == true {
+            events.append("plugin.notification")
         }
         self.events = events
     }
