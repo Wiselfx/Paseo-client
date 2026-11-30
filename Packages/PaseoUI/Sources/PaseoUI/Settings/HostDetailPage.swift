@@ -12,6 +12,7 @@ struct HostDetailPage: View {
     let hostID: UUID
 
     @Environment(\.hostSwitch) private var context
+    @Environment(\.dismiss) private var dismiss
 
     @State private var confirmRemove = false
     @State private var routeRemoveTarget: HostSwitchEntry.Route?
@@ -85,6 +86,9 @@ struct HostDetailPage: View {
                     ) {
                         Button("Remove host", role: .destructive) {
                             context?.forgetHost(hostID)
+                            // The page's host is gone: leave the pushed page instead of
+                            // rendering "Host not found" on top of the Hosts list.
+                            dismiss()
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
@@ -109,6 +113,8 @@ struct HostDetailPage: View {
         ) { route in
             Button("Remove", role: .destructive) {
                 context?.removeRoute(hostID, route.id)
+                // Removing the last route removes the host; one of several keeps this page.
+                if context?.hosts.contains(where: { $0.id == hostID }) != true { dismiss() }
             }
             Button("Cancel", role: .cancel) {}
         } message: { route in
