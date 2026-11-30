@@ -18,11 +18,12 @@ enum HarnessComposerBackdrop: String, CaseIterable {
 }
 
 /// The bottom chrome's frame, recorded for the harness after layout. Inert outside the test host.
-@MainActor
+/// The geometry callback may run off the main actor, so the one value is written without
+/// isolation; only the harness (on the main thread) reads it.
 enum HarnessComposerProbe {
     /// The chrome (tracks strip plus composer) in window coordinates: the transcript's bottom
     /// inset top, and the top edge the backdrop must not cross.
-    static var chromeFrame: CGRect?
+    nonisolated(unsafe) static var chromeFrame: CGRect?
 }
 
 /// The transcript framed the way `ChatScreen` frames it: the real `TranscriptView` with the real
@@ -55,6 +56,10 @@ struct HarnessComposerChatScreen: View {
                     HarnessComposerProbe.chromeFrame = frame
                 }
             }
+            // The shell's card is the chat canvas ("No background here: the shell's rounded card
+            // is the canvas", ChatScreen). Paint it here, or the transcript and the backdrop are
+            // measured over the test host's black/white window background instead of the app.
+            .background(Palette.background.ignoresSafeArea())
     }
 
     @ViewBuilder private var backdropView: some View {

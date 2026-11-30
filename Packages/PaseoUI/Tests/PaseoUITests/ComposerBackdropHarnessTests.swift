@@ -50,6 +50,8 @@ final class ComposerBackdropHarnessTests: XCTestCase {
         let pixelsCaptured: Bool
         let band: String
         let bandLuminance: Double
+        let sideBand: String
+        let sideBandLuminance: Double
         let canvas: String
         let canvasLuminance: Double
         let bandLayers: String
@@ -196,6 +198,10 @@ final class ComposerBackdropHarnessTests: XCTestCase {
         let bandPoint = CGPoint(x: Self.screen.midX, y: chrome.minY + 6)
         let band = image.flatMap { Self.rgba(of: $0, at: bandPoint) }
         let bandLayers = Self.layerColors(at: bandPoint, in: window)
+        // The 8 pt margin beside the card is backdrop at high mask alpha: the clearest read of the
+        // colour the user sees around the composer.
+        let sidePoint = CGPoint(x: 4, y: chrome.minY + chrome.height * 0.75)
+        let sideBand = image.flatMap { Self.rgba(of: $0, at: sidePoint) }
         let canvasPoint = CGPoint(x: Self.screen.midX, y: max(chrome.minY - 24, 60))
         let canvas = image.flatMap { Self.rgba(of: $0, at: canvasPoint) }
         let bottomHazePoint = CGPoint(x: Self.screen.midX, y: Self.screen.height - 6)
@@ -216,12 +222,14 @@ final class ComposerBackdropHarnessTests: XCTestCase {
             textUnderFade: contentBottom.isFinite
                 ? max(0, contentBottom - Double(fadeTop)) : Double.nan,
             pixelsCaptured: pixelsCaptured,
-            band: band.map(Self.hex) ?? "unavailable",
-            bandLuminance: band.map(Self.luminance) ?? Double.nan,
-            canvas: canvas.map(Self.hex) ?? "unavailable",
-            canvasLuminance: canvas.map(Self.luminance) ?? Double.nan,
+            band: band.map { Self.hex($0) } ?? "unavailable",
+            bandLuminance: band.map { Self.luminance($0) } ?? Double.nan,
+            sideBand: sideBand.map { Self.hex($0) } ?? "unavailable",
+            sideBandLuminance: sideBand.map { Self.luminance($0) } ?? Double.nan,
+            canvas: canvas.map { Self.hex($0) } ?? "unavailable",
+            canvasLuminance: canvas.map { Self.luminance($0) } ?? Double.nan,
             bandLayers: bandLayers,
-            windowBottomHaze: bottomHaze.map(Self.hex) ?? "unavailable")
+            windowBottomHaze: bottomHaze.map { Self.hex($0) } ?? "unavailable")
 
         window.isHidden = true
         window.rootViewController = nil
@@ -402,14 +410,15 @@ final class ComposerBackdropHarnessTests: XCTestCase {
             + "is how much of the last drawn transcript content sits inside the fade (0 = fully legible). "
             + "`band` samples 6 pt below `chromeTop` (inside the band above the composer card); `canvas` "
             + "samples 24 pt above the chrome. Luminance is Rec. 709 over the sampled colour.\n\n"
-        out += "| variant | backdrop | chromeTop | fadeTop | fadeAboveChrome | lastContentBottom | Δ content−chrome | textUnderFade | pixels | band | band L | canvas | canvas L |\n"
-        out += "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        out += "| variant | backdrop | chromeTop | fadeTop | fadeAboveChrome | lastContentBottom | Δ content−chrome | textUnderFade | pixels | band | band L | side | side L | canvas | canvas L |\n"
+        out += "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
         for row in rows {
             out +=
                 "| \(row.variant) | \(row.backdrop) | \(f(row.chromeTop)) | \(f(row.fadeTop)) | "
                 + "\(f(row.fadeAboveChrome)) | \(f(row.lastContentBottom)) | \(f(row.lastContentVsChrome)) | "
                 + "\(f(row.textUnderFade)) | \(row.pixelsCaptured ? "yes" : "no") | \(row.band) | "
-                + "\(f(row.bandLuminance)) | \(row.canvas) | \(f(row.canvasLuminance)) |\n"
+                + "\(f(row.bandLuminance)) | \(row.sideBand) | \(f(row.sideBandLuminance)) | "
+                + "\(row.canvas) | \(f(row.canvasLuminance)) |\n"
         }
         out += "\n## Layer colours at the band sample (topmost first)\n\n"
         for row in rows {
@@ -442,7 +451,8 @@ final class ComposerBackdropHarnessTests: XCTestCase {
                 "lastContentVsChrome": number(row.lastContentVsChrome),
                 "textUnderFade": number(row.textUnderFade),
                 "pixelsCaptured": row.pixelsCaptured, "band": row.band,
-                "bandLuminance": number(row.bandLuminance), "canvas": row.canvas,
+                "bandLuminance": number(row.bandLuminance), "sideBand": row.sideBand,
+                "sideBandLuminance": number(row.sideBandLuminance), "canvas": row.canvas,
                 "canvasLuminance": number(row.canvasLuminance), "bandLayers": row.bandLayers,
                 "windowBottomHaze": row.windowBottomHaze,
             ]
