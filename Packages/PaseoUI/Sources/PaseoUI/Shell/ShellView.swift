@@ -8,7 +8,8 @@ extension EnvironmentValues {
     @Entry var composerFocusRequested: Binding<Bool> = .constant(false)
     /// Asks this window's panel to show Changes and slides it in. Scene-local: two windows may
     /// show the same workspace, and one window's review pill must not retab the other's panel.
-    @Entry var openWorkspaceChanges: (() -> Void)?
+    /// Main-actor typed: it mutates the shell's scene state.
+    @Entry var openWorkspaceChanges: (@MainActor () -> Void)?
 }
 /// The app after connecting: a drawer of workspaces and their agents on the left, the selected
 /// agent's conversation in the middle, and the workspace panel pushed over both from the right
@@ -290,7 +291,11 @@ public struct ShellView: View {
                         store: conversation,
                         onOpenSidebar: { drawer.toggle(.sidebar) },
                         onOpenPanel: { drawer.open(.panel) },
-                        onOpenChanges: showWorkspaceChanges,
+                        onOpenChanges: {
+                            // Ask this window's panel for Changes, then slide it in. Scene-local:
+                            // another window showing the same workspace keeps its own tab.
+                            showWorkspaceChanges()
+                        },
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
                         onOpenAgent: { agentId in select(agentId) },
