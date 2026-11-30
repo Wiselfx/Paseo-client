@@ -180,6 +180,9 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
         // grid itself say where you are.
         view.showsVerticalScrollIndicator = false
         view.showsHorizontalScrollIndicator = false
+        // The grid is as wide as the screen: a vertical pan must never drift sideways.
+        view.isDirectionalLockEnabled = true
+        view.alwaysBounceHorizontal = false
         // Command+F opens the pane's find bar. SwiftTerm drops Command chords, so without this
         // the shortcut would do nothing; Control+F still reaches the shell, which is upstream's
         // policy on iOS too (`getShortcutOs()` is "mac" on native iOS).
