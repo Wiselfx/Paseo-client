@@ -67,6 +67,9 @@ public final class TerminalsStore {
     internal let client: any DaemonClient
     private var watched: [String: WatchedWorkspace] = [:]
     private var attachments: [String: Attachment] = [:]
+    /// Outbound fire-and-forget messages, in send order (`TerminalOutbox`).
+    private var outbox = TerminalOutbox()
+    private var outboxPump: Task<Void, Never>?
     private var slotTerminalIds: [UInt8: String] = [:]
     /// Server-assigned directory subscription id per workspace. Present only on modern sockets
     /// (the daemon tags `terminals_changed` with `subscriptionId`); nil on legacy ones.
@@ -335,7 +338,7 @@ public final class TerminalsStore {
 
     public func sendInput(_ text: String, to terminalId: String) {
         guard !text.isEmpty else { return }
-        send(TerminalInput.input(text, terminalId: terminalId))
+        enqueue(.input(terminalId: terminalId, text: text))
     }
 
     /// Bytes are carried as a UTF-8 string on the wire, which is the only input path first-party
@@ -774,15 +777,39 @@ public final class TerminalsStore {
     }
 
     /// Fire-and-forget on the wire. There is no response to await, so failures land in `error`.
+    /// Messages leave through the outbox in the order they were sent here.
     private func send<M: PaseoOutboundMessage>(_ message: M) {
         let client = self.client
-        Task { [weak self] in
+        enqueue(.message { try await client.send(message) })
+    }
+
+    private func enqueue(_ entry: TerminalOutbox.Entry) {
+        outbox.append(entry)
+        guard outboxPump == nil else { return }
+        outboxPump = Task { [weak self] in
+            guard let self else { return }
+            await self.drainOutbox()
+        }
+    }
+
+    /// Delivers queued messages one at a time. Everything queued while a message is in flight
+    /// waits behind it, and neighbouring input for one terminal has merged by the time its turn
+    /// comes. The pump clears itself with no suspension point between finding the queue empty and
+    /// clearing, so a message queued right after can never be left without a pump.
+    private func drainOutbox() async {
+        while let entry = outbox.take() {
             do {
-                try await client.send(message)
+                switch entry {
+                case .input(let terminalId, let text):
+                    try await client.send(TerminalInput.input(text, terminalId: terminalId))
+                case .message(let deliver):
+                    try await deliver()
+                }
             } catch {
-                self?.error = terminalErrorText(error)
+                self.error = terminalErrorText(error)
             }
         }
+        outboxPump = nil
     }
 }
 

@@ -254,16 +254,68 @@ struct TerminalsStoreTests {
         store.sendInput(Data([0x03]), to: "t1")
         store.resize("t1", to: TerminalSize(rows: 40, cols: 120), intent: .claim)
 
-        #expect(await eventually { client.messages(of: TerminalInput.self).count == 3 })
+        // Neighbouring input for one terminal leaves as one message; the resize stays behind it.
+        #expect(await eventually { client.messages(of: TerminalInput.self).count == 2 })
         let inputs = client.messages(of: TerminalInput.self)
         #expect(inputs.allSatisfy { $0.terminalId == "t1" })
-        // The three fire-and-forget tasks race, so compare as a set rather than by send order.
         #expect(
-            Set(inputs.map(\.message)) == [
-                .input(data: "ls\r"),
-                .input(data: "\u{03}"),
+            inputs.map(\.message) == [
+                .input(data: "ls\r\u{03}"),
                 .resize(rows: 40, cols: 120, intent: .claim),
             ])
+    }
+
+    /// A swiped word is backspaces then text. They must reach the wire in that order, merged into
+    /// one message, with a resize and another terminal's input kept in their own places.
+    @Test func inputLeavesInSendOrder() async throws {
+        let client = FakeDaemonClient()
+        let store = TerminalsStore(client: client)
+        await store.handle(connection: .connected(try Load.serverInfo()))
+
+        store.sendInput("\u{7f}\u{7f}\u{7f}", to: "t1")
+        store.sendInput("the ", to: "t1")
+        store.resize("t1", to: TerminalSize(rows: 30, cols: 90), intent: .update)
+        store.sendInput("x", to: "t2")
+        store.sendInput("y", to: "t1")
+
+        #expect(await eventually { client.messages(of: TerminalInput.self).count == 4 })
+        let sent = client.messages(of: TerminalInput.self).map { ($0.terminalId, $0.message) }
+        #expect(sent.map { $0.0 } == ["t1", "t1", "t2", "t1"])
+        #expect(
+            sent.map { $0.1 } == [
+                .input(data: "\u{7f}\u{7f}\u{7f}the "),
+                .resize(rows: 30, cols: 90, intent: .update),
+                .input(data: "x"),
+                .input(data: "y"),
+            ])
+    }
+
+    /// Two hundred keystrokes in one turn, then more while the first batch is in flight: the PTY
+    /// sees the concatenation, in order, and far fewer messages than keystrokes.
+    @Test func manyKeystrokesKeepTheirByteOrder() async throws {
+        let client = FakeDaemonClient()
+        let store = TerminalsStore(client: client)
+        await store.handle(connection: .connected(try Load.serverInfo()))
+
+        var expected = ""
+        for index in 0..<200 {
+            let piece = String(index % 10)
+            expected += piece
+            store.sendInput(piece, to: "t1")
+        }
+        #expect(await eventually { client.messages(of: TerminalInput.self).count >= 1 })
+        for index in 200..<300 {
+            let piece = String(index % 10)
+            expected += piece
+            store.sendInput(piece, to: "t1")
+        }
+        #expect(
+            await eventually {
+                client.messages(of: TerminalInput.self).reduce(into: "") { text, input in
+                    if case .input(let data) = input.message { text += data }
+                } == expected
+            })
+        #expect(client.messages(of: TerminalInput.self).count < 20)
     }
 
     @Test func captureReturnsLines() async throws {
