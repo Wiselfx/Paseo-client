@@ -843,7 +843,11 @@ struct ComposerView: View {
     }
 
     private var composerPrimary: some View {
-        let onQueue: (() -> Void)? = controller == nil ? nil : { longPressSend() }
+        // No alternate action while idle, so a long press falls back to the normal tap (upstream
+        // `resolveAlternateSendAction` returns nil with no turn running). The hint that names the
+        // long press is keyed off this, so an idle button never promises queueing.
+        let onQueue: (() -> Void)? =
+            controller == nil || store?.isRunning != true ? nil : { longPressSend() }
         return ComposerPrimaryButton(
             state: primaryState,
             isEnabled: primaryIsEnabled,
@@ -889,6 +893,12 @@ struct ComposerView: View {
     /// Long-press on the send button: the opposite of the default between steer and queue
     /// (interrupt has no opposite there, so it queues).
     private func longPressSend() {
+        // Idle has no alternate action: the press falls back to the default send rather than
+        // queueing a message nothing would ever drain.
+        guard store?.isRunning == true else {
+            send()
+            return
+        }
         switch defaultSendBehavior {
         case .steer, .interrupt: queueDraft()
         case .queue: send()
