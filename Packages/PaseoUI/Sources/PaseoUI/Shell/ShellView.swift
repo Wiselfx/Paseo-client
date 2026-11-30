@@ -635,10 +635,14 @@ public struct ShellView: View {
         case .newWorkspace(let projectID, let name):
             ClaudeNewWorkspaceSheet(
                 session: session, defaultProjectId: projectID, initialName: name
-            ) { agentId, message in
+            ) { result in
                 deepLinkSheet = nil
-                if let agentId { select(agentId) }
-                if let message { toastCenter.show(message) }
+                if let agentId = result.agentId {
+                    select(agentId)
+                } else if let workspaceId = result.workspaceId, let terminalId = result.terminalId {
+                    applyWorkspaceIntent(workspaceId, intent: .terminal(terminalId))
+                }
+                if let message = result.message { toastCenter.show(message) }
             }
         case .setup(let workspaceId):
             if let workspace = session.workspaceDirectory.workspace(id: workspaceId) {
