@@ -1095,9 +1095,16 @@ extension EnvironmentValues {
         stickToEndForSend()
         Task { [weak self] in
             guard let self else { return }
-            await self.store.sendWithAttachments(
-                next.text, attachments: next.attachments, behavior: "steer")
-            self.composerQueue.mutate(self.store.agentId) { $0.finishSending() }
+            let accepted = await self.store.sendWithAttachments(
+                next.text, attachments: next.attachments, behavior: "steer",
+                restoringDraftOnFailure: false)
+            // The head was dequeued before the send. A send that does not land puts it back at
+            // the front, so an offline or rejected flush never drops the message (upstream
+            // re-queues it: `composer/actions.ts:308-334`).
+            self.composerQueue.mutate(self.store.agentId) {
+                if accepted == nil { $0.restore(next) }
+                $0.finishSending()
+            }
         }
     }
 
