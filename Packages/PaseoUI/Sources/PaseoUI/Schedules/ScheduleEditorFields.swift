@@ -141,20 +141,23 @@ struct ScheduleEditorFields: Equatable {
 
         var newAgentConfig: ScheduleNewAgentConfigUpdate? = nil
         let providerChanged = providerId != config.provider
+        let trimmedCwd = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cwdChanged = trimmedCwd != config.cwd
         let modelPatch = Self.patchString(modelId, comparedTo: config.model ?? "")
         let modePatch = Self.patchString(modeId, comparedTo: config.modeId ?? "")
         let thinkingPatch = Self.patchString(thinkingId, comparedTo: config.thinkingOptionId ?? "")
         let archiveChanged = archiveOnFinish != (config.archiveOnFinish ?? true)
         let sendsArchive = supportsWorkspaceOptions && archiveChanged
         let sendsIsolation = supportsWorkspaceOptions
-        if providerChanged || modelPatch != .unchanged || modePatch != .unchanged
+        if providerChanged || cwdChanged || modelPatch != .unchanged || modePatch != .unchanged
             || thinkingPatch != .unchanged || sendsArchive || sendsIsolation
         {
             newAgentConfig = ScheduleNewAgentConfigUpdate(
                 provider: providerChanged ? providerId : nil,
                 model: modelPatch, modeId: modePatch, thinkingOptionId: thinkingPatch,
                 archiveOnFinish: sendsArchive ? archiveOnFinish : nil,
-                isolation: sendsIsolation ? isolation : nil)
+                isolation: sendsIsolation ? isolation : nil,
+                cwd: cwdChanged ? trimmedCwd : nil)
         }
 
         return ScheduleEdits(
