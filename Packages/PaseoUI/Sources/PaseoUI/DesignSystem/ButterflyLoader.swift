@@ -1,43 +1,42 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// The waiting line's loader: the Paseo butterfly with its wings folding softly about the hinge
-/// of the stroke (`ButterflyFlap` has the motion and its numbers). It sits in the 18 × 18 box the
-/// dots used (same 18 pt width, so the words keep their place; the row's 24 pt minimum height is
-/// untouched) and is tinted `Palette.orange`, the colour the dots had.
+/// The waiting line's loader: the Paseo butterfly written by a point of light that leaves a cooling
+/// afterglow on a faint ghost of the mark (`ButterflyPenLight` has the motion and its numbers). It
+/// is drawn in the logo's own ink, `Palette.ink`, varied only by opacity, in a fixed 18 × 18 box.
 ///
-/// One `Canvas` under a `TimelineView` draws it, so each tick redraws that canvas alone: no view
-/// body runs, the frame never changes, and the transcript cell is never invalidated. The clock stops
-/// while the surface is covered or the app is not active. Reduce Motion draws the open mark once.
-/// It is decoration: the phrase beside it carries the meaning.
+/// One `Canvas` under a `TimelineView` draws it at the display's rate, so each tick redraws that
+/// canvas alone: no view body runs, the frame never changes, and the transcript cell is never
+/// invalidated. The clock stops while the surface is covered or the app is not active, and the
+/// drawing is a pure function of the time since `origin`, so it resumes in phase. Reduce Motion
+/// draws the still outline, breathing slowly. It is decoration: the phrase beside it carries the
+/// meaning.
 struct ButterflyLoader: View {
+    /// When the wait began (the turn's start). An older start joins the loop where it is instead
+    /// of replaying the entrance, so a recycled cell does not write the mark again.
+    var startedAt: Date? = nil
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSurfaceObscured) private var isSurfaceObscured
     @Environment(\.scenePhase) private var scenePhase
-    @State private var start = Date.now
+    @State private var appearedAt = Date.now
 
     /// The box, in points.
     static let side: Double = 18
-    /// The logo's square drawn at this side: the ink (about 75 % of it) leaves a point and a half
-    /// round the box for the wings to fold and the mark to rise without clipping.
-    private static let drawnSide: Double = 20
-    /// Overlap of the two halves' clips across the hinge, in path units, so anti-aliasing leaves
-    /// no hairline where they meet.
-    private static let seam: Double = 1.5
+    /// The ink's height in the box: it leaves 0.75 pt above and below, and nothing ever moves, so
+    /// nothing can clip.
+    private static let inkHeight: Double = 16.5
 
     var body: some View {
-        Group {
-            if reduceMotion {
-                Canvas { canvas, size in
-                    Self.draw(canvas, in: size, pose: .open)
-                }
-            } else {
-                // 30 Hz is plenty for a 1.6 s beat; the clock stops when nothing is looking.
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { context in
-                    Canvas { canvas, size in
-                        let time = context.date.timeIntervalSince(start)
-                        Self.draw(canvas, in: size, pose: ButterflyFlap.pose(at: time))
-                    }
+        TimelineView(
+            .animation(minimumInterval: reduceMotion ? 1.0 / 30 : nil, paused: paused)
+        ) { context in
+            Canvas { canvas, size in
+                let t = context.date.timeIntervalSince(origin)
+                if reduceMotion {
+                    Self.drawBreath(canvas, in: size, t: t)
+                } else {
+                    Self.draw(canvas, in: size, t: t)
                 }
             }
         }
@@ -49,77 +48,77 @@ struct ButterflyLoader: View {
         isSurfaceObscured || scenePhase != .active
     }
 
+    /// The turn's start when it is in the past on this device's clock, else first appearance.
+    private var origin: Date {
+        guard let startedAt else { return appearedAt }
+        return min(startedAt, appearedAt)
+    }
+
     // MARK: Drawing
 
-    /// The hinge's unit direction and its normal pointing at the upper wing, in path space.
-    private static let hinge: (along: CGVector, across: CGVector) = {
-        let start = ButterflyFlap.hingeStart
-        let end = ButterflyFlap.hingeEnd
-        let length = hypot(end.x - start.x, end.y - start.y)
-        let along = CGVector(dx: (end.x - start.x) / length, dy: (end.y - start.y) / length)
-        // y grows downward: the perpendicular that points up and to the right.
-        var across = CGVector(dx: -along.dy, dy: along.dx)
-        if across.dy > 0 { across = CGVector(dx: -across.dx, dy: -across.dy) }
-        return (along, across)
-    }()
+    private static let penStyle = StrokeStyle(
+        lineWidth: ButterflyPenLight.strokeWidth, lineCap: .round, lineJoin: .round)
+    private static let revealStyle = StrokeStyle(
+        lineWidth: ButterflyPenLight.revealWidth, lineCap: .round, lineJoin: .round)
 
-    /// The half plane on one side of the hinge, grown `seam` units over it.
-    private static func halfPlane(sign: Double) -> Path {
-        let origin = ButterflyFlap.hingeStart
-        let reach = CGFloat(2 * PaseoButterflyPath.side)
-        let direction = CGFloat(sign)
-        let (along, across) = hinge
-        func point(_ a: CGFloat, _ n: CGFloat) -> CGPoint {
-            CGPoint(
-                x: origin.x + along.dx * a + across.dx * n,
-                y: origin.y + along.dy * a + across.dy * n)
-        }
-        let edge = CGFloat(-sign * seam)
-        var path = Path()
-        path.move(to: point(-reach, edge))
-        path.addLine(to: point(reach, edge))
-        path.addLine(to: point(reach, direction * reach))
-        path.addLine(to: point(-reach, direction * reach))
-        path.closeSubpath()
-        return path
-    }
-
-    private static let upperClip = halfPlane(sign: 1)
-    private static let lowerClip = halfPlane(sign: -1)
-
-    /// Scales across the hinge by `scale`, about the hinge line, so its points stay put.
-    private static func fold(_ scale: Double) -> CGAffineTransform {
-        let origin = ButterflyFlap.hingeStart
-        let n = hinge.across
-        let k = CGFloat(scale - 1)
-        let a: CGFloat = 1 + k * n.dx * n.dx
-        let b: CGFloat = k * n.dx * n.dy
-        let d: CGFloat = 1 + k * n.dy * n.dy
-        return CGAffineTransform(
-            a: a, b: b, c: b, d: d,
-            tx: origin.x - (a * origin.x + b * origin.y),
-            ty: origin.y - (b * origin.x + d * origin.y))
-    }
-
-    private static func draw(_ canvas: GraphicsContext, in size: CGSize, pose: ButterflyFlap.Pose) {
-        let ink = PaseoButterflyPath.ink
-        let scale = drawnSide / PaseoButterflyPath.side
-        var context = canvas
-        // The ink's centre goes to the box's centre, rising with the beat.
-        context.translateBy(x: size.width / 2, y: size.height / 2 - pose.lift)
+    /// Path space to the box: the ink's centre on the box's centre, scaled so the ink is
+    /// `inkHeight` tall. Never rounded to pixels: sub-pixel placement is what makes the light glide.
+    private static func place(_ context: inout GraphicsContext, in size: CGSize) {
+        let box = PaseoButterflyPath.ink
+        let scale = CGFloat(inkHeight) / box.height
+        context.translateBy(x: size.width / 2, y: size.height / 2)
         context.scaleBy(x: scale, y: scale)
-        context.translateBy(x: -ink.midX, y: -ink.midY)
-        context.opacity = pose.opacity
-        context.drawLayer { layer in
-            for (clip, wing) in [(upperClip, pose.upper), (lowerClip, pose.lower)] {
-                var half = layer
-                half.clip(to: clip)
-                half.concatenate(fold(wing))
-                half.fill(
-                    PaseoButterflyPath.outline, with: .color(Palette.orange),
-                    style: FillStyle(eoFill: true))
+        context.translateBy(x: -box.midX, y: -box.midY)
+    }
+
+    private static func draw(_ canvas: GraphicsContext, in size: CGSize, t: Double) {
+        var context = canvas
+        place(&context, in: size)
+        let motion = ButterflyPenLight.self
+
+        // The ghost: the true outline, written along the pen path during the entrance.
+        var ghost = context
+        ghost.opacity = motion.ghost
+        if let revealed = motion.reveal(at: t) {
+            let mask = ButterflyCenterline.trim(0, revealed)
+            ghost.clipToLayer { layer in
+                layer.stroke(mask, with: .color(.black), style: revealStyle)
             }
         }
+        ghost.fill(PaseoButterflyPath.outline, with: .color(Palette.ink), style: FillStyle(eoFill: true))
+
+        // The light and its afterglow, composited in one layer that fades in with each pass.
+        let u = motion.cycleTime(t)
+        let onset = motion.onsetOpacity(cycleTime: u)
+        guard onset > 0 else { return }
+        var light = context
+        light.opacity = onset
+        light.drawLayer { layer in
+            for k in 1...motion.layers {
+                guard let stretch = motion.layer(k, cycleTime: u) else { continue }
+                var glow = layer
+                glow.opacity = stretch.opacity
+                if stretch.head - stretch.tail >= 1.0 / 2048 {
+                    glow.stroke(
+                        ButterflyCenterline.trim(stretch.tail, stretch.head),
+                        with: .color(Palette.ink), style: penStyle)
+                } else {
+                    // A zero-length stretch: the round-capped dot it would draw.
+                    let centre = ButterflyCenterline.point(stretch.head)
+                    let r = ButterflyPenLight.strokeWidth / 2
+                    glow.fill(
+                        Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: 2 * r, height: 2 * r)),
+                        with: .color(Palette.ink))
+                }
+            }
+        }
+    }
+
+    private static func drawBreath(_ canvas: GraphicsContext, in size: CGSize, t: Double) {
+        var context = canvas
+        place(&context, in: size)
+        context.opacity = ButterflyPenLight.breath(at: t)
+        context.fill(PaseoButterflyPath.outline, with: .color(Palette.ink), style: FillStyle(eoFill: true))
     }
 }
 #endif

@@ -33,7 +33,7 @@ struct ClaudeLiveStatusLine: View {
     var body: some View {
         let next = ClaudeActivity.current(for: turn)
         HStack(spacing: 6) {
-            ButterflyLoader()
+            ButterflyLoader(startedAt: turn.startedAt)
             ClaudeSweepLabel(startedAt: wordingChangedAt, rest: Palette.secondaryInk) { ink in
                 Text(activity.text)
                     .font(.paseo(.callout))
