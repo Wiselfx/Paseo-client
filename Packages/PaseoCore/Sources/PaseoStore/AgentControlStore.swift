@@ -285,9 +285,10 @@ public final class AgentControlStore {
 
     // MARK: Internals
 
-    /// Merges an incremental catalogue push for the scope we last requested. A provider that came
-    /// back `loading` in the first snapshot becomes `ready` here, models and all, so the pickers
-    /// fill in without another request.
+    /// Replaces the catalogue with a push for the scope we last requested. The daemon's push is
+    /// the full visible snapshot for that scope (this client does not advertise compact
+    /// snapshots), so an entry it no longer lists was removed — merging by id would keep a
+    /// deleted custom provider in the pickers until a manual reload.
     private func applySnapshotUpdate(_ raw: Data) {
         guard isSupported,
             let update = try? JSONDecoder().decode(
@@ -296,13 +297,7 @@ public final class AgentControlStore {
             update.cwd == catalogCwd
         else { return }
 
-        for entry in update.entries {
-            if let index = providers.firstIndex(where: { $0.provider == entry.provider }) {
-                providers[index] = entry
-            } else {
-                providers.append(entry)
-            }
-        }
+        providers = update.entries
         if phase != .ready { phase = .ready }
     }
 
