@@ -92,17 +92,7 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
             localized: "Applies Control to the next key you type.", bundle: #bundle)
         ctrlButton = ctrl
         keys.addArrangedSubview(ctrl)
-        // Alt is the Meta prefix a shell reads as word movement (Alt+B, Alt+F, Alt+Backspace),
-        // which no software keyboard can type.
-        let alt = makeKey(image: "option", label: "Option", feedback: false) { [weak self] button in
-            self?.toggleAlt(button)
-        }
-        alt.accessibilityValue = String(localized: "Off", bundle: #bundle)
-        alt.accessibilityHint = String(
-            localized: "Applies Option to the next key you type.", bundle: #bundle)
-        altButton = alt
-        keys.addArrangedSubview(alt)
-        keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: alt)
+        keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: ctrl)
         // Group two: the arrows, which repeat while held.
         keys.addArrangedSubview(makeKey(image: "arrow.up", label: "Up arrow", repeats: true) { [weak self] _ in
             self?.terminalView?.sendKeyUp()
@@ -118,7 +108,17 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
         }
         keys.addArrangedSubview(right)
         keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: right)
-        // Group three: shell punctuation.
+        // Group three: Alt and shell punctuation. Alt is the Meta prefix a shell reads as word
+        // movement (Alt+B, Alt+F, Alt+Backspace), which no software keyboard can type. It sits
+        // after the arrows so Esc, Tab, Ctrl and all four arrows stay on screen without scrolling.
+        let alt = makeKey(image: "option", label: "Option", feedback: false) { [weak self] button in
+            self?.toggleAlt(button)
+        }
+        alt.accessibilityValue = String(localized: "Off", bundle: #bundle)
+        alt.accessibilityHint = String(
+            localized: "Applies Option to the next key you type.", bundle: #bundle)
+        altButton = alt
+        keys.addArrangedSubview(alt)
         keys.addArrangedSubview(makeKey(title: "|", label: "Pipe") { [weak self] _ in self?.press("|") })
         keys.addArrangedSubview(makeKey(title: "~", label: "Tilde") { [weak self] _ in self?.press("~") })
         keys.addArrangedSubview(makeKey(title: "/", label: "Slash") { [weak self] _ in self?.press("/") })
