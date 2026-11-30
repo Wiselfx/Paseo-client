@@ -19,7 +19,7 @@ struct ScheduleDetailPage: View {
         schedules.selected?.id == scheduleId ? schedules.selected : nil
     }
     private var summary: ScheduleSummary? { stored?.summary ?? schedules.schedule(id: scheduleId) }
-    private var knownAgentIds: Set<String> { Set(session.agents.map(\.id)) }
+    private var knownAgentIds: Set<String>? { session.knownAgentIdsIncludingArchived }
     private var state: ScheduleState? {
         summary?.state(now: .now, knownAgentIds: knownAgentIds)
     }
@@ -36,6 +36,13 @@ struct ScheduleDetailPage: View {
         .task {
             _ = await schedules.inspect(scheduleId)
             hasInspected = true
+            // An agent target resolves against the archive-inclusive history too; load it once
+            // so an archived target reads as archived, not deleted.
+            if let target = summary?.target, case .agent = target,
+                session.agentLifecycle.phase == .idle
+            {
+                await session.agentLifecycle.load()
+            }
         }
         .refreshable { _ = await schedules.inspect(scheduleId) }
     }

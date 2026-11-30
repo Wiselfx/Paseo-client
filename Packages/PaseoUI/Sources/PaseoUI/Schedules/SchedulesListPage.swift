@@ -262,8 +262,8 @@ struct SchedulesListPage: View {
     }
 
     /// Built once per host, and only when one of its schedules targets an agent: `state` consults
-    /// it for those alone. `nil` means the agent directory has not loaded, so a missing agent is
-    /// not proof it is gone.
+    /// it for those alone. The session answers nil until its agent directory has loaded, and
+    /// includes archived agents — a heartbeat whose target was archived is not "gone".
     private func knownAgentIds(_ host: SchedulesHost) -> Set<String>? {
         guard
             host.session.schedules.schedules.contains(where: {
@@ -271,7 +271,7 @@ struct SchedulesListPage: View {
                 return false
             })
         else { return nil }
-        return Set(host.session.agents.map(\.id))
+        return host.session.knownAgentIdsIncludingArchived
     }
 
     private func schedulesStore(for hostID: String) -> SchedulesStore? {
@@ -296,6 +296,17 @@ struct SchedulesListPage: View {
     private func refresh() async {
         for host in activeHosts {
             await host.session.schedules.load()
+            // Agent targets resolve against the archive-inclusive history as well as the live
+            // directory, so an archived target is not marked gone. Load it once per visit for a
+            // host that actually has agent targets.
+            if host.session.agentLifecycle.phase == .idle,
+                host.session.schedules.schedules.contains(where: {
+                    if case .agent = $0.target { return true }
+                    return false
+                })
+            {
+                await host.session.agentLifecycle.load()
+            }
         }
     }
 

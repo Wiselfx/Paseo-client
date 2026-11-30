@@ -20,6 +20,26 @@ public final class HostSession {
     public private(set) var serverInfo: ServerInfo?
     /// Newest activity first (`updatedAt` descending). Archived agents are excluded.
     public private(set) var agents: [AgentSnapshot] = []
+    /// True after the first successful active-agent fetch. Until then an empty `agents` means
+    /// "not loaded", not "no agents": a schedule target must not read as deleted at startup.
+    public private(set) var hasLoadedAgents = false
+    /// Ids of agents the live socket reported as archived (an `agent_update` upsert with an
+    /// `archivedAt`). `agents` excludes them, so without this a heartbeat whose target was
+    /// archived while the app ran would be marked gone.
+    public private(set) var archivedAgentIds: Set<String> = []
+
+    /// Ids that prove an agent still exists: the active directory plus archived agents the
+    /// socket reported or the archive-inclusive history store has loaded. Nil until the active
+    /// directory has loaded once, so a missing id is never read as deleted before that.
+    /// Upstream's schedules screen resolves targets against `useAggregatedAgents({ includeArchived: true })`
+    /// and guards on `hasEverLoadedAgentDirectory` (`schedules-screen.tsx:68-92`).
+    public var knownAgentIdsIncludingArchived: Set<String>? {
+        guard hasLoadedAgents else { return nil }
+        var ids = Set(agents.map(\.id))
+        ids.formUnion(archivedAgentIds)
+        ids.formUnion(agentLifecycle.entries.map(\.id))
+        return ids
+    }
     /// Agents with status `.running`. Maintained on every `agents` change, so views observe one
     /// number instead of scanning the list.
     public private(set) var runningAgentCount = 0
@@ -429,6 +449,7 @@ public final class HostSession {
             // `scope: "active"` already excludes archived rows on a modern host; the filter keeps
             // an old host's list honest.
             setAgents(sortedAgents(entries.filter { $0.agent.archivedAt == nil }.map(\.agent)))
+            hasLoadedAgents = true
 
             var placements: [String: ProjectPlacement] = [:]
             for entry in entries {
@@ -789,9 +810,11 @@ public final class HostSession {
         case .upsert(let agent, let project):
             if let project { projects[agent.id] = project }
             if agent.archivedAt != nil {
+                archivedAgentIds.insert(agent.id)
                 removeAgent(agent.id)
                 return
             }
+            archivedAgentIds.remove(agent.id)
             let date = PaseoDate.parse(agent.updatedAt)
             if let index = agents.firstIndex(where: { $0.id == agent.id }) {
                 // An identical snapshot is the common case for a live socket chattering about an
