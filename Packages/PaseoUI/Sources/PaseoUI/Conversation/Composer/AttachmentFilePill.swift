@@ -49,7 +49,7 @@ struct AttachmentFilePill: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.glyph(.small, weight: .medium))
                         .foregroundStyle(Palette.secondaryInk)
-                        .frame(width: 44, height: 44)
+                        .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

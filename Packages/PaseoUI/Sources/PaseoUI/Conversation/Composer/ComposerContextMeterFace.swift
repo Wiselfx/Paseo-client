@@ -27,11 +27,7 @@ struct ComposerContextMeterFace: View, Equatable {
                     tint: tint,
                     drawsArc: reading.percent != nil)
             }
-            .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-            .composerControlProbe("composer.meter.visual")
-            .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-            .contentShape(.rect)
-            .composerControlProbe("composer.meter.hit")
+            .composerDisc(id: "composer.meter", fill: .clear)
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(accessibilityLabel)

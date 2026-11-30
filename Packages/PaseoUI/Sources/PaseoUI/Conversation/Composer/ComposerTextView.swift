@@ -19,6 +19,9 @@ struct ComposerTextView: UIViewRepresentable {
     let placeholder: String
     /// The field grows to this many lines, then scrolls inside itself.
     let lineLimit: Int
+    /// True in the draft's one-line pill. The pill centres its text line with the add and mic
+    /// discs, so the field uses symmetric vertical insets there instead of the card's 7/1.
+    let isPill: Bool
     /// Whether the card's corner expand control is on screen. **Written by the field**, from its
     /// own laid-out line count (`ComposerUITextView.evaluateTallness`), and only when the answer
     /// flips: no character estimate, no string scan per keystroke (H3 §2).
@@ -40,6 +43,7 @@ struct ComposerTextView: UIViewRepresentable {
         view.delegate = context.coordinator
         view.text = text
         view.accessibilityIdentifier = "composer.draft"
+        view.isPill = isPill
         view.applyStyle(placeholder: placeholder)
         view.lineLimit = lineLimit
         view.isTall = expandVisible
@@ -65,6 +69,7 @@ struct ComposerTextView: UIViewRepresentable {
         uiView.onTallChanged = { tall in context.coordinator.stageTall(tall) }
         uiView.isTall = expandVisible
         uiView.reservesCornerControl = reservesCornerControl
+        uiView.isPill = isPill
         uiView.applyStyle(placeholder: placeholder)
         // An external write (a mention, a dictation, a restored draft after a failed create)
         // leaves the caret at the end, where the user was typing. Never while the IME is

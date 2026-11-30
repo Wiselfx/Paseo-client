@@ -19,21 +19,15 @@ struct ComposerFastModeChip: View {
         } label: {
             Label {
                 Text("Fast")
-                    .font(.paseo(.footnote, weight: .semibold))
+                    .font(.paseo(ComposerMetrics.chipTextRole))
             } icon: {
                 Image(systemName: "bolt.fill")
-                    .font(.glyph(.small, weight: .semibold))
+                    .font(.glyph(ComposerMetrics.chipIconSize, weight: ComposerMetrics.iconWeight))
             }
             .labelStyle(.titleAndIcon)
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, ComposerMetrics.chipPadding)
-            .frame(minHeight: ComposerMetrics.controlSize)
-            .composerControlProbe("composer.fast.visual")
-            .background(Palette.chip, in: .capsule)
-            .frame(minHeight: ComposerMetrics.hitSize)
-            // Same 44 pt hit frame the other row controls keep.
-            .contentShape(.rect)
-            .composerControlProbe("composer.fast.hit")
+            .composerChip(id: "composer.fast")
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel("Fast mode on; turn off")

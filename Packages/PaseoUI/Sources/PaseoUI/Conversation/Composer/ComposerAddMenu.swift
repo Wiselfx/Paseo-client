@@ -43,14 +43,9 @@ struct ComposerAddMenu: View {
             Button("Copy agent ID", systemImage: "doc.on.doc", action: onCopyAgentId)
         } label: {
             Image(systemName: "plus")
-                .font(.glyph(.regular, weight: .regular))
-                .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-                .composerControlProbe("composer.add.visual")
+                .font(.composerControl)
                 .foregroundStyle(Palette.ink)
-                .background(Palette.chip, in: .circle)
-                .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                .contentShape(.rect)
-                .composerControlProbe("composer.add.hit")
+                .composerDisc(id: "composer.add", fill: Palette.chip)
         }
         .accessibilityLabel("Add to agent")
     }

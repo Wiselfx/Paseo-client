@@ -55,11 +55,7 @@ struct ComposerPrimaryButton: View {
             Circle().fill(fill)
             content
         }
-        .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-        .composerControlProbe("composer.primary.visual")
-        .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-        .contentShape(.rect)
-        .composerControlProbe("composer.primary.hit")
+        .composerDisc(id: "composer.primary", fill: .clear)
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: state)
     }
 
@@ -70,7 +66,7 @@ struct ComposerPrimaryButton: View {
                 maxBarHeight: 14, tint: Palette.onAccent)
         } else {
             Image(systemName: symbol)
-                .font(.glyph(.regular, weight: .semibold))
+                .font(.composerControl)
                 .foregroundStyle(glyph)
                 .contentTransition(.symbolEffect(.replace.downUp))
         }

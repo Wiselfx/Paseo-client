@@ -24,13 +24,7 @@ struct ComposerModelChip: View {
             chipLabels
                 .padding(.horizontal, ComposerMetrics.chipPadding)
                 // 36 pt at the default type size; taller type grows it rather than clipping.
-                .frame(minHeight: ComposerMetrics.controlSize)
-                .composerControlProbe("composer.model.visual")
-                .background(Palette.chip, in: .capsule)
-                // Hit area: the capsule stays 36 pt tall, the touch target is 44.
-                .frame(minHeight: ComposerMetrics.hitSize)
-                .contentShape(.rect)
-                .composerControlProbe("composer.model.hit")
+                .composerChip(id: "composer.model")
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         // The chip wins its space before the fixed-size controls take theirs, so it shrinks
@@ -72,7 +66,7 @@ struct ComposerModelChip: View {
                     .truncationMode(truncation)
             }
         }
-        .font(.paseo(.callout))
+        .font(.paseo(ComposerMetrics.chipTextRole))
         .foregroundStyle(Palette.ink)
     }
 }

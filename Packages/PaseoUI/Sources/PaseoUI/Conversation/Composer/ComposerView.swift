@@ -606,14 +606,22 @@ struct ComposerView: View {
     private var fieldRow: some View {
         Group {
             if isDraft {
-                HStack(spacing: ComposerMetrics.controlSpacing) {
+                HStack(spacing: ComposerMetrics.controlFrameSpacing) {
                     composerTextField
-                        .padding(.leading, composerExpanded ? 0 : ComposerMetrics.hitSize)
+                        // The collapsed pill overlays the add control on the field's leading edge;
+                        // the extra `controlOverhang` keeps the glyph where it is once the row
+                        // hangs its 44 pt frame into the card's padding, so the add and mic discs
+                        // sit the same 8 pt from the card as they do in the expanded control row.
+                        .padding(
+                            .leading,
+                            composerExpanded
+                                ? 0 : ComposerMetrics.hitSize + ComposerMetrics.controlOverhang)
                         .overlay(alignment: .leading) {
                             if !composerExpanded { composerAddMenu }
                         }
                     if !composerExpanded { dictateButton }
                 }
+                .padding(.horizontal, composerExpanded ? 0 : -ComposerMetrics.controlOverhang)
             } else {
                 composerTextField
             }
@@ -639,6 +647,7 @@ struct ComposerView: View {
             isFocused: $focused,
             placeholder: placeholder,
             lineLimit: composerFieldLineLimit,
+            isPill: isDraft && !composerExpanded,
             // The field decides this from its own layout and writes it only when it flips, so no
             // keystroke scans the draft to guess a line count (H3 §2).
             expandVisible: $expandVisible,
@@ -674,17 +683,14 @@ struct ComposerView: View {
     // MARK: Row 2
 
     private var composerControlRow: some View {
-        HStack(alignment: .center, spacing: ComposerMetrics.controlSpacing) {
+        HStack(alignment: .center, spacing: ComposerMetrics.controlFrameSpacing) {
             composerAddMenu
-            // The circle controls draw their 36 pt disc inside a 44 pt hit frame, so their
-            // visual edges sit `controlOverhang` in. The chips have no such inset (their capsule
-            // fills the height), so without this padding the visual gaps were 16 pt between
-            // circles, 12 pt circle-to-chip and 8 pt chip-to-chip. Giving each chip the same
-            // inset makes every gap in the row one rhythm.
+            // Each chip carries the same `controlOverhang` inset the discs do (inside
+            // `composerChip`), so its capsule edge and a disc's edge keep one gap rhythm. The row
+            // itself is laid out at the frame spacing, so the 44 pt targets touch exactly.
             composerModelChip
-                .padding(.horizontal, ComposerMetrics.controlOverhang)
-                // Keep the chip's own priority on the padded wrapper, so it still wins its
-                // space before the fixed-size controls take theirs.
+                // Keep the chip's own priority, so it still wins its space before the fixed-size
+                // controls take theirs.
                 .layoutPriority(1)
             fastModeChip
             Spacer(minLength: 0)
@@ -748,9 +754,6 @@ struct ComposerView: View {
             ComposerFastModeChip {
                 Task { await store?.setFeatureToggle(featureId: "fast_mode", value: false) }
             }
-            // The same visual inset the model chip and the circles carry, so the row keeps one
-            // gap rhythm when the chip appears.
-            .padding(.horizontal, ComposerMetrics.controlOverhang)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
         }
     }

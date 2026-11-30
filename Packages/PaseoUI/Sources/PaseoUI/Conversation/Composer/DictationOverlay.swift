@@ -29,7 +29,7 @@ struct DictationOverlay: View {
     private var isFailed: Bool { dictation.failure != nil }
 
     var body: some View {
-        HStack(spacing: ComposerMetrics.controlSpacing) {
+        HStack(spacing: ComposerMetrics.controlFrameSpacing) {
             cancelButton
 
             if let failure = dictation.failure {
@@ -48,11 +48,13 @@ struct DictationOverlay: View {
                 // used to split that space with it (the meter got ~half the row); the bar count
                 // comes from the width once at layout, never per frame.
                 meter
+                    .padding(.horizontal, ComposerMetrics.controlOverhang)
 
                 Text(formattedDuration)
                     .font(.paseo(.callout, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, ComposerMetrics.controlOverhang)
                     .accessibilityIdentifier("composer.dictation.timer")
 
                 // DV8: upstream's `actionsDisabled` branch — a spinner where insert and
@@ -62,7 +64,7 @@ struct DictationOverlay: View {
                         .controlSize(.small)
                         .tint(Palette.ink)
                         .frame(
-                            width: ComposerMetrics.controlSize * 2 + ComposerMetrics.controlSpacing,
+                            width: ComposerMetrics.hitSize * 2 + ComposerMetrics.controlFrameSpacing,
                             height: ComposerMetrics.hitSize)
                         .accessibilityLabel("Transcribing dictation")
                         .accessibilityIdentifier("composer.dictation.processing")
@@ -91,14 +93,9 @@ struct DictationOverlay: View {
     private var cancelButton: some View {
         Button(action: isFailed ? onDiscard : onCancel) {
             Image(systemName: "xmark")
-                .font(.glyph(.regular, weight: .medium))
-                .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-                .composerControlProbe("composer.dictation.cancel.visual")
+                .font(.composerControl)
                 .foregroundStyle(Palette.ink)
-                .background(Palette.chip, in: .circle)
-                .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                .contentShape(.rect)
-                .composerControlProbe("composer.dictation.cancel.hit")
+                .composerDisc(id: "composer.dictation.cancel", fill: Palette.chip)
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .disabled(dictation.isProcessing)
@@ -123,14 +120,9 @@ struct DictationOverlay: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.glyph(.regular, weight: .semibold))
-                .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-                .composerControlProbe("\(identifier).visual")
+                .font(.composerControl)
                 .foregroundStyle(Palette.background)
-                .background(Palette.ink, in: .circle)
-                .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                .contentShape(.rect)
-                .composerControlProbe("\(identifier).hit")
+                .composerDisc(id: identifier, fill: Palette.ink)
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .keyboardShortcut(shortcut)
