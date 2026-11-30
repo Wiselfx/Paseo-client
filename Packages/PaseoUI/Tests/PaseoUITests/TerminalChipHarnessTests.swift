@@ -68,9 +68,14 @@ final class TerminalChipHarnessTests: XCTestCase {
 
     private static let screen = CGRect(x: 0, y: 0, width: 393, height: 852)
     private static let sizes: [(name: String, size: DynamicTypeSize)] = [
+        ("xSmall", .xSmall),
+        ("medium", .medium),
         ("large", .large),
+        ("xLarge", .xLarge),
         ("xxxLarge", .xxxLarge),
         ("accessibility1", .accessibility1),
+        ("accessibility3", .accessibility3),
+        ("accessibility5", .accessibility5),
     ]
     /// Identical labels, so an edge metric can compare selected and unselected glyphs directly.
     private static let terminals = (0..<4).map { TerminalInfo(id: "t\($0)", name: "terminal") }
@@ -109,7 +114,7 @@ final class TerminalChipHarnessTests: XCTestCase {
             "Simulator \(device.model) iOS \(device.systemVersion), window "
             + "\(Int(Self.screen.width))x\(Int(Self.screen.height)), 4 chips all named \"terminal\", "
             + "chip strip at Dynamic Type sizes large/xxxLarge/accessibility1, dark scheme. "
-            + "The selected chip starts at t1 and switches to t2; every chip is measured after "
+            + "The selected chip starts at t0 and switches to t1; every chip is measured after "
             + "each phase settles. The real TerminalChip is the production scenario."
         let markdown = Self.markdown(rows: rows, note: note)
         try markdown.write(
@@ -139,7 +144,7 @@ final class TerminalChipHarnessTests: XCTestCase {
         let host = UIHostingController(
             rootView: HarnessTerminalChipHost(
                 terminals: Self.terminals, scenario: scenario,
-                initialSelectedId: Self.terminals[1].id, size: size))
+                initialSelectedId: Self.terminals[0].id, size: size))
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         {
@@ -162,21 +167,21 @@ final class TerminalChipHarnessTests: XCTestCase {
         let barFrames = scenario.style == .bar ? TerminalChipProbe.frames : nil
         var rows = try measureNow(
             window: window, scenario: scenario, sizeName: sizeName, phase: "initial",
-            selectedId: Self.terminals[1].id, barFrames: barFrames)
+            selectedId: Self.terminals[0].id, barFrames: barFrames)
 
         // The same live switch a tap makes: a notification changes the state in the tree, so the
         // bar's `.onChange` runs its scroll. Measure while it moves, then after it settles.
         NotificationCenter.default.post(
             name: .harnessSelectTerminal, object: nil,
-            userInfo: ["id": Self.terminals[2].id])
+            userInfo: ["id": Self.terminals[1].id])
         try await Task.sleep(for: .milliseconds(350))
         rows += try measureNow(
             window: window, scenario: scenario, sizeName: sizeName, phase: "switching",
-            selectedId: Self.terminals[2].id, barFrames: barFrames)
+            selectedId: Self.terminals[1].id, barFrames: barFrames)
         try await Task.sleep(for: .milliseconds(1300))
         rows += try measureNow(
             window: window, scenario: scenario, sizeName: sizeName, phase: "settled",
-            selectedId: Self.terminals[2].id, barFrames: barFrames)
+            selectedId: Self.terminals[1].id, barFrames: barFrames)
 
         // The rail's own scroll: put the content offset a fraction of a pixel off the grid, then
         // on it, and measure the same chips. A fractional translation of the scrolled content
@@ -190,12 +195,12 @@ final class TerminalChipHarnessTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(300))
                 rows += try measureNow(
                     window: window, scenario: scenario, sizeName: sizeName, phase: "fractional",
-                    selectedId: Self.terminals[2].id, barFrames: barFrames)
+                    selectedId: Self.terminals[1].id, barFrames: barFrames)
                 scroll.setContentOffset(CGPoint(x: alignedX, y: 0), animated: false)
                 try await Task.sleep(for: .milliseconds(300))
                 rows += try measureNow(
                     window: window, scenario: scenario, sizeName: sizeName, phase: "aligned",
-                    selectedId: Self.terminals[2].id, barFrames: barFrames)
+                    selectedId: Self.terminals[1].id, barFrames: barFrames)
             }
         }
 
@@ -279,13 +284,15 @@ final class TerminalChipHarnessTests: XCTestCase {
     // MARK: Geometry
 
     /// The label's rect inside the chip: past the 12 pt padding and the 8 pt dot, to the trailing
-    /// padding, vertically across the text line. The same for every chip because every name is the
-    /// same length.
+    /// padding, and across the chip's visual height (the 4 pt vertical padding is the hit frame's
+    /// overhang). It follows the text as Dynamic Type grows the chip. The same for every chip
+    /// because every name is the same length.
     private static func textRect(_ chip: CGRect) -> CGRect {
         let leading = chip.minX + Space.md + 8 + Space.sm
         let trailing = chip.maxX - Space.md
-        let top = chip.midY - 16
-        let bottom = chip.midY + 16
+        let inset = (TerminalChrome.hit - TerminalChrome.chipVisualHeight) / 2
+        let top = chip.minY + inset
+        let bottom = chip.maxY - inset
         return CGRect(x: leading, y: top, width: max(0, trailing - leading),
                       height: max(0, bottom - top))
     }
