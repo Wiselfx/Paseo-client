@@ -253,6 +253,10 @@ struct SettingsRoot: View {
             remoteSessionHostID = nil
             scopeFailed = false
         }
+        // Every presentation path (the sidebar's sheet, the shell's deep-link sheet, any future
+        // one) opens settings-only sockets through `settingsSession`; close them when this root
+        // goes away, or they live for the rest of the app run.
+        .onDisappear { hostSwitch?.endSettingsSessions() }
     }
 
     // MARK: Host picker
