@@ -265,6 +265,12 @@ final class ComposerUITextView: UITextView {
     /// Only an unmodified arrow with a collapsed selection is offered: Shift+Down still extends
     /// the selection and ⌘↑ still jumps to the top, because recall declines modified arrows.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // An active IME composition owns the field; recall would replace the text and drop the
+        // marked range the input method is drawing (the key commands guard the same way).
+        guard markedTextRange == nil else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
         for press in presses {
             guard let key = press.key, selectedRange.length == 0 else { continue }
             let recallKey: ComposerRecall.KeyPress.Key
