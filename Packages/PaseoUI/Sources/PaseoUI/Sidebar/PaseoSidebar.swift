@@ -18,6 +18,9 @@ struct PaseoSidebar: View {
     /// Starts a session in the given workspace, or the most recently used one when nil (§2.2).
     var onNewSession: (String?) -> Void
     var onNewAgent: (WorkspaceDescriptor) -> Void
+    /// Opens the terminal a terminal launch created inside the new workspace
+    /// (`workspaceId`, `terminalId`): upstream's `runCreateTerminalWorkspace` navigates to it.
+    var onOpenWorkspaceTerminal: (String, String) -> Void
     /// The workspace of the conversation on screen; the New session pill targets it.
     var currentWorkspaceId: String?
     var onDisconnect: () -> Void
@@ -215,11 +218,15 @@ struct PaseoSidebar: View {
             ClaudeNewWorkspaceSheet(
                 session: session,
                 defaultProjectId: projectId ?? selectedWorkspaceProjectId
-            ) { agentId, message in
-                if let agentId {
+            ) { result in
+                if let agentId = result.agentId {
                     onSelectAgent(agentId)
+                } else if let workspaceId = result.workspaceId, let terminalId = result.terminalId {
+                    // A terminal launch created a workspace with no agent: open that workspace's
+                    // terminal tab rather than leaving the user on the sidebar.
+                    onOpenWorkspaceTerminal(workspaceId, terminalId)
                 } else {
-                    showToast(message ?? "Workspace created")
+                    showToast(result.message ?? "Workspace created")
                 }
             }
         case .addProject:

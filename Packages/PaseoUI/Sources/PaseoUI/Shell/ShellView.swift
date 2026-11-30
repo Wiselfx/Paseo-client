@@ -258,6 +258,12 @@ public struct ShellView: View {
                 onRecoverWorkspace: { presentWorkspaceRecovery($0) },
                 onNewSession: { openNewSession(workspaceId: $0) },
                 onNewAgent: { openNewAgent(workspace: $0) },
+                onOpenWorkspaceTerminal: { workspaceId, terminalId in
+                    // A terminal launch created this workspace and its terminal: route the
+                    // existing workspace-intent path so the panel shows that terminal (and the
+                    // agent-less workspace opens its draft alongside it).
+                    applyWorkspaceIntent(workspaceId, intent: .terminal(terminalId))
+                },
                 currentWorkspaceId: currentWorkspaceId,
                 onDisconnect: onDisconnect,
                 onTogglePanel: { drawer.toggle(.panel) },
