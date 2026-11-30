@@ -56,6 +56,9 @@ final class ComposerBackdropHarnessTests: XCTestCase {
         let canvasLuminance: Double
         let bandLayers: String
         let windowBottomHaze: String
+        let scrollBandMean: Double
+        let scrollBandMax: Double
+        let textInBand: Bool
     }
 
     private static let screen = CGRect(x: 0, y: 0, width: 393, height: 852)
@@ -207,6 +210,28 @@ final class ComposerBackdropHarnessTests: XCTestCase {
         let bottomHazePoint = CGPoint(x: Self.screen.midX, y: Self.screen.height - 6)
         let bottomHaze = image.flatMap { Self.rgba(of: $0, at: bottomHazePoint) }
 
+        // Scroll the transcript up so its last line sits inside the band, then measure the band's
+        // brightness: this is the "haze over the transcript" the user sees, which the resting
+        // frame (no text under the band) cannot show. The delegate call marks a finger, so the
+        // engine does not pin the end back while we sample.
+        engine.scrollViewWillBeginDragging(collectionView)
+        collectionView.contentOffset = CGPoint(
+            x: 0, y: max(engine.minOffsetY, engine.maxOffsetY - 60))
+        try await Task.sleep(for: .milliseconds(500))
+        notes.append(
+            "\(variant.name)/\(backdrop.rawValue): sampled at offset "
+                + "\(Self.f(Double(collectionView.contentOffset.y))) (max "
+                + "\(Self.f(Double(engine.maxOffsetY))))")
+        let bandY0 = chrome.minY + 12
+        let bandY1 = chrome.minY + 44
+        let scrollStats = Self.render(window).flatMap {
+            Self.bandStats(
+                $0, x0: 16, x1: Self.screen.width - 16, y0: bandY0, y1: bandY1)
+        }
+        let textInBand = Self.contentIntersectsBand(
+            in: collectionView, engine: engine, top: bandY0, bottom: bandY1)
+        engine.scrollViewDidEndDragging(collectionView, willDecelerate: false)
+
         let contentBottom = last?.bottom ?? -Double.infinity
         let row = Row(
             variant: variant.name,
@@ -229,7 +254,10 @@ final class ComposerBackdropHarnessTests: XCTestCase {
             canvas: canvas.map { Self.hex($0) } ?? "unavailable",
             canvasLuminance: canvas.map { Self.luminance($0) } ?? Double.nan,
             bandLayers: bandLayers,
-            windowBottomHaze: bottomHaze.map { Self.hex($0) } ?? "unavailable")
+            windowBottomHaze: bottomHaze.map { Self.hex($0) } ?? "unavailable",
+            scrollBandMean: scrollStats?.mean ?? Double.nan,
+            scrollBandMax: scrollStats?.max ?? Double.nan,
+            textInBand: textInBand)
 
         window.isHidden = true
         window.rootViewController = nil
@@ -270,6 +298,49 @@ final class ComposerBackdropHarnessTests: XCTestCase {
             }
         }
         return best
+    }
+
+    /// Whether any cell's drawn content crosses the band (in window coordinates).
+    private static func contentIntersectsBand(
+        in collectionView: UICollectionView, engine: TranscriptEngine, top: CGFloat, bottom: CGFloat
+    ) -> Bool {
+        let overscan = Double(TranscriptContainerView.overscan)
+        let offset = Double(collectionView.contentOffset.y)
+        for cell in collectionView.visibleCells {
+            guard let ink = drawnExtent(of: cell), let inkTop = ink.top, let inkBottom = ink.bottom
+            else { continue }
+            let windowY = Double(cell.frame.minY) - offset - overscan
+            let drawnTop = windowY + inkTop
+            let drawnBottom = windowY + inkBottom
+            if drawnTop < Double(bottom) && drawnBottom > Double(top) { return true }
+        }
+        return false
+    }
+
+    /// Mean and maximum luminance over a sampled rectangle (every 4 pt). A material that spreads
+    /// light text raises both; a fade to the canvas pulls them down.
+    private static func bandStats(
+        _ image: UIImage, x0: CGFloat, x1: CGFloat, y0: CGFloat, y1: CGFloat
+    ) -> (mean: Double, max: Double)? {
+        var sum = 0.0
+        var maximum = 0.0
+        var count = 0
+        var y = y0
+        while y <= y1 {
+            var x = x0
+            while x <= x1 {
+                if let color = rgba(of: image, at: CGPoint(x: x, y: y)) {
+                    let value = luminance(color)
+                    sum += value
+                    maximum = max(maximum, value)
+                    count += 1
+                }
+                x += 4
+            }
+            y += 4
+        }
+        guard count > 0 else { return nil }
+        return (sum / Double(count), maximum)
     }
 
     /// The union of the drawn layers of a cell (text, shapes, images, UIKit content), in the cell's
@@ -424,6 +495,18 @@ final class ComposerBackdropHarnessTests: XCTestCase {
         for row in rows {
             out += "- \(row.variant)/\(row.backdrop): \(row.bandLayers)\n"
         }
+        out += "\n## Scrolled 60 pt: the band over the transcript's last line\n\n"
+        out +=
+            "`band mean L` / `band max L` are the luminance of the band 12 to 44 pt below `chromeTop` "
+            + "after scrolling the content up so the last line sits under it; `text in band` says a "
+            + "drawn glyph crossed it. A brighter max is the text lifted by the material.\n\n"
+        out += "| variant | backdrop | band mean L | band max L | text in band |\n"
+        out += "|---|---|---|---|---|\n"
+        for row in rows {
+            out +=
+                "| \(row.variant) | \(row.backdrop) | \(f(row.scrollBandMean)) | "
+                + "\(f(row.scrollBandMax)) | \(row.textInBand ? "yes" : "no") |\n"
+        }
         out += "\n## Window bottom (home-indicator strip)\n\n"
         for row in rows {
             out += "- \(row.variant)/\(row.backdrop): \(row.windowBottomHaze)\n"
@@ -455,6 +538,8 @@ final class ComposerBackdropHarnessTests: XCTestCase {
                 "sideBandLuminance": number(row.sideBandLuminance), "canvas": row.canvas,
                 "canvasLuminance": number(row.canvasLuminance), "bandLayers": row.bandLayers,
                 "windowBottomHaze": row.windowBottomHaze,
+                "scrollBandMean": number(row.scrollBandMean),
+                "scrollBandMax": number(row.scrollBandMax), "textInBand": row.textInBand,
             ]
         }
         return ["note": note, "rows": encoded]
