@@ -192,9 +192,15 @@ struct ScheduleEditorPage: View {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
         }
-        .task {
-            if catalog.readyProviders.isEmpty {
-                await catalog.loadCatalog(cwd: nil)
+        // The pickers offer what the schedule's target workspace can run, not whatever scope the
+        // composer loaded last. Upstream keys the snapshot by the form's cwd and re-applies it
+        // when the directory changes.
+        .task(id: fields.cwd) {
+            let scope = fields.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+            if scope.isEmpty {
+                if catalog.phase == .idle { await catalog.loadCatalog(cwd: nil) }
+            } else if catalog.catalogScopeCwd != scope {
+                await catalog.loadCatalog(cwd: scope)
             }
         }
     }
