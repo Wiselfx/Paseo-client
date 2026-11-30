@@ -72,6 +72,21 @@ struct SettingsRoot: View {
         return false
     }
 
+    /// What `prepareScope` depends on. The connection flag is part of it so a settings-only
+    /// socket that drops re-runs the prepare (reconnect or Retry) instead of leaving the page on
+    /// "Connecting to host…" forever.
+    private struct ScopeTaskKey: Equatable {
+        let selected: UUID?
+        let current: UUID?
+        let remoteConnected: Bool
+    }
+
+    private var scopeTaskKey: ScopeTaskKey {
+        ScopeTaskKey(
+            selected: selectedSettingsHostID, current: currentHostID,
+            remoteConnected: remoteSessionConnected)
+    }
+
     private var scopedHost: HostSwitchEntry? {
         guard let scopedHostID else { return nil }
         return hosts.first { $0.id == scopedHostID }
@@ -224,10 +239,10 @@ struct SettingsRoot: View {
                 destination(route)
             }
         }
-        // Re-runs when the picker or the live host changes, so the host section swaps to the
-        // chosen host's session. Follows the same visit-scoped choice as upstream's settings
-        // selection store.
-        .task(id: [selectedSettingsHostID, currentHostID]) {
+        // Re-runs when the picker or the live host changes, and when the settings-only socket
+        // drops, so the host section swaps to the chosen host's session (or surfaces Retry)
+        // instead of waiting on a dead connection. Follows upstream's visit-scoped choice.
+        .task(id: scopeTaskKey) {
             await prepareScope()
         }
         // The live host changed (Settings → Hosts switch, a forget-and-reconnect, a deep link):
@@ -238,6 +253,10 @@ struct SettingsRoot: View {
             remoteSessionHostID = nil
             scopeFailed = false
         }
+        // Every presentation path (the sidebar's sheet, the shell's deep-link sheet, any future
+        // one) opens settings-only sockets through `settingsSession`; close them when this root
+        // goes away, or they live for the rest of the app run.
+        .onDisappear { hostSwitch?.endSettingsSessions() }
     }
 
     // MARK: Host picker
@@ -296,6 +315,13 @@ struct SettingsRoot: View {
                 scopeFailed = true
                 return
             }
+            // A socket that came back already closed is a failure, not a permanent spinner.
+            guard case .connected = loaded.connection else {
+                remoteSession = nil
+                remoteSessionHostID = nil
+                scopeFailed = true
+                return
+            }
             remoteSession = loaded
             remoteSessionHostID = scopedHostID
         }
@@ -312,8 +338,10 @@ struct SettingsRoot: View {
         if settings.config == nil, settings.phase != .loading {
             await settings.load()
         }
-        if session.agentControl.phase == .idle {
-            await session.agentControl.loadCatalog()
+        // Host-wide settings must read the global catalogue, not whichever workspace scope the
+        // composer loaded last (a profile could otherwise name a model the host cannot run).
+        if session.agentControl.phase == .idle || session.agentControl.catalogScopeCwd != nil {
+            await session.agentControl.loadCatalog(cwd: nil)
         }
         if !session.workspaceDirectory.hasLoaded {
             await session.workspaceDirectory.start()
@@ -330,13 +358,14 @@ struct SettingsRoot: View {
     // MARK: Destinations
 
     @ViewBuilder private func destination(_ route: SettingsRoute) -> some View {
-        // App-level pages and the saved-hosts list stay on the live session: HostsPage's switch
-        // confirms against the running agents of the host the workspace is actually on.
+        // App-level pages and the saved-hosts list stay on the live session. HostsPage switches
+        // through the app context (SA47 keeps every connected host's session, so a switch no
+        // longer tears the current one down).
         switch route {
         case .general: GeneralPage(session: session)
         case .sidebar: SidebarPage()
         case .terminal: TerminalPage(session: session)
-        case .hosts: HostsPage(session: session)
+        case .hosts: HostsPage()
         case .hostDetail(let id): HostDetailPage(session: session, hostID: id)
         default:
             if let activeSession {

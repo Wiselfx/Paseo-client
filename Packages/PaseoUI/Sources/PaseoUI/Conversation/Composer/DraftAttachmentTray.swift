@@ -46,25 +46,31 @@ final class DraftAttachmentTray {
     /// `Data(contentsOf:)`. Each tile is in the tray from the tap — `.decoding` also holds Send
     /// while the bytes load, so a tap cannot overtake the file.
     func addFiles(_ urls: [URL], session: HostSession) {
+        // Every tile is in the tray from the tap, before any load starts: a later file cannot be
+        // hidden behind an earlier one's await (iCloud can take seconds), so it is drawn now,
+        // holds Send, and is in `stashForSubmission()`. `.decoding` also holds Send while the
+        // bytes load, so a tap cannot overtake the file.
+        let pending = urls.map { url in
+            ComposerAttachmentItem(
+                fileName: url.lastPathComponent, mimeType: "application/octet-stream",
+                byteCount: 0, data: Data(), thumbnail: nil, phase: .decoding)
+        }
+        items.append(contentsOf: pending)
         loads.append(Task { [weak self] in
-            for url in urls {
-                let name = url.lastPathComponent
-                var item = ComposerAttachmentItem(
-                    fileName: name, mimeType: "application/octet-stream", byteCount: 0,
-                    data: Data(), thumbnail: nil, phase: .decoding)
-                self?.items.append(item)
+            for (url, item) in zip(urls, pending) {
+                let name = item.fileName
                 let loaded = await PickedFileLoader.load(url, maxBytes: ConversationUpload.maxBytes)
                 guard let self else { return }
                 switch loaded {
                 case .success(let file):
-                    item.mimeType = file.mimeType
-                    item.data = file.data
-                    item.byteCount = file.data.count
-                    item.phase = .pending
                     // A tile the user removed while it loaded stays removed.
-                    if let index = items.firstIndex(where: { $0.id == item.id }) {
-                        items[index] = item
+                    guard let index = items.firstIndex(where: { $0.id == item.id }) else {
+                        continue
                     }
+                    items[index].mimeType = file.mimeType
+                    items[index].data = file.data
+                    items[index].byteCount = file.data.count
+                    items[index].phase = .pending
                 case .failure(.unreadable):
                     items.removeAll { $0.id == item.id }
                     error = "Couldn't read \(name)."

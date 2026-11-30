@@ -43,31 +43,31 @@ struct QueueRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
-            Button {
-                Haptics.light()
-                onEdit()
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.glyph(.small, weight: .medium))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-                    .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                    .contentShape(.rect)
+            // The row's two actions share the composer's touch-frame rhythm: 44 pt frames that
+            // touch, with the 36 pt slots (and their glyphs) one `controlSpacing` apart.
+            HStack(spacing: ComposerMetrics.controlFrameSpacing) {
+                Button {
+                    Haptics.light()
+                    onEdit()
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.composerSecondaryControl)
+                        .foregroundStyle(Palette.secondaryInk)
+                        .composerDisc(id: "composer.queue.edit", fill: .clear)
+                }
+                .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+                .accessibilityLabel("Edit queued message")
+                Button {
+                    onSendNow()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.composerSecondaryControl)
+                        .foregroundStyle(Palette.secondaryInk)
+                        .composerDisc(id: "composer.queue.send", fill: .clear)
+                }
+                .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+                .accessibilityLabel("Send queued message now")
             }
-            .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
-            .accessibilityLabel("Edit queued message")
-            Button {
-                onSendNow()
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.glyph(.small, weight: .semibold))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
-                    .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
-            .accessibilityLabel("Send queued message now")
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 10)

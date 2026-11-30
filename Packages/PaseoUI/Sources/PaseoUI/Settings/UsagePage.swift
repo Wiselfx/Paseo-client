@@ -22,6 +22,12 @@ struct UsagePage: View {
 
     var body: some View {
         PageList {
+            if let saveError = hostSettings.error {
+                Section {
+                    InlineBanner(.failure, title: saveError)
+                        .panelRow(Palette.background)
+                }
+            }
             usageTrackingSection
             displaySection
             // While the host's policy is off it collects nothing, so neither accounts nor reports
@@ -263,8 +269,11 @@ struct UsagePage: View {
                 var patch = DaemonConfigPatch()
                 patch.usage = .init(enabled: on)
                 Task {
-                    await hostSettings.save(patch)
-                    _ = await hostUsage.load(forceRefresh: true)
+                    // A rejected patch must not reload usage as if it had applied; the banner
+                    // above shows `hostSettings.error` instead.
+                    if await hostSettings.save(patch) {
+                        _ = await hostUsage.load(forceRefresh: true)
+                    }
                 }
             })
     }

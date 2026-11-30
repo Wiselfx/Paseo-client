@@ -13,20 +13,19 @@ struct VoiceBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: ComposerMetrics.controlSpacing) {
+        HStack(spacing: ComposerMetrics.controlFrameSpacing) {
             Button {
                 Haptics.selection()
                 voice.setMuted(!voice.isMuted)
             } label: {
                 Image(systemName: voice.isMuted ? "mic.slash.fill" : "mic.fill")
-                    .font(.glyph(.regular, weight: .medium))
-                    .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                    .font(.composerControl)
                     // The glyph on the chip is ink, as everywhere else in the composer: white on the
                     // chip's near-white light fill was invisible. Muted keeps white on the red.
                     .foregroundStyle(voice.isMuted ? Palette.onAccent : Palette.ink)
-                    .background(voice.isMuted ? Palette.failureInk : Palette.chip, in: .circle)
-                    .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                    .contentShape(.rect)
+                    .composerDisc(
+                        id: "composer.voice.mute",
+                        fill: voice.isMuted ? Palette.failureInk : Palette.chip)
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel(voice.isMuted ? "Unmute voice" : "Mute voice")
@@ -41,6 +40,7 @@ struct VoiceBar: View {
                 maxBarHeight: ComposerMetrics.waveformHeight,
                 tint: meterTint,
                 accessibilityText: "Voice volume")
+                .padding(.horizontal, ComposerMetrics.controlOverhang)
                 .accessibilityIdentifier("composer.voice.volume")
 
             Button {
@@ -48,12 +48,9 @@ struct VoiceBar: View {
                 Task { await voice.stop() }
             } label: {
                 Image(systemName: "stop.fill")
-                    .font(.glyph(.regular, weight: .medium))
-                    .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                    .font(.composerControl)
                     .foregroundStyle(.white)
-                    .background(Palette.failureInk, in: .circle)
-                    .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                    .contentShape(.rect)
+                    .composerDisc(id: "composer.voice.stop", fill: Palette.failureInk)
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Stop realtime voice and interrupt turn")

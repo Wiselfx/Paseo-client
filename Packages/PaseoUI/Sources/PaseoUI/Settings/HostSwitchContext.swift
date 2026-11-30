@@ -17,14 +17,14 @@ public final class HostSwitchContext {
     /// Removes one saved connection route from a host (ST11), upstream `removeConnection`.
     /// The app drops the host when this was its last route.
     public var removeRoute: (UUID, String) -> Void = { _, _ in }
-    /// Round-trip latency in milliseconds for a route, measured on demand through the live
-    /// socket (ST11). This client holds one connection at a time, so only the current host's
-    /// active route can answer; every other route returns nil and shows "—".
+    /// Round-trip latency in milliseconds for a route, measured on demand through the host's
+    /// live socket (ST11). Only a route on a host the fleet has connected can answer; every
+    /// other route returns nil and shows "—".
     public var measureRouteLatency: (UUID, String) async -> Double? = { _, _ in nil }
-    /// The live connection status behind a saved host's dot (SA48). The app owns the only
-    /// connection, so it answers for the current host and reports the rest as offline. The app
-    /// reads its phase and the session's connection inside this closure while a row draws, so
-    /// Observation refreshes the dot on a reconnect.
+    /// The live connection status behind a saved host's dot (SA48). The app answers from the
+    /// fleet's session for that host and reports a host with no session as offline. The app
+    /// reads the session's connection inside this closure while a row draws, so Observation
+    /// refreshes the dot on a reconnect.
     public var hostStatus: (UUID) -> HostConnectionStatus = { _ in .offline }
     /// Settings-only session for a saved host (ST13): Settings must be able to read and edit a
     /// host's config without switching the workspace's connection. The app opens an auxiliary
@@ -40,6 +40,11 @@ public final class HostSwitchContext {
     /// `nil` selects Auto, which also clears any stored raw icon name.
     public var setHostIcon: (UUID, HostIcon?) -> Void = { _, _ in }
     public var setHostBadgeDisplay: (UUID, HostBadgeDisplay) -> Void = { _, _ in }
+    /// Opens an agent on the given host. The app makes that host primary first, so the shell
+    /// and composer follow the agent's own daemon (SA47).
+    public var openAgent: (UUID, String) -> Void = { _, _ in }
+    /// Nudges every connected host, not only the one on screen.
+    public var reconnectAll: () -> Void = {}
 
     public init() {}
 

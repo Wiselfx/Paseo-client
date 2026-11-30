@@ -374,6 +374,13 @@ public final class DaemonConnection: DaemonClient, Sendable {
                 let clockStart = core.outstandingPingSentAt.map { min(startedAt, $0) } ?? startedAt
                 core.pongWaiters[id] = PongWaiter(
                     startedAt: clockStart, continuation: continuation)
+                // Record the send under the same lock that registers the waiter. The send runs
+                // in a task below; writing the timestamp there could land it on a connection
+                // that was torn down and reconnected in between (a stale send time would then
+                // inflate the next probe's round trip), and could overwrite a newer keepalive
+                // send that happened first. Only the first in-flight ping is recorded: a
+                // keepalive ping already in flight owns the round-trip clock.
+                if core.outstandingPingSentAt == nil { core.outstandingPingSentAt = probeSentAt }
             }
             // Both tasks hold the connection so the waiter is always resumed: a probe that
             // outlived its connection would otherwise hang the caller forever.
@@ -388,7 +395,6 @@ public final class DaemonConnection: DaemonClient, Sendable {
                 self.resolvePongWaiter(id, milliseconds: nil)
             }
             Task { [transport] in
-                self.mutex.withLock { $0.outstandingPingSentAt = probeSentAt }
                 do {
                     try await transport.send(text: #"{"type":"ping"}"#)
                 } catch {

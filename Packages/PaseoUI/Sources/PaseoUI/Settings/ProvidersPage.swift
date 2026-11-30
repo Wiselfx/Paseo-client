@@ -74,7 +74,9 @@ struct ProvidersPage: View {
         .inlinePageTitle("Providers")
         .refreshable { await catalog.refreshCatalog() }
         .task {
-            if catalog.phase == .idle { await catalog.loadCatalog() }
+            if catalog.phase == .idle || catalog.catalogScopeCwd != nil {
+                await catalog.loadCatalog(cwd: nil)
+            }
         }
         .navigationDestination(item: $addedProviderID) { providerID in
             ProviderPage(session: session, providerID: providerID)

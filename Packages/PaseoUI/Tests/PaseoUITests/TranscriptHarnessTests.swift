@@ -125,6 +125,9 @@ final class TranscriptHarnessTests: XCTestCase {
                 "t\(position) \(SyntheticHistory.kind(position))"
         }
         labels[String(describing: TranscriptItemID.historyStart)] = "historyStart"
+        notes.append(
+            "fixtures: a long multi-line prompt every 5th turn, an admonition callout in every quote turn, "
+                + "the turn-stats footer every 3rd turn, and a spoken (SpeakMessageRow) reply every 10th turn")
 
         let recorder = HarnessRecorder(labels: labels)
         recorder.install()

@@ -152,7 +152,6 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
         context.coordinator.appliedScrollback = scrollback
         // The palette's ink on the panel's canvas, in both schemes, so the terminal always reads
         // as a terminal and the page has no band (E2b §3). Re-resolved on every trait change.
-        view.nativeForegroundColor = UIColor(Palette.ink)
         PaseoTerminalBackground.apply(to: view, coordinator: context.coordinator)
         // `themeChoice` is a trait of its own: Dark, Zinc, Midnight, Claude and Ghostty all
         // report `.dark`, so without it a switch among variants never reaches this callback and

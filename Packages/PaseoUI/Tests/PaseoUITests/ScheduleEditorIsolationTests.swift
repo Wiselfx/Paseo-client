@@ -20,7 +20,8 @@ struct ScheduleEditorIsolationTests {
 
     private func makeFields(for stored: StoredSchedule?) -> ScheduleEditorFields {
         ScheduleEditorFields(
-            seed: ClaudeSchedulesView.EditorSeed(hostID: "host-1", stored: stored, isHeartbeat: false),
+            seed: ClaudeSchedulesView.EditorSeed(
+                hostID: "h1", stored: stored, isHeartbeat: false),
             defaultCwd: "/repo", defaultProviderId: "mock")
     }
 

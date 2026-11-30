@@ -185,13 +185,18 @@ import Testing
 
     @Test func enqueueAllowsAttachmentsWithoutText() {
         var queue = MessageQueue()
-        #expect(queue.enqueue("   ", attachments: [file]))
+        // `#expect` rewrites a call into a closure over a copy, so a mutating call must happen
+        // before the expectation rather than inside it.
+        let enqueued = queue.enqueue("   ", attachments: [file])
+        #expect(enqueued)
         #expect(queue.messages.count == 1)
         #expect(queue.messages[0].text == "")
         #expect(queue.messages[0].attachments == [file])
         // Still nothing to hold without either.
-        #expect(!queue.enqueue("   "))
-        #expect(!queue.enqueue("", attachments: []))
+        let enqueuedBlankText = queue.enqueue("   ")
+        #expect(!enqueuedBlankText)
+        let enqueuedNothing = queue.enqueue("", attachments: [])
+        #expect(!enqueuedNothing)
     }
 
     @Test func takeReturnsTheMessageWithItsAttachments() {

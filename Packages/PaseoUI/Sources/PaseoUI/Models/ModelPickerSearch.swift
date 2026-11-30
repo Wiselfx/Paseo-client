@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import Foundation
+import PaseoProtocol
 import PaseoStore
 
 /// Ranked text search for the model picker, shared by the live agent's model page and the draft's.
@@ -30,6 +31,24 @@ enum ModelPickerSearch {
                 let byLabel = lhs.0.label.localizedStandardCompare(rhs.0.label)
                 if byLabel != .orderedSame { return byLabel == .orderedAscending }
                 return lhs.0.id < rhs.0.id
+            }
+            .map { $0.0 }
+    }
+
+    /// Profiles that match `query`, best first, for the picker's Profiles section. An empty or
+    /// whitespace-only query keeps the stored order. Fields mirror upstream's profile-row search
+    /// (name + summary): the name and the provider, model, mode, thinking, notes and prompt the
+    /// summary is built from. Source: `model-browser-view.ts` (`filterAndRankProfileRows`).
+    static func rankedProfiles(_ profiles: [AgentProfile], query: String) -> [AgentProfile] {
+        let queryTokens = tokens(in: query)
+        guard !queryTokens.isEmpty else { return profiles }
+        return profiles
+            .compactMap { profile in
+                score(tokens: queryTokens, fields: profileFields(profile)).map { (profile, $0) }
+            }
+            .sorted { lhs, rhs in
+                if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+                return lhs.0.name.localizedStandardCompare(rhs.0.name) == .orderedAscending
             }
             .map { $0.0 }
     }
@@ -77,7 +96,20 @@ enum ModelPickerSearch {
         let fields = [model.label, model.id, providerLabel ?? "", model.description ?? ""]
             .map { $0.lowercased() }
             .filter { !$0.isEmpty }
+        return score(tokens: tokens, fields: fields)
+    }
 
+    private static func profileFields(_ profile: AgentProfile) -> [String] {
+        [
+            profile.name, profile.provider, profile.model ?? "", profile.modeId ?? "",
+            profile.thinkingOptionId ?? "", profile.notes ?? "", profile.systemPrompt ?? "",
+        ]
+        .map { $0.lowercased() }
+        .filter { !$0.isEmpty }
+    }
+
+    /// Each token must match some field; the row's score is the sum of the per-token bests.
+    private static func score(tokens: [String], fields: [String]) -> Score? {
         var total = Score(tier: 0, offset: 0, spread: 0)
         for token in tokens {
             var best: Score?

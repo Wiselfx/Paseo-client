@@ -21,6 +21,15 @@ struct ChatInputWiring: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task { await controller.loadSlashCommands() }
+            // The agent snapshot seeds `activeTurnId` synchronously when the store opens, so an
+            // already-idle mount (a relaunch, or opening a chat whose turn ended while it was
+            // closed) has no turn-boundary change to ride. Drain the head now; a send that does
+            // not land is put back in the queue.
+            .task {
+                if store.activeTurnId == nil, controller.isQueueNonEmpty {
+                    controller.flushQueuedMessage()
+                }
+            }
             .onChange(of: store.activeTurnId) { oldId, newId in
                 guard newId == nil, oldId != nil else { return }
                 // The anchor's job (hold your message at the top while the answer arrives) is

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 import SwiftUI
 
@@ -13,6 +14,8 @@ struct ClaudeAgentControlsSheet: View {
     /// Bumped by every pick, so the selection haptic is a sensory feedback of this view. The
     /// increment is synchronous, so it plays before the pick's `dismiss()`.
     @State private var pickPulse = 0
+    /// The profile roster or editor presented over the picker.
+    @State private var profileSheet: ProfilePickerSheet?
 
     enum Page: Equatable { case root, models, thinking, modes, features, feature(String) }
 
@@ -33,6 +36,31 @@ struct ClaudeAgentControlsSheet: View {
     }
 
     private var providerIsLoading: Bool { providerEntry?.status == .loading }
+
+    /// A running agent is one provider's process, so only that provider's profiles can apply.
+    private var profiles: [AgentProfile] {
+        guard let providerId else { return [] }
+        return AgentProfilesPickerModel.applicable(
+            session.hostSettings.profiles, availableProviders: [providerId])
+    }
+
+    /// A host that cannot store profiles offers neither the roster nor a create row.
+    private var canManageProfiles: Bool { session.hostSettings.supportsProfiles }
+
+    private var editProfilesAction: (() -> Void)? {
+        guard canManageProfiles else { return nil }
+        return { profileSheet = .list }
+    }
+
+    private var createProfileAction: ((AgentProfileSeed) -> Void)? {
+        guard canManageProfiles else { return nil }
+        return { seed in profileSheet = .create(seed: seed, newId: UUID().uuidString) }
+    }
+
+    private var editProfileAction: ((AgentProfile) -> Void)? {
+        guard canManageProfiles else { return nil }
+        return { profile in profileSheet = .edit(profile) }
+    }
 
     private var thinkingOptions: [ProviderThinkingOption] {
         guard let providerId, let modelId = store.agent?.model else { return [] }
@@ -85,6 +113,9 @@ struct ClaudeAgentControlsSheet: View {
         // windows where 430 pt cannot hold its rows.
         .presentationDetents([.height(430), .large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $profileSheet) { sheet in
+            profileSheetBody(sheet)
+        }
         .onAppear {
             let catalog = session.agentControl
             let providerMissing = store.agent.map { catalog.provider($0.provider) == nil } ?? true
@@ -138,7 +169,12 @@ struct ClaudeAgentControlsSheet: View {
                     models: models, currentModelId: store.agent?.model,
                     isProviderLoading: providerIsLoading,
                     providerLabel: providerEntry?.label ?? providerId,
-                    onPick: { pickModel($0) })
+                    profiles: profiles, catalog: session.agentControl,
+                    onPick: { pickModel($0) },
+                    onApplyProfile: { applyProfile($0) },
+                    onEditProfiles: editProfilesAction,
+                    onCreateProfileFromModel: createProfileAction,
+                    onEditProfileFromModel: editProfileAction)
             case .thinking:
                 AgentThinkingPage(
                     options: thinkingOptions, effectiveId: effectiveThinkingId,
@@ -247,6 +283,42 @@ struct ClaudeAgentControlsSheet: View {
         pickPulse += 1
         page = .features
         Task { await store.setFeatureSelection(featureId: featureId, value: value) }
+    }
+
+    /// A profile writes its values into the running agent and is then forgotten: nothing stays
+    /// bound to it, and the composer keeps naming the model. A mode the agent does not offer is
+    /// dropped by `agentApply` rather than resetting the current one.
+    private func applyProfile(_ profile: AgentProfile) {
+        let resolved = AgentProfilesPickerModel.materialize(profile)
+        guard
+            let apply = AgentProfilesPickerModel.agentApply(
+                resolved, availableModeIds: modes.map(\.id))
+        else { return }
+        pickPulse += 1
+        Task {
+            await store.applyProfile(
+                modelId: apply.modelId, modeId: apply.modeId,
+                thinkingOptionId: apply.thinkingOptionId, options: apply.options)
+            dismiss()
+        }
+    }
+
+    @ViewBuilder private func profileSheetBody(_ sheet: ProfilePickerSheet) -> some View {
+        switch sheet {
+        case .list:
+            AgentProfilesPickerSheet(session: session)
+        case .create(let seed, let newId):
+            AgentProfileEditSheet(
+                session: session,
+                target: ProfileEditTarget(
+                    mode: .create,
+                    profile: AgentProfile(
+                        id: newId, name: seed.name, provider: seed.provider,
+                        model: seed.modelId)))
+        case .edit(let profile):
+            AgentProfileEditSheet(
+                session: session, target: ProfileEditTarget(mode: .edit, profile: profile))
+        }
     }
 }
 #endif

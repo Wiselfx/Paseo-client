@@ -61,11 +61,10 @@ import Testing
     }
 
     @Test func unavailableIsShownWithTheHostMessage() {
-        let unavailable = WorkspaceRecoveryState.unavailable(
-            .init(
-                workspaceId: "wks_1", reason: "workspace_directory_missing",
-                message: "The archived workspace directory no longer exists."))
-        #expect(resolve(state: unavailable) == .unavailable(unavailable))
+        let unavailable = WorkspaceRecoveryState.Unavailable(
+            workspaceId: "wks_1", reason: "workspace_directory_missing",
+            message: "The archived workspace directory no longer exists.")
+        #expect(resolve(state: .unavailable(unavailable)) == .unavailable(unavailable))
     }
 
     @Test func recoverableReadyOffersTheHostAction() throws {
@@ -96,7 +95,7 @@ import Testing
     }
 
     @Test func restoringWinsEvenWhenTheConnectionDrops() {
-        let model = resolve(state: recoverable(), connected: false, restoring: true)
+        let model = resolve(connected: false, state: recoverable(), restoring: true)
         guard case .recoverable(_, let phase, let error) = model else {
             Issue.record("expected a recoverable model")
             return

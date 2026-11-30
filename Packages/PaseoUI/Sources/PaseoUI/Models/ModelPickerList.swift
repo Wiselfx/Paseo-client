@@ -10,6 +10,9 @@ import SwiftUI
 /// (`packages/app/src/composer/agent-controls/agent-settings-drawer.tsx`,
 /// `packages/app/src/components/mobile-model-page.tsx`). Filtering matches label, id, provider
 /// label and description; see `ModelPickerSearch` for the ranking.
+///
+/// Saved profiles, when the caller supplies them, sit above the models as their own section. The
+/// model rows also carry a profile action beside them (`ModelPickerModelRow`).
 struct ModelPickerList: View {
     let models: [AgentModelDefinition]
     let selectedId: String?
@@ -18,70 +21,80 @@ struct ModelPickerList: View {
     let providerLabel: String?
     /// A quiet line under the rows; the live sheet explains that ids are provider-defined.
     var note: String? = nil
+    /// Profiles this composer can run, already filtered and deduped by the caller
+    /// (`AgentProfilesPickerModel.applicable`).
+    var profiles: [AgentProfile] = []
+    /// The catalogue the profile summaries read their labels from.
+    var catalog: AgentControlStore? = nil
     let onPick: (String) -> Void
+    var onApplyProfile: ((AgentProfile) -> Void)? = nil
+    var onEditProfiles: (() -> Void)? = nil
+    var onCreateProfileFromModel: ((AgentProfileSeed) -> Void)? = nil
+    var onEditProfileFromModel: ((AgentProfile) -> Void)? = nil
 
     @State private var query = ""
-
-    private var results: [AgentModelDefinition] {
-        ModelPickerSearch.ranked(models, providerLabel: providerLabel, query: query)
-    }
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var isSearching: Bool {
+        !trimmedQuery.isEmpty
+    }
+
     var body: some View {
+        // Rank and group once per body: the branches below read these several times, and each
+        // computed call would sort/filter the whole catalogue again.
+        let results = ModelPickerSearch.ranked(models, providerLabel: providerLabel, query: query)
+        let matchingProfiles = ModelPickerSearch.rankedProfiles(profiles, query: query)
+        let profilesByModel = Dictionary(
+            grouping: profiles.filter { !($0.model ?? "").isEmpty }
+        ) { ModelPickerModelList.profileKey(provider: $0.provider, model: $0.model ?? "") }
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: Space.md) {
-                    if models.isEmpty {
-                        VStack(spacing: Space.sm) {
-                            if isLoading { ProgressView().controlSize(.small) }
-                            Text(
-                                isLoading
-                                    ? "Loading models from this provider…"
-                                    : "No models reported by this provider"
-                            )
-                            .font(.paseo(.callout))
-                            .foregroundStyle(Palette.secondaryInk)
+                    if isSearching {
+                        if !matchingProfiles.isEmpty {
+                            ModelPickerProfilesSection(
+                                profiles: matchingProfiles, catalog: catalog,
+                                onApply: { onApplyProfile?($0) },
+                                onEditProfiles: onEditProfiles)
                         }
-                        .padding(.top, Space.xxl)
-                    } else if results.isEmpty {
-                        VStack(spacing: Space.sm) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.glyph(.large, weight: .light))
-                                .foregroundStyle(Palette.secondaryInk)
-                                .accessibilityHidden(true)
-                            Text("No models match \"\(trimmedQuery)\"")
-                                .font(.paseo(.callout))
-                                .foregroundStyle(Palette.secondaryInk)
-                                .multilineTextAlignment(.center)
-                        }
-                        .padding(.top, Space.xxl)
-                        .padding(.horizontal, Space.lg)
-                    } else {
-                        RowGroup {
-                            ForEach(results.enumerated(), id: \.element.id) { index, model in
-                                ListRow(
-                                    title: model.label,
-                                    subtitle: model.description,
-                                    accessory: selectedId == model.id
-                                        ? ListRow.Accessory.checkmark(true)
-                                        : (model.isDefault == true
-                                            ? ListRow.Accessory.badge("Default")
-                                            : ListRow.Accessory.none)
-                                ) {
-                                    onPick(model.id)
-                                }
-                                if index < results.count - 1 { RowDivider() }
+                        if !results.isEmpty {
+                            if !matchingProfiles.isEmpty {
+                                Text("Models")
+                                    .font(.paseo(.callout))
+                                    .foregroundStyle(Palette.secondaryInk)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, Space.lg)
                             }
+                            modelList(results, profilesByModel: profilesByModel)
                         }
-                        .padding(.horizontal, Space.lg)
-                        if let note {
-                            Text(note)
-                                .font(.paseo(.footnote))
-                                .foregroundStyle(Palette.secondaryInk)
-                                .padding(.horizontal, Space.lg)
+                        if matchingProfiles.isEmpty && results.isEmpty {
+                            noMatches
+                        }
+                    } else {
+                        if !profiles.isEmpty {
+                            ModelPickerProfilesSection(
+                                profiles: profiles, catalog: catalog,
+                                onApply: { onApplyProfile?($0) },
+                                onEditProfiles: onEditProfiles)
+                        } else if let onEditProfiles {
+                            RowGroup {
+                                ModelPickerCreateProfileRow(onCreate: onEditProfiles)
+                            }
+                            .padding(.horizontal, Space.lg)
+                        }
+                        if models.isEmpty {
+                            emptyModels
+                        } else {
+                            modelList(results, profilesByModel: profilesByModel)
+                            if let note {
+                                Text(note)
+                                    .font(.paseo(.footnote))
+                                    .foregroundStyle(Palette.secondaryInk)
+                                    .padding(.horizontal, Space.lg)
+                            }
                         }
                     }
                 }
@@ -91,6 +104,44 @@ struct ModelPickerList: View {
             .scrollDismissesKeyboard(.immediately)
             ModelPickerSearchField(text: $query)
         }
+    }
+
+    private func modelList(
+        _ rows: [AgentModelDefinition], profilesByModel: [String: [AgentProfile]]
+    ) -> some View {
+        ModelPickerModelList(
+            models: rows, selectedId: selectedId, profilesByModel: profilesByModel, catalog: catalog,
+            onPick: onPick, onCreateProfile: onCreateProfileFromModel,
+            onEditProfile: onEditProfileFromModel, onEditProfiles: onEditProfiles)
+    }
+
+    private var emptyModels: some View {
+        VStack(spacing: Space.sm) {
+            if isLoading { ProgressView().controlSize(.small) }
+            Text(
+                isLoading
+                    ? "Loading models from this provider…"
+                    : "No models reported by this provider"
+            )
+            .font(.paseo(.callout))
+            .foregroundStyle(Palette.secondaryInk)
+        }
+        .padding(.top, Space.xxl)
+    }
+
+    private var noMatches: some View {
+        VStack(spacing: Space.sm) {
+            Image(systemName: "magnifyingglass")
+                .font(.glyph(.large, weight: .light))
+                .foregroundStyle(Palette.secondaryInk)
+                .accessibilityHidden(true)
+            Text("No models match \"\(trimmedQuery)\"")
+                .font(.paseo(.callout))
+                .foregroundStyle(Palette.secondaryInk)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.top, Space.xxl)
+        .padding(.horizontal, Space.lg)
     }
 }
 #endif

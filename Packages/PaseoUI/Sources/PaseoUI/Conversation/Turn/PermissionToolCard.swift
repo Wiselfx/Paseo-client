@@ -9,12 +9,12 @@ import UIKit
 /// card chrome and owns the pending state.
 struct PermissionToolCard: View {
     let request: AgentPermissionRequest
-    /// The chosen button's title while the daemon confirms.
-    let pendingTitle: String?
+    /// The chosen answer while the daemon confirms, by action identity.
+    let pendingAnswer: PermissionAnswerKey?
     /// Reports the chosen answer to the parent, which sends it.
-    let onAnswer: (String, AgentPermissionResponse) -> Void
+    let onAnswer: (PermissionAnswerKey, String, AgentPermissionResponse) -> Void
 
-    private var answering: Bool { pendingTitle != nil }
+    private var answering: Bool { pendingAnswer != nil }
 
     private var title: String {
         if let title = request.title, !title.isEmpty { return title }
@@ -87,9 +87,9 @@ struct PermissionToolCard: View {
             ForEach(actionButtons) { spec in
                 PermissionAnswerButton(
                     title: spec.title, variant: spec.variant,
-                    isPending: pendingTitle == spec.title, answering: answering
+                    isPending: pendingAnswer == .action(spec.id), answering: answering
                 ) {
-                    onAnswer(spec.title, spec.response)
+                    onAnswer(.action(spec.id), spec.title, spec.response)
                 }
             }
         }

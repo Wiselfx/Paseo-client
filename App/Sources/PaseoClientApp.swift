@@ -18,8 +18,13 @@ struct PaseoClientApp: App {
         notifications.performPermissionAction = { [weak model] action in
             await model?.performPermissionAction(action) ?? false
         }
-        notifications.permissionRequestProvider = { [weak model] agentId in
-            model?.latestSimplePermissionRequest(for: agentId)
+        notifications.permissionRequestProvider = { [weak model] agentId, hostServerID in
+            model?.latestSimplePermissionRequest(for: agentId, hostServerID: hostServerID)
+        }
+        // Every connected host drains its own attention queue (SA47); the rendered host's
+        // delivery lives in the shell. Both end at the same coordinator.
+        model.deliverAttention = { [weak notifications] intents in
+            await notifications?.deliver(intents)
         }
     }
 

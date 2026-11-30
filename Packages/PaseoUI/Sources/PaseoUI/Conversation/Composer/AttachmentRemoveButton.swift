@@ -19,10 +19,14 @@ struct AttachmentRemoveButton: View {
             Image(systemName: "xmark")
                 .font(.glyph(.small, weight: .bold))
                 .foregroundStyle(.white)
+                // A badge, not a row control: its painted disc is 20 pt, but its touch target is
+                // still the composer's 44 pt.
                 .frame(width: 20, height: 20)
+                .composerControlProbe("composer.attachment.remove.visual")
                 .background(Palette.mediaControl, in: .circle)
-                .frame(width: 44, height: 44)
+                .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                 .contentShape(.rect)
+                .composerControlProbe("composer.attachment.remove.hit")
         }
         .buttonStyle(.plain)
         .offset(x: 6, y: -6)

@@ -183,6 +183,10 @@ public final class WorkspaceGitExtras: Identifiable {
     public private(set) var capabilities = Capabilities()
     public private(set) var diffPhase: DiffPhase = .idle
     public private(set) var snapshot: DiffSnapshot?
+    /// Bumped whenever `snapshot` is replaced, so a view can cache work derived from the file set
+    /// (the Changes page's directory tree) and rebuild it only when the diff actually changes.
+    /// `revision` cannot serve this purpose: the legacy pipeline always reports 0.
+    public private(set) var snapshotGeneration = 0
     public private(set) var pendingEntries: [DiffEntry] = []
     public private(set) var diffError: String?
     public private(set) var branchSuggestions: [BranchSuggestion] = []
@@ -262,7 +266,7 @@ public final class WorkspaceGitExtras: Identifiable {
         await releaseDiff()
         guard !isClosed else { return }
         isUsingLegacyPipeline = false
-        snapshot = nil
+        setSnapshot(nil)
         pendingEntries = []
         diffError = nil
         diffPhase = .loading
@@ -527,6 +531,13 @@ public final class WorkspaceGitExtras: Identifiable {
         self.capabilities = capabilities
     }
 
+    /// Replaces the snapshot and records that derived work is stale. Every path that sets the
+    /// snapshot goes through here so the generation can never fall behind the files.
+    private func setSnapshot(_ next: DiffSnapshot?) {
+        snapshot = next
+        snapshotGeneration &+= 1
+    }
+
     internal func handle(frame: DiffFrame) {
         guard let diffSlot, frame.slot == diffSlot else { return }
         guard let event = assembler.receive(frame) else { return }
@@ -535,7 +546,7 @@ public final class WorkspaceGitExtras: Identifiable {
             pendingEntries = entries
             diffPhase = .loading
         case .ready(let snapshot):
-            self.snapshot = snapshot
+            setSnapshot(snapshot)
             pendingEntries = []
             diffError = nil
             diffPhase = .ready
@@ -568,7 +579,7 @@ public final class WorkspaceGitExtras: Identifiable {
         lastCompare = nil
         watchedPath = nil
         watchedFile = nil
-        snapshot = nil
+        setSnapshot(nil)
         pendingEntries = []
         diffPhase = .idle
         filePhase = .idle
@@ -600,7 +611,7 @@ public final class WorkspaceGitExtras: Identifiable {
         if let diff = checkout.diff {
             applyLegacy(diff)
         } else {
-            snapshot = nil
+            setSnapshot(nil)
             let message = checkout.diffError ?? "The daemon returned no diff."
             diffError = message
             diffPhase = .failed(message)
@@ -608,9 +619,10 @@ public final class WorkspaceGitExtras: Identifiable {
     }
 
     private func applyLegacy(_ diff: CheckoutDiff) {
-        snapshot = DiffSnapshot(
-            revision: 0, baseRevision: 0, baseSha: "", headSha: "", mergeBaseSha: "",
-            files: diff.files, diffTooLarge: diff.isTooLarge, omitted: [])
+        setSnapshot(
+            DiffSnapshot(
+                revision: 0, baseRevision: 0, baseSha: "", headSha: "", mergeBaseSha: "",
+                files: diff.files, diffTooLarge: diff.isTooLarge, omitted: []))
         switch checkout.diffPhase {
         case .ready:
             diffError = nil

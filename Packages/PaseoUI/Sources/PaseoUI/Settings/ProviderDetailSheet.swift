@@ -75,8 +75,10 @@ struct ProviderDetailSheet: View {
             }
         }
         .task {
-            if session.agentControl.phase == .idle {
-                await session.agentControl.loadCatalog()
+            if session.agentControl.phase == .idle
+                || session.agentControl.catalogScopeCwd != nil
+            {
+                await session.agentControl.loadCatalog(cwd: nil)
             }
         }
     }

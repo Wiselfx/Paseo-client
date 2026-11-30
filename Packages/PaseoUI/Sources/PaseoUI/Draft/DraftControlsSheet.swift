@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Foundation
 import PaseoStore
 import SwiftUI
 
@@ -7,6 +8,10 @@ import SwiftUI
 /// sheet (`ClaudeAgentControlsSheet`) shows the model only, as upstream does.
 ///
 /// Thinking is the same one-row-per-level list the live sheet uses (§4.2), never a slider.
+///
+/// Saved profiles are offered in the model page too: the draft form is the one surface that can
+/// switch provider, so every profile the host can run is listed, and choosing one writes its
+/// provider, model, mode, thinking and options into the draft.
 struct DraftControlsSheet: View {
     let session: HostSession
     @Bindable var draft: DraftSession
@@ -15,6 +20,8 @@ struct DraftControlsSheet: View {
     @State private var page: Page = .root
     /// Bumped by every pick; drives the selection haptic.
     @State private var selectionCount = 0
+    /// The profile roster or editor presented over the picker.
+    @State private var profileSheet: ProfilePickerSheet?
 
     enum Page: Equatable { case root, providers, models, thinking, modes }
 
@@ -37,6 +44,30 @@ struct DraftControlsSheet: View {
     private var modes: [AgentMode] {
         guard let providerId = draft.providerId else { return [] }
         return catalog.modes(forProvider: providerId)
+    }
+
+    /// Every profile naming a provider this draft can start, one per id.
+    private var profiles: [AgentProfile] {
+        AgentProfilesPickerModel.applicable(
+            session.hostSettings.profiles, availableProviders: providers.map(\.provider))
+    }
+
+    /// A host that cannot store profiles offers neither the roster nor a create row.
+    private var canManageProfiles: Bool { session.hostSettings.supportsProfiles }
+
+    private var editProfilesAction: (() -> Void)? {
+        guard canManageProfiles else { return nil }
+        return { profileSheet = .list }
+    }
+
+    private var createProfileAction: ((AgentProfileSeed) -> Void)? {
+        guard canManageProfiles else { return nil }
+        return { seed in profileSheet = .create(seed: seed, newId: UUID().uuidString) }
+    }
+
+    private var editProfileAction: ((AgentProfile) -> Void)? {
+        guard canManageProfiles else { return nil }
+        return { profile in profileSheet = .edit(profile) }
     }
 
     private var title: String {
@@ -91,11 +122,16 @@ struct DraftControlsSheet: View {
                 DraftModelPage(
                     models: models, selectedId: draft.modelId, isLoading: providerIsLoading,
                     providerLabel: draft.providerId.map { catalog.provider($0)?.label ?? $0 },
+                    profiles: profiles, catalog: catalog,
                     onSelect: { id in
                         selectionCount += 1
                         draft.selectModel(id, catalog: catalog)
                         page = .root
-                    })
+                    },
+                    onApplyProfile: { applyProfile($0) },
+                    onEditProfiles: editProfilesAction,
+                    onCreateProfileFromModel: createProfileAction,
+                    onEditProfileFromModel: editProfileAction)
             case .thinking:
                 DraftThinkingPage(
                     options: thinkingOptions, selectedId: draft.thinkingOptionId,
@@ -121,6 +157,9 @@ struct DraftControlsSheet: View {
         .presentationDetents([.height(430), .large])
         .presentationDragIndicator(.visible)
         .paseoFeedback(.selection, trigger: selectionCount)
+        .sheet(item: $profileSheet) { sheet in
+            profileSheetBody(sheet)
+        }
         // ⌘/ closes the draft's picker while it is open, the same toggle the conversation's
         // sheet gets (upstream `use-keyboard-toggle.ts`).
         .background { dismissShortcut }
@@ -167,6 +206,61 @@ struct DraftControlsSheet: View {
     private var modeLabel: String {
         guard let id = draft.modeId else { return "Default" }
         return modes.first(where: { $0.id == id })?.label ?? id
+    }
+
+    // MARK: Profiles
+
+    /// Applying a profile rewrites the draft's picks and is then forgotten; the composer keeps
+    /// naming the model, never the profile. A model or mode the provider no longer offers falls
+    /// back to its default, the profile's options become the draft's creation switches, and its
+    /// system prompt rides the create request (upstream's `applyProfile` sets it on the form).
+    private func applyProfile(_ profile: AgentProfile) {
+        let resolved = AgentProfilesPickerModel.materialize(profile)
+        let provider = resolved.provider
+        let providerModels = catalog.models(forProvider: provider)
+        let modelIds = providerModels.map(\.id)
+        let defaultModelId = catalog.defaultModel(forProvider: provider)?.id
+        let providerModes = catalog.modes(forProvider: provider)
+        let modeIds = providerModes.map(\.id)
+        let defaultModeId = catalog.provider(provider)?.defaultModeId ?? providerModes.first?.id
+        let effectiveModelId = resolved.modelId.flatMap {
+            modelIds.contains($0) ? $0 : nil
+        } ?? defaultModelId
+        let defaultThinkingId = effectiveModelId.flatMap { id in
+            providerModels.first { $0.id == id }?.defaultThinkingOptionId
+        }
+        let resolution = AgentProfilesPickerModel.draftResolution(
+            resolved, provider: provider, modelIds: modelIds, defaultModelId: defaultModelId,
+            modeIds: modeIds, defaultModeId: defaultModeId,
+            defaultThinkingId: defaultThinkingId)
+        selectionCount += 1
+        draft.selectProvider(provider, catalog: catalog)
+        if let modelId = resolution.modelId, draft.modelId != modelId {
+            draft.selectModel(modelId, catalog: catalog)
+        }
+        draft.selectThinking(resolution.thinkingOptionId)
+        draft.selectMode(resolution.modeId)
+        draft.applyProfileOptions(resolution.options)
+        draft.applyProfileSystemPrompt(resolution.systemPrompt)
+        dismiss()
+    }
+
+    @ViewBuilder private func profileSheetBody(_ sheet: ProfilePickerSheet) -> some View {
+        switch sheet {
+        case .list:
+            AgentProfilesPickerSheet(session: session)
+        case .create(let seed, let newId):
+            AgentProfileEditSheet(
+                session: session,
+                target: ProfileEditTarget(
+                    mode: .create,
+                    profile: AgentProfile(
+                        id: newId, name: seed.name, provider: seed.provider,
+                        model: seed.modelId)))
+        case .edit(let profile):
+            AgentProfileEditSheet(
+                session: session, target: ProfileEditTarget(mode: .edit, profile: profile))
+        }
     }
 }
 #endif

@@ -495,8 +495,18 @@ struct AgentProfileEditSheet: View {
             name: name, icon: icon, providerID: providerID, model: model, modeId: modeId,
             thinkingOptionId: thinkingOptionId, systemPrompt: systemPrompt, notes: notes,
             options: options)
-        if session.agentControl.phase == .idle {
-            Task { await session.agentControl.loadCatalog() }
+        // A profile is host-wide, so reload the global catalogue even when the composer last
+        // loaded a workspace-scoped one. A stored profile keeps its own provider/model ids; a
+        // create-mode default that the global catalogue does not know falls back to its first
+        // ready provider.
+        guard session.agentControl.phase == .idle
+            || session.agentControl.catalogScopeCwd != nil
+        else { return }
+        Task {
+            await session.agentControl.loadCatalog(cwd: nil)
+            if target.profile == nil, session.agentControl.provider(providerID) == nil {
+                providerID = defaultProvider
+            }
         }
     }
 

@@ -70,7 +70,8 @@ struct PlanCard<Footer: View>: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ClaudeMarkdownView(
-                            text, theme: ClaudeProse.theme(), onAction: handleMarkdownAction)
+                            document: .cached(text, home: nil, references: nil),
+                            theme: ClaudeProse.theme(), onAction: handleMarkdownAction)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))

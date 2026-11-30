@@ -19,21 +19,23 @@ struct ComposerFastModeChip: View {
         } label: {
             Label {
                 Text("Fast")
-                    .font(.paseo(.footnote, weight: .semibold))
+                    .font(.paseo(ComposerMetrics.chipTextRole))
+                    // One line, always: in a cramped row the chip must shrink, not wrap and grow
+                    // taller than the 36 pt disc it sits beside.
+                    .lineLimit(1)
             } icon: {
                 Image(systemName: "bolt.fill")
-                    .font(.glyph(.small, weight: .semibold))
+                    .font(.glyph(ComposerMetrics.chipIconSize, weight: ComposerMetrics.iconWeight))
             }
             .labelStyle(.titleAndIcon)
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, ComposerMetrics.chipPadding)
-            .frame(minHeight: ComposerMetrics.controlSize)
-            .background(Palette.chip, in: .capsule)
-            .frame(minHeight: ComposerMetrics.hitSize)
-            // Same 44 pt hit frame the other row controls keep.
-            .contentShape(.rect)
+            .composerChip(id: "composer.fast")
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+        // Share the model chip's priority: the two chips split the width the fixed-size controls
+        // leave, instead of the model name taking all of it and collapsing Fast to a wrapped stack.
+        .layoutPriority(1)
         .accessibilityLabel("Fast mode on; turn off")
         .accessibilityIdentifier("composer.fastmode")
     }

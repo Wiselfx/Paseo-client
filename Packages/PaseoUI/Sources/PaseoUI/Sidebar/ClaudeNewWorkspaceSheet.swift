@@ -25,9 +25,9 @@ struct ClaudeNewWorkspaceSheet: View {
     let defaultProjectId: String?
     /// A `/new?name=` link's workspace name; typed over by the user in the Name field.
     var initialName: String? = nil
-    /// `agentId` when a first prompt produced an agent; `message` carries a toast line for
-    /// partial failures (e.g. the workspace was created but the agent couldn't start).
-    var onCreated: (String?, String?) -> Void
+    /// What the flow produced: an agent for a chat launch, or a workspace and terminal for a
+    /// terminal launch, plus a toast line for partial failures.
+    var onCreated: (NewWorkspaceResult) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var projectId: String?
     @State private var name = ""
@@ -750,8 +750,13 @@ struct ClaudeNewWorkspaceSheet: View {
                 let typed = baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let base = typed.isEmpty ? currentBranch : typed
                 let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
+                // An unnamed workspace still needs a unique branch and worktree slug. A
+                // one-second timestamp collides for two creates in the same second on one
+                // project; upstream seeds this with a random `createNameId`
+                // (`new-workspace-screen.tsx:981`).
                 let branchName =
-                    branchSlug(naming) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
+                    branchSlug(naming)
+                    ?? "workspace-\(UUID().uuidString.prefix(8).lowercased())"
                 source = .branchOff(
                     baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
             }
@@ -764,16 +769,22 @@ struct ClaudeNewWorkspaceSheet: View {
                 return
             }
             var agentId: String?
+            var terminalId: String?
             var message: String?
             if launch == .terminal {
                 busyStep = .terminal
-                let started = await startTerminal(in: workspace, command: command)
-                if !started {
+                if let terminal = await startTerminal(in: workspace, command: command) {
+                    terminalId = terminal.id
+                } else {
                     message =
                         session.terminals.error
                         ?? "Workspace created — but the terminal couldn't start."
                 }
-            } else if !prompt.isEmpty {
+            } else {
+                // A chat launch always creates an agent, even with an empty prompt: upstream
+                // submits the composer with `allowEmptySubmit` and `ensureWorkspace` always
+                // attaches the initial agent (`new-workspace-screen.tsx:1702,559`). The store
+                // turns an empty prompt into `firstPrompt: nil` (`AgentControlStore.swift:195`).
                 busyStep = .agent
                 agentId = await createAgent(in: workspace, prompt: prompt)
                 if agentId == nil {
@@ -781,7 +792,10 @@ struct ClaudeNewWorkspaceSheet: View {
                 }
             }
             await session.refreshAgents()
-            onCreated(agentId, message)
+            onCreated(
+                NewWorkspaceResult(
+                    agentId: agentId, workspaceId: workspace.id, terminalId: terminalId,
+                    message: message))
             dismiss()
         }
     }
@@ -790,17 +804,20 @@ struct ClaudeNewWorkspaceSheet: View {
     ///
     /// A blank terminal runs no command, and the typed text is a command for the user's own shell
     /// rather than argv, so quoting, pipes and globs behave the way they do at any prompt
-    /// (upstream `runCreateTerminalWorkspace`). Returns false and leaves `session.terminals.error`
-    /// set when the daemon refuses the terminal.
-    private func startTerminal(in workspace: WorkspaceDescriptor, command: String) async -> Bool {
+    /// (upstream `runCreateTerminalWorkspace`). Returns nil and leaves `session.terminals.error`
+    /// set when the daemon refuses the terminal; the caller uses the returned terminal's id to
+    /// open its tab, as upstream navigates to it.
+    private func startTerminal(
+        in workspace: WorkspaceDescriptor, command: String
+    ) async -> TerminalInfo? {
         guard
             let terminal = await session.terminals.createTerminal(
                 in: workspace.id, cwd: workspace.cwd)
-        else { return false }
+        else { return nil }
         if !command.isEmpty {
             session.terminals.sendInput(command + "\r", to: terminal.id)
         }
-        return true
+        return terminal
     }
 
     // MARK: Worktree and branch lists

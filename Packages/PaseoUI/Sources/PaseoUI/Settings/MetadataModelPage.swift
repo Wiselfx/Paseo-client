@@ -46,7 +46,9 @@ struct MetadataModelPage: View {
         .inlinePageTitle("Model")
         .refreshable { await catalog.refreshCatalog() }
         .task {
-            if catalog.phase == .idle { await catalog.loadCatalog() }
+            if catalog.phase == .idle || catalog.catalogScopeCwd != nil {
+                await catalog.loadCatalog(cwd: nil)
+            }
         }
     }
 

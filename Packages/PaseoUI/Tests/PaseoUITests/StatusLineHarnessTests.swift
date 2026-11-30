@@ -151,7 +151,7 @@ final class StatusLineHarnessTests: XCTestCase {
     // MARK: Hosting
 
     private static func turn(items: [[String: Any]]) async throws -> Turn {
-        let page = try SyntheticHistory.page(turnItems: [items], activeTurn: 0)
+        let page = try SyntheticHistory.page(turnItems: [items], agent: .init(activeTurnId: "turn-0"))
         let session = HostSession(client: SyntheticDaemonClient(page: page))
         let store = session.conversation(for: SyntheticHistory.agentId)
         var waited = 0

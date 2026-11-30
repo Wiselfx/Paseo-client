@@ -31,11 +31,21 @@ enum SyntheticHistory {
         + "Packages/PaseoUI/Sources/PaseoUI/Conversation/Turn Packages/PaseoUI/Sources/PaseoUI/DesignSystem "
         + "Packages/PaseoUI/Tests/PaseoUITests | sort -u | head -200"
 
+    /// The agent snapshot a scenario wants beside its timeline. `activeTurnId` makes the store
+    /// report a running turn (the composer's Stop state); `fastMode` shows the Fast chip.
+    struct AgentSeed {
+        var activeTurnId: String? = nil
+        var fastMode = false
+    }
+
     /// `runningTail` leaves the last turn open: its answer is dropped, its newest step is a running
     /// shell call with `longGrepCommand`, and the page's agent snapshot names it the active turn, so
     /// the store builds it `.running` and the transcript shows the live status line under it.
-    static func page(turns: Int, runningTail: Bool = false) throws -> FetchAgentTimelineRequest.Response {
+    static func page(
+        turns: Int, agent: AgentSeed? = nil, runningTail: Bool = false
+    ) throws -> FetchAgentTimelineRequest.Response {
         var perTurn = (0..<turns).map { items(forTurn: $0) }
+        var agent = agent
         if runningTail, !perTurn.isEmpty {
             var open = perTurn[turns - 1].filter { ($0["type"] as? String) != "assistant_message" }
             open.append([
@@ -43,13 +53,15 @@ enum SyntheticHistory {
                 "error": NSNull(), "detail": ["type": "shell", "command": longGrepCommand, "cwd": "/work/repo"],
             ])
             perTurn[turns - 1] = open
+            var seed = agent ?? AgentSeed()
+            seed.activeTurnId = "turn-\(turns - 1)"
+            agent = seed
         }
-        return try page(turnItems: perTurn, activeTurn: runningTail ? turns - 1 : nil)
+        return try page(turnItems: perTurn, agent: agent)
     }
 
-    /// One page whose turn `i` holds `turnItems[i]`; `activeTurn` is the index of the turn the agent
-    /// is running, if any.
-    static func page(turnItems: [[[String: Any]]], activeTurn: Int?) throws -> FetchAgentTimelineRequest.Response {
+    /// One page whose turn `i` holds `turnItems[i]`, with `agent`'s snapshot beside it if given.
+    static func page(turnItems: [[[String: Any]]], agent: AgentSeed?) throws -> FetchAgentTimelineRequest.Response {
         var entries: [[String: Any]] = []
         var seq = firstSeq
         let formatter = ISO8601DateFormatter()
@@ -58,10 +70,20 @@ enum SyntheticHistory {
             let turnId = "turn-\(index)"
             for item in items {
                 let stamp = formatter.string(from: Date(timeIntervalSince1970: 1_790_000_000 + Double(seq) * 3))
-                entries.append([
+                var entry: [String: Any] = [
                     "provider": "synthetic", "item": item, "turnId": turnId, "timestamp": stamp,
                     "seqStart": seq, "seqEnd": seq,
-                ])
+                ]
+                // The completed-turn footer's "Turn stats" button (CH20) draws only when the
+                // anchor entry carries metrics; the last message is the turn's anchor.
+                if item["type"] as? String == "assistant_message", index % 3 == 0 {
+                    entry["turnMetrics"] = [
+                        ["label": "Input", "value": "\(420 + index * 13)"],
+                        ["label": "Output", "value": "\(180 + index * 7)"],
+                        ["label": "Cost", "value": "$0.0\(index % 10)", "tone": "ok"],
+                    ]
+                }
+                entries.append(entry)
                 seq += 1
             }
         }
@@ -73,16 +95,28 @@ enum SyntheticHistory {
             "endCursor": ["epoch": epoch, "seq": seq - 1],
             "hasOlder": false, "hasNewer": false, "entries": entries,
         ]
-        if let activeTurn {
-            payload["agent"] = [
-                "id": agentId, "provider": "claude", "cwd": "/work/repo", "status": "running",
-                "createdAt": "2026-11-01T10:00:00.000Z", "updatedAt": "2026-11-01T10:00:00.000Z",
-                "activeTurn": ["turnId": "turn-\(activeTurn)"],
-                "availableModes": [Any](), "pendingPermissions": [Any](),
-            ] as [String: Any]
-        }
+        if let agent { payload["agent"] = snapshot(agent, stamp: formatter.string(from: .now)) }
         let data = try JSONSerialization.data(withJSONObject: payload)
         return try JSONDecoder().decode(FetchAgentTimelineRequest.Response.self, from: data)
+    }
+
+    /// A complete `AgentSnapshot` payload: the fields the decoder requires plus the two this
+    /// harness drives (the active turn and the Fast toggle).
+    private static func snapshot(_ seed: AgentSeed, stamp: String) -> [String: Any] {
+        var payload: [String: Any] = [
+            "id": agentId, "provider": "claude", "cwd": "/work/repo",
+            "model": "claude-sonnet-4-5", "title": "Synthetic agent",
+            "status": seed.activeTurnId == nil ? "idle" : "running",
+            "createdAt": stamp, "updatedAt": stamp,
+            "currentModeId": "build", "availableModes": [Any](), "pendingPermissions": [Any](),
+            "features": [
+                ["type": "toggle", "id": "fast_mode", "label": "Fast", "value": seed.fastMode]
+            ],
+        ]
+        if let turnId = seed.activeTurnId {
+            payload["activeTurn"] = ["turnId": turnId, "startedAt": stamp]
+        }
+        return payload
     }
 
     // MARK: Turns
@@ -102,6 +136,20 @@ enum SyntheticHistory {
         }
         for k in 0..<toolCount { out.append(toolCall(turn: index, k: k, &rng)) }
         out.append(["type": "assistant_message", "text": answer(index, kind: kind, &rng)])
+        // A spoken reply after the turn's answer: a `speak` tool call in the daemon's
+        // unnormalized detail draws as `SpeakMessageRow`, not as work (CH48), and stays on the
+        // page when the turn folds.
+        if index % 10 == 6 {
+            out.append([
+                "type": "tool_call", "callId": "speak-\(index)", "name": "speak", "status": "completed",
+                "error": NSNull(),
+                "detail": [
+                    "type": "unknown",
+                    "input": "Here is the spoken reply for turn \(index): "
+                        + SyntheticText.sentence(&rng, words: 9),
+                ],
+            ])
+        }
         return out
     }
 
@@ -137,7 +185,9 @@ enum SyntheticHistory {
                 + SyntheticText.sentence(&rng, words: 7)
             return [p(1), list, p(1)].joined(separator: "\n\n")
         case "quote":
-            return [SyntheticText.quote(&rng, lines: 3), p(3)].joined(separator: "\n\n")
+            // A callout and a quote in the same answer, plus the paragraph around them.
+            return [SyntheticText.admonition(&rng), SyntheticText.quote(&rng, lines: 3), p(3)]
+                .joined(separator: "\n\n")
         case "list":
             return [p(1), SyntheticText.bullets(&rng, count: 6), p(1)].joined(separator: "\n\n")
         case "work6":

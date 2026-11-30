@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 /// corner (it hangs `verticalInset` up into the card's padding, see `ComposerView.fieldRow`) and
 /// its 28 pt circle lands `(hitSize − expandSize) / 2 = 8` pt inside, the same 8 pt the row's 36 pt
 /// circles keep (E1 §4). The field gives back exactly that column while the control is shown
-/// (`ComposerUITextView.applyTrailingInset`), so no glyph ever runs under it.
+/// (`ComposerUITextView.applyInsets`), so no glyph ever runs under it.
 ///
 /// It can never meet the crab: the crab's feet are on the card's top edge and its 104 × 72 pt
 /// frame is above it, while this control is inside the card — no width, type size, mode or
@@ -31,12 +31,9 @@ struct ComposerExpandButton: View {
         if isShown {
             Button(action: action) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.glyph(.small, weight: .medium))
+                    .font(.composerControl)
                     .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: ComposerMetrics.expandSize, height: ComposerMetrics.expandSize)
-                    .background(Palette.chip, in: .circle)
-                    .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                    .contentShape(.rect)
+                    .composerCornerDisc(id: "composer.expand", fill: Palette.chip)
             }
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Expand composer")

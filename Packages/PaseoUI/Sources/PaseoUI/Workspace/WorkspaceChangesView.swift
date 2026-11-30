@@ -39,6 +39,8 @@ struct WorkspaceChangesView: View {
     /// Folders the user folded shut, keyed by full uncompressed directory path. Empty means every
     /// folder is expanded, the default. Persisted per workspace.
     @State private var collapsedFolders: Set<String>
+    /// The file tree and its rows, rebuilt only when the diff snapshot or the folds change.
+    @State private var treeMemo = DiffFileTreeMemo()
 
     init(session: HostSession, checkout: CheckoutStore, agentId: String? = nil) {
         self.session = session
@@ -173,12 +175,17 @@ struct WorkspaceChangesView: View {
     // MARK: Root list
 
     private var root: some View {
-        let tree = DiffFileTree(files: files)
-        let folderPaths = tree.folderPaths
-        let presentFolders = Set(folderPaths)
+        // Derived once per diff snapshot, not once per body pass: the page also re-runs for git
+        // status, PR polling and sheet state, none of which can change the file tree.
+        let generation = extras.snapshotGeneration
+        let tree = treeMemo.tree(generation: generation) { DiffFileTree(files: files) }
+        let folderPaths = treeMemo.folderPaths
+        let presentFolders = treeMemo.presentFolders
         // Reconcile at render: a folder that left the diff stops mattering, so it defaults to
         // expanded if it ever comes back.
-        let rows = tree.rows(collapsed: collapsedFolders.intersection(presentFolders))
+        let rows = treeMemo.rows(
+            generation: generation,
+            collapsed: collapsedFolders.intersection(presentFolders), of: tree)
         return VStack(spacing: 0) {
             header
             ClaudeDivider()

@@ -113,6 +113,9 @@ struct ComposerView: View {
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
     @Environment(\.chatMentionAction) private var chatMentionAction
+    /// Opens this window's workspace panel on Changes (the review pill), without touching another
+    /// window showing the same workspace.
+    @Environment(\.openWorkspaceChanges) private var openWorkspaceChanges
     @Environment(\.shellDrawer) private var shellDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
@@ -606,14 +609,22 @@ struct ComposerView: View {
     private var fieldRow: some View {
         Group {
             if isDraft {
-                HStack(spacing: ComposerMetrics.controlSpacing) {
+                HStack(spacing: ComposerMetrics.controlFrameSpacing) {
                     composerTextField
-                        .padding(.leading, composerExpanded ? 0 : ComposerMetrics.hitSize)
+                        // The collapsed pill overlays the add control on the field's leading edge;
+                        // the extra `controlOverhang` keeps the glyph where it is once the row
+                        // hangs its 44 pt frame into the card's padding, so the add and mic discs
+                        // sit the same 8 pt from the card as they do in the expanded control row.
+                        .padding(
+                            .leading,
+                            composerExpanded
+                                ? 0 : ComposerMetrics.hitSize + ComposerMetrics.controlOverhang)
                         .overlay(alignment: .leading) {
                             if !composerExpanded { composerAddMenu }
                         }
                     if !composerExpanded { dictateButton }
                 }
+                .padding(.horizontal, composerExpanded ? 0 : -ComposerMetrics.controlOverhang)
             } else {
                 composerTextField
             }
@@ -639,6 +650,7 @@ struct ComposerView: View {
             isFocused: $focused,
             placeholder: placeholder,
             lineLimit: composerFieldLineLimit,
+            isPill: isDraft && !composerExpanded,
             // The field decides this from its own layout and writes it only when it flips, so no
             // keystroke scans the draft to guess a line count (H3 §2).
             expandVisible: $expandVisible,
@@ -674,17 +686,14 @@ struct ComposerView: View {
     // MARK: Row 2
 
     private var composerControlRow: some View {
-        HStack(alignment: .center, spacing: ComposerMetrics.controlSpacing) {
+        HStack(alignment: .center, spacing: ComposerMetrics.controlFrameSpacing) {
             composerAddMenu
-            // The circle controls draw their 36 pt disc inside a 44 pt hit frame, so their
-            // visual edges sit `controlOverhang` in. The chips have no such inset (their capsule
-            // fills the height), so without this padding the visual gaps were 16 pt between
-            // circles, 12 pt circle-to-chip and 8 pt chip-to-chip. Giving each chip the same
-            // inset makes every gap in the row one rhythm.
+            // Each chip carries the same `controlOverhang` inset the discs do (inside
+            // `composerChip`), so its capsule edge and a disc's edge keep one gap rhythm. The row
+            // itself is laid out at the frame spacing, so the 44 pt targets touch exactly.
             composerModelChip
-                .padding(.horizontal, ComposerMetrics.controlOverhang)
-                // Keep the chip's own priority on the padded wrapper, so it still wins its
-                // space before the fixed-size controls take theirs.
+                // Keep the chip's own priority, so it still wins its space before the fixed-size
+                // controls take theirs.
                 .layoutPriority(1)
             fastModeChip
             Spacer(minLength: 0)
@@ -748,9 +757,6 @@ struct ComposerView: View {
             ComposerFastModeChip {
                 Task { await store?.setFeatureToggle(featureId: "fast_mode", value: false) }
             }
-            // The same visual inset the model chip and the circles carry, so the row keeps one
-            // gap rhythm when the chip appears.
-            .padding(.horizontal, ComposerMetrics.controlOverhang)
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
         }
     }
@@ -840,7 +846,15 @@ struct ComposerView: View {
     }
 
     private var composerPrimary: some View {
-        let onQueue: (() -> Void)? = controller == nil ? nil : { longPressSend() }
+        // No alternate action while idle, so a long press falls back to the normal tap (upstream
+        // `resolveAlternateSendAction` returns nil with no turn running). The hint that names the
+        // long press is keyed off this, so an idle button never promises queueing.
+        let onQueue: (() -> Void)?
+        if controller != nil, store?.isRunning == true {
+            onQueue = { longPressSend() }
+        } else {
+            onQueue = nil
+        }
         return ComposerPrimaryButton(
             state: primaryState,
             isEnabled: primaryIsEnabled,
@@ -886,6 +900,12 @@ struct ComposerView: View {
     /// Long-press on the send button: the opposite of the default between steer and queue
     /// (interrupt has no opposite there, so it queues).
     private func longPressSend() {
+        // Idle has no alternate action: the press falls back to the default send rather than
+        // queueing a message nothing would ever drain.
+        guard store?.isRunning == true else {
+            send()
+            return
+        }
         switch defaultSendBehavior {
         case .steer, .interrupt: queueDraft()
         case .queue: send()
@@ -908,6 +928,10 @@ struct ComposerView: View {
             Task { @MainActor in
                 await dictation.finish(keepingDraft: true)
                 sendAfterDictationPending = false
+                // A finish that failed (stream error, timeout) reports through the overlay and
+                // leaves the mirrored partial in the draft; sending it would ship text the host
+                // never transcribed. Upstream only auto-sends from a successful transcript.
+                guard dictation.failure == nil, !dictation.isProcessing else { return }
                 sendNow(behavior: behavior)
             }
             return
@@ -1049,19 +1073,11 @@ struct ComposerView: View {
 
     /// The review pill's tap opens the workspace Changes page, where the comments are edited
     /// (upstream's `composer.attachments.openReview`). The page remembers the comparison it was
-    /// last shown with, so a review made in "vs base" reopens on that diff. Works from a draft too.
+    /// last shown with, so a review made in "vs base" reopens on that diff. Works from a draft too:
+    /// the shell's scene-local request opens Changes in this window's panel, and another window
+    /// showing the same workspace keeps its own tab.
     private func openReview() {
-        let workspaceId = store?.agent?.workspaceId ?? draftSession?.workspaceId
-        guard let workspaceId else { return }
-        if let onOpenChanges = controller?.onOpenChanges {
-            // A conversation: the shell's scene-local request opens Changes in this window's
-            // panel, leaving another window on the same workspace alone.
-            onOpenChanges()
-        } else {
-            // A draft has no conversation controller to route through; ask the panel directly.
-            WorkspacePanel.requestPage(.changes, workspaceId: workspaceId)
-        }
-        shellDrawer?.open(.panel)
+        openWorkspaceChanges?()
     }
 
     private func pasteImageFromClipboard() {

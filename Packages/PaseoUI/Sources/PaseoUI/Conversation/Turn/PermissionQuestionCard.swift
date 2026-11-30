@@ -11,17 +11,17 @@ import UIKit
 struct PermissionQuestionCard: View {
     let form: QuestionForm
     let request: AgentPermissionRequest
-    /// The chosen button's title while the daemon confirms.
-    let pendingTitle: String?
+    /// The chosen answer while the daemon confirms, by action identity.
+    let pendingAnswer: PermissionAnswerKey?
     /// The last answer was not confirmed; shown above the re-armed buttons.
     let responseError: String?
     /// Reports the chosen answer to the parent, which sends it.
-    let onAnswer: (String, AgentPermissionResponse) -> Void
+    let onAnswer: (PermissionAnswerKey, String, AgentPermissionResponse) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var questionState = QuestionFormState()
 
-    private var answering: Bool { pendingTitle != nil }
+    private var answering: Bool { pendingAnswer != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -76,14 +76,14 @@ struct PermissionQuestionCard: View {
                     let dismissTitle = form.dismissLabel ?? "Dismiss"
                     PermissionAnswerButton(
                         title: dismissTitle, variant: .secondary,
-                        isPending: pendingTitle == dismissTitle, answering: answering
+                        isPending: pendingAnswer == .dismiss, answering: answering
                     ) {
                         dismiss(dismissTitle)
                     }
                 }
                 PermissionAnswerButton(
                     title: "Submit", variant: .primary,
-                    isPending: pendingTitle == "Submit", answering: answering,
+                    isPending: pendingAnswer == .submit, answering: answering,
                     action: submit)
                 .disabled(!allAnswered)
                 .opacity(!allAnswered ? 0.45 : 1)
@@ -101,7 +101,7 @@ struct PermissionQuestionCard: View {
     }
 
     private func submit() {
-        onAnswer("Submit", submitResponse())
+        onAnswer(.submit, "Submit", submitResponse())
     }
 
     /// Upstream `shouldSubmitEmptyOnDismiss` (`packages/app/src/components/question-form-card-core.ts:138`):
@@ -116,9 +116,9 @@ struct PermissionQuestionCard: View {
     /// whole form is optional free text; otherwise it sends the protocol's denial.
     private func dismiss(_ title: String) {
         if submitsEmptyOnDismiss {
-            onAnswer(title, submitResponse())
+            onAnswer(.dismiss, title, submitResponse())
         } else {
-            onAnswer(title, .denying(message: "Dismissed by user"))
+            onAnswer(.dismiss, title, .denying(message: "Dismissed by user"))
         }
     }
 

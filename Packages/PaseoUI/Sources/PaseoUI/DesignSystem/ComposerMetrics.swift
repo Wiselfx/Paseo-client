@@ -1,11 +1,19 @@
 #if canImport(UIKit)
 import CoreGraphics
+import SwiftUI
 
 /// The composer's shape, measured from Claude's composer (screenshots at 3×, E1 §4).
 ///
 /// Every number the card and its rows draw comes from here, so the draft and the conversation
 /// cannot drift apart. The circles are 36 pt inside 44 pt hit areas; the row's frames hang
 /// `controlOverhang` into the card's padding so the circles sit 8 pt from the card's edge.
+///
+/// The controls themselves are one family: `controlSize` painted shape, `hitSize` target,
+/// `controlSpacing` between painted shapes, and one glyph size and weight (`iconSize`,
+/// `iconWeight`). Upstream's touch toolbar uses the same ladder (`TOOLBAR_DISC_SIZE` 36,
+/// `TOOLBAR_CONTROL_HEIGHT` 44, `TOOLBAR_CONTROL_GAP` 0 between frames, every glyph 20 pt at one
+/// stroke, `components/ui/control-geometry.ts`), so a control cannot be a different size or weight
+/// because it lives in a different state.
 enum ComposerMetrics {
     /// The card's margin to the screen edge.
     static let sideInset: CGFloat = 8
@@ -24,6 +32,11 @@ enum ComposerMetrics {
     /// 8 + 7 = 15 pt from the card's top to the line box.
     static let textInsetTop: CGFloat = 7
     static let textInsetBottom: CGFloat = 1
+    /// The draft's one-line pill centres its text line in the row, where it must share a centre
+    /// with the add and mic discs. The card's 7/1 insets would put the line 3 pt below them; the
+    /// pill uses symmetric insets instead (same 8 pt total, so the field's height does not move).
+    static let pillTextInsetTop: CGFloat = 4
+    static let pillTextInsetBottom: CGFloat = 4
     /// Field → controls row: 12 pt of air, one of which is the field's own bottom inset.
     static let fieldRowGap: CGFloat = 11
     /// The visual size of every control in the row.
@@ -32,10 +45,28 @@ enum ComposerMetrics {
     static let hitSize: CGFloat = 44
     /// The row's 44 pt frames hang this far into the card's padding.
     static let controlOverhang: CGFloat = (hitSize - controlSize) / 2
-    /// Between the controls in a row.
+    /// The gap between two controls' painted shapes (the 36 pt discs and the chip capsules).
     static let controlSpacing: CGFloat = 8
-    /// The model and fast-mode chips' horizontal padding.
+    /// The laid-out gap between their touch frames. Each disc already sits `controlOverhang` in
+    /// from its frame, and a chip carries the same inset around its capsule, so at zero the 44 pt
+    /// frames touch exactly and the painted shapes stay `controlSpacing` apart. Upstream's touch
+    /// toolbar lays out the same way (`TOOLBAR_CONTROL_GAP` is 0).
+    static let controlFrameSpacing: CGFloat = controlSpacing - 2 * controlOverhang
+    /// The model and fast-mode chips' horizontal padding inside the capsule.
     static let chipPadding: CGFloat = 14
+    /// Every glyph inside the card: one size, one weight, in every state. 20 pt is upstream's
+    /// touch toolbar glyph and matches the field's 17 pt body text beside a 36 pt disc (the same
+    /// ratio as SF Symbols' optical sizing).
+    static let iconSize: GlyphSize = .large
+    static let iconWeight: Font.Weight = .medium
+    /// The smaller actions in a secondary row (the queue's edit/send). Same weight as the row.
+    static let secondaryIconSize: GlyphSize = .small
+    static let secondaryIconWeight: Font.Weight = .medium
+    /// The one label face on both chips (the fast chip used to be 13 pt semibold against the
+    /// model chip's 15 pt regular).
+    static let chipTextRole: TextRole = .callout
+    /// A chip's paired glyph. The provider's brand mark is a shape, not a glyph; it stays 16.
+    static let chipIconSize: GlyphSize = .large
     /// The waveform's tallest bar, in the dictation overlay and the voice bar.
     static let waveformHeight: CGFloat = 28
     static let waveformBarWidth: CGFloat = 3
@@ -43,10 +74,11 @@ enum ComposerMetrics {
 
     // MARK: The context meter (H3 §1)
 
-    /// The ring inside the meter's 36 pt slot. 24 pt leaves room for the number inside it at the
-    /// default type size, and 1.5 pt keeps it a ring rather than a spinner (D2 §1).
-    static let meterRingSize: CGFloat = 24
-    static let meterRingLineWidth: CGFloat = 1.5
+    /// The ring inside the meter's 36 pt slot. 20 pt is the painted height of the row's glyphs,
+    /// and 2 pt matches their stroke weight, so the meter reads as one of the controls rather
+    /// than a different family. (Upstream: `TOOLBAR_RINGS` touch is 18 pt at 2 px.)
+    static let meterRingSize: CGFloat = 20
+    static let meterRingLineWidth: CGFloat = 2
 
     // MARK: The corner expand control (H3 §2)
 

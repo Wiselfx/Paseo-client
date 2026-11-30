@@ -46,6 +46,25 @@ final class AppModel {
     }
     /// Injected by the composition root so the sidebar footer and Settings → Hosts can switch.
     let hostContext = HostSwitchContext()
+    /// Every connected daemon. The shell renders `fleet.primary`; the All-hosts sidebar lists
+    /// the rest. With one saved host this holds exactly one session and every path is unchanged.
+    let fleet = HostFleet()
+    /// A link the All-hosts sidebar wants the shell to route after it changes primary.
+    var pendingDeepLink: DeepLink?
+    /// A failed switch/add-host connect, shown by RootView while the current shell stays up.
+    var hostConnectFailure: HostConnectFailure?
+    /// Hands drained attention intents to the app's notification layer. Set once at launch by
+    /// `PaseoClientApp`, like the permission handlers; nil in previews and tests.
+    var deliverAttention: (@MainActor ([AttentionIntent]) async -> Void)?
+    /// The scene's foreground state. Background hosts mirror it so their presence heartbeat and
+    /// sound cues follow the app even though only the primary's shell is rendered.
+    private(set) var appIsVisible = true
+
+    /// One failed connection attempt for the alert. `Identifiable` so a repeated failure presents.
+    struct HostConnectFailure: Identifiable {
+        let id = UUID()
+        let message: String
+    }
     /// Published snapshot for SwiftUI (phase and forms are observed directly).
     private(set) var savedHostsSnapshot: [HostSwitchEntry] = []
     /// Cold launch to a saved host, from `start()` until that connect settles. `RootView` shows
@@ -55,7 +74,28 @@ final class AppModel {
     private(set) var hasStarted = false
 
     private let defaults = UserDefaults.standard
+    /// The primary host's connection. Every connected host's connection is kept in `connections`.
     private var connection: DaemonConnection?
+    /// One socket per saved host, so the fleet can disconnect everything it owns.
+    private var connections: [UUID: DaemonConnection] = [:]
+    /// One drain task per live host the shell is not rendering. The rendered host's delivery
+    /// lives in `HostShellView`; without these, a background host's queued intents would never
+    /// leave its `AttentionCenter`, and its presence heartbeat would never start.
+    private var backgroundSessionServices: [UUID: BackgroundSessionServices] = [:]
+    /// A background host's delivery task plus the session it drains, so a detach can stop the
+    /// presence heartbeat even after the fleet has dropped the session.
+    private struct BackgroundSessionServices {
+        let session: HostSession
+        let task: Task<Void, Never>
+    }
+    /// Saved hosts whose background connect is in flight.
+    private var connectingHostIDs: Set<UUID> = []
+    /// The in-flight background connect per saved host, with a token so a cancelled attempt that
+    /// resumes late cannot clear the bookkeeping of a newer one for the same host.
+    private var backgroundTasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// Bumped by `disconnect()`. A background connect started before it must discard its socket
+    /// when it resumes, even if its task could not be cancelled while awaiting the handshake.
+    private var connectionGeneration = 0
     private let clientId: String
     /// The saved-host entry this session is connected to (nil in legacy flows until a connect
     /// succeeds).
@@ -135,19 +175,21 @@ final class AppModel {
             await connect()
         }
         launchConnecting = false
+        startBackgroundConnects()
     }
 
     // MARK: Connecting
 
-    /// Direct form: host/port/TLS, or the Advanced URI when filled.
-    func connect() async {
-        let result = ConnectionURI.parse(connectionURI)
-        let endpoint: DaemonEndpoint
-        let defaultLabel: String
-        // A `tcp://…?password=…` URI carries its own credential; saved on success.
-        var passwordToSave: String?
+    /// What the direct form's fields resolve to.
+    private enum DirectConnectPlan {
+        case endpoint(DaemonEndpoint, label: String, passwordToSave: String?)
+        /// A pairing link: the form hands it to the pairing flow, never dials it here.
+        case relay
+        case failure(String)
+    }
 
-        switch result {
+    private func directConnectPlan() -> DirectConnectPlan {
+        switch ConnectionURI.parse(connectionURI) {
         case .empty:
             let credential = password.isEmpty ? nil : Credential.password(password)
             let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,38 +198,79 @@ final class AppModel {
                 (1...65535).contains(portNumber),
                 let built = DaemonEndpoint(
                     host: trimmedHost, port: portNumber, useTLS: useTLS, credential: credential)
-            else {
-                phase = .setup(.failed("That host or port doesn't look right."))
-                return
-            }
-            endpoint = built
-            defaultLabel = trimmedHost
+            else { return .failure("That host or port doesn't look right.") }
+            return .endpoint(built, label: trimmedHost, passwordToSave: nil)
         case .relay:
-            // The connect screen hands a pairing link to the pairing sheet; `connect()` only
-            // ever dials a direct endpoint. A link restored at launch is not dialed either.
-            return
+            return .relay
         case .invalid(let message):
-            phase = .setup(.failed(message))
-            return
+            return .failure(message)
         case .valid(let parsed):
             // A password in the URI overrides the field, the same way the URI overrides host,
             // port and TLS while filled.
             let effectivePassword = parsed.password ?? password
             let credential =
                 effectivePassword.isEmpty ? nil : Credential.password(effectivePassword)
-            passwordToSave = parsed.password
-            endpoint = DaemonEndpoint(url: parsed.url, credential: credential)
-            defaultLabel = parsed.displayHost
+            return .endpoint(
+                DaemonEndpoint(url: parsed.url, credential: credential),
+                label: parsed.displayHost, passwordToSave: parsed.password)
         }
-        let failure = await performConnect(
-            endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
-            passwordToSave: passwordToSave)
-        // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
-        if failure == nil, passwordToSave != nil { connectionURI = "" }
     }
 
-    /// A tap on a saved host: connect to it, preselecting its details in the form.
+    /// Direct form: host/port/TLS, or the Advanced URI when filled.
+    func connect() async {
+        switch directConnectPlan() {
+        case .relay:
+            // The connect screen hands a pairing link to the pairing sheet; `connect()` only
+            // ever dials a direct endpoint. A link restored at launch is not dialed either.
+            return
+        case .failure(let message):
+            phase = .setup(.failed(message))
+        case .endpoint(let endpoint, let defaultLabel, let passwordToSave):
+            let failure = await performConnect(
+                endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
+                passwordToSave: passwordToSave)
+            // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
+            if failure == nil, passwordToSave != nil { connectionURI = "" }
+        }
+    }
+
+    /// The direct form over a live shell (Settings → Hosts → Add host, Host detail → Add route).
+    /// The shell and every connected host stay up; a failure is reported to the sheet instead of
+    /// replacing the screen, and a success attaches the host additively (its route merges into
+    /// an existing saved row for the same daemon).
+    func connectAddedHost() async {
+        addHostStatus = .connecting
+        switch directConnectPlan() {
+        case .relay:
+            // The sheet's Advanced field routes pairing links through its `onRelayLink`.
+            addHostStatus = .idle
+        case .failure(let message):
+            addHostStatus = .failed(message)
+        case .endpoint(let endpoint, let defaultLabel, let passwordToSave):
+            let failure = await performConnect(
+                endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
+                passwordToSave: passwordToSave, additive: true)
+            if let failure {
+                addHostStatus = .failed(Self.describe(failure))
+            } else {
+                if passwordToSave != nil { connectionURI = "" }
+                addHostStatus = .idle
+                addHostDirectRequested = false
+            }
+        }
+    }
+
+    /// A tap on a saved host: reuse its live session, or connect it and preselect its details.
     func connectToSaved(_ id: UUID) async {
+        if let session = fleet.session(for: id) {
+            // Activate whenever the shell is not already on this session. A removed current host
+            // leaves `currentHostID` nil while a background connect can make this host primary;
+            // comparing only `primaryHostID` would then keep the removed session on screen.
+            if currentHostID != id || fleet.primaryHostID != id {
+                activateFleetHost(id, session: session)
+            }
+            return
+        }
         guard let saved = savedHosts.host(id) else {
             phase = .setup(.failed("That host is not saved anymore."))
             refreshHostContext()
@@ -261,9 +344,12 @@ final class AppModel {
         if case .rejected(let reason) = failure,
             reason == "password_required" || reason == "incorrect_password"
         {
-            connection?.disconnect()
-            connection = nil
-            phase = .setup(.idle)
+            // The attempt's socket is already closed by `performConnect`; a connected host on
+            // screen stays up under the password sheet (SA47).
+            if fleet.primary == nil {
+                connection = nil
+                phase = .setup(.idle)
+            }
             return .passwordRequired
         }
         return .failed(Self.describe(failure))
@@ -277,14 +363,22 @@ final class AppModel {
     @discardableResult
     private func performConnect(
         endpoint: DaemonEndpoint, defaultLabel: String, existingSavedID: UUID?,
-        relayOffer: ConnectionOffer? = nil, passwordToSave: String? = nil
+        relayOffer: ConnectionOffer? = nil, passwordToSave: String? = nil, additive: Bool = false
     ) async -> ConnectionError? {
-        phase = .setup(.connecting)
-        directoryWatch?.cancel()
-        connection?.disconnect()
+        // A failed switch or add-host attempt must put the live shell back, not strand the app on
+        // the connect screen. Capture what was on screen before the attempt.
+        let previousPrimary = fleet.primary
+        let previousHostID = fleet.primaryHostID
+        // The shell is replaced (or restored) by the time this returns, so the background hosts'
+        // delivery and presence set is recomputed exactly once for the new rendered session.
+        defer { syncBackgroundSessionServices() }
+        // An additive attempt (Settings → Add host) keeps the shell mounted while it dials.
+        if !additive {
+            phase = .setup(.connecting)
+            directoryWatch?.cancel()
+        }
         let connection = DaemonConnection(
             endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion)
-        self.connection = connection
         do {
             let serverInfo = try await connection.connect()
             // Before the upsert rewrites ids (a direct row can merge into its relay row), close
@@ -328,16 +422,26 @@ final class AppModel {
             // reconnect after removing the current host) must not keep an auxiliary socket
             // open for the same daemon.
             closeSettingsSessions(duplicating: savedID)
+            self.connection = connection
+            // A reconnect to the same saved host replaces its old socket; every other host stays.
+            if let old = connections[savedID], old !== connection { old.disconnect() }
+            connections[savedID] = connection
+            let session = HostSession(client: connection)
+            fleet.attach(
+                session, id: savedID, label: savedHosts.host(savedID)?.label ?? defaultLabel,
+                serverID: serverInfo.serverId, asPrimary: true)
             currentHostID = savedID
+            reconcileFleet()
             refreshHostContext()
             // First successful connection completes the first-run welcome.
             defaults.set(true, forKey: Keys.welcomeCompleted)
-            let session = HostSession(client: connection)
             phase = .connected(session)
             watchAgentDirectory(session: session)
             await session.start()
+            startBackgroundConnects()
             return nil
         } catch let error as ConnectionError {
+            connection.disconnect()
             // S3: a saved relay host rejecting its stored password reroutes into the
             // password sheet (RootView reads relayPasswordRequest), not a dead-end failure.
             // Saved host only: the pairing path (existingSavedID == nil) gets its own
@@ -347,43 +451,114 @@ final class AppModel {
                 reason == "password_required" || reason == "incorrect_password"
             {
                 relayPasswordRequest = RelayPasswordRequest(offer: relayOffer, savedID: savedID)
-                phase = .setup(.idle)
+                restorePrimary(previousPrimary, hostID: previousHostID)
+                if !additive, fleet.primary == nil { phase = .setup(.idle) }
                 return error
             }
-            phase = .setup(.failed(Self.describe(error)))
+            restorePrimary(
+                previousPrimary, hostID: previousHostID,
+                failure: additive ? nil : Self.describe(error))
             return error
         } catch {
-            phase = .setup(.failed(error.localizedDescription))
+            connection.disconnect()
+            restorePrimary(
+                previousPrimary, hostID: previousHostID,
+                failure: additive ? nil : error.localizedDescription)
             return .transport(error.localizedDescription)
         }
+    }
+
+    /// Puts the live shell back after a failed connect, or shows the connect failure when there
+    /// was nothing to return to.
+    private func restorePrimary(
+        _ session: HostSession?, hostID: UUID?, failure: String? = nil
+    ) {
+        guard let session, let hostID else {
+            phase = .setup(.failed(failure ?? "Couldn't connect."))
+            return
+        }
+        currentHostID = hostID
+        phase = .connected(session)
+        watchAgentDirectory(session: session)
+        if let failure { hostConnectFailure = HostConnectFailure(message: failure) }
     }
 
     // MARK: Session lifecycle
 
     func disconnect() {
+        connectionGeneration += 1
+        for entry in backgroundTasks.values { entry.task.cancel() }
+        backgroundTasks.removeAll()
+        connectingHostIDs.removeAll()
         directoryWatch?.cancel()
+        for id in Array(backgroundSessionServices.keys) { stopBackgroundSessionServices(for: id) }
         closeAllSettingsSessions()
         connection?.disconnect()
+        for (_, connection) in connections { connection.disconnect() }
+        connections.removeAll()
         connection = nil
+        fleet.removeAll()
         currentHostID = nil
+        pendingDeepLink = nil
         phase = .setup(.idle)
         refreshHostContext()
     }
 
-    /// "Add host…": close the current session and return to the connect screen, with the
-    /// add-host methods sheet up (RootView).
+    /// "Add host…" / "Add route": additive, from the shell or from Settings. It presents the
+    /// connection methods over the live shell; scan/paste already never dropped the session, and
+    /// Direct opens the form as its own sheet (`addHostDirectRequested`) instead of tearing the
+    /// shell down to reach the connect screen.
     func addHost() {
-        disconnect()
         addHostRequested = true
     }
 
     /// RootView shows the add-host methods sheet while true.
     var addHostRequested = false
+    /// RootView shows the direct connect form as a sheet over the live shell while true.
+    var addHostDirectRequested = false
+    /// The additive direct form's status; kept off `phase` so a failure never replaces the shell.
+    var addHostStatus: ConnectView.Status = .idle
 
-    /// Switch host: close the current session cleanly, open the other. One live host at a time.
+    /// Switch host: reuse the host's live session when it has one. Only a saved host that has
+    /// never connected goes through the connect screen.
     func switchToHost(_ id: UUID) {
         guard id != currentHostID else { return }
-        Task { await connectToSaved(id) }
+        if let session = fleet.session(for: id) {
+            activateFleetHost(id, session: session)
+        } else {
+            Task { await connectToSaved(id) }
+        }
+    }
+
+    /// Makes an already-connected host the one the shell renders. The other sessions keep
+    /// running, their agents stay live, and every one of them reconnects on its own.
+    private func activateFleetHost(_ id: UUID, session: HostSession) {
+        directoryWatch?.cancel()
+        fleet.setPrimary(id)
+        connection = connections[id]
+        currentHostID = id
+        phase = .connected(session)
+        watchAgentDirectory(session: session)
+        refreshHostContext()
+        syncBackgroundSessionServices()
+        startBackgroundConnects()
+    }
+
+    /// Opens an agent on another host: switch the primary session first, so the composer and
+    /// every action belong to the agent's own daemon, then route the existing agent link.
+    func openAgent(on hostID: UUID, agentID: String) {
+        guard let session = fleet.session(for: hostID) else { return }
+        if currentHostID != hostID { activateFleetHost(hostID, session: session) }
+        let serverID =
+            fleet.host(for: hostID)?.serverID ?? session.serverInfo?.serverId ?? ""
+        pendingDeepLink = .agent(serverID: serverID, agentID: agentID)
+    }
+
+    /// Nudges every connected host, and retries saved hosts that never connected (a password
+    /// rejection or an offline machine is not retried until the next foreground).
+    func reconnectHosts() {
+        fleet.reconnectAll()
+        startBackgroundConnects()
     }
 
     /// The session Settings should read and write for a saved host (ST13). The connected host
@@ -395,22 +570,28 @@ final class AppModel {
     /// equivalent scoped to the pages that need it. It never touches `phase` or `currentHostID`,
     /// so the workspace's host does not change.
     func settingsSession(for id: UUID) async -> HostSession? {
+        // A host the fleet already has live (the primary or a background one) owns its socket;
+        // Settings reads that session rather than opening a second one for the same daemon.
+        if let live = fleet.session(for: id) { return live }
         // A saved host can have more than one row for one daemon (two direct routes, two relay
-        // routes). That row is the same daemon as the live session: reuse it rather than opening
+        // routes). That row is the same daemon as a live session: reuse it rather than opening
         // a second socket with this client id.
-        let liveServerID = currentHostID.flatMap { savedHosts.host($0)?.serverID }
-        let sameDaemon = liveServerID != nil && savedHosts.host(id)?.serverID == liveServerID
-        if id == currentHostID || sameDaemon {
-            // The live host is never opened twice: reuse its session, or report unavailable
-            // while the socket is down.
-            if case .connected(let session) = phase { return session }
-            return nil
+        if let serverID = savedHosts.host(id)?.serverID,
+            let other = fleet.hosts.first(where: { $0.serverID == serverID }),
+            let live = fleet.session(for: other.id)
+        {
+            return live
         }
-        if let cached = settingsSessions[id] {
-            return cached.session
-        }
+        // An open still in flight is the freshest thing we have (it may be between the connect
+        // and `start()`), so check it before the cache.
         if let inFlight = settingsSessionTasks[id] {
             return await inFlight.task.value
+        }
+        if let cached = settingsSessions[id] {
+            if case .connected = cached.session.connection { return cached.session }
+            // A dropped settings socket (changed password, refused reconnect) is not reusable:
+            // close it so the caller opens a fresh one instead of reading a dead session forever.
+            closeSettingsSession(for: id)
         }
         guard savedHosts.host(id) != nil else { return nil }
         let token = UUID()
@@ -511,12 +692,80 @@ final class AppModel {
         closeSettingsSession(for: id)
         savedHosts.forget(id)
         SavedHosts.savePassword("", for: id)
-        if currentHostID == id { currentHostID = nil }
+        detachFleetHost(id)
+        if currentHostID == id { currentHostID = fleet.primaryHostID }
         refreshHostContext()
     }
 
+    /// Disconnects and removes one host. The fleet picks the next primary; the caller decides
+    /// whether the shell follows it.
+    private func detachFleetHost(_ id: UUID) {
+        // A background connect for a host being removed must not attach it later.
+        backgroundTasks.removeValue(forKey: id)?.task.cancel()
+        connectingHostIDs.remove(id)
+        stopBackgroundSessionServices(for: id)
+        connections.removeValue(forKey: id)?.disconnect()
+        fleet.detach(id)
+    }
+
+    /// After any connect, a saved row may have merged into another row for the same daemon (a
+    /// direct row folding into its relay row), leaving fleet hosts and sockets no saved row owns.
+    /// Upstream keeps one runtime per daemon (`serverId:agentId`), so keep at most one live host
+    /// per saved id and per daemon id, drop the rest, and let the shell follow the fleet when its
+    /// session was one of the dropped ones.
+    private func reconcileFleet() {
+        let savedIDs = Set(savedHosts.allHosts.map(\.id))
+        for host in fleet.hosts where !savedIDs.contains(host.id) {
+            detachFleetHost(host.id)
+        }
+
+        // The shell follows the fleet's primary whenever the host it renders is gone (removed,
+        // merged away) or it has none. `currentHostID` is nil right after the current host was
+        // removed while another host's background connect was in flight, so a nil id must not
+        // skip the repair; with nothing connected the shell returns to the connect screen.
+
+        var seenServerIDs: Set<String> = []
+        // `orderedHosts` puts the primary first — the connection just made — so the duplicate
+        // detached is the stale row, not the session the user is now looking at.
+        for host in fleet.orderedHosts {
+            guard let serverID = host.serverID ?? fleet.session(for: host.id)?.serverInfo?.serverId
+            else { continue }
+            if !seenServerIDs.insert(serverID).inserted {
+                detachFleetHost(host.id)
+            }
+        }
+
+        // A merged-away row's socket is not in the fleet any more; close it too.
+        for id in Array(connections.keys) where fleet.session(for: id) == nil {
+            connections.removeValue(forKey: id)?.disconnect()
+        }
+
+        switch HostFleet.shellDecision(
+            primaryHostID: fleet.primaryHostID, shellHostID: currentHostID,
+            savedHostIDs: savedIDs)
+        {
+        case .keep:
+            break
+        case .switchTo(let id):
+            guard let session = fleet.session(for: id) else { break }
+            currentHostID = id
+            connection = connections[id]
+            phase = .connected(session)
+            watchAgentDirectory(session: session)
+            refreshHostContext()
+        case .idle:
+            // The old Observations task would otherwise retain the removed HostSession.
+            directoryWatch?.cancel()
+            currentHostID = nil
+            connection = nil
+            phase = .setup(.idle)
+            refreshHostContext()
+        }
+    }
+
     /// Danger zone (M16): forgets the saved endpoint + Keychain secret, then if it was the
-    /// connected host, switches to another saved host or back to the connect screen.
+    /// connected host, switches to another connected host (or connects one) instead of tearing
+    /// every other host down.
     func removeHost(_ id: UUID) {
         let wasCurrent = currentHostID == id
         if let saved = savedHosts.host(id), let serverID = saved.serverID {
@@ -525,7 +774,9 @@ final class AppModel {
         }
         forgetSavedHost(id)
         guard wasCurrent else { return }
-        if let other = savedHosts.mostRecent {
+        if let nextID = fleet.primaryHostID, let next = fleet.session(for: nextID) {
+            activateFleetHost(nextID, session: next)
+        } else if let other = savedHosts.mostRecent {
             Task { await connectToSaved(other.id) }
         } else {
             disconnect()
@@ -534,6 +785,7 @@ final class AppModel {
 
     func renameSavedHost(_ id: UUID, label: String) {
         savedHosts.rename(id, label: label)
+        fleet.updateHost(id: id, label: label)
         refreshHostContext()
     }
 
@@ -565,9 +817,15 @@ final class AppModel {
         }
         savedHosts.removeRoute(routeID, from: hostID)
         refreshHostContext()
-        // The live socket was on the route just removed. Reconnect through the one that
-        // remains (upstream switches routes without dropping the host).
+        // The live socket was on the route just removed. Drop it and dial the route that
+        // remains (upstream switches routes without dropping the host), instead of leaving the
+        // shell connected through a route that no longer exists. The reuse guard in
+        // `connectToSaved` would otherwise see the live session and keep the stale socket.
         if removedLiveRoute, currentHostID == hostID {
+            detachFleetHost(hostID)
+            connection = nil
+            phase = .setup(.connecting)
+            refreshHostContext()
             Task { await connectToSaved(hostID) }
         }
     }
@@ -615,14 +873,17 @@ final class AppModel {
             self.savedHosts.setBadgeDisplay(id, display: display)
             self.refreshHostContext()
         }
+        hostContext.openAgent = { [weak self] hostID, agentID in
+            self?.openAgent(on: hostID, agentID: agentID)
+        }
+        hostContext.reconnectAll = { [weak self] in self?.reconnectHosts() }
     }
 
-    /// The host rows' status dot (SA48). One connection at a time: only the host this session
-    /// is on has live state, and every other saved host is offline here. Called from a view body
-    /// through `HostSwitchContext.hostStatus`, so the session read is observed and the dot
-    /// follows a reconnect without rebuilding the saved-host snapshot.
+    /// The host rows' status dot (SA48). Every host the fleet has live answers with its own
+    /// session, so switching or a background connect updates the dot without rebuilding the
+    /// saved-host snapshot. Called from a view body through `HostSwitchContext.hostStatus`.
     private func liveHostStatus(_ id: UUID) -> HostConnectionStatus {
-        guard id == currentHostID, case .connected(let session) = phase else { return .offline }
+        guard let session = fleet.session(for: id) else { return .offline }
         return HostConnectionStatus(session.connection)
     }
 
@@ -640,6 +901,185 @@ final class AppModel {
         else { return nil }
         let kind: SavedHostConnection.Kind = connection.endpoint.relay != nil ? .relay : .direct
         return saved.connections.first { $0.kind == kind }?.id
+    }
+
+    // MARK: Background hosts (SA47)
+
+    /// Connects every saved host that has no session yet. Called after the primary settles and
+    /// after a switch; with one saved host it does nothing, so the single-host launch is
+    /// unchanged. Each attempt is independent and never touches the shell or prompts.
+    private func startBackgroundConnects() {
+        guard fleet.primary != nil, savedHosts.allHosts.count > 1 else { return }
+        for saved in savedHosts.allHosts
+        where saved.id != currentHostID && fleet.session(for: saved.id) == nil
+            // One session per daemon: a second saved row for a daemon that is already live
+            // (two direct rows, or a row whose merge has not run yet) must not connect again.
+            && !(saved.daemonServerID.map { fleet.hasHost(serverID: $0) } ?? false)
+        {
+            startBackgroundConnect(saved)
+        }
+    }
+
+    private func startBackgroundConnect(_ saved: SavedHost) {
+        guard !connectingHostIDs.contains(saved.id) else { return }
+        connectingHostIDs.insert(saved.id)
+        let token = UUID()
+        let generation = connectionGeneration
+        let task = Task { [weak self] in
+            await self?.connectBackgroundHost(saved, generation: generation)
+            self?.finishBackgroundConnect(saved.id, token: token)
+        }
+        backgroundTasks[saved.id] = (token, task)
+    }
+
+    /// Clears the in-flight mark only for the attempt that still owns it: a cancelled attempt
+    /// that resumes after a newer one started must not erase the newer attempt's bookkeeping.
+    private func finishBackgroundConnect(_ id: UUID, token: UUID) {
+        guard backgroundTasks[id]?.token == token else { return }
+        backgroundTasks[id] = nil
+        connectingHostIDs.remove(id)
+    }
+
+    /// One socket, one session, no UI. A failure is recorded on the fleet for a status row and
+    /// retried on the next foreground; it never replaces the shell and never asks for a password.
+    private func connectBackgroundHost(_ saved: SavedHost, generation: Int) async {
+        guard !Task.isCancelled, generation == connectionGeneration,
+            fleet.session(for: saved.id) == nil
+        else { return }
+        // Another row for the same daemon is already live: connecting again would attach a
+        // second session for one daemon.
+        if let serverID = saved.daemonServerID, fleet.hasHost(serverID: serverID) { return }
+        guard let prepared = Self.endpoint(for: saved, secrets: relaySecrets, pins: pins)
+        else {
+            if fleet.session(for: saved.id) == nil, !Task.isCancelled,
+                generation == connectionGeneration
+            {
+                fleet.reportConnectionError(
+                    "That host's saved address is not valid.", for: saved.id, label: saved.label)
+            }
+            return
+        }
+        let connection = DaemonConnection(
+            endpoint: prepared.endpoint, clientId: clientId, appVersion: Self.appVersion)
+        do {
+            let serverInfo = try await connection.connect()
+            // The await is the race window: the user may have disconnected, removed the host,
+            // or connected another row for the same daemon while this attempt was in flight.
+            guard !Task.isCancelled, generation == connectionGeneration,
+                savedHosts.host(saved.id) != nil,
+                fleet.session(for: saved.id) == nil,
+                !fleet.hasHost(serverID: serverInfo.serverId)
+            else {
+                connection.disconnect()
+                return
+            }
+            // A Settings-only socket for this row or daemon must not stay open beside the
+            // session the fleet is about to own.
+            closeSettingsSessions(forDaemon: serverInfo.serverId)
+            closeSettingsSession(for: saved.id)
+            let session = HostSession(client: connection)
+            connections[saved.id] = connection
+            // A direct row learns its daemon id here too, so deep links resolve a host the user
+            // never explicitly switched to.
+            savedHosts.learnServerID(saved.id, serverID: serverInfo.serverId)
+            fleet.attach(
+                session, id: saved.id, label: saved.label, serverID: serverInfo.serverId,
+                asPrimary: false)
+            reconcileFleet()
+            await session.start()
+            // This host is not the rendered shell: give it its own attention drain and presence.
+            syncBackgroundSessionServices()
+        } catch let error as ConnectionError {
+            connection.disconnect()
+            guard !Task.isCancelled, generation == connectionGeneration else { return }
+            fleet.reportConnectionError(Self.describe(error), for: saved.id, label: saved.label)
+        } catch {
+            connection.disconnect()
+            guard !Task.isCancelled, generation == connectionGeneration else { return }
+            fleet.reportConnectionError(
+                error.localizedDescription, for: saved.id, label: saved.label)
+        }
+    }
+
+    // MARK: Background host delivery and presence (SA47)
+
+    /// Keeps one delivery task and presence heartbeat per live host the shell is not rendering.
+    /// The rendered session keeps the shell's `AttentionDelivery` and `startPresence` (focused
+    /// agent and scene phase); every other live session gets its own drain and a host-wide,
+    /// unfocused heartbeat here.
+    private func syncBackgroundSessionServices() {
+        let renderedID: UUID? = {
+            if case .connected = phase { return currentHostID }
+            return nil
+        }()
+        for id in Array(backgroundSessionServices.keys) {
+            guard let services = backgroundSessionServices[id] else { continue }
+            let isRendered = id == renderedID
+            let isLive = fleet.session(for: id) != nil
+            guard isRendered || !isLive else { continue }
+            backgroundSessionServices[id] = nil
+            services.task.cancel()
+            // A host that became primary is handed to the shell, which starts its presence with
+            // the focused agent; do not stop it here and race that call.
+            if !isRendered { services.session.hostSettings.stopPresence() }
+        }
+        for id in fleet.sessions.keys where id != renderedID {
+            guard backgroundSessionServices[id] == nil, let session = fleet.session(for: id)
+            else { continue }
+            startBackgroundSessionServices(session, id: id)
+        }
+    }
+
+    private func startBackgroundSessionServices(_ session: HostSession, id: UUID) {
+        session.hostSettings.startPresence(focusedAgentId: nil, appVisible: appIsVisible)
+        session.attention.setFocusedAgent(nil)
+        let task = Task { @MainActor [weak self] in
+            let changes = Observations { session.attention.pending.map(\.id) }
+            for await _ in changes {
+                guard !Task.isCancelled else { return }
+                let intents = session.attention.drain()
+                guard !intents.isEmpty else { continue }
+                // Sound cues are foreground-only, exactly like the rendered shell's delivery.
+                if self?.appIsVisible == true {
+                    SoundCuePlayer.shared.playCues(for: intents)
+                }
+                await self?.deliverAttention?(intents)
+            }
+        }
+        backgroundSessionServices[id] = BackgroundSessionServices(session: session, task: task)
+    }
+
+    private func stopBackgroundSessionServices(for id: UUID) {
+        guard let services = backgroundSessionServices.removeValue(forKey: id) else { return }
+        services.task.cancel()
+        services.session.hostSettings.stopPresence()
+    }
+
+    /// Mirrors the scene phase for hosts the shell does not render. Their presence heartbeat
+    /// keeps running while backgrounded (it sends the visibility change), so only the flag moves.
+    func setAppIsVisible(_ visible: Bool) {
+        guard appIsVisible != visible else { return }
+        appIsVisible = visible
+        for id in backgroundSessionServices.keys {
+            backgroundSessionServices[id]?.session.hostSettings.updateVisibility(visible)
+        }
+    }
+
+    /// The endpoint a saved host connects with. Relay rows rebuild the validated offer; direct
+    /// rows read its per-host Keychain password. Nil means the saved row is unreadable.
+    private static func endpoint(
+        for saved: SavedHost, secrets: SavedHostRelaySecrets, pins: RelayHostPins
+    ) -> (endpoint: DaemonEndpoint, offer: ConnectionOffer?)? {
+        if saved.isRelay {
+            guard let offer = relayOffer(for: saved),
+                let endpoint = try? offer.makeEndpoint(secrets: secrets, pins: pins)
+            else { return nil }
+            return (endpoint, offer)
+        }
+        guard case .valid(let parsed) = ConnectionURI.parse(saved.url) else { return nil }
+        let savedPassword = SavedHosts.readPassword(saved.id)
+        let credential = savedPassword.isEmpty ? nil : Credential.password(savedPassword)
+        return (DaemonEndpoint(url: parsed.url, credential: credential), nil)
     }
 
     /// Pre-M1b versions kept one global host/port/password; adopt them as the first saved host.
@@ -691,32 +1131,52 @@ final class AppModel {
     private var lastDirectoryProjection: [AgentDirectoryEntry] = []
     private var lastDirectoryAttention: [String] = []
 
-    /// The latest simple permission request for an agent, plus the daemon server
-    /// id to answer on. Backs the notification action provider (G19).
-    func latestSimplePermissionRequest(for agentId: String) -> (AgentPermissionRequest, String)? {
-        guard case .connected(let session) = phase,
-            let serverID = currentHostID.flatMap({ savedHosts.host($0)?.serverID }),
-            !serverID.isEmpty
-        else { return nil }
-        let store = session.conversation(for: agentId)
-        guard let request = store.pendingPermissions.last(where: {
-            PermissionNotificationMapping.actions(for: $0) != nil
-        }) else { return nil }
-        return (request, serverID)
+    /// The latest simple permission request for an agent, plus the daemon server id to answer on.
+    /// Backs the notification action provider (G19). The notification's host narrows the search
+    /// (agent ids are only unique within a daemon); without one, every connected host is searched
+    /// as before, because a background host's notification can still arrive from an older build.
+    func latestSimplePermissionRequest(
+        for agentId: String, hostServerID: String? = nil
+    ) -> (AgentPermissionRequest, String)? {
+        let candidates: [(session: HostSession, serverID: String)]
+        if let hostServerID, !hostServerID.isEmpty {
+            guard let session = fleetSession(forServerID: hostServerID) else { return nil }
+            candidates = [(session, hostServerID)]
+        } else {
+            candidates = fleet.orderedHosts.compactMap { host in
+                guard let session = fleet.session(for: host.id) else { return nil }
+                let serverID = host.serverID ?? session.serverInfo?.serverId ?? ""
+                return serverID.isEmpty ? nil : (session, serverID)
+            }
+        }
+        for candidate in candidates {
+            guard candidate.session.agents.contains(where: { $0.id == agentId }) else { continue }
+            let store = candidate.session.conversation(for: agentId)
+            guard let request = store.pendingPermissions.last(where: {
+                PermissionNotificationMapping.actions(for: $0) != nil
+            }) else { continue }
+            return (request, candidate.serverID)
+        }
+        return nil
+    }
+
+    /// The session that answers for a daemon server id, across every connected host.
+    private func fleetSession(forServerID serverID: String) -> HostSession? {
+        for host in fleet.orderedHosts {
+            guard let session = fleet.session(for: host.id) else { continue }
+            if (host.serverID ?? session.serverInfo?.serverId) == serverID { return session }
+        }
+        return nil
     }
 
     /// Sends a notification Allow/Deny through the store's permission path (G19):
     /// verifies the request is still pending, sends, and waits up to ~8 s for the
     /// daemon's confirmation (the request leaving `pendingPermissions`) before
     /// reporting success. Records the line, which the transcript shows only
-    /// after that confirmation (D8). Never switches the visible connection to
-    /// another host: answering on a different daemon silently is out of scope,
-    /// so a host mismatch is a failure and the coordinator posts "Open".
+    /// after that confirmation (D8). Answers on the host the request came from, never on
+    /// a different daemon; an unknown host is a failure and the coordinator posts "Open".
     func performPermissionAction(_ action: PendingPermissionAction) async -> Bool {
-        guard case .connected(let session) = phase,
-            let serverID = currentHostID.flatMap({ savedHosts.host($0)?.serverID }),
-            serverID == action.hostServerID
-        else { return false }
+        guard let session = fleetSession(forServerID: action.hostServerID) else { return false }
         let store = session.conversation(for: action.agentId)
         guard let request = store.pendingPermissions.first(where: { $0.id == action.requestId }) else {
             return false

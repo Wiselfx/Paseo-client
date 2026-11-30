@@ -173,30 +173,47 @@ extension PaseoSidebar {
         if isEmpty {
             emptyDirectoryState
         } else {
-            // Lazy for the same reason as the project grouping (P5 #3).
+            // Flattened into this lazy stack rather than nested in a per-bucket VStack: the
+            // stack can then virtualize each row, so switching to Status does not build every
+            // workspace in the Done bucket in one pass (P5 #3). A collapsed bucket keeps only
+            // its header row.
+            let rows = statusRows(groups: visible)
             LazyVStack(alignment: .leading, spacing: 0) {
                 pinnedSection(pinned, derivations: derivations)
-                ForEach(visible) { group in
-                    SidebarStatusGroupHeader(
-                        bucket: group.bucket, collapsed: isStatusGroupCollapsed(group.bucket)
-                    ) {
-                        toggleStatusGroupCollapsed(group.bucket)
-                    }
-                    SidebarRoll(expanded: !isStatusGroupCollapsed(group.bucket)) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(group.workspaces) { workspace in
-                                workspaceRow(workspace, derivations: derivations)
-                            }
+                ForEach(rows) { row in
+                    switch row {
+                    case .header(let group):
+                        SidebarStatusGroupHeader(
+                            bucket: group.bucket,
+                            collapsed: isStatusGroupCollapsed(group.bucket)
+                        ) {
+                            toggleStatusGroupCollapsed(group.bucket)
                         }
-                        // Animated reorder; None under Reduce Motion.
-                        .animation(
-                            Motion.settle.resolved(reduceMotion: reduceMotion),
-                            value: group.workspaces.map(\.id))
+                    case .workspace(let workspace):
+                        workspaceRow(workspace, derivations: derivations)
                     }
                 }
+                // Animated reorder; None under Reduce Motion.
+                .animation(
+                    Motion.settle.resolved(reduceMotion: reduceMotion),
+                    value: rows.map(\.id))
                 trailingRows
             }
         }
+    }
+
+    /// The Status grouping as one row list for the outer lazy stack. Expanded buckets interleave
+    /// their workspaces after their header; a collapsed bucket contributes only its header.
+    func statusRows(groups: [SidebarStatusGroup]) -> [SidebarStatusListRow] {
+        var rows: [SidebarStatusListRow] = []
+        rows.reserveCapacity(groups.reduce(groups.count) { $0 + $1.workspaces.count })
+        for group in groups {
+            rows.append(.header(group))
+            if !isStatusGroupCollapsed(group.bucket) {
+                rows.append(contentsOf: group.workspaces.map { .workspace($0) })
+            }
+        }
+        return rows
     }
 
     /// The Pinned section, shared by every grouping.

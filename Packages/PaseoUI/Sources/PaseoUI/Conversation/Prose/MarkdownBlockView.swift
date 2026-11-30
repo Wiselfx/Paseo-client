@@ -11,30 +11,65 @@ struct MarkdownBlockView: View {
     let path: String
     let context: MarkdownRenderContext
 
+    @Environment(\.richActions) private var richActions
+    @Environment(\.toast) private var toast
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
     private var theme: ClaudeMarkdownTheme { context.theme }
 
     var body: some View {
+        // Captured by value so the copy closure is sendable; the view itself is not.
+        let richActions = self.richActions
+        let toast = self.toast
+        let copyLink: @MainActor @Sendable (String) -> Void = { destination in
+            copyMarkdownLink(destination, richActions: richActions, toast: toast)
+        }
         switch block {
         case .paragraph(let content):
             if content.count == 1, case .image(let image) = content[0],
                 let imageContent = context.imageContent
             {
                 imageContent(image)
+            } else if content.containsWebLink, content.soleLinkTarget == nil {
+                // A link among other text: `Text` cannot say which link a press landed on, so
+                // the paragraph goes through the text view whose text-item menu can (CH30).
+                MarkdownLinkedText(
+                    content: content, theme: theme,
+                    isDark: colorScheme == .dark, typeSize: dynamicTypeSize,
+                    legibilityWeight: legibilityWeight,
+                    onAction: context.onAction, onCopy: copyLink)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 MarkdownInlineText(content: content, theme: theme)
                     .markdownLinkMenu(
                         content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
             }
         case .heading(let level, let content):
-            MarkdownInlineText(
-                content: content, theme: theme,
-                font: (theme.headingFonts.isEmpty
-                    ? ProseFonts.serif(size: theme.bodySize, relativeTo: .headline, weight: .semibold)
-                    : theme.headingFonts[min(max(level - 1, 0), theme.headingFonts.count - 1)])
-            )
-            .accessibilityAddTraits(.isHeader)
-            .markdownLinkMenu(
-                content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
+            let font =
+                theme.headingFonts.isEmpty
+                ? ProseFonts.serif(size: theme.bodySize, relativeTo: .headline, weight: .semibold)
+                : theme.headingFonts[min(max(level - 1, 0), theme.headingFonts.count - 1)]
+            if content.containsWebLink, content.soleLinkTarget == nil {
+                MarkdownLinkedText(
+                    content: content, theme: theme, font: font,
+                    isDark: colorScheme == .dark, typeSize: dynamicTypeSize,
+                    legibilityWeight: legibilityWeight,
+                    onAction: context.onAction, onCopy: copyLink)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                MarkdownInlineText(
+                    content: content, theme: theme,
+                    font: font
+                )
+                .accessibilityAddTraits(.isHeader)
+                .markdownLinkMenu(
+                    content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
+            }
         case .rule:
             Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule")
         case .quote(let children):

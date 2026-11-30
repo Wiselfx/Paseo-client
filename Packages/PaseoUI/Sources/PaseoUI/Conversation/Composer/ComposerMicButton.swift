@@ -24,12 +24,9 @@ struct ComposerMicButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: isListening ? "mic.fill" : "mic")
-                .font(.glyph(.regular, weight: .medium))
-                .frame(width: ComposerMetrics.controlSize, height: ComposerMetrics.controlSize)
+                .font(.composerControl)
                 .foregroundStyle(glyphColor)
-                .background(isListening ? Palette.ink : Palette.chip, in: .circle)
-                .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
-                .contentShape(.rect)
+                .composerDisc(id: "composer.mic", fill: isListening ? Palette.ink : Palette.chip)
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .disabled(!isEnabled)

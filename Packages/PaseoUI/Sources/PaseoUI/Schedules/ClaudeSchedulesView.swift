@@ -48,19 +48,27 @@ struct ClaudeSchedulesView: View {
         self.init(hosts: [SchedulesHost(session: session)])
     }
 
+    /// Hosts whose daemon granted `automation.manage`. The list and the New action use only
+    /// these: opening the editor on a host that will reject the save is a dead end.
+    private var activeHosts: [SchedulesHost] {
+        hosts.filter { $0.session.schedules.isSupported }
+    }
+
     /// A new schedule belongs to the host the filter names, or the first host under "All hosts".
     /// The form itself does not pick a host yet (SN7); with a fleet the filter is the choice.
     private var newScheduleHost: SchedulesHost? {
-        guard let selectedHostID, let selected = hosts.first(where: { $0.id == selectedHostID })
-        else {
-            return hosts.first
+        if let selectedHostID, let selected = activeHosts.first(where: { $0.id == selectedHostID })
+        {
+            return selected
         }
-        return selected
+        return activeHosts.first
     }
 
     var body: some View {
         SheetScaffold("Schedules", detents: .large) {
-            if let newScheduleHost {
+            // Any connected host renders the list; with none supported it says so. Only the New
+            // action and its target are gated on `activeHosts`.
+            if hosts.first != nil {
                 SchedulesListPage(
                     hosts: hosts,
                     selectedHostID: $selectedHostID,
@@ -85,12 +93,14 @@ struct ClaudeSchedulesView: View {
                         editorPage(seed)
                     }
                     .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("New schedule", systemImage: "plus") {
-                                editorRequest = EditorSeed(
-                                    hostID: newScheduleHost.id, stored: nil, isHeartbeat: false)
+                        if let newScheduleHost {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button("New schedule", systemImage: "plus") {
+                                    editorRequest = EditorSeed(
+                                        hostID: newScheduleHost.id, stored: nil, isHeartbeat: false)
+                                }
+                                .accessibilityIdentifier("schedules.new")
                             }
-                            .accessibilityIdentifier("schedules.new")
                         }
                     }
             } else {

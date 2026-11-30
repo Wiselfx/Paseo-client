@@ -9,26 +9,47 @@ public struct AttentionTarget: Sendable, Hashable {
     public enum Kind: String, Sendable, Hashable {
         case agent
         case terminal
+        /// A notification a plugin asked its daemon to deliver. A tap has nowhere to go in this
+        /// client (it never renders plugin UI), but the notification still respects the switches.
+        case plugin
     }
 
     public let kind: Kind
     public let agentId: String?
+    /// The daemon that owns the target. Agent and terminal ids are only unique within a daemon,
+    /// so a notification must carry its host to route a tap or an action to the right one.
+    public let serverID: String?
+    public let pluginId: String?
     public let workspaceId: String?
     public let terminalId: String?
 
-    public init(kind: Kind, agentId: String? = nil, workspaceId: String? = nil, terminalId: String? = nil) {
+    public init(
+        kind: Kind, agentId: String? = nil, serverID: String? = nil, pluginId: String? = nil,
+        workspaceId: String? = nil, terminalId: String? = nil
+    ) {
         self.kind = kind
         self.agentId = agentId
+        self.serverID = serverID
+        self.pluginId = pluginId
         self.workspaceId = workspaceId
         self.terminalId = terminalId
     }
 
-    public static func agent(_ agentId: String, workspaceId: String? = nil) -> AttentionTarget {
-        AttentionTarget(kind: .agent, agentId: agentId, workspaceId: workspaceId)
+    public static func agent(
+        _ agentId: String, serverID: String? = nil, workspaceId: String? = nil
+    ) -> AttentionTarget {
+        AttentionTarget(kind: .agent, agentId: agentId, serverID: serverID, workspaceId: workspaceId)
     }
 
-    public static func terminal(_ terminalId: String, workspaceId: String? = nil) -> AttentionTarget {
-        AttentionTarget(kind: .terminal, workspaceId: workspaceId, terminalId: terminalId)
+    public static func terminal(
+        _ terminalId: String, serverID: String? = nil, workspaceId: String? = nil
+    ) -> AttentionTarget {
+        AttentionTarget(
+            kind: .terminal, serverID: serverID, workspaceId: workspaceId, terminalId: terminalId)
+    }
+
+    public static func plugin(_ pluginId: String, serverID: String? = nil) -> AttentionTarget {
+        AttentionTarget(kind: .plugin, serverID: serverID, pluginId: pluginId)
     }
 
     /// The notification `userInfo` payload. Flat strings only: `UNNotificationContent.userInfo`
@@ -36,6 +57,8 @@ public struct AttentionTarget: Sendable, Hashable {
     public var userInfo: [String: String] {
         var info = ["kind": kind.rawValue]
         if let agentId, !agentId.isEmpty { info["agentId"] = agentId }
+        if let serverID, !serverID.isEmpty { info["serverID"] = serverID }
+        if let pluginId, !pluginId.isEmpty { info["pluginId"] = pluginId }
         if let workspaceId, !workspaceId.isEmpty { info["workspaceId"] = workspaceId }
         if let terminalId, !terminalId.isEmpty { info["terminalId"] = terminalId }
         return info
@@ -46,15 +69,22 @@ public struct AttentionTarget: Sendable, Hashable {
     public init?(userInfo: [String: String]) {
         guard let rawKind = userInfo["kind"], let kind = Kind(rawValue: rawKind) else { return nil }
         let agentId = Self.trimmed(userInfo["agentId"])
+        let serverID = Self.trimmed(userInfo["serverID"])
+        let pluginId = Self.trimmed(userInfo["pluginId"])
         let workspaceId = Self.trimmed(userInfo["workspaceId"])
         let terminalId = Self.trimmed(userInfo["terminalId"])
         switch kind {
         case .agent:
             guard let agentId else { return nil }
-            self.init(kind: .agent, agentId: agentId, workspaceId: workspaceId)
+            self.init(kind: .agent, agentId: agentId, serverID: serverID, workspaceId: workspaceId)
         case .terminal:
             guard let terminalId else { return nil }
-            self.init(kind: .terminal, workspaceId: workspaceId, terminalId: terminalId)
+            self.init(
+                kind: .terminal, serverID: serverID, workspaceId: workspaceId,
+                terminalId: terminalId)
+        case .plugin:
+            guard let pluginId else { return nil }
+            self.init(kind: .plugin, serverID: serverID, pluginId: pluginId)
         }
     }
 
@@ -255,6 +285,8 @@ public struct AttentionIntent: Identifiable, Sendable, Equatable {
     public var agentId: String? { target.agentId }
     public var workspaceId: String? { target.workspaceId }
     public var terminalId: String? { target.terminalId }
+    /// The plugin whose switches govern a plugin notification; nil for built-in events.
+    public var pluginId: String? { target.pluginId }
 }
 
 extension AttentionIntent {
@@ -292,6 +324,9 @@ public final class AttentionCenter {
     /// The agent the user is looking at, or nil while the app is backgrounded. The shell keeps
     /// this current from the scene phase and the selected conversation.
     public private(set) var focusedAgentId: String?
+    /// The daemon this centre belongs to. Set from the session's `server_info` so every intent
+    /// carries the host its agent/terminal id is only unique within.
+    public private(set) var serverID: String?
 
     /// Last attention timestamp accepted per intent id, for out-of-order and duplicate events.
     private var lastEventAt: [String: Date] = [:]
@@ -302,6 +337,13 @@ public final class AttentionCenter {
     /// no conversation is open).
     public func setFocusedAgent(_ agentId: String?) {
         focusedAgentId = agentId
+    }
+
+    /// Records the owning daemon. Called once per connected `server_info`; a reconnect to the
+    /// same host keeps the id.
+    internal func updateServerID(_ id: String?) {
+        let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        serverID = (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
     /// Handles one agent attention event. Returns the queued intent, or nil when the event was
@@ -325,7 +367,7 @@ public final class AttentionCenter {
         let body = Self.nonEmpty(attention.notification?.body) ?? fallback.body
         let intent = AttentionIntent(
             id: intentId,
-            target: .agent(agentId, workspaceId: resolvedWorkspace),
+            target: .agent(agentId, serverID: serverID, workspaceId: resolvedWorkspace),
             title: title,
             body: body,
             reason: attention.reason.rawValue,
@@ -344,12 +386,29 @@ public final class AttentionCenter {
         let resolvedWorkspace = terminal.workspaceId.flatMap(Self.nonEmpty) ?? workspaceId
         let intent = AttentionIntent(
             id: "terminal:\(terminal.terminalId)",
-            target: .terminal(terminal.terminalId, workspaceId: resolvedWorkspace),
+            target: .terminal(
+                terminal.terminalId, serverID: serverID, workspaceId: resolvedWorkspace),
             title: Self.nonEmpty(terminal.title) ?? "Terminal needs attention",
             body: Self.nonEmpty(terminal.body) ?? "A terminal is waiting on you.",
             reason: Self.terminalReason(terminal.reason),
             createdAt: Date()
         )
+        return enqueue(intent)
+    }
+
+    /// Handles one `plugin.notification`. The per-plugin switches are applied at delivery
+    /// (`AttentionNotificationKeys.Plugin.shouldDeliver`); the daemon's `shouldNotify` is
+    /// honoured here first, as upstream's `deliverPluginOsNotification` does.
+    @discardableResult
+    public func receive(plugin notification: PluginNotification) -> AttentionIntent? {
+        guard notification.shouldNotify else { return nil }
+        let intent = AttentionIntent(
+            id: "plugin:\(notification.pluginId):\(notification.notificationId)",
+            target: .plugin(notification.pluginId, serverID: notification.serverId ?? serverID),
+            title: notification.title,
+            body: notification.body,
+            reason: "plugin",
+            createdAt: Date())
         return enqueue(intent)
     }
 

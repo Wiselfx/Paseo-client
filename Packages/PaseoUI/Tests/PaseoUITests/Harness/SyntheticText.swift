@@ -67,6 +67,18 @@ enum SyntheticText {
         return out.joined(separator: "\n")
     }
 
+    /// A GitHub alert: the first quoted line is the marker, so the parser turns the block quote
+    /// into an admonition (`MarkdownAdmonitionView`) rather than a quote.
+    static func admonition(_ rng: inout SplitMix64) -> String {
+        let kinds = ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+        return [
+            "> [!" + kinds[rng.int(kinds.count)] + "]",
+            "> " + sentence(&rng, words: 8 + rng.int(10)),
+            ">",
+            "> - " + sentence(&rng, words: 5 + rng.int(8)),
+        ].joined(separator: "\n")
+    }
+
     static let mermaid = [
         "```mermaid",
         "graph TD",

@@ -32,12 +32,13 @@ struct SidebarNavigation: View {
         .padding(.top, 4)
     }
 
-    /// A row shows when its switch is on and the host supports it: New workspace is absent on a
-    /// host that cannot create one, whatever the setting says.
+    /// A row shows when its switch is on. New workspace stays visible on every host: upstream
+    /// always renders it (`sidebar-nav-rows.tsx`'s `SidebarNewWorkspaceRow` is unconditional)
+    /// and uses `workspaceMultiplicity` only to prefill the active workspace's context. The
+    /// sheet itself falls back to a project-directory workspace when the host cannot create a
+    /// worktree, so hiding the row would leave the Settings → Sidebar switch dead.
     private var visibleItems: [SidebarNavItem] {
-        SidebarNavItem.items(in: .header, rawOrder: headerOrder).filter { item in
-            isVisible(item) && isSupported(item)
-        }
+        SidebarNavItem.items(in: .header, rawOrder: headerOrder).filter { isVisible($0) }
     }
 
     private func isVisible(_ item: SidebarNavItem) -> Bool {
@@ -47,13 +48,6 @@ struct SidebarNavigation: View {
         case .search: showSearch
         case .schedules: showSchedules
         case .usage: false
-        }
-    }
-
-    private func isSupported(_ item: SidebarNavItem) -> Bool {
-        switch item {
-        case .newWorkspace: session.workspaceDirectory.supportsWorkspaceCreate
-        case .history, .search, .schedules, .usage: true
         }
     }
 

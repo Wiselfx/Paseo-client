@@ -30,6 +30,7 @@ struct ComposerCardChrome: ViewModifier {
                     .shadow(color: shadow, radius: ComposerMetrics.shadowRadius,
                             y: ComposerMetrics.shadowY)
             }
+            .composerControlProbe("composer.card")
     }
 }
 #endif

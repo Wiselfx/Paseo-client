@@ -30,7 +30,18 @@ final class ComposerUITextView: UITextView {
     var reservesCornerControl = false {
         didSet {
             guard reservesCornerControl != oldValue else { return }
-            applyTrailingInset()
+            applyInsets()
+            setNeedsLayout()
+        }
+    }
+    /// The draft's one-line pill. Its text line must share a centre with the add and mic discs,
+    /// so the field uses symmetric vertical insets there instead of the card's measured 7/1
+    /// (which put the line 3 pt below them). Total inset stays 8 pt, so the field's height and
+    /// the pill's height do not change.
+    var isPill = false {
+        didSet {
+            guard isPill != oldValue else { return }
+            applyInsets()
             setNeedsLayout()
         }
     }
@@ -54,9 +65,7 @@ final class ComposerUITextView: UITextView {
         textColor = UIColor(Palette.ink)
         tintColor = UIColor(Palette.ink)
         adjustsFontForContentSizeCategory = true
-        textContainerInset = UIEdgeInsets(
-            top: ComposerMetrics.textInsetTop, left: ComposerMetrics.textInsetLeading,
-            bottom: ComposerMetrics.textInsetBottom, right: ComposerMetrics.textInsetLeading)
+        applyInsets()
         textContainer.lineFragmentPadding = 0
         placeholderLabel.textColor = UIColor(Palette.secondaryInk)
         placeholderLabel.numberOfLines = 1
@@ -173,24 +182,16 @@ final class ComposerUITextView: UITextView {
         return max(1, Int((used / lineHeight).rounded()))
     }
 
-    /// While the card's corner expand control is drawn, the field's trailing inset grows to the
-    /// control's own 44 pt width, so no glyph — and no placeholder — ever runs under the button or
-    /// under its touch target (H3 §2).
-    ///
-    /// The whole field, deliberately: a field this tall is scrolling inside its cap
-    /// (`fittedSize`), so any line can be the one at the top of the visible area. A text-container
-    /// exclusion region would narrow only the document's first line and leave every line the user
-    /// scrolls to underneath the button.
-    ///
-    /// It is written only when the control appears or disappears. `ComposerUITextView` makes that
-    /// decision sticky between two laid-out line counts (`ComposerMetrics.expandShowLines` /
-    /// `expandHideLines`), so a word wrapping at the threshold cannot re-wrap the draft on
-    /// consecutive keystrokes.
-    private func applyTrailingInset() {
+    /// The whole inset, in one place: the card's measured 7/1 vertical padding, or the pill's
+    /// symmetric 4/4, plus the trailing column the corner expand control reserves.
+    private func applyInsets() {
         let right = reservesCornerControl
             ? ComposerMetrics.hitSize : ComposerMetrics.textInsetLeading
-        guard textContainerInset.right != right else { return }
-        textContainerInset.right = right
+        textContainerInset = UIEdgeInsets(
+            top: isPill ? ComposerMetrics.pillTextInsetTop : ComposerMetrics.textInsetTop,
+            left: ComposerMetrics.textInsetLeading,
+            bottom: isPill ? ComposerMetrics.pillTextInsetBottom : ComposerMetrics.textInsetBottom,
+            right: right)
     }
 
     override func layoutSubviews() {
@@ -201,6 +202,9 @@ final class ComposerUITextView: UITextView {
             CGSize(width: width, height: .greatestFiniteMagnitude)
         ).height
         placeholderLabel.frame = CGRect(x: inset.left, y: inset.top, width: width, height: height)
+        if ComposerControlProbe.active {
+            ComposerControlProbe.reportTextLine(convert(placeholderLabel.frame, to: nil))
+        }
         // The text is laid out here: `contentSize` is the whole document at the current width.
         evaluateTallness(contentHeight: contentSize.height)
     }
@@ -261,6 +265,12 @@ final class ComposerUITextView: UITextView {
     /// Only an unmodified arrow with a collapsed selection is offered: Shift+Down still extends
     /// the selection and ⌘↑ still jumps to the top, because recall declines modified arrows.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // An active IME composition owns the field; recall would replace the text and drop the
+        // marked range the input method is drawing (the key commands guard the same way).
+        guard markedTextRange == nil else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
         for press in presses {
             guard let key = press.key, selectedRange.length == 0 else { continue }
             let recallKey: ComposerRecall.KeyPress.Key

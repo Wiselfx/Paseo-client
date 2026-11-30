@@ -5,8 +5,8 @@ import SwiftUI
 /// Settings → Agents → Agent profiles: the host-wide named launch bundles. List, search, add,
 /// edit, duplicate, reorder, move to top and delete. Persisted by writing the whole list to the
 /// daemon config's `agentProfiles` key (the same mechanism the upstream client uses), and only on
-/// daemons advertising `features.agentProfiles`. Applying a profile at creation time is not wired
-/// yet; see the PARITY row for the follow-up.
+/// daemons advertising `features.agentProfiles`. The composer's model picker offers these same
+/// profiles (`ModelPickerProfilesSection`) and can open this roster in place.
 struct AgentProfilesSection: View {
     let session: HostSession
 

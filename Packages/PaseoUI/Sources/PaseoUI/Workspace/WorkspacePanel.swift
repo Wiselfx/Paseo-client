@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-import Combine
 import PaseoStore
 import SwiftUI
 import UIKit
@@ -103,22 +102,6 @@ struct WorkspacePanel: View {
         UserDefaults.standard.set(page.rawValue, forKey: Self.pageStorageKey(workspaceId: workspace?.id))
     }
 
-    /// Posted by `requestPage` so an already-mounted panel switches page at once. The page itself
-    /// stays per-window `@State`; shared storage alone could not retab it without the coupling
-    /// that lets one window's tab change retab another.
-    static let pageRequestNotification = Notification.Name("paseo.panel.pageRequest")
-
-    /// Asks the panel to open on `page` the next time it shows (and immediately, when it is
-    /// already mounted). Used by the composer's review pill, whose tap opens the diff to edit its
-    /// comments. Unlike a remembered-page write this is an explicit, one-off request.
-    static func requestPage(_ page: Page, workspaceId: String) {
-        UserDefaults.standard.set(
-            page.rawValue, forKey: pageStorageKey(workspaceId: workspaceId))
-        NotificationCenter.default.post(
-            name: pageRequestNotification, object: nil,
-            userInfo: ["page": page.rawValue, "workspaceId": workspaceId])
-    }
-
     enum Page: String, CaseIterable {
         case agents
         case files
@@ -175,18 +158,6 @@ struct WorkspacePanel: View {
             guard let request else { return }
             page = request
             pageRequest = nil
-        }
-        // An explicit request from a composer that has no scene-local `pageRequest` binding (the
-        // draft composer's review pill). Scoped to this workspace; see `requestPage`.
-        .onReceive(NotificationCenter.default.publisher(for: Self.pageRequestNotification)) {
-            note in
-            guard
-                let info = note.userInfo,
-                info["workspaceId"] as? String == workspace?.id,
-                let raw = info["page"] as? String,
-                let requested = Page(rawValue: raw)
-            else { return }
-            page = requested
         }
         // A workspace `?open=file:` link lands on Files; the page opens the file from the saved
         // location the shell wrote before requesting it. The request is cleared as soon as it is

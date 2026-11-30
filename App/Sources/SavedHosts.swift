@@ -121,6 +121,19 @@ final class SavedHosts {
         return mergeDuplicates(of: saved.id)
     }
 
+    /// Records the daemon identity a direct host learned on a background connect, without
+    /// touching its last-connected time or merging rows (SA47: the All-hosts fleet connects
+    /// hosts the user has not switched to yet, and deep links still have to find them).
+    func learnServerID(_ id: UUID, serverID: String) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }) else { return }
+        switch hosts[index].learnDirectServerID(serverID) {
+        case .learned, .replaced:
+            persist()
+        case .unchanged:
+            break
+        }
+    }
+
     /// A successful relay connection: upsert by daemon identity (`identityKey`), never by
     /// URL, so re-pairing reuses the host and its Keychain password. Updates the pinned key,
     /// relay endpoint and label once connected.

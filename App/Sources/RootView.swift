@@ -33,6 +33,11 @@ struct RootView: View {
     /// A `paseo://welcome` link arrived before any host is connected: show onboarding even when
     /// the first-run flag would otherwise have moved on to the connection form.
     @State private var welcomeRequested = false
+    /// The add-host methods sheet chose Direct: present the form once the methods sheet is gone,
+    /// so two sheets never race.
+    @State private var presentsAddHostDirect = false
+    /// Scan/paste chosen in the same sheet: presented on its dismissal for the same reason.
+    @State private var pendingAddHostPairing: PairingSheet?
 
     /// One deep-link host question. `id` is fresh per request so re-opening the chooser for a
     /// second link always presents.
@@ -133,24 +138,27 @@ struct RootView: View {
                     connectForm(status: status)
                 }
             case .connected(let session):
-                PaseoShellView(
+                // SA47: the shell, attention delivery and the per-session identity live in one
+                // view so the simulator harness renders the app's own composition (and a
+                // removed key breaks the harness test, not a private copy of it).
+                HostShellView(
                     session: session, onDisconnect: { model.disconnect() },
                     notificationTarget: $notifications.pendingTarget,
-                    deepLinkTarget: $deepLinkTarget
+                    deepLinkTarget: $deepLinkTarget,
+                    deliverAttention: { intents in await notifications.deliver(intents) }
                 )
                 // The coordinator itself: one object for the app's lifetime, so Settings never
                 // updates because the actions were re-created.
                 .environment(\.notificationActions, notifications)
-                .modifier(
-                    AttentionDelivery(
-                        session: session, scenePhase: scenePhase,
-                        notifications: notifications))
                 // Glance snapshot on backgrounding (G14): the widgets show what
                 // the app last saw, honestly timestamped.
                 .onChange(of: scenePhase) { _, phase in
                     handleScenePhase(phase, session: session)
                 }
-
+                // SA47: a failed switch/add-host connect keeps this shell up and reports here.
+                .alert(model.hostConnectFailure?.message ?? "", item: $model.hostConnectFailure) { _ in
+                    Button("OK", role: .cancel) {}
+                }
             }
         }
         .dynamicTypeSize(dynamicTypeSize.shifted(by: contentStep))
@@ -169,11 +177,57 @@ struct RootView: View {
                 .frame(width: 0, height: 0)
         }
         .environment(\.hostSwitch, model.hostContext)
-        .sheet(isPresented: $model.addHostRequested) {
+        .environment(\.hostFleet, model.fleet)
+        .sheet(
+            isPresented: $model.addHostRequested,
+            onDismiss: {
+                if presentsAddHostDirect {
+                    presentsAddHostDirect = false
+                    model.addHostDirectRequested = true
+                }
+                if let pending = pendingAddHostPairing {
+                    pendingAddHostPairing = nil
+                    pairingSheet = pending
+                }
+            }
+        ) {
             AddHostMethodsSheet(
-                onDirect: { model.addHostRequested = false },
-                onScan: { model.addHostRequested = false; pairingSheet = .scan },
-                onPaste: { model.addHostRequested = false; pairingSheet = .paste(error: nil) })
+                onDirect: {
+                    presentsAddHostDirect = true
+                    model.addHostRequested = false
+                },
+                onScan: {
+                    pendingAddHostPairing = .scan
+                    model.addHostRequested = false
+                },
+                onPaste: {
+                    pendingAddHostPairing = .paste(error: nil)
+                    model.addHostRequested = false
+                })
+        }
+        // Additive direct form: the shell (and therefore Settings) stays up underneath it. It is
+        // the same ConnectView the first-run screen uses, reporting to `addHostStatus` so a
+        // failure never replaces the shell.
+        .sheet(
+            isPresented: $model.addHostDirectRequested,
+            onDismiss: { model.addHostStatus = .idle }
+        ) {
+            ConnectView(
+                host: $model.host, port: $model.port, password: $model.password,
+                useTLS: $model.useTLS, connectionURI: $model.connectionURI,
+                status: model.addHostStatus, hosts: model.savedHostsSnapshot,
+                onConnect: { Task { await model.connectAddedHost() } },
+                onRelayLink: { payload in
+                    model.addHostDirectRequested = false
+                    stagePairing(payload)
+                },
+                onConnectSaved: { id in
+                    model.addHostDirectRequested = false
+                    Task { await model.connectToSaved(id) }
+                },
+                onForgetSaved: { id in model.forgetSavedHost(id) },
+                onRenameSaved: { id, label in model.renameSavedHost(id, label: label) },
+                initiallyShowsDirectForm: true)
         }
         .sheet(item: $pairingSheet) { sheet in
             PairingSheetContent(
@@ -194,6 +248,17 @@ struct RootView: View {
         .task { await model.start() }
         .onOpenURL { url in
             handleDeepLink(url)
+        }
+        // SA47: the All-hosts sidebar switched primary and asked the shell to open an agent.
+        .onChange(of: model.pendingDeepLink) { _, link in
+            guard let link else { return }
+            model.pendingDeepLink = nil
+            deepLinkTarget = link
+        }
+        // Background hosts keep a presence heartbeat too (SA47): mirror the scene phase for them
+        // even though only the primary's shell observes it.
+        .onChange(of: scenePhase) { _, phase in
+            model.setAppIsVisible(phase == .active)
         }
         // A Spotlight agent result routes through the same deep-link path (G16):
         // the id carries no host, so the persisted directory resolves it.
@@ -216,10 +281,17 @@ struct RootView: View {
     /// Draft writes are coalesced (200 ms); leaving the app flushes the last keystrokes
     /// whatever screen is up (R1.A; upstream flushes its draft storage on AppState,
     /// `packages/app/src/app/_layout.tsx:997`), and writes the glance snapshot (G14).
+    /// Returning to the front nudges every connected host, not only the one on screen (SA47).
     private func handleScenePhase(_ phase: ScenePhase, session: HostSession) {
-        guard phase == .background else { return }
-        DraftStore.shared.flush()
-        Task { await model.publishGlanceSnapshot(session: session, force: true) }
+        switch phase {
+        case .active:
+            model.reconnectHosts()
+        case .background:
+            DraftStore.shared.flush()
+            Task { await model.publishGlanceSnapshot(session: session, force: true) }
+        default:
+            break
+        }
     }
 
     /// A Spotlight agent result routes through the same deep-link path (G16): the id carries
@@ -285,9 +357,8 @@ struct RootView: View {
     }
 
     /// `/welcome` is onboarding, not a host-scoped page. Before a host exists it forces the
-    /// welcome screen up; once connected, it goes through the same add-host path as the sidebar's
-    /// Add connection row (`addHost()`), which closes the session first so "Direct connection"
-    /// lands on the connect form instead of returning to the live shell.
+    /// welcome screen up; once connected, it goes through the same additive add-host path as the
+    /// sidebar's Add connection row (`addHost()`), which keeps the live shell up underneath.
     private func openWelcome() {
         if case .connected = model.phase {
             model.addHost()

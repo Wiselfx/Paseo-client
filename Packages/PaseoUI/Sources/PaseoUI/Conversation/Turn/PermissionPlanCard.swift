@@ -13,12 +13,12 @@ struct PermissionPlanCard: View {
     let request: AgentPermissionRequest
     /// The plan Markdown, from `planMarkdown(for:)`.
     let planText: String
-    /// The chosen button's title while the daemon confirms.
-    let pendingTitle: String?
+    /// The chosen answer while the daemon confirms, by action identity.
+    let pendingAnswer: PermissionAnswerKey?
     /// Reports the chosen answer to the parent, which sends it.
-    let onAnswer: (String, AgentPermissionResponse) -> Void
+    let onAnswer: (PermissionAnswerKey, String, AgentPermissionResponse) -> Void
 
-    private var answering: Bool { pendingTitle != nil }
+    private var answering: Bool { pendingAnswer != nil }
 
     /// Upstream `planMarkdown`: the daemon's `metadata.planText` first, then the raw
     /// `input.plan`. Nil when a plan request carries neither: upstream then shows the generic
@@ -106,9 +106,9 @@ struct PermissionPlanCard: View {
         ForEach(actionButtons) { spec in
             PermissionAnswerButton(
                 title: spec.title, variant: spec.variant,
-                isPending: pendingTitle == spec.title, answering: answering
+                isPending: pendingAnswer == .action(spec.id), answering: answering
             ) {
-                onAnswer(spec.title, spec.response)
+                onAnswer(.action(spec.id), spec.title, spec.response)
             }
         }
     }

@@ -3,9 +3,10 @@ import PaseoStore
 import SwiftUI
 
 /// The rail along the top of the terminal page: one chip per terminal, scrolling beside a
-/// pinned trailing cluster (New, Full Screen). 44 pt tall. The selected chip's solid capsule
-/// slides between chips; each chip's status dot comes in as a value, so the bar does not depend
-/// on the page's `lastViewed` state.
+/// pinned trailing cluster (New, Full Screen). 44 pt tall. The selected chip's capsule is a still
+/// per-chip fill, so the focused title is never drawn through a selection compositing layer; each
+/// chip's status dot comes in as a value, so the bar does not depend on the page's `lastViewed`
+/// state.
 struct TerminalChipBar: View {
     let terminals: [TerminalInfo]
     let selectedId: String?
@@ -19,7 +20,6 @@ struct TerminalChipBar: View {
     let onCreate: () -> Void
     let onEnterFullScreen: () -> Void
 
-    @Namespace private var selectionNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -37,7 +37,6 @@ struct TerminalChipBar: View {
                                 count: terminals.count,
                                 isSelected: terminal.id == selectedId,
                                 dotState: dotStates[terminal.id] ?? .idle,
-                                namespace: selectionNamespace,
                                 onSelect: { onSelect(terminal.id) },
                                 onCopyID: { onCopyID(terminal) },
                                 onRename: { onRename(terminal) },
@@ -47,9 +46,6 @@ struct TerminalChipBar: View {
                                 })
                         }
                     }
-                    // The capsule moves with the selection; Reduce Motion makes it a cut.
-                    // Scoped to the chips, so the pinned cluster is never part of the transaction.
-                    .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: selectedId)
                     .padding(.horizontal, Space.lg)
                 }
                 .scrollIndicators(.hidden)

@@ -113,7 +113,8 @@ struct ForgeSearchPicker: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 44)
+        // A minimum, not a fixed height: the field's body text grows with Dynamic Type.
+        .frame(minHeight: 44)
         .background(Palette.chip, in: .capsule)
     }
 

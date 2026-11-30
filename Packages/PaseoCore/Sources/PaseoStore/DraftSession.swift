@@ -43,6 +43,7 @@ public final class DraftSession {
         public var modeId: String?
         public var thinkingOptionId: String?
         public var featureValues: [String: JSONValue]?
+        public var systemPrompt: String?
     }
 
     /// The workspace the session will live in; nil when the host has no workspaces at all.
@@ -70,9 +71,13 @@ public final class DraftSession {
     public private(set) var modelId: String?
     public private(set) var thinkingOptionId: String?
     public private(set) var modeId: String?
-    /// Profiles are not part of the draft's controls sheet (UX-SPEC §3.1), so this is only ever
-    /// what a caller seeded.
+    /// The provider switches the created agent starts with: seeded by the caller, or written when
+    /// the draft applies a saved profile. Sent on the create request alongside the other picks.
     public private(set) var featureValues: [String: JSONValue]?
+    /// The system prompt the created agent starts with: written when the draft applies a saved
+    /// profile (upstream's `applyProfile` sets `systemPrompt` on the new-agent form). Creation
+    /// only — a live agent cannot change it.
+    public private(set) var systemPrompt: String?
     /// A create RPC is in flight. Sends are ignored meanwhile.
     public private(set) var isCreating = false
     /// The last failure, shown above the composer. Cleared by the next send.
@@ -89,13 +94,15 @@ public final class DraftSession {
 
     public init(
         workspaceId: String?, cwd: String, preferences: DraftPreferences = DraftPreferences(),
-        featureValues: [String: JSONValue]? = nil, draftId: String? = nil,
+        featureValues: [String: JSONValue]? = nil, systemPrompt: String? = nil,
+        draftId: String? = nil,
         drafts: DraftStore? = nil
     ) {
         self.workspaceId = workspaceId
         self.cwd = cwd
         self.preferences = preferences
         self.featureValues = featureValues
+        self.systemPrompt = systemPrompt
         self.draftId = draftId ?? Self.makeDraftId()
         self.drafts = drafts
         // Reading happens here, before the composer is built: the field starts with the saved
@@ -207,6 +214,20 @@ public final class DraftSession {
         recordPreferences()
     }
 
+    /// Replaces the provider switches a created agent starts with. Applying a profile sets its
+    /// stored options here (empty clears any earlier ones); the draft's own picks never change
+    /// them, so the next create request carries whatever the profile named.
+    public func applyProfileOptions(_ options: [String: JSONValue]?) {
+        featureValues = (options?.isEmpty == false) ? options : nil
+    }
+
+    /// The creation-only system prompt a saved profile names. A later profile with no prompt
+    /// clears it, mirroring upstream `applyProfile` setting the field unconditionally.
+    public func applyProfileSystemPrompt(_ prompt: String?) {
+        let trimmed = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        systemPrompt = trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Moves the draft to another workspace; the settings stay.
     public func move(toWorkspace workspaceId: String, cwd: String) {
         self.workspaceId = workspaceId
@@ -242,7 +263,8 @@ public final class DraftSession {
         guard let providerId, let modelId else { return nil }
         return CreationArguments(
             workspaceId: workspaceId, cwd: cwd, providerId: providerId, modelId: modelId,
-            modeId: modeId, thinkingOptionId: thinkingOptionId, featureValues: featureValues)
+            modeId: modeId, thinkingOptionId: thinkingOptionId, featureValues: featureValues,
+            systemPrompt: systemPrompt)
     }
 
     /// Creates the agent with the prompt as its first turn. On failure the text comes back into
@@ -285,6 +307,7 @@ public final class DraftSession {
             thinkingOptionId: arguments.thinkingOptionId,
             featureValues: arguments.featureValues,
             prompt: prompt.isEmpty ? nil : prompt,
+            systemPrompt: arguments.systemPrompt,
             attachments: attachments,
             idempotencyKey: creationKey)
 
@@ -313,6 +336,8 @@ public final class DraftSession {
         [
             arguments.workspaceId ?? "", arguments.cwd, arguments.providerId,
             arguments.modelId ?? "", arguments.modeId ?? "", arguments.thinkingOptionId ?? "",
+            arguments.featureValues.map { String($0.hashValue) } ?? "",
+            arguments.systemPrompt ?? "",
             prompt, attachments.map { String($0.hashValue) } ?? "",
         ].joined(separator: "\u{1F}")
     }

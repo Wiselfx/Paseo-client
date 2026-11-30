@@ -102,6 +102,9 @@ final class ComposerAttachmentStore {
             fileName: file.fileName, mimeType: "text/plain", byteCount: 0, data: Data(),
             thumbnail: nil, phase: .attached(attachment))
         items[id, default: []].append(item)
+        // A workspace file rides the draft's persisted attachments like any other pill, so a
+        // relaunch brings it back (upstream's `workspace_file` attachment is part of the draft).
+        persist(id)
     }
 
     /// Mirrors the workspace's review drafts as one editable composer pill for `id`. A nil
@@ -320,7 +323,8 @@ final class ComposerAttachmentStore {
         case .githubPullRequest(let forge): return "#\(forge.number)"
         case .githubIssue(let forge): return "#\(forge.number)"
         case .uploadedFile(let file): return file.fileName
-        case .text, .review, .unknown: return "Attachment"
+        case .text(let text): return text.title ?? "Attachment"
+        case .review, .unknown: return "Attachment"
         }
     }
 
@@ -331,7 +335,8 @@ final class ComposerAttachmentStore {
         case .githubPullRequest(let forge): return forge.mimeType
         case .githubIssue(let forge): return forge.mimeType
         case .uploadedFile(let file): return file.mimeType
-        case .text, .review, .unknown: return "application/octet-stream"
+        case .text(let text): return text.mimeType
+        case .review, .unknown: return "application/octet-stream"
         }
     }
 }

@@ -6,6 +6,10 @@ import SwiftUI
 /// composer can reset it after consuming. Internal so the composer can see it.
 extension EnvironmentValues {
     @Entry var composerFocusRequested: Binding<Bool> = .constant(false)
+    /// Asks this window's panel to show Changes and slides it in. Scene-local: two windows may
+    /// show the same workspace, and one window's review pill must not retab the other's panel.
+    /// Main-actor typed: it mutates the shell's scene state.
+    @Entry var openWorkspaceChanges: (@MainActor () -> Void)?
 }
 /// The app after connecting: a drawer of workspaces and their agents on the left, the selected
 /// agent's conversation in the middle, and the workspace panel pushed over both from the right
@@ -96,6 +100,7 @@ public struct ShellView: View {
     @Environment(\.themeChoice) private var themeChoice
     @Environment(\.accent) private var accent
     @Environment(\.hostSwitch) private var hostSwitch
+    @Environment(\.hostFleet) private var hostFleet
     @Environment(\.notificationActions) private var notificationActions
 
     public init(
@@ -212,6 +217,7 @@ public struct ShellView: View {
                 .environment(\.shellDrawer, drawer)
                 .environment(\.toast, toastCenter)
                 .environment(\.hostSwitch, hostSwitch)
+                .environment(\.hostFleet, hostFleet)
                 .environment(\.codeSizeStep, codeSizeStep)
                 .environment(\.pureBlack, pureBlack)
                 .environment(\.themeChoice, themeChoice)
@@ -247,6 +253,14 @@ public struct ShellView: View {
             hostSwitch: hostSwitch.map { ObjectIdentifier($0) })
     }
 
+    /// Asks this window's panel for Changes, then slides it in. Scene-local: another window
+    /// showing the same workspace keeps its own tab. Used by the chat's diff track and the
+    /// composer's review pill (through `\.openWorkspaceChanges`), draft or conversation alike.
+    private func showWorkspaceChanges() {
+        panelPageRequest = .changes
+        drawer.open(.panel)
+    }
+
     private var sidebar: AnyView {
         root(
             PaseoSidebar(
@@ -256,6 +270,12 @@ public struct ShellView: View {
                 onRecoverWorkspace: { presentWorkspaceRecovery($0) },
                 onNewSession: { openNewSession(workspaceId: $0) },
                 onNewAgent: { openNewAgent(workspace: $0) },
+                onOpenWorkspaceTerminal: { workspaceId, terminalId in
+                    // A terminal launch created this workspace and its terminal: route the
+                    // existing workspace-intent path so the panel shows that terminal (and the
+                    // agent-less workspace opens its draft alongside it).
+                    applyWorkspaceIntent(workspaceId, intent: .terminal(terminalId))
+                },
                 currentWorkspaceId: currentWorkspaceId,
                 onDisconnect: onDisconnect,
                 onTogglePanel: { drawer.toggle(.panel) },
@@ -274,8 +294,7 @@ public struct ShellView: View {
                         onOpenChanges: {
                             // Ask this window's panel for Changes, then slide it in. Scene-local:
                             // another window showing the same workspace keeps its own tab.
-                            panelPageRequest = .changes
-                            drawer.open(.panel)
+                            showWorkspaceChanges()
                         },
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
@@ -316,7 +335,9 @@ public struct ShellView: View {
             .environment(\.composerFocusRequested, $composerFocusRequested)
             // "Add to chat" from the panel lands here: the composer consumes the request and
             // adds the workspace-file pill to its own tray (conversation or draft).
-            .environment(\.chatMentionAction, mentionAction))
+            .environment(\.chatMentionAction, mentionAction)
+            // The review pill (conversation or draft) opens Changes in this window's panel.
+            .environment(\.openWorkspaceChanges, showWorkspaceChanges))
     }
 
     private var panel: AnyView {
@@ -439,6 +460,10 @@ public struct ShellView: View {
     private func handleNotificationTarget() {
         guard let target = notificationTarget else { return }
         notificationTarget = nil
+        // Agent and terminal ids are only unique within a daemon. A tap for another live host's
+        // target makes that host primary first, keeping the target pending so the new shell
+        // routes it there; selecting it on this host could open a different agent entirely.
+        if routeNotificationTargetToItsHost(target) { return }
         drawer.close()
         switch target.kind {
         case .agent:
@@ -467,7 +492,30 @@ public struct ShellView: View {
             panelTerminalId = target.terminalId
             select(agent.id)
             drawer.open(.panel)
+        case .plugin:
+            // Plugin notifications are delivered, but this client never renders plugin-provided
+            // UI, so a tap only dismisses (the drawer is already closed above).
+            return
         }
+    }
+
+    /// Switches primary to the notification's own live host and returns true, leaving the target
+    /// pending for that host's shell. Only a host the fleet already has live is switched: a saved
+    /// host that is not connected falls back to the current shell rather than re-trying a failed
+    /// connect from `shellDidAppear`.
+    private func routeNotificationTargetToItsHost(_ target: AttentionTarget) -> Bool {
+        guard let serverID = target.serverID, !serverID.isEmpty,
+            serverID != session.serverInfo?.serverId,
+            let fleet = hostFleet, let hostSwitch,
+            let host = fleet.hosts.first(where: {
+                ($0.serverID ?? fleet.session(for: $0.id)?.serverInfo?.serverId) == serverID
+            }),
+            fleet.session(for: host.id) != nil,
+            host.id != fleet.primaryHostID
+        else { return false }
+        notificationTarget = target
+        hostSwitch.switchTo(host.id)
+        return true
     }
 
     /// Routes one `paseo://` navigation link through the same selection path the sidebar uses.
@@ -627,10 +675,14 @@ public struct ShellView: View {
         case .newWorkspace(let projectID, let name):
             ClaudeNewWorkspaceSheet(
                 session: session, defaultProjectId: projectID, initialName: name
-            ) { agentId, message in
+            ) { result in
                 deepLinkSheet = nil
-                if let agentId { select(agentId) }
-                if let message { toastCenter.show(message) }
+                if let agentId = result.agentId {
+                    select(agentId)
+                } else if let workspaceId = result.workspaceId, let terminalId = result.terminalId {
+                    applyWorkspaceIntent(workspaceId, intent: .terminal(terminalId))
+                }
+                if let message = result.message { toastCenter.show(message) }
             }
         case .setup(let workspaceId):
             if let workspace = session.workspaceDirectory.workspace(id: workspaceId) {

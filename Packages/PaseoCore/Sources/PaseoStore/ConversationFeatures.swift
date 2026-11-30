@@ -50,4 +50,28 @@ extension ConversationStore {
     public func setFeatureSelection(featureId: String, value: String?) async {
         await setFeature(featureId: featureId, value: value.map(JSONValue.string) ?? .null)
     }
+
+    /// Applies a saved profile's values to a running agent. A live agent cannot change provider or
+    /// its creation-only system prompt, so only these fields move. Upstream sends one
+    /// `agent.config.apply.request`; this client has no such request yet, so the per-field setters
+    /// run in order (model, mode, thinking, then features), each optimistic and reporting its own
+    /// failure through `actionError`. Options the agent does not currently offer are skipped;
+    /// the daemon rejects an unknown feature anyway.
+    public func applyProfile(
+        modelId: String?,
+        modeId: String?,
+        thinkingOptionId: String?,
+        options: [String: JSONValue]
+    ) async {
+        if let modelId, !modelId.isEmpty { await setModel(modelId) }
+        if let modeId, !modeId.isEmpty { await setMode(modeId) }
+        if let thinkingOptionId, !thinkingOptionId.isEmpty {
+            await setThinking(thinkingOptionId)
+        }
+        guard !options.isEmpty else { return }
+        let offered = Set((agent?.features ?? []).map(\.id))
+        for (key, value) in options.sorted(by: { $0.key < $1.key }) where offered.contains(key) {
+            await setFeature(featureId: key, value: value)
+        }
+    }
 }

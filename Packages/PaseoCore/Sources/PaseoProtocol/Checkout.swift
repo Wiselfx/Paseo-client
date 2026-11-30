@@ -71,6 +71,16 @@ public struct CheckoutPrCheck: Sendable, Hashable, Decodable {
     public var traits: [String]?
 }
 
+extension CheckoutPrCheck: Identifiable {
+    /// Stable row identity. Deliberately excludes `status`, `duration` and the traits: a live
+    /// PR refresh updates those in place and the row (and any sheet it presents) must survive.
+    /// The ids, name, workflow and url say which check run this is.
+    public var id: String {
+        "\(checkRunId.map(String.init) ?? "")|\(workflowRunId.map(String.init) ?? "")"
+            + "|\(name)|\(workflow ?? "")|\(url ?? "")"
+    }
+}
+
 /// The open PR/MR for the current branch. Source: messages.ts `CheckoutPrStatusSchema`.
 public struct CheckoutPrStatus: Sendable, Hashable, Decodable {
     public var forge: String?

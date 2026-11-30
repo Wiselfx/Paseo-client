@@ -197,12 +197,11 @@ struct WorkspaceFilesDirectoryList: View {
     }
 
     private func refresh() async {
-        WorkspaceFilesRefresh.generation += 1
-        let token = WorkspaceFilesRefresh.generation
-        await files.list(relPath.isEmpty ? nil : relPath)
-        // A newer refresh (a sibling page, or a faster pull-to-refresh) owns the store's listing
-        // now; showing anything from it here would paint the wrong directory.
-        guard token == WorkspaceFilesRefresh.generation else { return }
+        let token = await files.list(relPath.isEmpty ? nil : relPath)
+        // A newer listing on this store (a sibling page, or a faster pull-to-refresh) owns the
+        // listing now; showing anything from it here would paint the wrong directory. The token is
+        // the store's own, so another workspace's refresh never invalidates this page.
+        guard token == files.listingGeneration else { return }
         if case .failed(let message) = files.phase {
             listing = .failure(message)
         } else {
