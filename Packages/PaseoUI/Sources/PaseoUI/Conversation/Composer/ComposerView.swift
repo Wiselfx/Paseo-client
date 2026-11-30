@@ -846,8 +846,12 @@ struct ComposerView: View {
         // No alternate action while idle, so a long press falls back to the normal tap (upstream
         // `resolveAlternateSendAction` returns nil with no turn running). The hint that names the
         // long press is keyed off this, so an idle button never promises queueing.
-        let onQueue: (() -> Void)? =
-            controller == nil || store?.isRunning != true ? nil : { longPressSend() }
+        let onQueue: (() -> Void)?
+        if controller != nil, store?.isRunning == true {
+            onQueue = { longPressSend() }
+        } else {
+            onQueue = nil
+        }
         return ComposerPrimaryButton(
             state: primaryState,
             isEnabled: primaryIsEnabled,
