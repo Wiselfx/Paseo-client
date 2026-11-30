@@ -212,7 +212,8 @@ struct DraftControlsSheet: View {
 
     /// Applying a profile rewrites the draft's picks and is then forgotten; the composer keeps
     /// naming the model, never the profile. A model or mode the provider no longer offers falls
-    /// back to its default, and the profile's options become the draft's creation switches.
+    /// back to its default, the profile's options become the draft's creation switches, and its
+    /// system prompt rides the create request (upstream's `applyProfile` sets it on the form).
     private func applyProfile(_ profile: AgentProfile) {
         let resolved = AgentProfilesPickerModel.materialize(profile)
         let provider = resolved.provider
@@ -240,6 +241,7 @@ struct DraftControlsSheet: View {
         draft.selectThinking(resolution.thinkingOptionId)
         draft.selectMode(resolution.modeId)
         draft.applyProfileOptions(resolution.options)
+        draft.applyProfileSystemPrompt(resolution.systemPrompt)
         dismiss()
     }
 

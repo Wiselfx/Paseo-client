@@ -179,6 +179,7 @@ public final class AgentControlStore {
         featureValues: [String: JSONValue]? = nil,
         prompt: String? = nil,
         title: String? = nil,
+        systemPrompt: String? = nil,
         attachments: [AgentAttachment]? = nil,
         idempotencyKey: String? = nil
     ) async -> String? {
@@ -190,7 +191,7 @@ public final class AgentControlStore {
             provider: provider, cwd: cwd, modeId: modeId, model: model,
             thinkingOptionId: thinkingOptionId,
             featureValues: (featureValues?.isEmpty == false) ? featureValues : nil,
-            title: title)
+            title: title, systemPrompt: systemPrompt)
         let firstPrompt = (trimmedPrompt?.isEmpty == false) ? trimmedPrompt : nil
         let sentAttachments = (attachments?.isEmpty == false) ? attachments : nil
 
