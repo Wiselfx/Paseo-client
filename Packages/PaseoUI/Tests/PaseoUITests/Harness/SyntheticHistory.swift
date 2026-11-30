@@ -40,10 +40,20 @@ enum SyntheticHistory {
             let turnId = "turn-\(index)"
             for item in items(forTurn: index) {
                 let stamp = formatter.string(from: Date(timeIntervalSince1970: 1_790_000_000 + Double(seq) * 3))
-                entries.append([
+                var entry: [String: Any] = [
                     "provider": "synthetic", "item": item, "turnId": turnId, "timestamp": stamp,
                     "seqStart": seq, "seqEnd": seq,
-                ])
+                ]
+                // The completed-turn footer's "Turn stats" button (CH20) draws only when the
+                // anchor entry carries metrics; the last message is the turn's anchor.
+                if item["type"] as? String == "assistant_message", index % 3 == 0 {
+                    entry["turnMetrics"] = [
+                        ["label": "Input", "value": "\(420 + index * 13)"],
+                        ["label": "Output", "value": "\(180 + index * 7)"],
+                        ["label": "Cost", "value": "$0.0\(index % 10)", "tone": "ok"],
+                    ]
+                }
+                entries.append(entry)
                 seq += 1
             }
         }
@@ -96,6 +106,20 @@ enum SyntheticHistory {
         }
         for k in 0..<toolCount { out.append(toolCall(turn: index, k: k, &rng)) }
         out.append(["type": "assistant_message", "text": answer(index, kind: kind, &rng)])
+        // A spoken reply after the turn's answer: a `speak` tool call in the daemon's
+        // unnormalized detail draws as `SpeakMessageRow`, not as work (CH48), and stays on the
+        // page when the turn folds.
+        if index % 10 == 6 {
+            out.append([
+                "type": "tool_call", "callId": "speak-\(index)", "name": "speak", "status": "completed",
+                "error": NSNull(),
+                "detail": [
+                    "type": "unknown",
+                    "input": "Here is the spoken reply for turn \(index): "
+                        + SyntheticText.sentence(&rng, words: 9),
+                ],
+            ])
+        }
         return out
     }
 
@@ -131,7 +155,9 @@ enum SyntheticHistory {
                 + SyntheticText.sentence(&rng, words: 7)
             return [p(1), list, p(1)].joined(separator: "\n\n")
         case "quote":
-            return [SyntheticText.quote(&rng, lines: 3), p(3)].joined(separator: "\n\n")
+            // A callout and a quote in the same answer, plus the paragraph around them.
+            return [SyntheticText.admonition(&rng), SyntheticText.quote(&rng, lines: 3), p(3)]
+                .joined(separator: "\n\n")
         case "list":
             return [p(1), SyntheticText.bullets(&rng, count: 6), p(1)].joined(separator: "\n\n")
         case "work6":
