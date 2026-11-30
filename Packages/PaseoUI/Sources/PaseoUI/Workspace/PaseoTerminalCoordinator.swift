@@ -15,6 +15,8 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     /// and erases the wrong lines. Sizes go out at most this often: the first at once, the last
     /// always.
     static let resizeInterval: CFTimeInterval = 0.05
+    /// The longest a replay may suppress generated replies and keystrokes.
+    static let replayDeadline: CFTimeInterval = 3
 
     /// The coordinator whose terminal is on screen. Only one terminal is visible at a time, so a
     /// keyboard hand-off has exactly one place to go.
@@ -52,6 +54,9 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     private var attachedSize: TerminalSize?
     private var isAttaching = false
     private var isReplaying = false
+    /// When the current replay began. A replay that never finishes (the connection dropped
+    /// between its markers) must not swallow the user's keystrokes for good.
+    private var replayStartedAt: CFTimeInterval = 0
     private var pendingResize: TerminalSize?
     private var attachTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
@@ -70,6 +75,11 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     private var onAttach: (() -> Void)?
     private var onCancelUpload: (() -> Void)?
     private weak var keyBar: PaseoTerminalKeyBar?
+    /// The jump-to-latest pill's state; the page's view owns it and hands it in at `makeUIView`.
+    weak var scrollState: TerminalScrollState?
+    private let scrollAnimator = TerminalScrollAnimator()
+    /// The emulator as the surface this app builds, for the calls only it has.
+    private var surface: PaseoTerminalSurface? { view as? PaseoTerminalSurface }
 
     func configure(
         store: TerminalsStore, codeFontFamily: String, onOutput: @escaping () -> Void,
@@ -140,6 +150,10 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     func setVisible(_ visible: Bool) {
         guard visible != isVisible else { return }
         isVisible = visible
+        // A covered terminal keeps parsing, so its state stays current, but stops drawing under
+        // the visible one (a TUI running in a background tab used to keep presenting frames).
+        // Showing it again repaints the screen at once, whether or not output arrived.
+        surface?.setCovered(!visible)
         guard visible else {
             // A hidden terminal must not keep the keyboard: keystrokes would land on a grid nobody
             // can see. The hand-off itself runs at the end of this turn, after the visible terminal
@@ -203,6 +217,8 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         isAttaching = false
         isReplaying = false
         pendingResize = nil
+        scrollAnimator.cancel()
+        scrollState?.reset()
         if Self.visibleTerminal === self { Self.visibleTerminal = nil }
         view?.resetToInitialState()
     }
@@ -222,14 +238,39 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
 
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-    func scrolled(source: TerminalView, position: Double) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+
+    func scrolled(source: TerminalView, position: Double) {
+        scrollState?.update(position: position, canScroll: source.canScroll)
+    }
+
+    /// The terminal's bell, as the user chose it in Settings → Terminal. SwiftTerm's own default is
+    /// the system's "warning" notification buzz, which is heavy for a prompt that rings on every
+    /// failed tab completion; the default here is a soft tap.
+    func bell(source: TerminalView) {
+        switch PaseoTerminalBell.current() {
+        case .soft: Haptics.send()
+        case .warning: source.playDefaultBell()
+        case .off: break
+        }
+    }
+
+    /// Glides the viewport back to the newest line (the pill's action).
+    func jumpToLatest() {
+        guard let view else { return }
+        let animated = !UIAccessibility.isReduceMotionEnabled && !UIAccessibility.isVoiceOverRunning
+        scrollAnimator.scrollToBottom(of: view, animated: animated)
+    }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         // While the daemon's snapshot is streaming in, the parser may emit replies (DSR and
         // friends). Those must not reach the PTY; the replay preamble carries the real input
         // modes. User keystrokes in the replay window are dropped too; a replay takes
-        // milliseconds.
+        // milliseconds, and one that outlives `replayDeadline` (the stream broke before its end
+        // marker) stops suppressing.
+        if isReplaying, CACurrentMediaTime() - replayStartedAt > Self.replayDeadline {
+            isReplaying = false
+        }
         guard !isReplaying else { return }
         guard let store, let terminalId else { return }
         store.sendInput(Data(data), to: terminalId)
@@ -295,6 +336,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
                     // A barrier: live bytes still queued are parsed first, then the snapshot
                     // replaces the screen.
                     self.isReplaying = true
+                    self.replayStartedAt = CACurrentMediaTime()
                     self.feedQueue.sync {}
                     self.view?.resetToInitialState()
                 case .output(let data):
@@ -316,6 +358,11 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
                     self.onExit(error)
                 }
             }
+            // The stream ended without an exit (the attachment was replaced or the connection
+            // went away mid-replay): input and resizes must not stay suppressed.
+            guard let self, self.attachedId == terminalId else { return }
+            self.isReplaying = false
+            self.applyResize()
         }
     }
 
@@ -324,6 +371,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     /// both reach the screen one vsync later at most, and a burst costs the main thread nothing.
     private func receive(_ data: Data) {
         reportActivity(CACurrentMediaTime())
+        scrollState?.noteOutput()
         guard let sender = view?.feedSender else { return }
         feedQueue.async { sender.feed(byteArray: ArraySlice(data)) }
     }

@@ -32,6 +32,7 @@ struct PaseoTerminalView: View {
     var onCancelUpload: (() -> Void)? = nil
 
     @State private var find = TerminalFindModel()
+    @State private var scroll = TerminalScrollState()
 
     // Explicit because the private `@State` above would otherwise make the synthesized memberwise
     // initializer private, and `TerminalStageEntry` lives in another file.
@@ -63,12 +64,18 @@ struct PaseoTerminalView: View {
             terminalId: terminalId,
             isVisible: isVisible,
             find: find,
+            scroll: scroll,
             onExit: onExit,
             onOutput: onOutput,
             onOpenLink: onOpenLink,
             upload: upload,
             onAttach: onAttach,
             onCancelUpload: onCancelUpload)
+        .overlay(alignment: .bottomTrailing) {
+            // Floats over the grid so it never changes the terminal's size.
+            TerminalJumpToLatest(state: scroll)
+                .padding(Space.md)
+        }
         .overlay(alignment: .topTrailing) {
             if find.isOpen {
                 TerminalFindBar(model: find)
@@ -118,6 +125,8 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
     let isVisible: Bool
     /// The pane's find session; the emulator is the view it searches.
     let find: TerminalFindModel
+    /// Where the viewport sits, for the jump-to-latest pill.
+    let scroll: TerminalScrollState
     /// Called when the daemon detaches the stream. A non-nil error means observation failed and
     /// the process may still be running; nil means it ended cleanly.
     var onExit: (String?) -> Void = { _ in }
@@ -165,6 +174,12 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
             PaseoTerminalBackground.apply(to: view, coordinator: coordinator)
         }
         context.coordinator.view = view
+        context.coordinator.scrollState = scroll
+        scroll.jump = { [weak coordinator = context.coordinator] in coordinator?.jumpToLatest() }
+        // The system's scroll indicator would be drawn over terminal cells; the pill and the
+        // grid itself say where you are.
+        view.showsVerticalScrollIndicator = false
+        view.showsHorizontalScrollIndicator = false
         // Command+F opens the pane's find bar. SwiftTerm drops Command chords, so without this
         // the shortcut would do nothing; Control+F still reaches the shell, which is upstream's
         // policy on iOS too (`getShortcutOs()` is "mac" on native iOS).

@@ -4,8 +4,9 @@ import SwiftUI
 import UIKit
 
 /// A virtual key bar shown above the keyboard while a terminal is focused: the keys the
-/// iOS software keyboard can't produce — Esc, Tab, a sticky one-shot Ctrl, arrows, and the
-/// shell punctuation `|`, `~`, `/`, `-` — plus a hide/show-keyboard button.
+/// iOS software keyboard can't produce — Esc, Tab, sticky one-shot Ctrl and Alt, arrows, Home,
+/// End, Page Up and Down, and the shell punctuation `|`, `~`, `/`, `-` — plus Paste, Attach and a
+/// hide/show-keyboard button.
 ///
 /// Wired to SwiftTerm's `TerminalView` as `inputAccessoryView` (the built-in accessory is
 /// replaced). Arrow keys go through `TerminalView.sendKeyUp/Down/Left/Right`, which encode
@@ -29,12 +30,14 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
     private weak var terminalView: TerminalView?
     private let onInput: (String) -> Void
     private var ctrlButton: UIButton?
+    private var altButton: UIButton?
     /// The held arrow key's repeat: a delay, then a steady beat until the finger lifts.
     private var repeatTask: Task<Void, Never>?
     /// The held arrow has already fired from the hold, so the lift sends nothing more.
     private var holdDidFire = false
     /// Written once in init, read once in deinit (which is nonisolated).
     nonisolated(unsafe) private var resetObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var altResetObserver: NSObjectProtocol?
     /// The keys and Hide, swapped for the upload row while a transfer is in flight.
     private let keysArea = UIView()
     private let uploadRow = UIStackView()
@@ -89,7 +92,17 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
             localized: "Applies Control to the next key you type.", bundle: #bundle)
         ctrlButton = ctrl
         keys.addArrangedSubview(ctrl)
-        keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: ctrl)
+        // Alt is the Meta prefix a shell reads as word movement (Alt+B, Alt+F, Alt+Backspace),
+        // which no software keyboard can type.
+        let alt = makeKey(image: "option", label: "Option", feedback: false) { [weak self] button in
+            self?.toggleAlt(button)
+        }
+        alt.accessibilityValue = String(localized: "Off", bundle: #bundle)
+        alt.accessibilityHint = String(
+            localized: "Applies Option to the next key you type.", bundle: #bundle)
+        altButton = alt
+        keys.addArrangedSubview(alt)
+        keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: alt)
         // Group two: the arrows, which repeat while held.
         keys.addArrangedSubview(makeKey(image: "arrow.up", label: "Up arrow", repeats: true) { [weak self] _ in
             self?.terminalView?.sendKeyUp()
@@ -105,11 +118,33 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
         }
         keys.addArrangedSubview(right)
         keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: right)
-        // Group three: shell punctuation and Attach.
+        // Group three: shell punctuation.
         keys.addArrangedSubview(makeKey(title: "|", label: "Pipe") { [weak self] _ in self?.press("|") })
         keys.addArrangedSubview(makeKey(title: "~", label: "Tilde") { [weak self] _ in self?.press("~") })
         keys.addArrangedSubview(makeKey(title: "/", label: "Slash") { [weak self] _ in self?.press("/") })
-        keys.addArrangedSubview(makeKey(title: "-", label: "Minus") { [weak self] _ in self?.press("-") })
+        let minus = makeKey(title: "-", label: "Minus") { [weak self] _ in self?.press("-") }
+        keys.addArrangedSubview(minus)
+        keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: minus)
+        // Group four: moving through a line or a page, which editors and pagers read.
+        keys.addArrangedSubview(makeKey(
+            image: "arrow.left.to.line", label: "Home", repeats: true
+        ) { [weak self] _ in self?.terminalView?.sendKeyHome() })
+        keys.addArrangedSubview(makeKey(
+            image: "arrow.right.to.line", label: "End", repeats: true
+        ) { [weak self] _ in self?.terminalView?.sendKeyEnd() })
+        keys.addArrangedSubview(makeKey(
+            image: "chevron.up.2", label: "Page up", repeats: true
+        ) { [weak self] _ in self?.press("\u{1b}[5~") })
+        let pageDown = makeKey(
+            image: "chevron.down.2", label: "Page down", repeats: true
+        ) { [weak self] _ in self?.press("\u{1b}[6~") }
+        keys.addArrangedSubview(pageDown)
+        keys.setCustomSpacing(TerminalKeyStyle.groupGap, after: pageDown)
+        // Group five: the pasteboard and files.
+        keys.addArrangedSubview(makeKey(image: "doc.on.clipboard", label: "Paste") { [weak self] _ in
+            // `paste` honours bracketed-paste mode, so a multi-line paste does not run line by line.
+            self?.terminalView?.paste(nil)
+        })
         keys.addArrangedSubview(makeKey(image: "paperclip", label: "Attach a file") { [weak self] _ in
             self?.onAttach?()
         })
@@ -147,6 +182,13 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
             // Delivered on the main queue, so the main actor is already current.
             MainActor.assumeIsolated {
                 if let ctrl = self?.ctrlButton { self?.showControl(ctrl, latched: false) }
+            }
+        }
+
+        altResetObserver = NotificationCenter.default.addObserver(
+            forName: .terminalViewMetaModifierReset, object: terminalView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let alt = self?.altButton { self?.showModifier(alt, latched: false) }
             }
         }
 
@@ -213,6 +255,7 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
 
     deinit {
         if let resetObserver { NotificationCenter.default.removeObserver(resetObserver) }
+        if let altResetObserver { NotificationCenter.default.removeObserver(altResetObserver) }
     }
 
     required init?(coder: NSCoder) {
@@ -233,11 +276,12 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.applyStyle()
         if let image {
-            button.setImage(
-                UIImage(
-                    systemName: image,
-                    withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)),
-                for: .normal)
+            let glyph = UIImage(
+                systemName: image,
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium))
+            button.setImage(glyph, for: .normal)
+            // A symbol the system lacks must never leave a blank key.
+            if glyph == nil { button.setTitle(String(label.prefix(2)), for: .normal) }
         } else if let title {
             button.setTitle(title, for: .normal)
             // Scales with Dynamic Type, like the rest of the keyboard.
@@ -348,9 +392,20 @@ final class PaseoTerminalKeyBar: UIInputView, UIInputViewAudioFeedback {
         showControl(button, latched: terminalView.controlModifier)
     }
 
+    private func toggleAlt(_ button: UIButton) {
+        guard let terminalView else { return }
+        Haptics.selection()
+        terminalView.metaModifier.toggle()
+        showModifier(button, latched: terminalView.metaModifier)
+    }
+
     /// The latched state is a tint, a selected trait and value for VoiceOver, and the key's
     /// highlight (`KeyButton` draws it for a selected key), so it never rides on colour alone.
     private func showControl(_ button: UIButton, latched: Bool) {
+        showModifier(button, latched: latched)
+    }
+
+    private func showModifier(_ button: UIButton, latched: Bool) {
         // `KeyButton` draws the tint, fill and edge for a selected key.
         button.isSelected = latched
         button.accessibilityValue =

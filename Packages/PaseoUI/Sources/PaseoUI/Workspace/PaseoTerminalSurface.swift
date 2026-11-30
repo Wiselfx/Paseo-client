@@ -17,7 +17,11 @@ final class PaseoTerminalSurface: TerminalView {
 
     private var triedMetal = false
     private var observingInputModes = false
+    private var observingForeground = false
     private var layoutChosen = false
+    /// The page has covered this terminal (a retained tab that is not on screen): it parses, but
+    /// does not draw.
+    private(set) var isCovered = false
 
     /// Opens the pane's find bar on Command+F.
     ///
@@ -45,10 +49,51 @@ final class PaseoTerminalSurface: TerminalView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, !triedMetal else { return }
-        triedMetal = true
-        try? setUseMetal(true)
+        guard window != nil else { return }
+        observeForeground()
+        if !triedMetal {
+            triedMetal = true
+            try? setUseMetal(true)
+        }
+        // A surface that joins a window (first mount, a re-parent, a tab coming back) may be
+        // holding a frame from before; repaint it whatever the output did meanwhile.
+        if !isCovered { redrawNow() }
     }
+
+    /// Covers or uncovers the terminal for the page. A covered terminal keeps parsing, so its state
+    /// stays current, but draws nothing; uncovering repaints the screen once, even when no byte of
+    /// output arrived while it was covered.
+    func setCovered(_ covered: Bool) {
+        guard covered != isCovered else { return }
+        isCovered = covered
+        setRenderingSuspended(covered)
+    }
+
+    private func observeForeground() {
+        guard !observingForeground else { return }
+        observingForeground = true
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(appCameForward),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+        center.addObserver(
+            self, selector: #selector(appCameForward),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// Coming back from the app switcher or the lock screen: show the true screen at once.
+    @objc private func appCameForward() {
+        guard window != nil, !isCovered else { return }
+        redrawNow()
+    }
+
+    // The keyboard's own text features have no place in a terminal. SwiftTerm already turns off
+    // autocorrection, spell checking and the smart punctuation options; these are the newer
+    // traits it does not know about. Inline predictions in particular insert and replace text
+    // behind the terminal's back.
+    @objc var inlinePredictionType: UITextInlinePredictionType { .no }
+    @objc var mathExpressionCompletionType: UITextMathExpressionCompletionType { .no }
+    @objc var writingToolsBehavior: UIWritingToolsBehavior { .none }
 
     /// Raises the keyboard in English whatever layout was last in use. With a Pinyin keyboard the
     /// letters sit in its candidate bar and nothing reaches the shell. The globe key still switches:

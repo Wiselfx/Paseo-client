@@ -12,6 +12,9 @@ struct TerminalPage: View {
     /// Shared with `Workspace/WorkspaceTerminalsView.swift`. Default `ask` (upstream).
     @AppStorage(ServiceUrlBehavior.storageKey) private var serviceUrlBehavior = ServiceUrlBehavior.ask.rawValue
 
+    /// Shared with `Workspace/PaseoTerminalCoordinator.swift`. Default a soft tap.
+    @AppStorage(PaseoTerminalBell.storageKey) private var bell = PaseoTerminalBell.defaultValue.rawValue
+
     private let options: [(label: String, value: Int)] = [
         ("1,000 lines", 1_000),
         ("2,000 lines", 2_000),
@@ -25,6 +28,10 @@ struct TerminalPage: View {
 
     private var currentBehavior: ServiceUrlBehavior {
         ServiceUrlBehavior(rawValue: serviceUrlBehavior) ?? .ask
+    }
+
+    private var currentBell: PaseoTerminalBell {
+        PaseoTerminalBell(rawValue: bell) ?? .soft
     }
 
     var body: some View {
@@ -52,6 +59,16 @@ struct TerminalPage: View {
                 }
                 .accessibilityIdentifier("settings.terminal.serviceUrls")
                 .paseoFeedback(.selection, trigger: serviceUrlBehavior)
+                SettingsMenuRow("When a program rings the bell", value: currentBell.label) {
+                    Picker("When a program rings the bell", selection: $bell) {
+                        ForEach(PaseoTerminalBell.allCases, id: \.self) { option in
+                            Text(option.label).tag(option.rawValue)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+                .accessibilityIdentifier("settings.terminal.bell")
+                .paseoFeedback(.selection, trigger: bell)
             } header: {
                 Text("Terminal")
             } footer: {
