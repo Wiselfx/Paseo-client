@@ -1,0 +1,531 @@
+import Foundation
+import PaseoProtocol
+import QuartzCore
+import SwiftUI
+import UIKit
+import XCTest
+
+@testable import PaseoUI
+
+/// A measurement, not a pass/fail test: it hosts the terminal chip strip at several Dynamic Type
+/// sizes, switches the selection, and writes to `report.md` / `report.json` whether the selected
+/// tab's text is drawn on whole pixels with no transform or rasterisation, and how sharp its edges
+/// are next to the unselected chips. It fails only when the harness itself cannot run.
+///
+/// The current branch draws the selected chip's capsule with `matchedGeometryEffect`; main before
+/// the change drew it as Liquid Glass. Both harness copies are measured beside a plain per-chip
+/// capsule in the same run, so the report shows which selection background softens the label.
+@MainActor
+final class TerminalChipHarnessTests: XCTestCase {
+    private struct HarnessError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private struct Row {
+        let scenario: String
+        let size: String
+        let phase: String
+        let chip: String
+        let role: String
+        let chipFrame: CGRect
+        let textRect: CGRect
+        let scale: Double
+        let xPx: Double
+        let yPx: Double
+        let xFrac: Double
+        let yFrac: Double
+        let contentLayers: Int
+        let glassLayers: Int
+        let nonIdentity: Int
+        let rasterized: Int
+        let lowOpacity: Int
+        let contentsScale: Double
+        let contrast: Double
+        let p99Grad: Double
+        let maxGrad: Double
+        let sharpFraction: Double
+        let inkColumns: Int
+        let scrollOffset: Double
+    }
+
+    private struct Facts {
+        var content = 0
+        var glass = 0
+        var nonIdentity = 0
+        var rasterized = 0
+        var lowOpacity = 0
+        var contentsScale = 0.0
+    }
+
+    private struct Gradient {
+        let contrast: Double
+        let p99: Double
+        let max: Double
+        let sharpFraction: Double
+        let inkColumns: Int
+    }
+
+    private static let screen = CGRect(x: 0, y: 0, width: 393, height: 852)
+    private static let sizes: [(name: String, size: DynamicTypeSize)] = [
+        ("large", .large),
+        ("xxxLarge", .xxxLarge),
+        ("accessibility1", .accessibility1),
+    ]
+    /// Identical labels, so an edge metric can compare selected and unselected glyphs directly.
+    private static let terminals = (0..<4).map { TerminalInfo(id: "t\($0)", name: "terminal") }
+    private static let scenarios: [HarnessChipScenario] = [
+        HarnessChipScenario(style: .bar, animated: true),
+        HarnessChipScenario(style: .production, animated: false),
+        HarnessChipScenario(style: .glass, animated: true),
+        HarnessChipScenario(style: .matchedGeometry, animated: true),
+        HarnessChipScenario(style: .matchedGeometry, animated: false),
+        HarnessChipScenario(style: .staticCapsule, animated: true),
+        HarnessChipScenario(style: .staticCapsule, animated: false),
+    ]
+
+    // MARK: Test
+
+    func testTerminalChipText() async throws {
+        let outDirectory =
+            ProcessInfo.processInfo.environment["HARNESS_OUT"]
+            ?? ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
+            ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("terminal-chip-harness")
+        try FileManager.default.createDirectory(
+            atPath: outDirectory, withIntermediateDirectories: true)
+
+        var rows: [Row] = []
+        for scenario in Self.scenarios {
+            for (name, size) in Self.sizes {
+                rows += try await measure(scenario: scenario, sizeName: name, size: size)
+            }
+        }
+        guard !rows.isEmpty else {
+            throw HarnessError(description: "the chip strip never laid out")
+        }
+
+        let device = UIDevice.current
+        let note =
+            "Simulator \(device.model) iOS \(device.systemVersion), window "
+            + "\(Int(Self.screen.width))x\(Int(Self.screen.height)), 4 chips all named \"terminal\", "
+            + "chip strip at Dynamic Type sizes large/xxxLarge/accessibility1, dark scheme. "
+            + "The selected chip starts at t1 and switches to t2; every chip is measured after "
+            + "each phase settles. The real TerminalChip is the production scenario."
+        let markdown = Self.markdown(rows: rows, note: note)
+        try markdown.write(
+            toFile: (outDirectory as NSString).appendingPathComponent("report.md"), atomically: true,
+            encoding: .utf8)
+        let jsonURL = URL(fileURLWithPath: outDirectory).appendingPathComponent("report.json")
+        try JSONSerialization.data(withJSONObject: Self.json(rows: rows, note: note),
+                                   options: [.prettyPrinted, .sortedKeys]).write(to: jsonURL)
+
+        print(markdown)
+        let attachment = XCTAttachment(string: markdown)
+        attachment.name = "report.md"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // MARK: One scenario
+
+    private func measure(
+        scenario: HarnessChipScenario, sizeName: String, size: DynamicTypeSize
+    ) async throws -> [Row] {
+        HarnessChipProbe.frames = [:]
+        TerminalChipProbe.frames = [:]
+        // Only the bar scenario needs the production chip's probe; the strip wraps the chip and
+        // records its own frame, so its rendering carries no extra observer.
+        TerminalChipProbe.active = scenario.style == .bar
+        let host = UIHostingController(
+            rootView: HarnessTerminalChipHost(
+                terminals: Self.terminals, scenario: scenario,
+                selectedId: Self.terminals[1].id, size: size))
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
+        {
+            window = UIWindow(windowScene: scene)
+            window.frame = Self.screen
+        } else {
+            window = UIWindow(frame: Self.screen)
+        }
+        window.traitOverrides.userInterfaceStyle = .dark
+        window.traitOverrides[ThemeChoiceTrait.self] = .dark
+        window.backgroundColor = UIColor(Palette.panel)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        try await Task.sleep(for: .milliseconds(900))
+        var rows = try measureNow(
+            window: window, scenario: scenario, sizeName: sizeName, phase: "initial",
+            selectedId: Self.terminals[1].id)
+
+        // The same live switch a tap makes: a new root value changes the selection, so the
+        // capsule inserts on the new chip and leaves the old one.
+        host.rootView = HarnessTerminalChipHost(
+            terminals: Self.terminals, scenario: scenario,
+            selectedId: Self.terminals[2].id, size: size)
+        try await Task.sleep(for: .milliseconds(1200))
+        rows += try measureNow(
+            window: window, scenario: scenario, sizeName: sizeName, phase: "switched",
+            selectedId: Self.terminals[2].id)
+
+        window.isHidden = true
+        window.rootViewController = nil
+        try await Task.sleep(for: .milliseconds(200))
+        return rows
+    }
+
+    private func measureNow(
+        window: UIWindow, scenario: HarnessChipScenario, sizeName: String, phase: String,
+        selectedId: String
+    ) throws -> [Row] {
+        let frames =
+            scenario.style == .bar ? TerminalChipProbe.frames : HarnessChipProbe.frames
+        let image = Self.render(window)
+        let bitmap = image.flatMap(Self.bitmap)
+        let scale = Double(image?.scale ?? 1)
+        let scrollOffset = Self.scrollOffset(window)
+        var rows: [Row] = []
+        for terminal in Self.terminals {
+            guard let chipFrame = frames[terminal.id] else { continue }
+            let textRect = Self.textRect(chipFrame)
+            let gradient = bitmap.flatMap { Self.gradient($0, rect: textRect) }
+            let facts = Self.layerFacts(in: chipFrame, window: window)
+            let xPx = Double(chipFrame.minX) * scale
+            let yPx = Double(chipFrame.minY) * scale
+            rows.append(
+                Row(
+                    scenario: scenario.name, size: sizeName, phase: phase, chip: terminal.id,
+                    role: terminal.id == selectedId ? "selected" : "other",
+                    chipFrame: chipFrame, textRect: textRect, scale: scale, xPx: xPx, yPx: yPx,
+                    xFrac: xPx - xPx.rounded(), yFrac: yPx - yPx.rounded(),
+                    contentLayers: facts.content, glassLayers: facts.glass,
+                    nonIdentity: facts.nonIdentity, rasterized: facts.rasterized,
+                    lowOpacity: facts.lowOpacity, contentsScale: facts.contentsScale,
+                    contrast: gradient?.contrast ?? Double.nan,
+                    p99Grad: gradient?.p99 ?? Double.nan,
+                    maxGrad: gradient?.max ?? Double.nan,
+                    sharpFraction: gradient?.sharpFraction ?? Double.nan,
+                    inkColumns: gradient?.inkColumns ?? 0, scrollOffset: scrollOffset))
+        }
+        guard !rows.isEmpty else {
+            throw HarnessError(description: "no chip frames reported in \(scenario.name)/\(sizeName)")
+        }
+        return rows
+    }
+
+    /// The horizontal rail's content offset in points. A fractional offset composites the chips
+    /// half a pixel off the grid and softens their text even when no layer carries a transform.
+    private static func scrollOffset(_ window: UIWindow) -> Double {
+        func find(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            for subview in view.subviews {
+                if let found = find(subview) { return found }
+            }
+            return nil
+        }
+        guard let root = window.rootViewController?.view, let scroll = find(root) else {
+            return .nan
+        }
+        return Double(scroll.contentOffset.x)
+    }
+
+    // MARK: Geometry
+
+    /// The label's rect inside the chip: past the 12 pt padding and the 8 pt dot, to the trailing
+    /// padding, vertically across the text line. The same for every chip because every name is the
+    /// same length.
+    private static func textRect(_ chip: CGRect) -> CGRect {
+        let leading = chip.minX + Space.md + 8 + Space.sm
+        let trailing = chip.maxX - Space.md
+        let top = chip.midY - 16
+        let bottom = chip.midY + 16
+        return CGRect(x: leading, y: top, width: max(0, trailing - leading),
+                      height: max(0, bottom - top))
+    }
+
+    private static func layerFacts(in chip: CGRect, window: UIWindow) -> Facts {
+        var facts = Facts()
+        let outer = chip.insetBy(dx: -1, dy: -1)
+        let root = window.layer
+        func visit(_ layer: CALayer) {
+            let frame = layer.convert(layer.bounds, to: root)
+            if frame.width > 0, frame.height > 0, outer.contains(frame) {
+                let kind = String(describing: type(of: layer))
+                if kind.localizedCaseInsensitiveContains("backdrop") { facts.glass += 1 }
+                if layer.contents != nil {
+                    facts.content += 1
+                    facts.contentsScale = max(facts.contentsScale, Double(layer.contentsScale))
+                }
+                if !CATransform3DIsIdentity(layer.transform) { facts.nonIdentity += 1 }
+                if layer.shouldRasterize { facts.rasterized += 1 }
+                if layer.opacity < 0.99 { facts.lowOpacity += 1 }
+            }
+            for sublayer in layer.sublayers ?? [] { visit(sublayer) }
+        }
+        for sublayer in root.sublayers ?? [] { visit(sublayer) }
+        return facts
+    }
+
+    // MARK: Pixels
+
+    private struct Bitmap {
+        let width: Int
+        let height: Int
+        let scale: Double
+        let data: [UInt8]
+
+        func luminance(x: Int, y: Int) -> Double {
+            guard x >= 0, y >= 0, x < width, y < height else { return 0 }
+            let index = (y * width + x) * 4
+            let r = Double(data[index]) / 255
+            let g = Double(data[index + 1]) / 255
+            let b = Double(data[index + 2]) / 255
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+    }
+
+    private static func displayScale(_ window: UIWindow) -> CGFloat {
+        let trait = window.traitCollection.displayScale
+        if trait > 0 { return trait }
+        let screen = window.screen.scale
+        return screen > 0 ? screen : 3
+    }
+
+    private static func render(_ window: UIWindow) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = displayScale(window)
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+        return renderer.image { context in
+            let drew = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            if !drew { window.layer.render(in: context.cgContext) }
+        }
+    }
+
+    private static func bitmap(_ image: UIImage) -> Bitmap? {
+        guard let cg = image.cgImage else { return nil }
+        let width = cg.width
+        let height = cg.height
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard
+                let context = CGContext(
+                    data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .none
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard ok else { return nil }
+        return Bitmap(width: width, height: height, scale: Double(image.scale), data: data)
+    }
+
+    /// The 99th-percentile horizontal gradient over the text rect, normalised by the rect's
+    /// contrast, so a crisp glyph edge is about 1 and a softened one is smaller. Identical ink and
+    /// glyphs across scenarios make the numbers directly comparable.
+    private static func gradient(_ bitmap: Bitmap, rect: CGRect) -> Gradient? {
+        let scale = bitmap.scale
+        let x0 = max(0, Int((Double(rect.minX) * scale).rounded(.down)))
+        let y0 = max(0, Int((Double(rect.minY) * scale).rounded(.down)))
+        let x1 = min(bitmap.width, Int((Double(rect.maxX) * scale).rounded(.up)))
+        let y1 = min(bitmap.height, Int((Double(rect.maxY) * scale).rounded(.up)))
+        guard x1 - x0 > 4, y1 - y0 > 4 else { return nil }
+
+        var values: [Double] = []
+        values.reserveCapacity((x1 - x0) * (y1 - y0))
+        for y in y0..<y1 {
+            for x in x0..<x1 { values.append(bitmap.luminance(x: x, y: y)) }
+        }
+        let sorted = values.sorted()
+        let lo = sorted[Int(Double(sorted.count - 1) * 0.02)]
+        let hi = sorted[Int(Double(sorted.count - 1) * 0.98)]
+        let contrast = hi - lo
+        guard contrast > 0.05 else {
+            return Gradient(contrast: contrast, p99: .nan, max: .nan, sharpFraction: .nan,
+                            inkColumns: 0)
+        }
+
+        var gradients: [Double] = []
+        gradients.reserveCapacity((x1 - x0 - 1) * (y1 - y0))
+        var sharp = 0
+        var inkedColumns: Set<Int> = []
+        for y in y0..<y1 {
+            for x in x0..<(x1 - 1) {
+                let left = bitmap.luminance(x: x, y: y)
+                let right = bitmap.luminance(x: x + 1, y: y)
+                let value = abs(right - left) / contrast
+                gradients.append(value)
+                if value > 0.5 { sharp += 1 }
+                if right > lo + contrast * 0.5 || left > lo + contrast * 0.5 {
+                    inkedColumns.insert(x)
+                }
+            }
+        }
+        guard !gradients.isEmpty else { return nil }
+        gradients.sort()
+        let p99 = gradients[Int(Double(gradients.count - 1) * 0.99)]
+        let maximum = gradients[gradients.count - 1]
+        return Gradient(
+            contrast: contrast, p99: p99, max: maximum,
+            sharpFraction: Double(sharp) / Double(gradients.count),
+            inkColumns: inkedColumns.count)
+    }
+
+    // MARK: Report
+
+    private static func f(_ value: Double) -> String {
+        value.isFinite ? String(format: "%.2f", value) : "n/a"
+    }
+
+    private static func rect(_ value: CGRect) -> String {
+        String(format: "%.1f,%.1f %.1fx%.1f", value.minX, value.minY, value.width, value.height)
+    }
+
+    private static func markdown(rows: [Row], note: String) -> String {
+        var out = "# Terminal chip text harness report\n\n\(note)\n\n"
+        out +=
+            "`x/y px frac` is the chip's origin in device pixels at the window's display scale and "
+            + "its fractional part: 0 means the layer starts on a whole pixel. `content` counts "
+            + "drawn layers inside the chip, `glass` counts backdrop layers, `xform` counts "
+            + "non-identity transforms, `raster` counts `shouldRasterize`, `opacity` counts layers "
+            + "below 1. `p99 grad` is the 99th-percentile horizontal gradient over the label, "
+            + "normalised by the label's contrast (a crisp edge is about 1).\n\n"
+        let columns = [
+            "scenario", "size", "phase", "chip", "role", "chip frame", "x px", "y px", "x frac",
+            "y frac", "content", "glass", "xform", "raster", "opacity", "contentsScale", "contrast",
+            "p99 grad", "max grad", "sharp %", "ink cols", "scroll x",
+        ]
+        out += "| " + columns.joined(separator: " | ") + " |\n"
+        out += "|" + Array(repeating: "---", count: columns.count).joined(separator: "|") + "|\n"
+        for row in rows {
+            let cells = [
+                row.scenario, row.size, row.phase, row.chip, row.role, rect(row.chipFrame),
+                f(row.xPx), f(row.yPx), f(row.xFrac), f(row.yFrac), "\(row.contentLayers)",
+                "\(row.glassLayers)", "\(row.nonIdentity)", "\(row.rasterized)", "\(row.lowOpacity)",
+                f(row.contentsScale), f(row.contrast), f(row.p99Grad), f(row.maxGrad),
+                f(row.sharpFraction), "\(row.inkColumns)", f(row.scrollOffset),
+            ]
+            out += "| " + cells.joined(separator: " | ") + " |\n"
+        }
+
+        out += "\n## Selected against the other chips, and the static capsule\n\n"
+        out +=
+            "Same glyphs and ink, so `selected p99` against `static selected p99` isolates the "
+            + "selection background. A ratio under 0.9 means the selected label's edges are softer "
+            + "than the plain capsule's.\n\n"
+        out += "| scenario | size | phase | selected p99 | other p99 | selected/other | static selected p99 | selected/static |\n"
+        out += "|---|---|---|---|---|---|---|---|\n"
+        for row in rows where row.role == "selected" {
+            let others = rows.filter {
+                $0.scenario == row.scenario && $0.size == row.size && $0.phase == row.phase
+                    && $0.role == "other" && $0.p99Grad.isFinite
+            }
+            let other = others.map(\.p99Grad).reduce(0, +) / Double(max(1, others.count))
+            let staticRow = rows.first {
+                $0.scenario == "staticCapsule-animated" && $0.size == row.size
+                    && $0.phase == row.phase && $0.role == "selected"
+            }
+            let staticP99 = staticRow?.p99Grad ?? .nan
+            let selectedOther = other > 0 ? row.p99Grad / other : .nan
+            let selectedStatic = staticP99.isFinite ? row.p99Grad / staticP99 : .nan
+            out +=
+                "| \(row.scenario) | \(row.size) | \(row.phase) | \(f(row.p99Grad)) | \(f(other)) | "
+                + "\(f(selectedOther)) | \(f(staticP99)) | \(f(selectedStatic)) |\n"
+        }
+
+        let soft = rows.filter {
+            $0.role == "selected" && $0.p99Grad.isFinite && $0.p99Grad < 0.45
+        }
+        let textSeen = rows.filter { $0.inkColumns > 2 }
+        out += "\n## Verdict\n\n"
+        if textSeen.isEmpty {
+            out += "- the pixel capture did not show text; the sharpness numbers are unavailable.\n"
+        } else if soft.isEmpty {
+            out += "- every selected label has a p99 normalised gradient of at least 0.45: crisp.\n"
+        } else {
+            out +=
+                "- \(soft.count) selected label(s) fall below 0.45: "
+                + soft.map { "\($0.scenario)/\($0.size)/\($0.phase)" }.joined(separator: ", ")
+                + ".\n"
+        }
+        let transformed = rows.filter {
+            $0.role == "selected" && ($0.nonIdentity > 0 || $0.rasterized > 0)
+        }
+        if transformed.isEmpty {
+            out += "- no selected chip carries a transform or rasterisation.\n"
+        } else {
+            out +=
+                "- selected chips transformed or rasterised: "
+                + transformed.map {
+                    "\($0.scenario)/\($0.size) xform=\($0.nonIdentity) raster=\($0.rasterized)"
+                }.joined(separator: "; ") + ".\n"
+        }
+        let offGrid = rows.filter {
+            $0.scenario == "bar" && $0.scrollOffset.isFinite
+                && (($0.scrollOffset * $0.scale) - ($0.scrollOffset * $0.scale).rounded()).magnitude
+                    > 0.01
+        }
+        if offGrid.isEmpty {
+            out += "- the rail's content offset lands on a whole pixel in every bar sample.\n"
+        } else {
+            out +=
+                "- the rail's content offset is off the pixel grid in "
+                + Set(offGrid.map { "\($0.size)/\($0.phase)" }).sorted().joined(separator: ", ")
+                + ".\n"
+        }
+        let glass = rows.filter { $0.glassLayers > 0 }
+        if glass.isEmpty {
+            out += "- no backdrop (glass) layer remains in any chip.\n"
+        } else {
+            out +=
+                "- glass remains in: "
+                + Set(glass.map { "\($0.scenario)/\($0.size)" }).sorted().joined(separator: ", ")
+                + ".\n"
+        }
+        return out
+    }
+
+    private static func number(_ value: Double) -> Any {
+        value.isFinite ? value : NSNull()
+    }
+
+    private static func json(rows: [Row], note: String) -> [String: Any] {
+        let encoded: [[String: Any]] = rows.map { row in
+            [
+                "scenario": row.scenario, "size": row.size, "phase": row.phase, "chip": row.chip,
+                "role": row.role,
+                "chipFrame": [row.chipFrame.minX, row.chipFrame.minY, row.chipFrame.width,
+                              row.chipFrame.height],
+                "textRect": [row.textRect.minX, row.textRect.minY, row.textRect.width,
+                             row.textRect.height],
+                "scale": row.scale, "xPx": number(row.xPx), "yPx": number(row.yPx),
+                "xFrac": number(row.xFrac), "yFrac": number(row.yFrac),
+                "contentLayers": row.contentLayers, "glassLayers": row.glassLayers,
+                "nonIdentity": row.nonIdentity, "rasterized": row.rasterized,
+                "lowOpacity": row.lowOpacity, "contentsScale": number(row.contentsScale),
+                "contrast": number(row.contrast), "p99Grad": number(row.p99Grad),
+                "maxGrad": number(row.maxGrad), "sharpFraction": number(row.sharpFraction),
+                "inkColumns": row.inkColumns, "scrollOffset": number(row.scrollOffset),
+            ]
+        }
+        return ["note": note, "rows": encoded]
+    }
+}
+
+// MARK: - Host
+
+struct HarnessTerminalChipHost: View {
+    let terminals: [TerminalInfo]
+    let scenario: HarnessChipScenario
+    let selectedId: String
+    let size: DynamicTypeSize
+
+    var body: some View {
+        HarnessTerminalChipScreen(
+            terminals: terminals, scenario: scenario, selectedId: selectedId)
+            .dynamicTypeSize(size)
+    }
+}

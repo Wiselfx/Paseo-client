@@ -2,6 +2,18 @@
 import PaseoStore
 import SwiftUI
 
+/// The chip's frame for the simulator harness. Inert in production: `active` stays false, so no
+/// geometry observer is installed and nothing is evaluated. The harness turns it on before hosting
+/// the bar, which is the only way to read where a chip actually landed inside the scrolling rail.
+enum TerminalChipProbe {
+    nonisolated(unsafe) static var active = false
+    nonisolated(unsafe) static var frames: [String: CGRect] = [:]
+
+    static func report(_ id: String, _ frame: CGRect) {
+        frames[id] = frame
+    }
+}
+
 /// One terminal's tab in the chip bar: a status dot and the name, with copy ID, rename, bulk close
 /// and close in the context menu. The dot only says "something happened" through colour and a
 /// pulse, so the chip also speaks the state as its accessibility value.
@@ -71,6 +83,16 @@ struct TerminalChip: View {
             .contentShape(.rect)
         }
         .buttonStyle(TerminalChipPressStyle())
+        .background {
+            if TerminalChipProbe.active {
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .global)
+                    } action: { frame in
+                        TerminalChipProbe.report(terminal.id, frame)
+                    }
+            }
+        }
         .accessibilityLabel("Terminal \(terminal.displayName)")
         .accessibilityValue(statusText)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
