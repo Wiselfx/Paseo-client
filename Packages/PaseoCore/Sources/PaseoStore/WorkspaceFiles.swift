@@ -21,6 +21,11 @@ public final class WorkspaceFiles {
     }
 
     public private(set) var phase: Phase = .idle
+    /// Bumped each time a listing starts. `list` returns the token it started with, so a caller
+    /// can tell whether a newer listing on this same store superseded its result (two Files pages,
+    /// or a page and the mention index). Scoped to the store: another workspace's refresh must
+    /// never invalidate this one's.
+    public private(set) var listingGeneration = 0
     /// The directory currently shown.
     public private(set) var path: String?
     public private(set) var entries: [FileExplorerEntry] = []
@@ -49,8 +54,12 @@ public final class WorkspaceFiles {
         self.binaryFileReads = binaryFileReads
     }
 
-    /// Lists `path` (nil or empty = the workspace root). Directories first, then name.
-    public func list(_ path: String? = nil) async {
+    /// Lists `path` (nil or empty = the workspace root). Directories first, then name. Returns
+    /// the generation this listing started with; see `listingGeneration`.
+    @discardableResult
+    public func list(_ path: String? = nil) async -> Int {
+        listingGeneration &+= 1
+        let generation = listingGeneration
         phase = .loading
         do {
             let response = try await client.send(
@@ -58,7 +67,7 @@ public final class WorkspaceFiles {
             guard let directory = response.directory else {
                 phase = .failed(response.error ?? "The daemon returned no directory.")
                 error = response.error ?? "The daemon returned no directory."
-                return
+                return generation
             }
             self.path = directory.path
             entries = directory.entries.sorted { lhs, rhs in
@@ -72,6 +81,7 @@ public final class WorkspaceFiles {
             phase = .failed(paseoStoreErrorText(error))
             self.error = paseoStoreErrorText(error)
         }
+        return generation
     }
 
     /// Reads one file. `maxBytes` defaults to `maxReadBytes`; the daemon truncates or classifies
