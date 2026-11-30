@@ -14,15 +14,16 @@ struct ClaudePermissionCard: View {
     /// Fired once the daemon confirms a tap's answer; the focus record is that this client answered.
     let onAnswered: (AnsweredPermission) -> Void
 
-    /// The chosen button's title while the daemon confirms: the card shows its
-    /// pending state there, never a resolution line (D8 — the line appears only
-    /// after the request leaves `pendingPermissions`).
-    @State private var pendingTitle: String?
+    /// The chosen answer while the daemon confirms: the card shows its pending state there,
+    /// never a resolution line (D8 — the line appears only after the request leaves
+    /// `pendingPermissions`). Keyed by action identity, not button title, so two answers that
+    /// read the same never both light up.
+    @State private var pendingAnswer: PermissionAnswerKey?
     /// The last answer was not confirmed, so the buttons are live again. The question
     /// card shows the reason above them; answering again clears it.
     @State private var responseError: String?
 
-    private var answering: Bool { pendingTitle != nil }
+    private var answering: Bool { pendingAnswer != nil }
 
     private var isPlan: Bool { request.kind == .plan }
 
@@ -31,17 +32,17 @@ struct ClaudePermissionCard: View {
             // Pi `ask_user`-style payloads parse; anything else degrades to the generic tool card.
             if let form = QuestionForm(input: request.input) {
                 PermissionQuestionCard(
-                    form: form, request: request, pendingTitle: pendingTitle,
+                    form: form, request: request, pendingAnswer: pendingAnswer,
                     responseError: responseError, onAnswer: answer)
             } else if isPlan, let planText = PermissionPlanCard.planMarkdown(for: request) {
                 // The plan card draws its own chrome (`PlanCard`); a second wrapper would double it.
                 PermissionPlanCard(
-                    request: request, planText: planText, pendingTitle: pendingTitle,
+                    request: request, planText: planText, pendingAnswer: pendingAnswer,
                     onAnswer: answer)
             } else {
                 // A plan request with no plan text falls back to the generic card, as upstream
                 // does (`view.tsx:1683-1691`).
-                PermissionToolCard(request: request, pendingTitle: pendingTitle, onAnswer: answer)
+                PermissionToolCard(request: request, pendingAnswer: pendingAnswer, onAnswer: answer)
                     .padding(Space.md)
                     .background(Palette.panel, in: .rect(cornerRadius: Radius.lg))
                     .overlay {
@@ -50,7 +51,7 @@ struct ClaudePermissionCard: View {
             }
         }
         .transition(.opacity.combined(with: .move(edge: .bottom)))
-        .paseoFeedback(.selection, trigger: pendingTitle) { _, new in new != nil }
+        .paseoFeedback(.selection, trigger: pendingAnswer) { _, new in new != nil }
     }
 
     /// The chosen button carries the pending state; the rest dim and disable.
@@ -60,9 +61,11 @@ struct ClaudePermissionCard: View {
     /// card disappears; a timeout re-arms every button and tells the user the answer did not
     /// land. Nothing reports a resolution here (D8): the parent renders the quiet line only
     /// after the daemon confirms.
-    private func answer(title: String, response: AgentPermissionResponse) {
+    private func answer(
+        _ key: PermissionAnswerKey, title: String, response: AgentPermissionResponse
+    ) {
         guard !answering else { return }
-        pendingTitle = title
+        pendingAnswer = key
         responseError = nil
         let requestId = request.id
         let line = ResolutionLine.text(for: response, request: request)
@@ -70,7 +73,7 @@ struct ClaudePermissionCard: View {
             let confirmed = await store.respond(to: requestId, with: response)
             guard confirmed else {
                 responseError = Self.responseFailedText
-                pendingTitle = nil
+                pendingAnswer = nil
                 return
             }
             // The store drops a resolved request without remembering the answer, so the
