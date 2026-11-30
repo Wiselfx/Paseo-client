@@ -70,8 +70,8 @@ public final class DraftSession {
     public private(set) var modelId: String?
     public private(set) var thinkingOptionId: String?
     public private(set) var modeId: String?
-    /// Profiles are not part of the draft's controls sheet (UX-SPEC §3.1), so this is only ever
-    /// what a caller seeded.
+    /// The provider switches the created agent starts with: seeded by the caller, or written when
+    /// the draft applies a saved profile. Sent on the create request alongside the other picks.
     public private(set) var featureValues: [String: JSONValue]?
     /// A create RPC is in flight. Sends are ignored meanwhile.
     public private(set) var isCreating = false
@@ -205,6 +205,13 @@ public final class DraftSession {
     public func selectMode(_ id: String?) {
         modeId = id
         recordPreferences()
+    }
+
+    /// Replaces the provider switches a created agent starts with. Applying a profile sets its
+    /// stored options here (empty clears any earlier ones); the draft's own picks never change
+    /// them, so the next create request carries whatever the profile named.
+    public func applyProfileOptions(_ options: [String: JSONValue]?) {
+        featureValues = (options?.isEmpty == false) ? options : nil
     }
 
     /// Moves the draft to another workspace; the settings stay.
