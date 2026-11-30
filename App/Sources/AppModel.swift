@@ -582,11 +582,16 @@ final class AppModel {
         {
             return live
         }
-        if let cached = settingsSessions[id] {
-            return cached.session
-        }
+        // An open still in flight is the freshest thing we have (it may be between the connect
+        // and `start()`), so check it before the cache.
         if let inFlight = settingsSessionTasks[id] {
             return await inFlight.task.value
+        }
+        if let cached = settingsSessions[id] {
+            if case .connected = cached.session.connection { return cached.session }
+            // A dropped settings socket (changed password, refused reconnect) is not reusable:
+            // close it so the caller opens a fresh one instead of reading a dead session forever.
+            closeSettingsSession(for: id)
         }
         guard savedHosts.host(id) != nil else { return nil }
         let token = UUID()

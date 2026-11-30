@@ -72,6 +72,21 @@ struct SettingsRoot: View {
         return false
     }
 
+    /// What `prepareScope` depends on. The connection flag is part of it so a settings-only
+    /// socket that drops re-runs the prepare (reconnect or Retry) instead of leaving the page on
+    /// "Connecting to host…" forever.
+    private struct ScopeTaskKey: Equatable {
+        let selected: UUID?
+        let current: UUID?
+        let remoteConnected: Bool
+    }
+
+    private var scopeTaskKey: ScopeTaskKey {
+        ScopeTaskKey(
+            selected: selectedSettingsHostID, current: currentHostID,
+            remoteConnected: remoteSessionConnected)
+    }
+
     private var scopedHost: HostSwitchEntry? {
         guard let scopedHostID else { return nil }
         return hosts.first { $0.id == scopedHostID }
@@ -224,10 +239,10 @@ struct SettingsRoot: View {
                 destination(route)
             }
         }
-        // Re-runs when the picker or the live host changes, so the host section swaps to the
-        // chosen host's session. Follows the same visit-scoped choice as upstream's settings
-        // selection store.
-        .task(id: [selectedSettingsHostID, currentHostID]) {
+        // Re-runs when the picker or the live host changes, and when the settings-only socket
+        // drops, so the host section swaps to the chosen host's session (or surfaces Retry)
+        // instead of waiting on a dead connection. Follows upstream's visit-scoped choice.
+        .task(id: scopeTaskKey) {
             await prepareScope()
         }
         // The live host changed (Settings → Hosts switch, a forget-and-reconnect, a deep link):
@@ -293,6 +308,13 @@ struct SettingsRoot: View {
             let loaded = await hostSwitch?.settingsSession(scopedHostID)
             guard !Task.isCancelled else { return }
             guard let loaded else {
+                scopeFailed = true
+                return
+            }
+            // A socket that came back already closed is a failure, not a permanent spinner.
+            guard case .connected = loaded.connection else {
+                remoteSession = nil
+                remoteSessionHostID = nil
                 scopeFailed = true
                 return
             }
