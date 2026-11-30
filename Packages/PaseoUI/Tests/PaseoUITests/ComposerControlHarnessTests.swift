@@ -62,6 +62,9 @@ final class ComposerControlHarnessTests: XCTestCase {
         let screen: HarnessComposerControlScreen
         let rows: [ControlRow]
         let note: String
+        /// Shared app-scope state (the attachment tray) is set here, immediately before the
+        /// window is hosted: another scenario's setup must not clear it while this one waits.
+        var prepare: @MainActor () -> Void = {}
         let cleanup: @MainActor () -> Void
     }
 
@@ -169,16 +172,11 @@ final class ComposerControlHarnessTests: XCTestCase {
         ) async throws -> Scenario {
             let (session, store, controller) = try await makeConversation(agent: agent)
             controller.composerQueue = ComposerQueueStore(fileURL: nil)
-            controller.attachmentStore.clearAll(for: store.agentId, store: store)
             store.draft = draft
             if queue {
                 controller.composerQueue.mutate(store.agentId) {
                     $0.enqueue("Queued message")
                 }
-            }
-            if attachment {
-                controller.attachmentStore.addWorkspaceFile(
-                    WorkspaceFileAttachment(path: "Sources/App/File1.swift"), to: store.agentId)
             }
             if dictation {
                 controller.dictation.startHarnessListening()
@@ -187,6 +185,13 @@ final class ComposerControlHarnessTests: XCTestCase {
                 subject: .conversation(store: store, controller: controller), focused: false)
             return Scenario(
                 name: name, screen: screen, rows: rows, note: note,
+                prepare: {
+                    guard attachment else { return }
+                    controller.attachmentStore.clearAll(for: store.agentId, store: store)
+                    controller.attachmentStore.addWorkspaceFile(
+                        WorkspaceFileAttachment(path: "Sources/App/File1.swift"),
+                        to: store.agentId)
+                },
                 cleanup: {
                     controller.dictation.cancel()
                     controller.attachmentStore.clearAll(for: store.agentId, store: store)
@@ -328,6 +333,7 @@ final class ComposerControlHarnessTests: XCTestCase {
     }
 
     private func measure(_ scenario: Scenario) async throws -> Measurement {
+        scenario.prepare()
         ComposerControlProbe.reset()
         ComposerControlProbe.active = true
         defer {
