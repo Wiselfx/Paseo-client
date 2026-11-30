@@ -48,6 +48,7 @@ struct ComposerTracksBar: View {
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("composer.tracks")
+        .composerControlProbe("composer.tracks")
     }
 
     /// The working tree's stat from the workspace directory's live row summary, not the panel's

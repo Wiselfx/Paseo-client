@@ -43,6 +43,7 @@ struct TranscriptBackToEndButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(BackToEndPressStyle())
+        .composerControlProbe("backToEnd")
         .opacity(shows ? 1 : 0)
         .scaleEffect(shows ? 1 : 0.9)
         .allowsHitTesting(shows)
