@@ -136,7 +136,8 @@ import Testing
         let generation = state.restGeneration
         state.scrollRested()
         #expect(state.restGeneration != generation)
-        #expect(state.restElapsed(generation: state.restGeneration))
+        let elapsed = state.restElapsed(generation: state.restGeneration)
+        #expect(elapsed)
         #expect(state.isShowing)
         #expect(!state.isVisible)
     }
@@ -148,7 +149,8 @@ import Testing
         let stale = state.restGeneration
         state.scrollBegan()
         state.scrollRested()
-        #expect(!state.restElapsed(generation: stale))
+        let elapsed = state.restElapsed(generation: stale)
+        #expect(!elapsed)
         #expect(state.isVisible)
     }
 
@@ -161,8 +163,10 @@ import Testing
         let generation = state.restGeneration
         state.scrollBegan()
         #expect(state.isScrolling)
-        #expect(!state.restElapsed(generation: generation))
-        #expect(!state.restElapsed(generation: state.restGeneration))
+        let stale = state.restElapsed(generation: generation)
+        #expect(!stale)
+        let current = state.restElapsed(generation: state.restGeneration)
+        #expect(!current)
         #expect(state.isVisible)
     }
 
@@ -177,7 +181,8 @@ import Testing
         state.update(distanceFromContentBottom: screen * 2 + 30, screen: screen, isFollowing: false)
         #expect(state.isVisible)
         state.scrollRested()
-        #expect(state.restElapsed(generation: state.restGeneration))
+        let elapsed = state.restElapsed(generation: state.restGeneration)
+        #expect(elapsed)
         #expect(!state.isVisible)
     }
 
@@ -216,7 +221,8 @@ import Testing
         #expect(state.isVisible)
         state.reset()
         #expect(!state.isVisible)
-        #expect(!state.restElapsed(generation: state.restGeneration))
+        let elapsed = state.restElapsed(generation: state.restGeneration)
+        #expect(!elapsed)
     }
 
     @Test func theRestPeriodIsOneAndAHalfSeconds() {
