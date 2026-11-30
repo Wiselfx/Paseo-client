@@ -84,7 +84,9 @@ struct DictationOverlay: View {
                 }
             }
         }
-        .frame(height: ComposerMetrics.hitSize)
+        // A minimum, not a fixed height: the failure message wraps to two lines and grows with
+        // Dynamic Type.
+        .frame(minHeight: ComposerMetrics.hitSize)
         .padding(.horizontal, -ComposerMetrics.controlOverhang)
     }
 
