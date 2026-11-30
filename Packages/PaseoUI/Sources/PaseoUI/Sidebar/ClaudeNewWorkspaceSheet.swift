@@ -750,8 +750,13 @@ struct ClaudeNewWorkspaceSheet: View {
                 let typed = baseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let base = typed.isEmpty ? currentBranch : typed
                 let baseRef = base.hasPrefix("refs/") ? base : "refs/heads/\(base)"
+                // An unnamed workspace still needs a unique branch and worktree slug. A
+                // one-second timestamp collides for two creates in the same second on one
+                // project; upstream seeds this with a random `createNameId`
+                // (`new-workspace-screen.tsx:981`).
                 let branchName =
-                    branchSlug(naming) ?? "workspace-\(Int(Date().timeIntervalSince1970))"
+                    branchSlug(naming)
+                    ?? "workspace-\(UUID().uuidString.prefix(8).lowercased())"
                 source = .branchOff(
                     baseRef: baseRef, branchName: branchName, worktreeSlug: branchName)
             }
