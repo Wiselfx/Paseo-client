@@ -506,7 +506,7 @@ public struct ShellView: View {
     private func routeNotificationTargetToItsHost(_ target: AttentionTarget) -> Bool {
         guard let serverID = target.serverID, !serverID.isEmpty,
             serverID != session.serverInfo?.serverId,
-            let fleet = hostFleet,
+            let fleet = hostFleet, let hostSwitch,
             let host = fleet.hosts.first(where: {
                 ($0.serverID ?? fleet.session(for: $0.id)?.serverInfo?.serverId) == serverID
             }),
@@ -514,7 +514,7 @@ public struct ShellView: View {
             host.id != fleet.primaryHostID
         else { return false }
         notificationTarget = target
-        hostSwitch?.switchTo(host.id)
+        hostSwitch.switchTo(host.id)
         return true
     }
 
