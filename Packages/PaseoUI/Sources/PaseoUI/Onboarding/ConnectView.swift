@@ -43,7 +43,10 @@ public struct ConnectView: View {
         onRelayLink: @escaping (String) -> Void,
         onConnectSaved: @escaping (UUID) -> Void,
         onForgetSaved: @escaping (UUID) -> Void,
-        onRenameSaved: @escaping (UUID, String) -> Void
+        onRenameSaved: @escaping (UUID, String) -> Void,
+        /// The additive add-host sheet opens straight on the form even with saved hosts, which
+        /// would otherwise start on the saved-host card.
+        initiallyShowsDirectForm: Bool = false
     ) {
         _host = host
         _port = port
@@ -59,7 +62,8 @@ public struct ConnectView: View {
         self.onRenameSaved = onRenameSaved
         let failed: Bool
         if case .failed = status { failed = true } else { failed = false }
-        _showAddForm = State(initialValue: hosts.isEmpty || failed)
+        _showAddForm = State(
+            initialValue: hosts.isEmpty || failed || initiallyShowsDirectForm)
     }
 
     private var connecting: Bool { status == .connecting }

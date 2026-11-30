@@ -33,6 +33,11 @@ struct RootView: View {
     /// A `paseo://welcome` link arrived before any host is connected: show onboarding even when
     /// the first-run flag would otherwise have moved on to the connection form.
     @State private var welcomeRequested = false
+    /// The add-host methods sheet chose Direct: present the form once the methods sheet is gone,
+    /// so two sheets never race.
+    @State private var presentsAddHostDirect = false
+    /// Scan/paste chosen in the same sheet: presented on its dismissal for the same reason.
+    @State private var pendingAddHostPairing: PairingSheet?
 
     /// One deep-link host question. `id` is fresh per request so re-opening the chooser for a
     /// second link always presents.
@@ -173,11 +178,56 @@ struct RootView: View {
         }
         .environment(\.hostSwitch, model.hostContext)
         .environment(\.hostFleet, model.fleet)
-        .sheet(isPresented: $model.addHostRequested) {
+        .sheet(
+            isPresented: $model.addHostRequested,
+            onDismiss: {
+                if presentsAddHostDirect {
+                    presentsAddHostDirect = false
+                    model.addHostDirectRequested = true
+                }
+                if let pending = pendingAddHostPairing {
+                    pendingAddHostPairing = nil
+                    pairingSheet = pending
+                }
+            }
+        ) {
             AddHostMethodsSheet(
-                onDirect: { model.addHostRequested = false },
-                onScan: { model.addHostRequested = false; pairingSheet = .scan },
-                onPaste: { model.addHostRequested = false; pairingSheet = .paste(error: nil) })
+                onDirect: {
+                    presentsAddHostDirect = true
+                    model.addHostRequested = false
+                },
+                onScan: {
+                    pendingAddHostPairing = .scan
+                    model.addHostRequested = false
+                },
+                onPaste: {
+                    pendingAddHostPairing = .paste(error: nil)
+                    model.addHostRequested = false
+                })
+        }
+        // Additive direct form: the shell (and therefore Settings) stays up underneath it. It is
+        // the same ConnectView the first-run screen uses, reporting to `addHostStatus` so a
+        // failure never replaces the shell.
+        .sheet(
+            isPresented: $model.addHostDirectRequested,
+            onDismiss: { model.addHostStatus = .idle }
+        ) {
+            ConnectView(
+                host: $model.host, port: $model.port, password: $model.password,
+                useTLS: $model.useTLS, connectionURI: $model.connectionURI,
+                status: model.addHostStatus, hosts: model.savedHostsSnapshot,
+                onConnect: { Task { await model.connectAddedHost() } },
+                onRelayLink: { payload in
+                    model.addHostDirectRequested = false
+                    stagePairing(payload)
+                },
+                onConnectSaved: { id in
+                    model.addHostDirectRequested = false
+                    Task { await model.connectToSaved(id) }
+                },
+                onForgetSaved: { id in model.forgetSavedHost(id) },
+                onRenameSaved: { id, label in model.renameSavedHost(id, label: label) },
+                initiallyShowsDirectForm: true)
         }
         .sheet(item: $pairingSheet) { sheet in
             PairingSheetContent(
@@ -307,9 +357,8 @@ struct RootView: View {
     }
 
     /// `/welcome` is onboarding, not a host-scoped page. Before a host exists it forces the
-    /// welcome screen up; once connected, it goes through the same add-host path as the sidebar's
-    /// Add connection row (`addHost()`), which closes the session first so "Direct connection"
-    /// lands on the connect form instead of returning to the live shell.
+    /// welcome screen up; once connected, it goes through the same additive add-host path as the
+    /// sidebar's Add connection row (`addHost()`), which keeps the live shell up underneath.
     private func openWelcome() {
         if case .connected = model.phase {
             model.addHost()

@@ -180,15 +180,16 @@ final class AppModel {
 
     // MARK: Connecting
 
-    /// Direct form: host/port/TLS, or the Advanced URI when filled.
-    func connect() async {
-        let result = ConnectionURI.parse(connectionURI)
-        let endpoint: DaemonEndpoint
-        let defaultLabel: String
-        // A `tcp://…?password=…` URI carries its own credential; saved on success.
-        var passwordToSave: String?
+    /// What the direct form's fields resolve to.
+    private enum DirectConnectPlan {
+        case endpoint(DaemonEndpoint, label: String, passwordToSave: String?)
+        /// A pairing link: the form hands it to the pairing flow, never dials it here.
+        case relay
+        case failure(String)
+    }
 
-        switch result {
+    private func directConnectPlan() -> DirectConnectPlan {
+        switch ConnectionURI.parse(connectionURI) {
         case .empty:
             let credential = password.isEmpty ? nil : Credential.password(password)
             let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -197,34 +198,66 @@ final class AppModel {
                 (1...65535).contains(portNumber),
                 let built = DaemonEndpoint(
                     host: trimmedHost, port: portNumber, useTLS: useTLS, credential: credential)
-            else {
-                phase = .setup(.failed("That host or port doesn't look right."))
-                return
-            }
-            endpoint = built
-            defaultLabel = trimmedHost
+            else { return .failure("That host or port doesn't look right.") }
+            return .endpoint(built, label: trimmedHost, passwordToSave: nil)
         case .relay:
-            // The connect screen hands a pairing link to the pairing sheet; `connect()` only
-            // ever dials a direct endpoint. A link restored at launch is not dialed either.
-            return
+            return .relay
         case .invalid(let message):
-            phase = .setup(.failed(message))
-            return
+            return .failure(message)
         case .valid(let parsed):
             // A password in the URI overrides the field, the same way the URI overrides host,
             // port and TLS while filled.
             let effectivePassword = parsed.password ?? password
             let credential =
                 effectivePassword.isEmpty ? nil : Credential.password(effectivePassword)
-            passwordToSave = parsed.password
-            endpoint = DaemonEndpoint(url: parsed.url, credential: credential)
-            defaultLabel = parsed.displayHost
+            return .endpoint(
+                DaemonEndpoint(url: parsed.url, credential: credential),
+                label: parsed.displayHost, passwordToSave: parsed.password)
         }
-        let failure = await performConnect(
-            endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
-            passwordToSave: passwordToSave)
-        // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
-        if failure == nil, passwordToSave != nil { connectionURI = "" }
+    }
+
+    /// Direct form: host/port/TLS, or the Advanced URI when filled.
+    func connect() async {
+        switch directConnectPlan() {
+        case .relay:
+            // The connect screen hands a pairing link to the pairing sheet; `connect()` only
+            // ever dials a direct endpoint. A link restored at launch is not dialed either.
+            return
+        case .failure(let message):
+            phase = .setup(.failed(message))
+        case .endpoint(let endpoint, let defaultLabel, let passwordToSave):
+            let failure = await performConnect(
+                endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
+                passwordToSave: passwordToSave)
+            // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
+            if failure == nil, passwordToSave != nil { connectionURI = "" }
+        }
+    }
+
+    /// The direct form over a live shell (Settings → Hosts → Add host, Host detail → Add route).
+    /// The shell and every connected host stay up; a failure is reported to the sheet instead of
+    /// replacing the screen, and a success attaches the host additively (its route merges into
+    /// an existing saved row for the same daemon).
+    func connectAddedHost() async {
+        addHostStatus = .connecting
+        switch directConnectPlan() {
+        case .relay:
+            // The sheet's Advanced field routes pairing links through its `onRelayLink`.
+            addHostStatus = .idle
+        case .failure(let message):
+            addHostStatus = .failed(message)
+        case .endpoint(let endpoint, let defaultLabel, let passwordToSave):
+            let failure = await performConnect(
+                endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
+                passwordToSave: passwordToSave, additive: true)
+            if let failure {
+                addHostStatus = .failed(Self.describe(failure))
+            } else {
+                if passwordToSave != nil { connectionURI = "" }
+                addHostStatus = .idle
+                addHostDirectRequested = false
+            }
+        }
     }
 
     /// A tap on a saved host: reuse its live session, or connect it and preselect its details.
@@ -330,7 +363,7 @@ final class AppModel {
     @discardableResult
     private func performConnect(
         endpoint: DaemonEndpoint, defaultLabel: String, existingSavedID: UUID?,
-        relayOffer: ConnectionOffer? = nil, passwordToSave: String? = nil
+        relayOffer: ConnectionOffer? = nil, passwordToSave: String? = nil, additive: Bool = false
     ) async -> ConnectionError? {
         // A failed switch or add-host attempt must put the live shell back, not strand the app on
         // the connect screen. Capture what was on screen before the attempt.
@@ -339,8 +372,11 @@ final class AppModel {
         // The shell is replaced (or restored) by the time this returns, so the background hosts'
         // delivery and presence set is recomputed exactly once for the new rendered session.
         defer { syncBackgroundSessionServices() }
-        phase = .setup(.connecting)
-        directoryWatch?.cancel()
+        // An additive attempt (Settings → Add host) keeps the shell mounted while it dials.
+        if !additive {
+            phase = .setup(.connecting)
+            directoryWatch?.cancel()
+        }
         let connection = DaemonConnection(
             endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion)
         do {
@@ -416,16 +452,18 @@ final class AppModel {
             {
                 relayPasswordRequest = RelayPasswordRequest(offer: relayOffer, savedID: savedID)
                 restorePrimary(previousPrimary, hostID: previousHostID)
-                if fleet.primary == nil { phase = .setup(.idle) }
+                if !additive, fleet.primary == nil { phase = .setup(.idle) }
                 return error
             }
             restorePrimary(
-                previousPrimary, hostID: previousHostID, failure: Self.describe(error))
+                previousPrimary, hostID: previousHostID,
+                failure: additive ? nil : Self.describe(error))
             return error
         } catch {
             connection.disconnect()
             restorePrimary(
-                previousPrimary, hostID: previousHostID, failure: error.localizedDescription)
+                previousPrimary, hostID: previousHostID,
+                failure: additive ? nil : error.localizedDescription)
             return .transport(error.localizedDescription)
         }
     }
@@ -466,16 +504,20 @@ final class AppModel {
         refreshHostContext()
     }
 
-    /// "Add host…": the direct form needs the connect screen, so this still closes the current
-    /// sessions and opens the form with the add-host methods sheet up. Scan/paste pairing from
-    /// the shell already works without disconnecting. Making Direct additive is the next change.
+    /// "Add host…" / "Add route": additive, from the shell or from Settings. It presents the
+    /// connection methods over the live shell; scan/paste already never dropped the session, and
+    /// Direct opens the form as its own sheet (`addHostDirectRequested`) instead of tearing the
+    /// shell down to reach the connect screen.
     func addHost() {
-        disconnect()
         addHostRequested = true
     }
 
     /// RootView shows the add-host methods sheet while true.
     var addHostRequested = false
+    /// RootView shows the direct connect form as a sheet over the live shell while true.
+    var addHostDirectRequested = false
+    /// The additive direct form's status; kept off `phase` so a failure never replaces the shell.
+    var addHostStatus: ConnectView.Status = .idle
 
     /// Switch host: reuse the host's live session when it has one. Only a saved host that has
     /// never connected goes through the connect screen.
