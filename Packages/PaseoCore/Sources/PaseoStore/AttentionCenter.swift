@@ -9,6 +9,9 @@ public struct AttentionTarget: Sendable, Hashable {
     public enum Kind: String, Sendable, Hashable {
         case agent
         case terminal
+        /// A notification a plugin asked its daemon to deliver. A tap has nowhere to go in this
+        /// client (it never renders plugin UI), but the notification still respects the switches.
+        case plugin
     }
 
     public let kind: Kind
@@ -16,16 +19,18 @@ public struct AttentionTarget: Sendable, Hashable {
     /// The daemon that owns the target. Agent and terminal ids are only unique within a daemon,
     /// so a notification must carry its host to route a tap or an action to the right one.
     public let serverID: String?
+    public let pluginId: String?
     public let workspaceId: String?
     public let terminalId: String?
 
     public init(
-        kind: Kind, agentId: String? = nil, serverID: String? = nil,
+        kind: Kind, agentId: String? = nil, serverID: String? = nil, pluginId: String? = nil,
         workspaceId: String? = nil, terminalId: String? = nil
     ) {
         self.kind = kind
         self.agentId = agentId
         self.serverID = serverID
+        self.pluginId = pluginId
         self.workspaceId = workspaceId
         self.terminalId = terminalId
     }
@@ -43,12 +48,17 @@ public struct AttentionTarget: Sendable, Hashable {
             kind: .terminal, serverID: serverID, workspaceId: workspaceId, terminalId: terminalId)
     }
 
+    public static func plugin(_ pluginId: String, serverID: String? = nil) -> AttentionTarget {
+        AttentionTarget(kind: .plugin, serverID: serverID, pluginId: pluginId)
+    }
+
     /// The notification `userInfo` payload. Flat strings only: `UNNotificationContent.userInfo`
     /// is `[AnyHashable: Any]`, and flat keys survive a JSON round trip unchanged.
     public var userInfo: [String: String] {
         var info = ["kind": kind.rawValue]
         if let agentId, !agentId.isEmpty { info["agentId"] = agentId }
         if let serverID, !serverID.isEmpty { info["serverID"] = serverID }
+        if let pluginId, !pluginId.isEmpty { info["pluginId"] = pluginId }
         if let workspaceId, !workspaceId.isEmpty { info["workspaceId"] = workspaceId }
         if let terminalId, !terminalId.isEmpty { info["terminalId"] = terminalId }
         return info
@@ -60,6 +70,7 @@ public struct AttentionTarget: Sendable, Hashable {
         guard let rawKind = userInfo["kind"], let kind = Kind(rawValue: rawKind) else { return nil }
         let agentId = Self.trimmed(userInfo["agentId"])
         let serverID = Self.trimmed(userInfo["serverID"])
+        let pluginId = Self.trimmed(userInfo["pluginId"])
         let workspaceId = Self.trimmed(userInfo["workspaceId"])
         let terminalId = Self.trimmed(userInfo["terminalId"])
         switch kind {
@@ -71,6 +82,9 @@ public struct AttentionTarget: Sendable, Hashable {
             self.init(
                 kind: .terminal, serverID: serverID, workspaceId: workspaceId,
                 terminalId: terminalId)
+        case .plugin:
+            guard let pluginId else { return nil }
+            self.init(kind: .plugin, serverID: serverID, pluginId: pluginId)
         }
     }
 
@@ -271,6 +285,8 @@ public struct AttentionIntent: Identifiable, Sendable, Equatable {
     public var agentId: String? { target.agentId }
     public var workspaceId: String? { target.workspaceId }
     public var terminalId: String? { target.terminalId }
+    /// The plugin whose switches govern a plugin notification; nil for built-in events.
+    public var pluginId: String? { target.pluginId }
 }
 
 extension AttentionIntent {
@@ -377,6 +393,22 @@ public final class AttentionCenter {
             reason: Self.terminalReason(terminal.reason),
             createdAt: Date()
         )
+        return enqueue(intent)
+    }
+
+    /// Handles one `plugin.notification`. The per-plugin switches are applied at delivery
+    /// (`AttentionNotificationKeys.Plugin.shouldDeliver`); the daemon's `shouldNotify` is
+    /// honoured here first, as upstream's `deliverPluginOsNotification` does.
+    @discardableResult
+    public func receive(plugin notification: PluginNotification) -> AttentionIntent? {
+        guard notification.shouldNotify else { return nil }
+        let intent = AttentionIntent(
+            id: "plugin:\(notification.pluginId):\(notification.notificationId)",
+            target: .plugin(notification.pluginId, serverID: notification.serverId ?? serverID),
+            title: notification.title,
+            body: notification.body,
+            reason: "plugin",
+            createdAt: Date())
         return enqueue(intent)
     }
 

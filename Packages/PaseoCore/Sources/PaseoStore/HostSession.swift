@@ -744,6 +744,14 @@ public final class HostSession {
                     workspaceId: payload.workspaceId
                         ?? terminals.workspaceId(forTerminal: payload.terminalId))
             }
+        case "plugin.notification":
+            // Settings → Notifications → Plugins governs delivery at post time. The payload's
+            // open target is not decoded: this client has no plugin surfaces to render.
+            if let payload = try? decoder.decode(
+                SessionPayloadEnvelope<PluginNotification>.self, from: raw
+            ).payload {
+                attention.receive(plugin: payload)
+            }
         case "audio_output":
             if let payload = try? decoder.decode(
                 SessionPayloadEnvelope<AudioOutputPayload>.self, from: raw

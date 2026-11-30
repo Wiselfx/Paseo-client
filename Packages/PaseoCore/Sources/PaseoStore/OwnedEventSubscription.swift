@@ -30,6 +30,7 @@ public final class OwnedEventSubscription {
         "agent_permission_resolved",
         "script_status_update",
         "terminal_attention_required",
+        "plugin.notification",
         "agent.provider_subagents.update",
         "status.daemon_config_changed",
         "status.plugin_catalog_changed",

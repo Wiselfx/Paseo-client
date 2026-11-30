@@ -492,6 +492,10 @@ public struct ShellView: View {
             panelTerminalId = target.terminalId
             select(agent.id)
             drawer.open(.panel)
+        case .plugin:
+            // Plugin notifications are delivered, but this client never renders plugin-provided
+            // UI, so a tap only dismisses (the drawer is already closed above).
+            return
         }
     }
 
