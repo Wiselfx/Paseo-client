@@ -921,6 +921,10 @@ struct ComposerView: View {
             Task { @MainActor in
                 await dictation.finish(keepingDraft: true)
                 sendAfterDictationPending = false
+                // A finish that failed (stream error, timeout) reports through the overlay and
+                // leaves the mirrored partial in the draft; sending it would ship text the host
+                // never transcribed. Upstream only auto-sends from a successful transcript.
+                guard dictation.failure == nil, !dictation.isProcessing else { return }
                 sendNow(behavior: behavior)
             }
             return
