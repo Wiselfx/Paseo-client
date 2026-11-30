@@ -113,6 +113,9 @@ struct ComposerView: View {
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
     @Environment(\.chatMentionAction) private var chatMentionAction
+    /// Opens this window's workspace panel on Changes (the review pill), without touching another
+    /// window showing the same workspace.
+    @Environment(\.openWorkspaceChanges) private var openWorkspaceChanges
     @Environment(\.shellDrawer) private var shellDrawer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(DefaultSendBehavior.storageKey) private var defaultSend = DefaultSendBehavior.steer.rawValue
@@ -1070,19 +1073,11 @@ struct ComposerView: View {
 
     /// The review pill's tap opens the workspace Changes page, where the comments are edited
     /// (upstream's `composer.attachments.openReview`). The page remembers the comparison it was
-    /// last shown with, so a review made in "vs base" reopens on that diff. Works from a draft too.
+    /// last shown with, so a review made in "vs base" reopens on that diff. Works from a draft too:
+    /// the shell's scene-local request opens Changes in this window's panel, and another window
+    /// showing the same workspace keeps its own tab.
     private func openReview() {
-        let workspaceId = store?.agent?.workspaceId ?? draftSession?.workspaceId
-        guard let workspaceId else { return }
-        if let onOpenChanges = controller?.onOpenChanges {
-            // A conversation: the shell's scene-local request opens Changes in this window's
-            // panel, leaving another window on the same workspace alone.
-            onOpenChanges()
-        } else {
-            // A draft has no conversation controller to route through; ask the panel directly.
-            WorkspacePanel.requestPage(.changes, workspaceId: workspaceId)
-        }
-        shellDrawer?.open(.panel)
+        openWorkspaceChanges?()
     }
 
     private func pasteImageFromClipboard() {

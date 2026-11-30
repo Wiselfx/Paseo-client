@@ -6,6 +6,9 @@ import SwiftUI
 /// composer can reset it after consuming. Internal so the composer can see it.
 extension EnvironmentValues {
     @Entry var composerFocusRequested: Binding<Bool> = .constant(false)
+    /// Asks this window's panel to show Changes and slides it in. Scene-local: two windows may
+    /// show the same workspace, and one window's review pill must not retab the other's panel.
+    @Entry var openWorkspaceChanges: (() -> Void)?
 }
 /// The app after connecting: a drawer of workspaces and their agents on the left, the selected
 /// agent's conversation in the middle, and the workspace panel pushed over both from the right
@@ -249,6 +252,14 @@ public struct ShellView: View {
             hostSwitch: hostSwitch.map { ObjectIdentifier($0) })
     }
 
+    /// Asks this window's panel for Changes, then slides it in. Scene-local: another window
+    /// showing the same workspace keeps its own tab. Used by the chat's diff track and the
+    /// composer's review pill (through `\.openWorkspaceChanges`), draft or conversation alike.
+    private func showWorkspaceChanges() {
+        panelPageRequest = .changes
+        drawer.open(.panel)
+    }
+
     private var sidebar: AnyView {
         root(
             PaseoSidebar(
@@ -279,12 +290,7 @@ public struct ShellView: View {
                         store: conversation,
                         onOpenSidebar: { drawer.toggle(.sidebar) },
                         onOpenPanel: { drawer.open(.panel) },
-                        onOpenChanges: {
-                            // Ask this window's panel for Changes, then slide it in. Scene-local:
-                            // another window showing the same workspace keeps its own tab.
-                            panelPageRequest = .changes
-                            drawer.open(.panel)
-                        },
+                        onOpenChanges: showWorkspaceChanges,
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
                         onOpenAgent: { agentId in select(agentId) },
@@ -324,7 +330,9 @@ public struct ShellView: View {
             .environment(\.composerFocusRequested, $composerFocusRequested)
             // "Add to chat" from the panel lands here: the composer consumes the request and
             // adds the workspace-file pill to its own tray (conversation or draft).
-            .environment(\.chatMentionAction, mentionAction))
+            .environment(\.chatMentionAction, mentionAction)
+            // The review pill (conversation or draft) opens Changes in this window's panel.
+            .environment(\.openWorkspaceChanges, showWorkspaceChanges))
     }
 
     private var panel: AnyView {
