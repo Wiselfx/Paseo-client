@@ -42,6 +42,35 @@ extension Array where Element == MarkdownInline {
         }
         return found
     }
+
+    /// Whether the run holds a web link anywhere (nested marks included), mixed with text or not.
+    /// The paragraph renderer uses this to pick the `UITextView` path for the runs
+    /// `soleLinkTarget` cannot serve (CH30).
+    var containsWebLink: Bool {
+        contains { inline in
+            switch inline {
+            case .link(let destination, _):
+                guard let url = URL(string: destination) else { return false }
+                return url.scheme == "http" || url.scheme == "https"
+            case .emphasis(let children), .strong(let children), .strikethrough(let children):
+                return children.containsWebLink
+            default:
+                return false
+            }
+        }
+    }
+}
+
+/// Copies a link's destination the way both link menus do: through the host when there is one,
+/// otherwise the pasteboard plus the copy haptic, and always confirmed with the toast.
+@MainActor
+func copyMarkdownLink(_ destination: String, richActions: RichActions?, toast: ToastCenter?) {
+    if let richActions {
+        richActions.copyText(destination)
+    } else {
+        Clipboard.copy(destination)
+    }
+    toast?.show("Link copied")
 }
 
 /// CH30: the long-press menu on a run of prose that is a single web link — Open and Copy Link.
@@ -66,12 +95,7 @@ struct MarkdownLinkMenu: ViewModifier {
     }
 
     @MainActor private func copy(_ text: String) {
-        if let richActions {
-            richActions.copyText(text)
-        } else {
-            Clipboard.copy(text)
-        }
-        toast?.show("Link copied")
+        copyMarkdownLink(text, richActions: richActions, toast: toast)
     }
 }
 
