@@ -460,6 +460,10 @@ public struct ShellView: View {
     private func handleNotificationTarget() {
         guard let target = notificationTarget else { return }
         notificationTarget = nil
+        // Agent and terminal ids are only unique within a daemon. A tap for another live host's
+        // target makes that host primary first, keeping the target pending so the new shell
+        // routes it there; selecting it on this host could open a different agent entirely.
+        if routeNotificationTargetToItsHost(target) { return }
         drawer.close()
         switch target.kind {
         case .agent:
@@ -489,6 +493,25 @@ public struct ShellView: View {
             select(agent.id)
             drawer.open(.panel)
         }
+    }
+
+    /// Switches primary to the notification's own live host and returns true, leaving the target
+    /// pending for that host's shell. Only a host the fleet already has live is switched: a saved
+    /// host that is not connected falls back to the current shell rather than re-trying a failed
+    /// connect from `shellDidAppear`.
+    private func routeNotificationTargetToItsHost(_ target: AttentionTarget) -> Bool {
+        guard let serverID = target.serverID, !serverID.isEmpty,
+            serverID != session.serverInfo?.serverId,
+            let fleet = hostFleet,
+            let host = fleet.hosts.first(where: {
+                ($0.serverID ?? fleet.session(for: $0.id)?.serverInfo?.serverId) == serverID
+            }),
+            fleet.session(for: host.id) != nil,
+            host.id != fleet.primaryHostID
+        else { return false }
+        notificationTarget = target
+        hostSwitch?.switchTo(host.id)
+        return true
     }
 
     /// Routes one `paseo://` navigation link through the same selection path the sidebar uses.

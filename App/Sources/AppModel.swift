@@ -1125,20 +1125,31 @@ final class AppModel {
     private var lastDirectoryProjection: [AgentDirectoryEntry] = []
     private var lastDirectoryAttention: [String] = []
 
-    /// The latest simple permission request for an agent, plus the daemon server
-    /// id to answer on. Backs the notification action provider (G19). Searches every connected
-    /// host, because the notification can belong to an agent on a background host.
-    func latestSimplePermissionRequest(for agentId: String) -> (AgentPermissionRequest, String)? {
-        for host in fleet.orderedHosts {
-            guard let session = fleet.session(for: host.id),
-                session.agents.contains(where: { $0.id == agentId })
-            else { continue }
-            let store = session.conversation(for: agentId)
+    /// The latest simple permission request for an agent, plus the daemon server id to answer on.
+    /// Backs the notification action provider (G19). The notification's host narrows the search
+    /// (agent ids are only unique within a daemon); without one, every connected host is searched
+    /// as before, because a background host's notification can still arrive from an older build.
+    func latestSimplePermissionRequest(
+        for agentId: String, hostServerID: String? = nil
+    ) -> (AgentPermissionRequest, String)? {
+        let candidates: [(session: HostSession, serverID: String)]
+        if let hostServerID, !hostServerID.isEmpty {
+            guard let session = fleetSession(forServerID: hostServerID) else { return nil }
+            candidates = [(session, hostServerID)]
+        } else {
+            candidates = fleet.orderedHosts.compactMap { host in
+                guard let session = fleet.session(for: host.id) else { return nil }
+                let serverID = host.serverID ?? session.serverInfo?.serverId ?? ""
+                return serverID.isEmpty ? nil : (session, serverID)
+            }
+        }
+        for candidate in candidates {
+            guard candidate.session.agents.contains(where: { $0.id == agentId }) else { continue }
+            let store = candidate.session.conversation(for: agentId)
             guard let request = store.pendingPermissions.last(where: {
                 PermissionNotificationMapping.actions(for: $0) != nil
             }) else { continue }
-            let serverID = host.serverID ?? session.serverInfo?.serverId ?? ""
-            if !serverID.isEmpty { return (request, serverID) }
+            return (request, candidate.serverID)
         }
         return nil
     }

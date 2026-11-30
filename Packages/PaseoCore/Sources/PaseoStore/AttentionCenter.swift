@@ -13,22 +13,34 @@ public struct AttentionTarget: Sendable, Hashable {
 
     public let kind: Kind
     public let agentId: String?
+    /// The daemon that owns the target. Agent and terminal ids are only unique within a daemon,
+    /// so a notification must carry its host to route a tap or an action to the right one.
+    public let serverID: String?
     public let workspaceId: String?
     public let terminalId: String?
 
-    public init(kind: Kind, agentId: String? = nil, workspaceId: String? = nil, terminalId: String? = nil) {
+    public init(
+        kind: Kind, agentId: String? = nil, serverID: String? = nil,
+        workspaceId: String? = nil, terminalId: String? = nil
+    ) {
         self.kind = kind
         self.agentId = agentId
+        self.serverID = serverID
         self.workspaceId = workspaceId
         self.terminalId = terminalId
     }
 
-    public static func agent(_ agentId: String, workspaceId: String? = nil) -> AttentionTarget {
-        AttentionTarget(kind: .agent, agentId: agentId, workspaceId: workspaceId)
+    public static func agent(
+        _ agentId: String, serverID: String? = nil, workspaceId: String? = nil
+    ) -> AttentionTarget {
+        AttentionTarget(kind: .agent, agentId: agentId, serverID: serverID, workspaceId: workspaceId)
     }
 
-    public static func terminal(_ terminalId: String, workspaceId: String? = nil) -> AttentionTarget {
-        AttentionTarget(kind: .terminal, workspaceId: workspaceId, terminalId: terminalId)
+    public static func terminal(
+        _ terminalId: String, serverID: String? = nil, workspaceId: String? = nil
+    ) -> AttentionTarget {
+        AttentionTarget(
+            kind: .terminal, serverID: serverID, workspaceId: workspaceId, terminalId: terminalId)
     }
 
     /// The notification `userInfo` payload. Flat strings only: `UNNotificationContent.userInfo`
@@ -36,6 +48,7 @@ public struct AttentionTarget: Sendable, Hashable {
     public var userInfo: [String: String] {
         var info = ["kind": kind.rawValue]
         if let agentId, !agentId.isEmpty { info["agentId"] = agentId }
+        if let serverID, !serverID.isEmpty { info["serverID"] = serverID }
         if let workspaceId, !workspaceId.isEmpty { info["workspaceId"] = workspaceId }
         if let terminalId, !terminalId.isEmpty { info["terminalId"] = terminalId }
         return info
@@ -46,15 +59,18 @@ public struct AttentionTarget: Sendable, Hashable {
     public init?(userInfo: [String: String]) {
         guard let rawKind = userInfo["kind"], let kind = Kind(rawValue: rawKind) else { return nil }
         let agentId = Self.trimmed(userInfo["agentId"])
+        let serverID = Self.trimmed(userInfo["serverID"])
         let workspaceId = Self.trimmed(userInfo["workspaceId"])
         let terminalId = Self.trimmed(userInfo["terminalId"])
         switch kind {
         case .agent:
             guard let agentId else { return nil }
-            self.init(kind: .agent, agentId: agentId, workspaceId: workspaceId)
+            self.init(kind: .agent, agentId: agentId, serverID: serverID, workspaceId: workspaceId)
         case .terminal:
             guard let terminalId else { return nil }
-            self.init(kind: .terminal, workspaceId: workspaceId, terminalId: terminalId)
+            self.init(
+                kind: .terminal, serverID: serverID, workspaceId: workspaceId,
+                terminalId: terminalId)
         }
     }
 
@@ -292,6 +308,9 @@ public final class AttentionCenter {
     /// The agent the user is looking at, or nil while the app is backgrounded. The shell keeps
     /// this current from the scene phase and the selected conversation.
     public private(set) var focusedAgentId: String?
+    /// The daemon this centre belongs to. Set from the session's `server_info` so every intent
+    /// carries the host its agent/terminal id is only unique within.
+    public private(set) var serverID: String?
 
     /// Last attention timestamp accepted per intent id, for out-of-order and duplicate events.
     private var lastEventAt: [String: Date] = [:]
@@ -302,6 +321,13 @@ public final class AttentionCenter {
     /// no conversation is open).
     public func setFocusedAgent(_ agentId: String?) {
         focusedAgentId = agentId
+    }
+
+    /// Records the owning daemon. Called once per connected `server_info`; a reconnect to the
+    /// same host keeps the id.
+    internal func updateServerID(_ id: String?) {
+        let trimmed = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        serverID = (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
     /// Handles one agent attention event. Returns the queued intent, or nil when the event was
@@ -325,7 +351,7 @@ public final class AttentionCenter {
         let body = Self.nonEmpty(attention.notification?.body) ?? fallback.body
         let intent = AttentionIntent(
             id: intentId,
-            target: .agent(agentId, workspaceId: resolvedWorkspace),
+            target: .agent(agentId, serverID: serverID, workspaceId: resolvedWorkspace),
             title: title,
             body: body,
             reason: attention.reason.rawValue,
@@ -344,7 +370,8 @@ public final class AttentionCenter {
         let resolvedWorkspace = terminal.workspaceId.flatMap(Self.nonEmpty) ?? workspaceId
         let intent = AttentionIntent(
             id: "terminal:\(terminal.terminalId)",
-            target: .terminal(terminal.terminalId, workspaceId: resolvedWorkspace),
+            target: .terminal(
+                terminal.terminalId, serverID: serverID, workspaceId: resolvedWorkspace),
             title: Self.nonEmpty(terminal.title) ?? "Terminal needs attention",
             body: Self.nonEmpty(terminal.body) ?? "A terminal is waiting on you.",
             reason: Self.terminalReason(terminal.reason),

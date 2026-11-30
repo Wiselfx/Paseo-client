@@ -18,10 +18,10 @@ final class NotificationCoordinator {
     /// the store's permission path. Set once at launch by the composition root
     /// (never by a view). Returns whether the daemon confirmed.
     var performPermissionAction: (@MainActor (PendingPermissionAction) async -> Bool)?
-    /// Resolves an agent id to its latest permission request plus the daemon
-    /// server id to answer on (or nil). Set once at launch by the composition
-    /// root, which owns the session.
-    var permissionRequestProvider: ((String) -> (AgentPermissionRequest, String)?)?
+    /// Resolves an agent id (and its notification's host, when known) to its latest permission
+    /// request plus the daemon server id to answer on. Agent ids are only unique within a daemon,
+    /// so the host narrows the search. Set once at launch by the composition root.
+    var permissionRequestProvider: ((String, String?) -> (AgentPermissionRequest, String)?)?
 
     private let proxy: NotificationDelegateProxy
 
@@ -154,7 +154,8 @@ final class NotificationCoordinator {
         let thumbnail = namesAllowed ? thumbnailSource(for: intent) : nil
         if let agentId = intent.target.agentId,
             UserDefaults.standard.bool(forKey: PaseoSettingsKeys.notificationActions),
-            let (request, hostServerID) = permissionRequestProvider?(agentId),
+            let (request, hostServerID) = permissionRequestProvider?(
+                agentId, intent.target.serverID),
             let mapped = PermissionNotificationMapping.actions(for: request),
             intent.reason == "permission"
         {
@@ -202,7 +203,8 @@ final class NotificationCoordinator {
         (remoteURL: String?, daemonPath: String?, workspaceID: String?, fileExtension: String)?
     {
         guard let agentId = intent.target.agentId,
-            let (request, _) = permissionRequestProvider?(agentId),
+            let (request, _) = permissionRequestProvider?(
+                agentId, intent.target.serverID),
             let detail = request.detail
         else { return nil }
         let imageExtensions = ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"]
@@ -241,9 +243,9 @@ final class NotificationCoordinator {
         content.body = "Open the agent to answer."
         content.sound = .default
         content.threadIdentifier = "paseo.attention"
-        content.userInfo = AttentionTarget.agent(agentId, workspaceId: nil).userInfo
+        content.userInfo = AttentionTarget.agent(agentId, serverID: hostServerID).userInfo
         let request = UNNotificationRequest(
-            identifier: "paseo.permission-fallback.\(agentId)", content: content,
+            identifier: "paseo.permission-fallback.\(hostServerID).\(agentId)", content: content,
             trigger: nil)
         Task { try? await UNUserNotificationCenter.current().add(request) }
     }

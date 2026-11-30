@@ -470,6 +470,7 @@ public final class HostSession {
         switch state {
         case .connected(let info):
             serverInfo = info
+            attention.updateServerID(info.serverId)
             agentControl.serverInfoChanged(info)
             schedules.serverInfoChanged(info)
             hostSettings.serverInfoChanged(info)
