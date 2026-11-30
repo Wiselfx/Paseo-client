@@ -15,14 +15,21 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
     /// The run's base face; the theme's body face when nil.
     var font: Font?
     var alignment: MarkdownColumnAlignment = .left
-    let onAction: @MainActor (MarkdownAction) -> Void
+    /// Appearance inputs the text view bakes into its attributed string: resolved `UIFont`s and
+    /// static `UIColor`s. They are part of equality so an appearance change rebuilds the string,
+    /// while a plain re-render (a streamed token elsewhere) does not.
+    var isDark = false
+    var typeSize: DynamicTypeSize = .large
+    var legibilityWeight: LegibilityWeight?
+    let onAction: (MarkdownAction) -> Void
     let onCopy: @MainActor (String) -> Void
 
     /// Equal inputs skip `updateUIView` (a streamed paragraph rebuilds this every token). The
     /// closures are stable host methods, not part of equality, like `ClaudeMarkdownView` (R-2).
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.content == rhs.content && lhs.theme == rhs.theme && lhs.font == rhs.font
-            && lhs.alignment == rhs.alignment
+            && lhs.alignment == rhs.alignment && lhs.isDark == rhs.isDark
+            && lhs.typeSize == rhs.typeSize && lhs.legibilityWeight == rhs.legibilityWeight
     }
 
     func makeCoordinator() -> Coordinator {
@@ -45,6 +52,10 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.delegate = context.coordinator
         view.accessibilityIdentifier = "markdown.linkedText"
+        view.linkTextAttributes = [
+            .foregroundColor: UIColor(theme.link),
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+        ]
         return view
     }
 
@@ -109,7 +120,8 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
                     run.addAttribute(.link, value: url, range: NSRange(location: 0, length: run.length))
                 }
             default:
-                let face = face(for: child, font: font ?? theme.bodyFont, bold: bold, italic: italic)
+                let runFont = proseFace(
+                    for: child, font: font ?? theme.bodyFont, bold: bold, italic: italic)
                 var attributes: [NSAttributedString.Key: Any] = [
                     .foregroundColor: UIColor(theme.foreground)
                 ]
@@ -117,7 +129,7 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
                     attributes[.foregroundColor] = UIColor(theme.inlineCodeForeground)
                     attributes[.inlineCodeFill] = UIColor(theme.inlineCodeBackground)
                 }
-                attributes[.font] = face.resolve(in: context.environment.fontResolutionContext)
+                attributes[.font] = runFont.resolve(in: context.environment.fontResolutionContext)
                     .ctFont as UIFont
                 if strike { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
                 var text = child.plainText
@@ -144,7 +156,7 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
 
     /// The same face `MarkdownInlineText` draws: the run's base for plain text, the code face for
     /// a code span, and a real strong/emphasis face when the mark asks for one (J1 §1).
-    private func face(
+    private func proseFace(
         for child: MarkdownInline, font: Font, bold: Bool, italic: Bool
     ) -> Font {
         if case .code = child { return theme.codeFont }
@@ -153,11 +165,11 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
-        var onAction: @MainActor (MarkdownAction) -> Void
+        var onAction: (MarkdownAction) -> Void
         var onCopy: @MainActor (String) -> Void
 
         init(
-            onAction: @escaping @MainActor (MarkdownAction) -> Void,
+            onAction: @escaping (MarkdownAction) -> Void,
             onCopy: @escaping @MainActor (String) -> Void
         ) {
             self.onAction = onAction

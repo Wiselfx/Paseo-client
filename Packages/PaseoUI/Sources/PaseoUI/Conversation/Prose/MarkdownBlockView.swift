@@ -13,15 +13,19 @@ struct MarkdownBlockView: View {
 
     @Environment(\.richActions) private var richActions
     @Environment(\.toast) private var toast
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
 
     private var theme: ClaudeMarkdownTheme { context.theme }
 
-    /// The link menu's copy, for the `UITextView` path (a mixed run: see `containsWebLink`).
-    @MainActor private func copyLink(_ destination: String) {
-        copyMarkdownLink(destination, richActions: richActions, toast: toast)
-    }
-
     var body: some View {
+        // Captured by value so the copy closure is sendable; the view itself is not.
+        let richActions = self.richActions
+        let toast = self.toast
+        let copyLink: @MainActor @Sendable (String) -> Void = { destination in
+            copyMarkdownLink(destination, richActions: richActions, toast: toast)
+        }
         switch block {
         case .paragraph(let content):
             if content.count == 1, case .image(let image) = content[0],
@@ -33,7 +37,10 @@ struct MarkdownBlockView: View {
                 // the paragraph goes through the text view whose text-item menu can (CH30).
                 MarkdownLinkedText(
                     content: content, theme: theme,
+                    isDark: colorScheme == .dark, typeSize: dynamicTypeSize,
+                    legibilityWeight: legibilityWeight,
                     onAction: context.onAction, onCopy: copyLink)
+                    .equatable()
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 MarkdownInlineText(content: content, theme: theme)
@@ -48,7 +55,10 @@ struct MarkdownBlockView: View {
             if content.containsWebLink, content.soleLinkTarget == nil {
                 MarkdownLinkedText(
                     content: content, theme: theme, font: font,
+                    isDark: colorScheme == .dark, typeSize: dynamicTypeSize,
+                    legibilityWeight: legibilityWeight,
                     onAction: context.onAction, onCopy: copyLink)
+                    .equatable()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
             } else {
