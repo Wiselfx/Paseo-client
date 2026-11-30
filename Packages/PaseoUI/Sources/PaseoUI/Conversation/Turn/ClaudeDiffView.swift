@@ -38,6 +38,15 @@ struct ClaudeDiffView: View {
     @State private var syntaxLines: SyntaxLines?
 
     @Environment(\.colorScheme) private var colorScheme
+    /// The same choice fenced code follows (`ClaudeHighlightedCode`): a diff must not keep the
+    /// One palettes while the code beside it draws the theme the reader picked.
+    @AppStorage(ClaudeSyntaxTheme.storageKey) private var syntaxThemeChoice =
+        ClaudeSyntaxTheme.defaultValue.rawValue
+
+    private var syntaxTheme: ClaudeCodeSyntaxTheme {
+        let choice = ClaudeSyntaxTheme(rawValue: syntaxThemeChoice) ?? .defaultValue
+        return choice.resolved(dark: colorScheme == .dark)
+    }
 
     private var lines: [ClaudeDiffLine] {
         if !parse.parsed || parse.unifiedDiff != unifiedDiff || parse.old != old || parse.new != new
@@ -56,11 +65,11 @@ struct ClaudeDiffView: View {
     }
 
     /// Inputs of the syntax pass. The revision covers the diff and the whitespace preference;
-    /// the colour scheme changes the theme without changing the lines.
+    /// the syntax theme changes the colours without changing the lines.
     private struct HighlightRequest: Equatable {
         let path: String
         let revision: Int
-        let isDark: Bool
+        let theme: ClaudeCodeSyntaxTheme
     }
 
     private struct SyntaxLines {
@@ -69,7 +78,7 @@ struct ClaudeDiffView: View {
     }
 
     private var highlightRequest: HighlightRequest {
-        HighlightRequest(path: path, revision: parse.revision, isDark: colorScheme == .dark)
+        HighlightRequest(path: path, revision: parse.revision, theme: syntaxTheme)
     }
 
     var body: some View {
@@ -129,8 +138,7 @@ struct ClaudeDiffView: View {
     /// and an unsupported one keeps emphasis.
     private func attachSyntax(request: HighlightRequest, lines: [ClaudeDiffLine]) async {
         guard let language = CodeHighlightCore.language(forFile: path) else { return }
-        let theme: ClaudeCodeSyntaxTheme = request.isDark ? .dark : .light
-        let highlighted = await Self.withSyntax(lines, language: language, theme: theme)
+        let highlighted = await Self.withSyntax(lines, language: language, theme: request.theme)
         guard !Task.isCancelled, highlightRequest == request else { return }
         syntaxLines = SyntaxLines(request: request, lines: highlighted)
     }
