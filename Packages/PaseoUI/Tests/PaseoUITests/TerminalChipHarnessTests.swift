@@ -46,6 +46,7 @@ final class TerminalChipHarnessTests: XCTestCase {
         let sharpFraction: Double
         let inkColumns: Int
         let scrollOffset: Double
+        let visibleFraction: Double
     }
 
     private struct Facts {
@@ -138,7 +139,7 @@ final class TerminalChipHarnessTests: XCTestCase {
         let host = UIHostingController(
             rootView: HarnessTerminalChipHost(
                 terminals: Self.terminals, scenario: scenario,
-                selectedId: Self.terminals[1].id, size: size))
+                initialSelectedId: Self.terminals[1].id, size: size))
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         {
@@ -155,19 +156,27 @@ final class TerminalChipHarnessTests: XCTestCase {
         window.layoutIfNeeded()
 
         try await Task.sleep(for: .milliseconds(900))
+        // The rail's layout is fixed per host; only its content offset moves. Snapshot each chip
+        // at offset zero and translate it by the measured offset in later phases, so a scrolling
+        // rail's frames cannot go stale.
+        let barFrames = scenario.style == .bar ? TerminalChipProbe.frames : nil
         var rows = try measureNow(
             window: window, scenario: scenario, sizeName: sizeName, phase: "initial",
-            selectedId: Self.terminals[1].id)
+            selectedId: Self.terminals[1].id, barFrames: barFrames)
 
-        // The same live switch a tap makes: a new root value changes the selection, so the
-        // capsule inserts on the new chip and leaves the old one.
-        host.rootView = HarnessTerminalChipHost(
-            terminals: Self.terminals, scenario: scenario,
-            selectedId: Self.terminals[2].id, size: size)
-        try await Task.sleep(for: .milliseconds(1200))
+        // The same live switch a tap makes: a notification changes the state in the tree, so the
+        // bar's `.onChange` runs its scroll. Measure while it moves, then after it settles.
+        NotificationCenter.default.post(
+            name: .harnessSelectTerminal, object: nil,
+            userInfo: ["id": Self.terminals[2].id])
+        try await Task.sleep(for: .milliseconds(350))
         rows += try measureNow(
-            window: window, scenario: scenario, sizeName: sizeName, phase: "switched",
-            selectedId: Self.terminals[2].id)
+            window: window, scenario: scenario, sizeName: sizeName, phase: "switching",
+            selectedId: Self.terminals[2].id, barFrames: barFrames)
+        try await Task.sleep(for: .milliseconds(1300))
+        rows += try measureNow(
+            window: window, scenario: scenario, sizeName: sizeName, phase: "settled",
+            selectedId: Self.terminals[2].id, barFrames: barFrames)
 
         window.isHidden = true
         window.rootViewController = nil
@@ -177,17 +186,21 @@ final class TerminalChipHarnessTests: XCTestCase {
 
     private func measureNow(
         window: UIWindow, scenario: HarnessChipScenario, sizeName: String, phase: String,
-        selectedId: String
+        selectedId: String, barFrames: [String: CGRect]?
     ) throws -> [Row] {
-        let frames =
-            scenario.style == .bar ? TerminalChipProbe.frames : HarnessChipProbe.frames
+        let frames = barFrames ?? HarnessChipProbe.frames
         let image = Self.render(window)
         let bitmap = image.flatMap(Self.bitmap)
         let scale = Double(image?.scale ?? 1)
-        let scrollOffset = Self.scrollOffset(window)
+        let scroll = Self.scrollView(window)
+        let scrollOffset = scroll.map { Double($0.contentOffset.x) } ?? .nan
+        let viewport = Self.viewport(window, scroll: scroll)
         var rows: [Row] = []
         for terminal in Self.terminals {
-            guard let chipFrame = frames[terminal.id] else { continue }
+            guard let base = frames[terminal.id] else { continue }
+            // The rail's chips keep their layout; the content offset moves them on screen.
+            let offset = scenario.style == .bar && scrollOffset.isFinite ? scrollOffset : 0
+            let chipFrame = base.offsetBy(dx: -CGFloat(offset), dy: 0)
             let textRect = Self.textRect(chipFrame)
             let gradient = bitmap.flatMap { Self.gradient($0, rect: textRect) }
             let facts = Self.layerFacts(in: chipFrame, window: window)
@@ -206,7 +219,8 @@ final class TerminalChipHarnessTests: XCTestCase {
                     p99Grad: gradient?.p99 ?? Double.nan,
                     maxGrad: gradient?.max ?? Double.nan,
                     sharpFraction: gradient?.sharpFraction ?? Double.nan,
-                    inkColumns: gradient?.inkColumns ?? 0, scrollOffset: scrollOffset))
+                    inkColumns: gradient?.inkColumns ?? 0, scrollOffset: scrollOffset,
+                    visibleFraction: Self.visibleFraction(textRect, viewport: viewport)))
         }
         guard !rows.isEmpty else {
             throw HarnessError(description: "no chip frames reported in \(scenario.name)/\(sizeName)")
@@ -214,9 +228,8 @@ final class TerminalChipHarnessTests: XCTestCase {
         return rows
     }
 
-    /// The horizontal rail's content offset in points. A fractional offset composites the chips
-    /// half a pixel off the grid and softens their text even when no layer carries a transform.
-    private static func scrollOffset(_ window: UIWindow) -> Double {
+    /// The rail's scroll view, if any. The chip bar always has one; the plain strips do not.
+    private static func scrollView(_ window: UIWindow) -> UIScrollView? {
         func find(_ view: UIView) -> UIScrollView? {
             if let scroll = view as? UIScrollView { return scroll }
             for subview in view.subviews {
@@ -224,10 +237,22 @@ final class TerminalChipHarnessTests: XCTestCase {
             }
             return nil
         }
-        guard let root = window.rootViewController?.view, let scroll = find(root) else {
-            return .nan
-        }
-        return Double(scroll.contentOffset.x)
+        guard let root = window.rootViewController?.view else { return nil }
+        return find(root)
+    }
+
+    /// The rect the rail can actually show: its scrolling viewport, or the window for a strip.
+    private static func viewport(_ window: UIWindow, scroll: UIScrollView?) -> CGRect {
+        guard let scroll else { return window.bounds }
+        return scroll.convert(scroll.bounds, to: window)
+    }
+
+    private static func visibleFraction(_ rect: CGRect, viewport: CGRect) -> Double {
+        let area = rect.width * rect.height
+        guard area > 0 else { return 0 }
+        let shown = rect.intersection(viewport)
+        guard !shown.isNull, !shown.isEmpty else { return 0 }
+        return Double((shown.width * shown.height) / area)
     }
 
     // MARK: Geometry
@@ -396,7 +421,7 @@ final class TerminalChipHarnessTests: XCTestCase {
         let columns = [
             "scenario", "size", "phase", "chip", "role", "chip frame", "x px", "y px", "x frac",
             "y frac", "content", "glass", "xform", "raster", "opacity", "contentsScale", "contrast",
-            "p99 grad", "max grad", "sharp %", "ink cols", "scroll x",
+            "p99 grad", "max grad", "sharp %", "ink cols", "scroll x", "visible",
         ]
         out += "| " + columns.joined(separator: " | ") + " |\n"
         out += "|" + Array(repeating: "---", count: columns.count).joined(separator: "|") + "|\n"
@@ -407,6 +432,7 @@ final class TerminalChipHarnessTests: XCTestCase {
                 "\(row.glassLayers)", "\(row.nonIdentity)", "\(row.rasterized)", "\(row.lowOpacity)",
                 f(row.contentsScale), f(row.contrast), f(row.p99Grad), f(row.maxGrad),
                 f(row.sharpFraction), "\(row.inkColumns)", f(row.scrollOffset),
+                f(row.visibleFraction),
             ]
             out += "| " + cells.joined(separator: " | ") + " |\n"
         }
@@ -418,15 +444,15 @@ final class TerminalChipHarnessTests: XCTestCase {
             + "than the plain capsule's.\n\n"
         out += "| scenario | size | phase | selected p99 | other p99 | selected/other | static selected p99 | selected/static |\n"
         out += "|---|---|---|---|---|---|---|---|\n"
-        for row in rows where row.role == "selected" {
+        for row in rows where row.role == "selected" && row.visibleFraction >= 0.98 {
             let others = rows.filter {
                 $0.scenario == row.scenario && $0.size == row.size && $0.phase == row.phase
-                    && $0.role == "other" && $0.p99Grad.isFinite
+                    && $0.role == "other" && $0.p99Grad.isFinite && $0.visibleFraction >= 0.98
             }
             let other = others.map(\.p99Grad).reduce(0, +) / Double(max(1, others.count))
             let staticRow = rows.first {
                 $0.scenario == "staticCapsule-animated" && $0.size == row.size
-                    && $0.phase == row.phase && $0.role == "selected"
+                    && $0.phase == row.phase && $0.role == "selected" && $0.p99Grad.isFinite
             }
             let staticP99 = staticRow?.p99Grad ?? .nan
             let selectedOther = other > 0 ? row.p99Grad / other : .nan
@@ -436,26 +462,33 @@ final class TerminalChipHarnessTests: XCTestCase {
                 + "\(f(selectedOther)) | \(f(staticP99)) | \(f(selectedStatic)) |\n"
         }
 
-        let soft = rows.filter {
-            $0.role == "selected" && $0.p99Grad.isFinite && $0.p99Grad < 0.45
+        let clipped = rows.filter { $0.visibleFraction < 0.98 }
+        let visibleSelected = rows.filter {
+            $0.role == "selected" && $0.visibleFraction >= 0.98 && $0.p99Grad.isFinite
         }
+        let soft = visibleSelected.filter { $0.p99Grad < 0.45 }
         let textSeen = rows.filter { $0.inkColumns > 2 }
         out += "\n## Verdict\n\n"
+        out +=
+            "- \(clipped.count) of \(rows.count) label rects are clipped by the rail/window "
+            + "(visible < 98 %); they are excluded from the sharpness verdict.\n"
         if textSeen.isEmpty {
             out += "- the pixel capture did not show text; the sharpness numbers are unavailable.\n"
+        } else if visibleSelected.isEmpty {
+            out += "- no fully visible selected label was measured.\n"
         } else if soft.isEmpty {
-            out += "- every selected label has a p99 normalised gradient of at least 0.45: crisp.\n"
+            out +=
+                "- every fully visible selected label has a p99 normalised gradient of at least "
+                + "0.45: crisp (\(visibleSelected.count) samples).\n"
         } else {
             out +=
-                "- \(soft.count) selected label(s) fall below 0.45: "
+                "- \(soft.count) fully visible selected label(s) fall below 0.45: "
                 + soft.map { "\($0.scenario)/\($0.size)/\($0.phase)" }.joined(separator: ", ")
                 + ".\n"
         }
-        let transformed = rows.filter {
-            $0.role == "selected" && ($0.nonIdentity > 0 || $0.rasterized > 0)
-        }
+        let transformed = visibleSelected.filter { $0.nonIdentity > 0 || $0.rasterized > 0 }
         if transformed.isEmpty {
-            out += "- no selected chip carries a transform or rasterisation.\n"
+            out += "- no fully visible selected chip carries a transform or rasterisation.\n"
         } else {
             out +=
                 "- selected chips transformed or rasterised: "
@@ -509,6 +542,7 @@ final class TerminalChipHarnessTests: XCTestCase {
                 "contrast": number(row.contrast), "p99Grad": number(row.p99Grad),
                 "maxGrad": number(row.maxGrad), "sharpFraction": number(row.sharpFraction),
                 "inkColumns": row.inkColumns, "scrollOffset": number(row.scrollOffset),
+                "visibleFraction": number(row.visibleFraction),
             ]
         }
         return ["note": note, "rows": encoded]
@@ -517,15 +551,37 @@ final class TerminalChipHarnessTests: XCTestCase {
 
 // MARK: - Host
 
+extension Notification.Name {
+    /// The harness asks the hosted strip to choose a terminal, the way a tap would.
+    static let harnessSelectTerminal = Notification.Name("harness.selectTerminal")
+}
+
 struct HarnessTerminalChipHost: View {
     let terminals: [TerminalInfo]
     let scenario: HarnessChipScenario
-    let selectedId: String
     let size: DynamicTypeSize
+
+    @State private var selectedId: String
+
+    init(
+        terminals: [TerminalInfo], scenario: HarnessChipScenario, initialSelectedId: String,
+        size: DynamicTypeSize
+    ) {
+        self.terminals = terminals
+        self.scenario = scenario
+        self.size = size
+        self._selectedId = State(initialValue: initialSelectedId)
+    }
 
     var body: some View {
         HarnessTerminalChipScreen(
             terminals: terminals, scenario: scenario, selectedId: selectedId)
             .dynamicTypeSize(size)
+            // A real in-tree selection change (not a new root value), so the bar's
+            // `.onChange(of: selectedId)` runs its scroll exactly as a tap does.
+            .onReceive(NotificationCenter.default.publisher(for: .harnessSelectTerminal)) { note in
+                guard let id = note.userInfo?["id"] as? String else { return }
+                withAnimation { selectedId = id }
+            }
     }
 }
