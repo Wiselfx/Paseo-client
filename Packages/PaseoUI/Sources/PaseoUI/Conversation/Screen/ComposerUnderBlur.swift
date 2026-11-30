@@ -2,26 +2,24 @@
 import SwiftUI
 
 /// Text that scrolls under the composer dissolves instead of showing sharp around the card: a
-/// material that fades in behind the card and runs down through the home-indicator strip. It
+/// backdrop that fades in behind the card and runs down through the home-indicator strip. It
 /// sits behind the bar, so it follows the composer's growth and the keyboard, and it never
 /// takes a touch.
 ///
-/// It stops at the bar's top edge: transcript lines above the composer stay sharp (an earlier
-/// 28 pt lead softened them, which hid the message the user was reading). In dark mode the
-/// material reads brighter than the canvas, so a canvas wash pulls it back towards the theme
-/// instead of leaving a grey band under the card.
+/// It stops at the bar's top edge, so transcript lines above the composer stay sharp (an earlier
+/// 28 pt lead softened them, which hid the message the user was reading).
+///
+/// In dark mode the backdrop is the canvas itself, not a material. A system material composites
+/// the light transcript text into a grey haze, and the haze still reads brighter than the canvas
+/// after a 50 % canvas wash; over Pure black it is more obvious again. An opaque canvas fade
+/// cannot read lighter than the chat in either variant. Light keeps the frosted material: the
+/// light canvas does not lift it, so the light look is unchanged.
 struct ComposerUnderBlur: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Rectangle()
-            .fill(.ultraThinMaterial)
-            // Re-tint the material to the canvas in dark mode (the light material is already
-            // close to the canvas). Clear in light, so the light look is unchanged.
-            .overlay {
-                Rectangle()
-                    .fill(Palette.background.opacity(colorScheme == .dark ? 0.5 : 0))
-            }
+            .fill(backdrop)
             .mask {
                 LinearGradient(
                     stops: [
@@ -34,6 +32,16 @@ struct ComposerUnderBlur: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+
+    /// Dark and Pure black: the canvas, so the band can never read lighter than the chat. Light:
+    /// the system material.
+    private var backdrop: AnyShapeStyle {
+        if colorScheme == .dark {
+            AnyShapeStyle(Palette.background)
+        } else {
+            AnyShapeStyle(.ultraThinMaterial)
+        }
     }
 }
 #endif
