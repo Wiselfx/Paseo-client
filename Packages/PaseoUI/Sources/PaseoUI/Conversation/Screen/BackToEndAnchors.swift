@@ -16,8 +16,8 @@ struct BackToEndAnchors {
 }
 
 struct BackToEndAnchorKey: PreferenceKey {
-    // `Anchor` is not known to be Sendable; the value is never mutated through the key.
-    nonisolated(unsafe) static var defaultValue = BackToEndAnchors()
+    // Computed, so no shared mutable state: `Anchor` is not known to be Sendable.
+    static var defaultValue: BackToEndAnchors { BackToEndAnchors() }
 
     static func reduce(value: inout BackToEndAnchors, nextValue: () -> BackToEndAnchors) {
         let next = nextValue()
