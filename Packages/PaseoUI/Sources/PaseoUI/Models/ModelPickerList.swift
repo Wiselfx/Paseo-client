@@ -34,14 +34,6 @@ struct ModelPickerList: View {
 
     @State private var query = ""
 
-    private var results: [AgentModelDefinition] {
-        ModelPickerSearch.ranked(models, providerLabel: providerLabel, query: query)
-    }
-
-    private var matchingProfiles: [AgentProfile] {
-        ModelPickerSearch.rankedProfiles(profiles, query: query)
-    }
-
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -51,6 +43,13 @@ struct ModelPickerList: View {
     }
 
     var body: some View {
+        // Rank and group once per body: the branches below read these several times, and each
+        // computed call would sort/filter the whole catalogue again.
+        let results = ModelPickerSearch.ranked(models, providerLabel: providerLabel, query: query)
+        let matchingProfiles = ModelPickerSearch.rankedProfiles(profiles, query: query)
+        let profilesByModel = Dictionary(
+            grouping: profiles.filter { !($0.model ?? "").isEmpty }
+        ) { ModelPickerModelList.profileKey(provider: $0.provider, model: $0.model ?? "") }
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: Space.md) {
@@ -69,7 +68,7 @@ struct ModelPickerList: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, Space.lg)
                             }
-                            modelList(results)
+                            modelList(results, profilesByModel: profilesByModel)
                         }
                         if matchingProfiles.isEmpty && results.isEmpty {
                             noMatches
@@ -89,7 +88,7 @@ struct ModelPickerList: View {
                         if models.isEmpty {
                             emptyModels
                         } else {
-                            modelList(results)
+                            modelList(results, profilesByModel: profilesByModel)
                             if let note {
                                 Text(note)
                                     .font(.paseo(.footnote))
@@ -107,9 +106,11 @@ struct ModelPickerList: View {
         }
     }
 
-    private func modelList(_ rows: [AgentModelDefinition]) -> some View {
+    private func modelList(
+        _ rows: [AgentModelDefinition], profilesByModel: [String: [AgentProfile]]
+    ) -> some View {
         ModelPickerModelList(
-            models: rows, selectedId: selectedId, profiles: profiles, catalog: catalog,
+            models: rows, selectedId: selectedId, profilesByModel: profilesByModel, catalog: catalog,
             onPick: onPick, onCreateProfile: onCreateProfileFromModel,
             onEditProfile: onEditProfileFromModel, onEditProfiles: onEditProfiles)
     }
