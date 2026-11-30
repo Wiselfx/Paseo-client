@@ -42,6 +42,10 @@ struct ComposerTracksBar: View {
             }
             // One pill's height (36 + 2 × Space.xs), empty or not, so the inset never changes.
             .frame(minHeight: 44)
+            // "Back to the end" clears the pills when there are any (zero width when there are none).
+            .anchorPreference(key: BackToEndAnchorKey.self, value: .bounds) {
+                BackToEndAnchors(pills: $0)
+            }
             .padding(.horizontal, Space.lg)
         }
         .scrollIndicators(.hidden)

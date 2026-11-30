@@ -123,4 +123,103 @@ import Testing
         state.reset()
         #expect(!state.isShowing)
     }
+
+    // MARK: Auto-hide
+
+    /// Offered but not interacting is not drawn: the button waits for a scroll.
+    @Test func awakeAndOfferedAreSeparateQuestions() {
+        var state = BackToEndState()
+        #expect(!state.isVisible)
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        #expect(state.isShowing)
+        #expect(state.isVisible)
+        let generation = state.restGeneration
+        state.scrollRested()
+        #expect(state.restGeneration != generation)
+        #expect(state.restElapsed(generation: state.restGeneration))
+        #expect(state.isShowing)
+        #expect(!state.isVisible)
+    }
+
+    @Test func aTimerForAnOldGenerationDoesNothing() {
+        var state = BackToEndState()
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        state.scrollRested()
+        let stale = state.restGeneration
+        state.scrollBegan()
+        state.scrollRested()
+        #expect(!state.restElapsed(generation: stale))
+        #expect(state.isVisible)
+    }
+
+    /// A finger that lands during the rest period cancels it, and a timer that still fires
+    /// mid-drag cannot hide the button under the finger.
+    @Test func aScrollInProgressKeepsItUp() {
+        var state = BackToEndState()
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        state.scrollRested()
+        let generation = state.restGeneration
+        state.scrollBegan()
+        #expect(state.isScrolling)
+        #expect(!state.restElapsed(generation: generation))
+        #expect(!state.restElapsed(generation: state.restGeneration))
+        #expect(state.isVisible)
+    }
+
+    @Test func scrollingAgainBringsItBackWhileStillAway() {
+        var state = BackToEndState()
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        state.scrollRested()
+        _ = state.restElapsed(generation: state.restGeneration)
+        #expect(!state.isVisible)
+        state.scrollBegan()
+        // The per-frame decision while dragging does not hide it.
+        state.update(distanceFromContentBottom: screen * 2 + 30, screen: screen, isFollowing: false)
+        #expect(state.isVisible)
+        state.scrollRested()
+        #expect(state.restElapsed(generation: state.restGeneration))
+        #expect(!state.isVisible)
+    }
+
+    /// Per-frame decisions that change nothing leave the state, generation included, untouched:
+    /// the transcript writes the controller only when the value differs.
+    @Test func unchangedDecisionsDoNotChurnTheState() {
+        var state = BackToEndState()
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        let before = state
+        for step in 0..<20 {
+            state.update(
+                distanceFromContentBottom: screen * 2 + CGFloat(step), screen: screen,
+                isFollowing: false)
+        }
+        #expect(state == before)
+    }
+
+    @Test func comingBackToTheEndLeavesNothingAwake() {
+        var state = BackToEndState()
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        state.scrollBegan()
+        state.update(distanceFromContentBottom: 0, screen: screen, isFollowing: false)
+        #expect(!state.isShowing)
+        #expect(!state.isVisible)
+        // Scrolling away again offers it afresh, awake.
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        #expect(state.isVisible)
+    }
+
+    @Test func theTapAndFindAlsoPutItToSleep() {
+        var state = BackToEndState()
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        state.returnedToEnd()
+        #expect(!state.isVisible)
+        state.update(distanceFromContentBottom: screen * 2, screen: screen, isFollowing: false)
+        #expect(state.isVisible)
+        state.reset()
+        #expect(!state.isVisible)
+        #expect(!state.restElapsed(generation: state.restGeneration))
+    }
+
+    @Test func theRestPeriodIsOneAndAHalfSeconds() {
+        #expect(BackToEndState.restDuration == .milliseconds(1500))
+    }
 }

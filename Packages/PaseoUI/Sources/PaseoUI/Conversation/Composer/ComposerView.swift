@@ -184,6 +184,10 @@ struct ComposerView: View {
             }
             composerCard
         }
+        // "Back to the end" reads where the composer starts (card, menus and queue included).
+        .anchorPreference(key: BackToEndAnchorKey.self, value: .bounds) {
+            BackToEndAnchors(composer: $0)
+        }
         .padding(.horizontal, isDraft && !composerExpanded ? Space.lg : ComposerMetrics.sideInset)
         // Cap the column to the Layout setting and centre it; on a phone the default cap is wider
         // than the pane, so this is a no-op until a narrower custom width is chosen.

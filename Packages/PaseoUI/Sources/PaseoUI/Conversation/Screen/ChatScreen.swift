@@ -64,13 +64,6 @@ public struct ChatScreen: View {
         // D1 §1: the transcript is the screen's base layer; the chrome floats over it in
         // safe-area bars and the system's scroll edge effect is the only background.
         TranscriptView(store: store, controller: controller)
-            // "Back to the end" rides the transcript (J3 §2): the overlay respects the safe area the
-            // bottom chrome and the keyboard contribute, so it sits `Space.sm` above the composer (and
-            // the tracks strip) and moves with the keyboard and the composer's growth.
-            .overlay(alignment: .bottom) {
-                TranscriptBackToEndButton(controller: controller)
-                    .padding(.bottom, Space.sm)
-            }
             // Maximum chat area: no bar anywhere. A short fade keeps the status bar readable, and a
             // blur strip sits under the composer card only (user directive; upstream: none).
             .overlay(alignment: .top) { statusBarFade }
@@ -79,6 +72,13 @@ public struct ChatScreen: View {
             // `ComposerUnderBlur`; the transcript draws no system edge of its own.
             .safeAreaInset(edge: .top) { topChrome }
             .safeAreaInset(edge: .bottom) { bottomChrome }
+            // "Back to the end" is an overlay on the whole screen, placed from the anchors the
+            // bottom chrome publishes: centred, a fixed gap above the composer (or the tracks pills),
+            // moving with the keyboard and the composer's growth. It takes touches on its own frame
+            // only. Declared after the insets so it is not part of the transcript's safe-area region.
+            .overlayPreferenceValue(BackToEndAnchorKey.self) { anchors in
+                TranscriptBackToEndButton(controller: controller, anchors: anchors)
+            }
             // No background here: the shell's rounded card (`EdgeDrawerCard`) is the canvas, so
             // the corners stay display-radius when the card is pushed aside (UX-SPEC §1.1).
             .foregroundStyle(Palette.ink)
@@ -158,7 +158,7 @@ public struct ChatScreen: View {
     }
 
     /// The bottom bar: the tracks strip and the composer, both clear behind their own cards, so
-    /// the transcript runs under them (D1 §1). "Back to the end" is an overlay on the transcript.
+    /// the transcript runs under them (D1 §1). "Back to the end" reads where they start.
     private var bottomChrome: some View {
         VStack(spacing: 0) {
             ComposerTracksBar(store: store, controller: controller)

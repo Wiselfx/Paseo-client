@@ -814,9 +814,19 @@ final class TranscriptEngine: NSObject {
             controller.isFollowing = true
         }
         decideBackToEnd(m, controller: controller)
+        publishBackToEnd(controller) { $0.scrollRested() }
         settleHistoryStart()
         loadOlderIfNeeded(m)
         prewarmWebOnce()
+    }
+
+    /// One event on the button's state (a scroll began, a scroll rested), written once.
+    private func publishBackToEnd(
+        _ controller: ChatController, _ change: (inout BackToEndState) -> Void
+    ) {
+        var state = controller.backToEnd
+        change(&state)
+        if controller.backToEnd != state { controller.backToEnd = state }
     }
 
     private func decideBackToEnd(_ m: Metrics, controller: ChatController) {
@@ -1382,6 +1392,7 @@ extension TranscriptEngine: UICollectionViewDelegate, UIGestureRecognizerDelegat
         if let controller {
             if controller.isFollowing { controller.isFollowing = false }
             if controller.anchoringToAnswer { controller.anchoringToAnswer = false }
+            publishBackToEnd(controller) { $0.scrollBegan() }
         }
         // A finger re-arms older history (upstream strategy-native.tsx:571, `handleScrollBeginDrag`).
         history.rearm()
