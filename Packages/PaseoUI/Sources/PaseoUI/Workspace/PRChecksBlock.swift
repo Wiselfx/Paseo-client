@@ -14,7 +14,7 @@ struct PRChecksBlock: View {
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.horizontal, Space.lg)
                 .padding(.bottom, 6)
-            ForEach(status.checks.enumerated(), id: \.offset) { _, check in
+            ForEach(status.checks) { check in
                 PRCheckRow(check: check, status: status, checkout: checkout)
             }
             if let rollup = PRCheckStatus.rollup(status.checks) {
