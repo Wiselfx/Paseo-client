@@ -178,6 +178,27 @@ final class TerminalChipHarnessTests: XCTestCase {
             window: window, scenario: scenario, sizeName: sizeName, phase: "settled",
             selectedId: Self.terminals[2].id, barFrames: barFrames)
 
+        // The rail's own scroll: put the content offset a fraction of a pixel off the grid, then
+        // on it, and measure the same chips. A fractional translation of the scrolled content
+        // would soften the labels even though no layer carries a transform.
+        if scenario.style == .bar, let scroll = Self.scrollView(window) {
+            let maxX = Double(max(0, scroll.contentSize.width - scroll.bounds.width))
+            if maxX > 8 {
+                let alignedX = maxX.rounded(.down)
+                let fractionalX = min(maxX, alignedX + 0.37)
+                scroll.setContentOffset(CGPoint(x: fractionalX, y: 0), animated: false)
+                try await Task.sleep(for: .milliseconds(300))
+                rows += try measureNow(
+                    window: window, scenario: scenario, sizeName: sizeName, phase: "fractional",
+                    selectedId: Self.terminals[2].id, barFrames: barFrames)
+                scroll.setContentOffset(CGPoint(x: alignedX, y: 0), animated: false)
+                try await Task.sleep(for: .milliseconds(300))
+                rows += try measureNow(
+                    window: window, scenario: scenario, sizeName: sizeName, phase: "aligned",
+                    selectedId: Self.terminals[2].id, barFrames: barFrames)
+            }
+        }
+
         window.isHidden = true
         window.rootViewController = nil
         try await Task.sleep(for: .milliseconds(200))
@@ -460,6 +481,27 @@ final class TerminalChipHarnessTests: XCTestCase {
             out +=
                 "| \(row.scenario) | \(row.size) | \(row.phase) | \(f(row.p99Grad)) | \(f(other)) | "
                 + "\(f(selectedOther)) | \(f(staticP99)) | \(f(selectedStatic)) |\n"
+        }
+
+        out += "\n## Rail offset: fractional against aligned\n\n"
+        out +=
+            "The same selected chip with the rail's content offset 0.37 pt off the pixel grid and "
+            + "on it. A ratio under 0.9 means a fractional rail translation softens the label.\n\n"
+        out += "| size | fractional p99 | aligned p99 | ratio | fractional offset px | aligned offset px |\n"
+        out += "|---|---|---|---|---|---|\n"
+        for row in rows where row.phase == "fractional" && row.role == "selected"
+            && row.p99Grad.isFinite && row.visibleFraction >= 0.98
+        {
+            let aligned = rows.first {
+                $0.scenario == row.scenario && $0.size == row.size && $0.phase == "aligned"
+                    && $0.role == "selected" && $0.visibleFraction >= 0.98
+            }
+            let alignedP99 = aligned?.p99Grad ?? .nan
+            let ratio = alignedP99.isFinite ? row.p99Grad / alignedP99 : .nan
+            out +=
+                "| \(row.size) | \(f(row.p99Grad)) | \(f(alignedP99)) | \(f(ratio)) | "
+                + "\(f(row.scrollOffset * row.scale)) | "
+                + "\(aligned.map { f($0.scrollOffset * $0.scale) } ?? "n/a") |\n"
         }
 
         let clipped = rows.filter { $0.visibleFraction < 0.98 }
