@@ -256,7 +256,7 @@ struct AgentProfileEditSheet: View {
             }
             .scrollIndicators(.hidden)
         }
-        .onAppear(perform: seedIfNeeded)
+        .task { await seedIfNeeded() }
         .task(id: featureRequestKey) { await loadFeatures() }
         .paseoFeedback(.selection, trigger: providerID) { old, _ in !old.isEmpty }
         .onChange(of: providerID) { old, _ in
@@ -478,9 +478,15 @@ struct AgentProfileEditSheet: View {
 
     // MARK: Lifecycle
 
-    private func seedIfNeeded() {
+    private func seedIfNeeded() async {
         guard !didSeed else { return }
         didSeed = true
+        // A profile is host-wide, so seed from the global catalogue even when the composer last
+        // loaded a workspace-scoped one. A stored profile keeps its own provider/model/model id
+        // regardless; only a create-mode default comes from this list.
+        if session.agentControl.phase == .idle || session.agentControl.catalogScopeCwd != nil {
+            await session.agentControl.loadCatalog(cwd: nil)
+        }
         let seed = target.profile
         name = seed?.name ?? ""
         icon = seed?.icon ?? ""
@@ -495,9 +501,6 @@ struct AgentProfileEditSheet: View {
             name: name, icon: icon, providerID: providerID, model: model, modeId: modeId,
             thinkingOptionId: thinkingOptionId, systemPrompt: systemPrompt, notes: notes,
             options: options)
-        if session.agentControl.phase == .idle {
-            Task { await session.agentControl.loadCatalog() }
-        }
     }
 
     private var defaultProvider: String {

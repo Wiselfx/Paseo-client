@@ -312,8 +312,10 @@ struct SettingsRoot: View {
         if settings.config == nil, settings.phase != .loading {
             await settings.load()
         }
-        if session.agentControl.phase == .idle {
-            await session.agentControl.loadCatalog()
+        // Host-wide settings must read the global catalogue, not whichever workspace scope the
+        // composer loaded last (a profile could otherwise name a model the host cannot run).
+        if session.agentControl.phase == .idle || session.agentControl.catalogScopeCwd != nil {
+            await session.agentControl.loadCatalog(cwd: nil)
         }
         if !session.workspaceDirectory.hasLoaded {
             await session.workspaceDirectory.start()
