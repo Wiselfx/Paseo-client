@@ -1066,6 +1066,7 @@ final class AppModel {
     }
 
     /// The endpoint a saved host connects with. Relay rows rebuild the validated offer; direct
+    /// rows read its per-host Keychain password. Nil means the saved row is unreadable.
     private static func endpoint(
         for saved: SavedHost, secrets: SavedHostRelaySecrets, pins: RelayHostPins
     ) -> (endpoint: DaemonEndpoint, offer: ConnectionOffer?)? {

@@ -256,7 +256,7 @@ struct AgentProfileEditSheet: View {
             }
             .scrollIndicators(.hidden)
         }
-        .task { await seedIfNeeded() }
+        .onAppear(perform: seedIfNeeded)
         .task(id: featureRequestKey) { await loadFeatures() }
         .paseoFeedback(.selection, trigger: providerID) { old, _ in !old.isEmpty }
         .onChange(of: providerID) { old, _ in
@@ -478,15 +478,9 @@ struct AgentProfileEditSheet: View {
 
     // MARK: Lifecycle
 
-    private func seedIfNeeded() async {
+    private func seedIfNeeded() {
         guard !didSeed else { return }
         didSeed = true
-        // A profile is host-wide, so seed from the global catalogue even when the composer last
-        // loaded a workspace-scoped one. A stored profile keeps its own provider/model/model id
-        // regardless; only a create-mode default comes from this list.
-        if session.agentControl.phase == .idle || session.agentControl.catalogScopeCwd != nil {
-            await session.agentControl.loadCatalog(cwd: nil)
-        }
         let seed = target.profile
         name = seed?.name ?? ""
         icon = seed?.icon ?? ""
@@ -501,6 +495,19 @@ struct AgentProfileEditSheet: View {
             name: name, icon: icon, providerID: providerID, model: model, modeId: modeId,
             thinkingOptionId: thinkingOptionId, systemPrompt: systemPrompt, notes: notes,
             options: options)
+        // A profile is host-wide, so reload the global catalogue even when the composer last
+        // loaded a workspace-scoped one. A stored profile keeps its own provider/model ids; a
+        // create-mode default that the global catalogue does not know falls back to its first
+        // ready provider.
+        guard session.agentControl.phase == .idle
+            || session.agentControl.catalogScopeCwd != nil
+        else { return }
+        Task {
+            await session.agentControl.loadCatalog(cwd: nil)
+            if target.profile == nil, session.agentControl.provider(providerID) == nil {
+                providerID = defaultProvider
+            }
+        }
     }
 
     private var defaultProvider: String {
