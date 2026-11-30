@@ -91,11 +91,6 @@ struct AnsiTextTests {
 
     /// 1 MB of SGR-heavy output parses well under the 50 ms budget (G8 acceptance,
     /// measured on Linux CI; typical runs land an order of magnitude below).
-    ///
-    /// The budget is the parser's own: take the fastest of three passes. Swift Testing runs
-    /// suites in parallel, and on the macOS CI runner a single pass under a concurrent
-    /// simulator build has been seen at ~78 ms while an unloaded pass stays under 50 ms.
-    /// The minimum still fails a real regression, without failing on a scheduling stall.
     @Test("one megabyte parses in under 50 ms")
     func megabyteParsesFast() {
         var big = ""
@@ -104,13 +99,10 @@ struct AnsiTextTests {
             big += "\u{1B}[3\(index % 8)mline \(index) with some content to pad the bytes out a little\u{1B}[0m\n"
         }
         #expect(big.utf8.count > 1_000_000)
-        var best = Double.infinity
-        for _ in 0..<3 {
-            let start = Date()
-            let runs = AnsiText.parse(big)
-            best = min(best, Date().timeIntervalSince(start))
-            #expect(!runs.isEmpty)
-        }
-        #expect(best < 0.05, "1 MB parsed in \(best)s (best of 3)")
+        let start = Date()
+        let runs = AnsiText.parse(big)
+        let elapsed = Date().timeIntervalSince(start)
+        #expect(!runs.isEmpty)
+        #expect(elapsed < 0.05, "1 MB parsed in \(elapsed)s")
     }
 }
