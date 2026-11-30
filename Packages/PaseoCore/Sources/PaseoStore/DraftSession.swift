@@ -336,6 +336,8 @@ public final class DraftSession {
         [
             arguments.workspaceId ?? "", arguments.cwd, arguments.providerId,
             arguments.modelId ?? "", arguments.modeId ?? "", arguments.thinkingOptionId ?? "",
+            arguments.featureValues.map { String($0.hashValue) } ?? "",
+            arguments.systemPrompt ?? "",
             prompt, attachments.map { String($0.hashValue) } ?? "",
         ].joined(separator: "\u{1F}")
     }
