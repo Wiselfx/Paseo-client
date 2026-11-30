@@ -3,9 +3,10 @@ import PaseoStore
 import SwiftUI
 
 /// The rail along the top of the terminal page: one chip per terminal, scrolling beside a
-/// pinned trailing cluster (New, Full Screen). 44 pt tall. The selected chip's solid capsule
-/// slides between chips; each chip's status dot comes in as a value, so the bar does not depend
-/// on the page's `lastViewed` state.
+/// pinned trailing cluster (New, Full Screen). 44 pt tall. The selected chip's capsule is a still
+/// per-chip fill, so the focused title is never drawn through a selection compositing layer; each
+/// chip's status dot comes in as a value, so the bar does not depend on the page's `lastViewed`
+/// state.
 struct TerminalChipBar: View {
     let terminals: [TerminalInfo]
     let selectedId: String?
