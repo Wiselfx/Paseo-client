@@ -77,12 +77,17 @@ struct SchedulesListPage: View {
     }
 
     private var pollKey: PollKey {
-        PollKey(active: scenePhase == .active, hostIDs: hosts.map(\.id))
+        PollKey(active: scenePhase == .active, hostIDs: activeHosts.map(\.id))
     }
 
-    /// A new schedule belongs to the host the filter names, or the first host under "All hosts".
+    /// A new schedule belongs to the host the filter names (only a supported host can be
+    /// selected), or the first supported host under "All hosts". A daemon without
+    /// `automation.manage` would reject the save, so it is never the target.
     private var newHostID: String? {
-        selectedHostID ?? hosts.first?.id
+        if let selectedHostID, activeHosts.contains(where: { $0.id == selectedHostID }) {
+            return selectedHostID
+        }
+        return activeHosts.first?.id
     }
 
     var body: some View {
@@ -103,8 +108,8 @@ struct SchedulesListPage: View {
                 // Both filters stay on screen when they hide every row, so a filtered-empty list
                 // is never a trap (upstream keeps the filter above the empty body).
                 VStack(spacing: 0) {
-                    if hosts.count > 1 {
-                        ScheduleHostFilter(hosts: hosts, selection: $selectedHostID)
+                    if activeHosts.count > 1 {
+                        ScheduleHostFilter(hosts: activeHosts, selection: $selectedHostID)
                             .padding(.horizontal, Space.lg)
                             .padding(.vertical, Space.sm)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,7 +133,7 @@ struct SchedulesListPage: View {
             guard scenePhase == .active else { return }
             await poll()
         }
-        .onChange(of: hosts.map(\.id)) { _, ids in
+        .onChange(of: activeHosts.map(\.id)) { _, ids in
             // A host can disappear after a fleet reconnect; "All hosts" is the safe fallback.
             if let selectedHostID, !ids.contains(selectedHostID) {
                 self.selectedHostID = nil
@@ -185,7 +190,7 @@ struct SchedulesListPage: View {
         List {
             // One failing host only matters beside another host's rows; alone it is the full
             // error state, exactly as before.
-            if hosts.count > 1, !failedHosts.isEmpty {
+            if activeHosts.count > 1, !failedHosts.isEmpty {
                 Section {
                     ScheduleHostErrorsBanner(hosts: failedHosts)
                         .panelRow(Palette.background)
@@ -201,7 +206,7 @@ struct SchedulesListPage: View {
                 ForEach(rows) { row in
                     ScheduleListRow(
                         hostID: row.hostID,
-                        hostLabel: hosts.count > 1 ? row.hostLabel : nil,
+                        hostLabel: activeHosts.count > 1 ? row.hostLabel : nil,
                         summary: row.summary,
                         knownAgentIds: row.knownAgentIds,
                         now: now,
