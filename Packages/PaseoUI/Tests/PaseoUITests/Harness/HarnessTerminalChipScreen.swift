@@ -117,7 +117,6 @@ struct HarnessTerminalChipScreen: View {
                 count: terminals.count,
                 isSelected: terminal.id == selectedId,
                 dotState: dotStates[terminal.id] ?? .idle,
-                namespace: selectionNamespace,
                 onSelect: {},
                 onCopyID: {},
                 onRename: {},

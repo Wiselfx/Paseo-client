@@ -19,7 +19,6 @@ struct TerminalChipBar: View {
     let onCreate: () -> Void
     let onEnterFullScreen: () -> Void
 
-    @Namespace private var selectionNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -37,7 +36,6 @@ struct TerminalChipBar: View {
                                 count: terminals.count,
                                 isSelected: terminal.id == selectedId,
                                 dotState: dotStates[terminal.id] ?? .idle,
-                                namespace: selectionNamespace,
                                 onSelect: { onSelect(terminal.id) },
                                 onCopyID: { onCopyID(terminal) },
                                 onRename: { onRename(terminal) },
@@ -47,9 +45,6 @@ struct TerminalChipBar: View {
                                 })
                         }
                     }
-                    // The capsule moves with the selection; Reduce Motion makes it a cut.
-                    // Scoped to the chips, so the pinned cluster is never part of the transaction.
-                    .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: selectedId)
                     .padding(.horizontal, Space.lg)
                 }
                 .scrollIndicators(.hidden)
