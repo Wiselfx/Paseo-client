@@ -773,7 +773,11 @@ struct ClaudeNewWorkspaceSheet: View {
                         session.terminals.error
                         ?? "Workspace created — but the terminal couldn't start."
                 }
-            } else if !prompt.isEmpty {
+            } else {
+                // A chat launch always creates an agent, even with an empty prompt: upstream
+                // submits the composer with `allowEmptySubmit` and `ensureWorkspace` always
+                // attaches the initial agent (`new-workspace-screen.tsx:1702,559`). The store
+                // turns an empty prompt into `firstPrompt: nil` (`AgentControlStore.swift:195`).
                 busyStep = .agent
                 agentId = await createAgent(in: workspace, prompt: prompt)
                 if agentId == nil {
