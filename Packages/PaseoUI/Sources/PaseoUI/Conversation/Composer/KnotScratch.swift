@@ -45,7 +45,10 @@ final class KnotScratch: @unchecked Sendable {
         var velocity = 0.0
         var previous = times[0]
         for index in 0..<count {
-            let dt = index == 0 ? 1.0 / 30.0 : max(times[index] - previous, 1.0 / 120.0)
+            // Clamp a gap (backgrounding, a stopped stream): an explicit spring step over a
+            // multi-second dt would overshoot catastrophically.
+            let raw = index == 0 ? 1.0 / 30.0 : max(times[index] - previous, 1.0 / 120.0)
+            let dt = min(raw, 0.1)
             let target = min(max(Double(levels[index]), 0), 1.1)
             let acceleration = wn * wn * (target - displacement) - 2 * wn * velocity
             velocity += acceleration * dt

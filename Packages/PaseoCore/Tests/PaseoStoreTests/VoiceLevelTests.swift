@@ -185,6 +185,23 @@ struct VoiceLevelTests {
         #expect(coalescer.backlogBytes == 0)
     }
 
+    @Test("The non-allocating read skips never-written ring slots")
+    func copyLatestSkipsEmptySlots() {
+        let buffer = LiveWaveformBuffer(capacity: 8)
+        _ = buffer.push(0.1, at: 100)
+        _ = buffer.push(0.2, at: 101)
+        var levels = [Float](repeating: 9, count: 8)
+        var times = [TimeInterval](repeating: 9, count: 8)
+        let count = buffer.copyLatest(into: &levels, times: &times)
+        #expect(count == 2)
+        #expect(abs(levels[0] - 0.1) < 1e-6)
+        #expect(abs(levels[1] - 0.2) < 1e-6)
+        #expect(times[0] == 100)
+        #expect(times[1] == 101)
+        buffer.reset()
+        #expect(buffer.copyLatest(into: &levels, times: &times) == 0)
+    }
+
     @Test("A frame with no audio still reports due, so the level travels with it")
     func coalescerEmptyFrame() {
         let coalescer = VoiceUploadCoalescer()

@@ -91,6 +91,9 @@ public final class LiveWaveformBuffer: @unchecked Sendable {
     private var next = 0
     private var lastPush: TimeInterval = 0
     private var hasPushed = false
+    /// Pushes since the last reset (capped at the ring's size), so a reader never sees the
+    /// never-written slots at the start of the array (their timestamp is 0).
+    private var pushedCount = 0
 
     public init(capacity: Int = LiveWaveformBuffer.capacity, maxPushRate: Double = 30) {
         let count = max(capacity, 1)
@@ -118,6 +121,7 @@ public final class LiveWaveformBuffer: @unchecked Sendable {
         levels[next] = min(max(level, 0), 1)
         times[next] = now
         next = (next + 1) % levels.count
+        pushedCount = min(pushedCount + 1, levels.count)
         return true
     }
 
@@ -131,8 +135,8 @@ public final class LiveWaveformBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard hasPushed else { return 0 }
-        let wanted = min(min(levels.count, times.count), self.levels.count)
         let count = self.levels.count
+        let wanted = min(min(levels.count, times.count), min(self.levels.count, pushedCount))
         for offset in 0..<wanted {
             let index = (next + count - wanted + offset) % count
             levels[offset] = self.levels[index]
@@ -183,6 +187,7 @@ public final class LiveWaveformBuffer: @unchecked Sendable {
         next = 0
         lastPush = 0
         hasPushed = false
+        pushedCount = 0
     }
 }
 
