@@ -143,6 +143,10 @@ final class ComposerKnotHarnessTests: XCTestCase {
         host.view.frame = window.bounds
         window.layoutIfNeeded()
 
+        // Let the window, hosting controller and first TimelineView frames settle; the metric
+        // below is steady-state animation pacing, not window installation. The one-off
+        // installation gap would otherwise read as a hitch.
+        try await Task.sleep(for: .milliseconds(250))
         KnotProbeSamples.shared.reset()
         ComposerKnotProbe.sink = { time in
             KnotProbeSamples.shared.append(time)
