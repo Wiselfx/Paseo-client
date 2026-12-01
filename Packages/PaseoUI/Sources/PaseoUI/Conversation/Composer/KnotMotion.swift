@@ -13,6 +13,18 @@ enum KnotMotion {
         (points[0], points[points.count - 1])
     }
 
+    /// The lights in canvas space: the same model points, translated once by the slot origin.
+    /// The renderer draws through this so a light can never be painted in a different coordinate
+    /// space from the string (the v3 raster bug), and a test can pin that transform.
+    static func emberCentres(
+        _ points: [CGPoint], origin: CGPoint
+    ) -> (CGPoint, CGPoint) {
+        let ends = lightCentres(points)
+        return (
+            CGPoint(x: origin.x + ends.0.x, y: origin.y + ends.0.y),
+            CGPoint(x: origin.x + ends.1.x, y: origin.y + ends.1.y))
+    }
+
     struct LiveState {
         var level: Double
         var mix: Double

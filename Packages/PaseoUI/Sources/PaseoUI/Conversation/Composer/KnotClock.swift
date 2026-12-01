@@ -18,5 +18,18 @@ struct KnotClock: Sendable {
         guard let startedAt else { return nil }
         return now - startedAt
     }
+
+    /// The readiness stamp on the same elapsed basis as `elapsed`. The session stores epoch
+    /// stamps (it shares the audio engine's clock); the timeline is elapsed-based.
+    var readyElapsed: Double? {
+        guard let startedAt, let readyAt else { return nil }
+        return readyAt - startedAt
+    }
+
+    /// The exit stamp on the elapsed basis.
+    var exitElapsed: Double? {
+        guard let startedAt, let exitAt else { return nil }
+        return exitAt - startedAt
+    }
 }
 #endif

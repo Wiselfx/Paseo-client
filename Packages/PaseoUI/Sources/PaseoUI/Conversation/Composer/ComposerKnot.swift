@@ -28,6 +28,9 @@ struct ComposerKnot: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @State private var scratch = KnotScratch()
+    /// Set once the exit gather, rest and fade have finished, so a dictation overlay that stays
+    /// up for the daemon's final transcript does not keep drawing an invisible frame at 120 Hz.
+    @State private var exitFinished = false
 
     var body: some View {
         TimelineView(
@@ -54,6 +57,24 @@ struct ComposerKnot: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: ComposerMetrics.hitSize)
+        // The slot's real laid-out width is what the motion must fit; report it once (and on any
+        // resize) so the session's exit linger uses the same time base as the drawing.
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            session.setLineLength(KnotGeometry.lineLength(slotWidth: Double(width)))
+        }
+        .task(id: session.exitAt) {
+            exitFinished = false
+            guard let exitAt = session.exitAt, let startedAt = session.startedAt else { return }
+            let designExit = (exitAt - startedAt) / session.motionScale
+            let duration = KnotTimeline.exitDuration(exitT: designExit, kind: session.kind)
+                * session.motionScale
+            let delay = max(0, exitAt + duration + 0.05 - Date.now.timeIntervalSince1970)
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            exitFinished = true
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
@@ -63,6 +84,7 @@ struct ComposerKnot: View {
     private var paused: Bool {
         if timeOverride != nil { return true }
         if let overridesActive { return !overridesActive }
+        if exitFinished { return true }
         return isSurfaceObscured || scenePhase != .active
     }
 
@@ -78,28 +100,36 @@ struct ComposerKnot: View {
         else { return }
         let origin = CGPoint(x: size.width / 2, y: size.height / 2)
         let lineLength = KnotGeometry.lineLength(slotWidth: Double(size.width))
+        // The timeline is in design seconds for the reference slot. Wider slots divide real time
+        // by the motion scale so point speed stays inside the budget; level reads stay on the
+        // epoch clock the audio rings are stamped with.
+        let scale = KnotTimeline.motionScale(lineLength: lineLength)
+        let t = elapsed / scale
+        let ready = clock.readyElapsed.map { $0 / scale }
 
         if let exitAt = clock.exitAt, clock.now >= exitAt {
+            let exitT = (clock.exitElapsed ?? elapsed) / scale
             drawExit(
                 canvas, origin: origin, lineLength: lineLength, clock: clock, scratch: scratch,
                 userLevel: userLevel, assistantLevel: assistantLevel,
-                dark: dark, reduceMotion: reduceMotion, exitAt: exitAt)
+                dark: dark, reduceMotion: reduceMotion, ready: ready, exitT: exitT,
+                elapsedT: t, life: max(0, (clock.now - exitAt) / scale), now: clock.now)
             return
         }
         if reduceMotion {
             drawReduceMotion(
                 canvas, origin: origin, lineLength: lineLength, clock: clock, scratch: scratch,
-                userLevel: userLevel, dark: dark, elapsed: elapsed)
+                userLevel: userLevel, dark: dark, elapsed: t)
             return
         }
-        if clock.kind == .voice, elapsed < KnotTimeline.writeEnd {
-            drawWrite(canvas, origin: origin, elapsed: elapsed, dark: dark)
+        if clock.kind == .voice, t < KnotTimeline.writeEnd {
+            drawWrite(canvas, origin: origin, elapsed: t, dark: dark)
             return
         }
         drawPullOrLive(
             canvas, origin: origin, lineLength: lineLength, clock: clock, scratch: scratch,
             userLevel: userLevel, assistantLevel: assistantLevel,
-            dark: dark, elapsed: elapsed)
+            dark: dark, elapsed: t, ready: ready, now: clock.now)
     }
 
     // MARK: Entrance and live
@@ -107,14 +137,14 @@ struct ComposerKnot: View {
     private static func drawPullOrLive(
         _ canvas: GraphicsContext, origin: CGPoint, lineLength L: Double, clock: KnotClock,
         scratch: KnotScratch, userLevel: LiveWaveformBuffer,
-        assistantLevel: LiveWaveformBuffer?, dark: Bool, elapsed t: Double
+        assistantLevel: LiveWaveformBuffer?, dark: Bool, elapsed t: Double,
+        ready: Double?, now: Double
     ) {
         let kind = clock.kind
         let introEnd = KnotTimeline.introEnd(kind: kind)
-        let ready = clock.readyAt
         // Late mic: the line is already formed and waits, breathing in opacity only.
         if t >= introEnd {
-            let waiting = ready.map { $0 > clock.now } ?? true
+            let waiting = ready.map { $0 > t } ?? true
             if waiting {
                 KnotGeometry.linePoints(lineLength: L, into: &scratch.points)
                 let opacity = KnotTimeline.holdOpacity(t: t, kind: kind)
@@ -134,16 +164,18 @@ struct ComposerKnot: View {
                 canvas, points: scratch.points, origin: origin, width: state.width,
                 opacity: muteOpacity(clock), dark: dark, glow: true)
         } else {
-            let user = scratch.level(from: userLevel, at: t)
-            let assistant = scratch.assistantLevel(from: assistantLevel, at: t)
+            let user = scratch.level(from: userLevel, at: now)
+            let assistant = scratch.assistantLevel(from: assistantLevel, at: now)
             _ = KnotMotion.livePoints(
                 kind: kind, t: t, lineLength: L, ready: readyTime,
                 userLevel: user, assistantLevel: assistant, muted: clock.isMuted,
                 into: &scratch.points)
             let opacity = muteOpacity(clock)
+            // The reference rasteriser draws the gradient live stroke without the halo pass;
+            // the glow belongs to the solid mark/pull/exit strokes only.
             stroke(
                 canvas, points: scratch.points, origin: origin, width: KnotGeometry.lineWidth,
-                opacity: opacity, dark: dark, glow: true, wave: wave, lineLength: L)
+                opacity: opacity, dark: dark, glow: false, wave: wave, lineLength: L)
         }
 
         drawEmbers(
@@ -183,8 +215,8 @@ struct ComposerKnot: View {
         let index = min(
             Int((head * Double(KnotGeometry.count - 1)).rounded()), KnotGeometry.count - 1)
         drawEmber(
-            canvas, at: KnotGeometry.mark[index], origin: origin, diameter: 2.2,
-            opacity: onset * 0.9, glow: dark)
+            canvas, centre: canvasPoint(KnotGeometry.mark[index], origin: origin),
+            diameter: 2.2, opacity: onset * 0.9, glow: dark)
     }
 
     // MARK: Embers
@@ -199,7 +231,9 @@ struct ComposerKnot: View {
                 (t - KnotTimeline.writeEnd) / 0.34)
             if cool > 0.01 {
                 drawEmber(
-                    canvas, at: KnotGeometry.mark[KnotGeometry.count - 1], origin: origin,
+                    canvas,
+                    centre: canvasPoint(
+                        KnotGeometry.mark[KnotGeometry.count - 1], origin: origin),
                     diameter: 2.2, opacity: cool * 0.9, glow: dark)
             }
         }
@@ -211,18 +245,17 @@ struct ComposerKnot: View {
             opacity *= 1 - KnotGeometry.smoothstep((t - releaseStart) / 0.34)
         }
         guard opacity > 0.01 else { return }
+        let centres = KnotMotion.emberCentres(points, origin: origin)
         drawEmber(
-            canvas, at: points[0], origin: origin, diameter: 2.4, opacity: opacity, glow: dark)
+            canvas, centre: centres.0, diameter: 2.4, opacity: opacity, glow: dark)
         drawEmber(
-            canvas, at: points[KnotGeometry.count - 1], origin: origin, diameter: 2.4,
-            opacity: opacity, glow: dark)
+            canvas, centre: centres.1, diameter: 2.4, opacity: opacity, glow: dark)
     }
 
     private static func drawEmber(
-        _ canvas: GraphicsContext, at point: CGPoint, origin: CGPoint, diameter: Double,
+        _ canvas: GraphicsContext, centre: CGPoint, diameter: Double,
         opacity: Double, glow: Bool
     ) {
-        let centre = CGPoint(x: origin.x + point.x, y: origin.y + point.y)
         let radius = diameter / 2
         if glow {
             let halo = CGRect(
@@ -235,18 +268,38 @@ struct ComposerKnot: View {
         canvas.fill(Path(ellipseIn: dot), with: .color(Palette.ink.opacity(opacity)))
     }
 
+    private static func canvasPoint(_ point: CGPoint, origin: CGPoint) -> CGPoint {
+        CGPoint(x: origin.x + point.x, y: origin.y + point.y)
+    }
+
     // MARK: Exit
 
     private static func drawExit(
         _ canvas: GraphicsContext, origin: CGPoint, lineLength L: Double, clock: KnotClock,
         scratch: KnotScratch, userLevel: LiveWaveformBuffer,
-        assistantLevel: LiveWaveformBuffer?, dark: Bool, reduceMotion: Bool, exitAt: Double
+        assistantLevel: LiveWaveformBuffer?, dark: Bool, reduceMotion: Bool,
+        ready: Double?, exitT: Double, elapsedT: Double, life: Double, now: Double
     ) {
         let kind = clock.kind
-        let life = clock.now - exitAt
+        let readyDesign = ready ?? KnotTimeline.liveWindow(kind: kind).start
+        // The exit is finished and invisible: skip the 257-point build. The TimelineView is
+        // paused by then; this guards the frame that crosses the boundary.
+        guard life <= KnotTimeline.exitDuration(exitT: exitT, kind: kind) else { return }
+        let midWrite = kind == .voice && exitT < KnotTimeline.writeEnd
         if reduceMotion {
+            if midWrite {
+                // Reduce Motion only fades: freeze the part the pen had written.
+                let head = KnotMotion.midWriteHead(exitT: exitT, kind: kind)
+                let fade = 1 - KnotGeometry.smoothstep(life / 0.22)
+                strokePath(
+                    canvas,
+                    path: trimPath(KnotGeometry.mark, from: 0, to: head, origin: origin),
+                    width: KnotGeometry.markWidth,
+                    opacity: KnotGeometry.inkOpacity * fade, dark: dark, glow: false)
+                return
+            }
             let state = KnotMotion.introPoints(
-                kind: kind, t: exitAt, lineLength: L, ready: clock.readyAt ?? 0,
+                kind: kind, t: exitT, lineLength: L, ready: readyDesign,
                 into: &scratch.points)
             let fade = 1 - KnotGeometry.smoothstep(life / 0.22)
             stroke(
@@ -254,8 +307,8 @@ struct ComposerKnot: View {
                 opacity: KnotGeometry.inkOpacity * fade, dark: dark, glow: false)
             return
         }
-        if kind == .voice, exitAt < KnotTimeline.writeEnd {
-            let head = KnotMotion.midWriteHead(exitT: exitAt, kind: kind)
+        if midWrite {
+            let head = KnotMotion.midWriteHead(exitT: exitT, kind: kind)
             let fade = 1 - KnotGeometry.smoothstep(life / 0.50)
             let frozen = trimPath(KnotGeometry.mark, from: 0, to: head, origin: origin)
             strokePath(
@@ -266,34 +319,35 @@ struct ComposerKnot: View {
             let ember = fade * (1 - KnotGeometry.smoothstep(life / 0.30))
             if ember > 0.01 {
                 drawEmber(
-                    canvas, at: KnotGeometry.mark[index], origin: origin, diameter: 2.2,
-                    opacity: ember * 0.9, glow: dark)
+                    canvas, centre: canvasPoint(KnotGeometry.mark[index], origin: origin),
+                    diameter: 2.2, opacity: ember * 0.9, glow: dark)
             }
             return
         }
 
-        let user = scratch.level(from: userLevel, at: exitAt)
-        let assistant = scratch.assistantLevel(from: assistantLevel, at: exitAt)
+        let user = scratch.level(from: userLevel, at: now)
+        let assistant = scratch.assistantLevel(from: assistantLevel, at: now)
         let state = KnotMotion.exitPoints(
-            kind: kind, t: clock.now, exitT: exitAt, lineLength: L,
-            ready: clock.readyAt ?? KnotTimeline.liveWindow(kind: kind).start,
+            kind: kind, t: elapsedT, exitT: exitT, lineLength: L,
+            ready: readyDesign,
             userLevel: user, assistantLevel: assistant, muted: clock.isMuted,
             into: &scratch.points, stamp: &scratch.stamp)
         stroke(
             canvas, points: scratch.points, origin: origin, width: state.width,
             opacity: state.opacity, dark: dark, glow: true)
 
-        let gather = KnotTimeline.exitGatherDuration(exitT: exitAt, kind: kind)
+        let gather = KnotTimeline.exitGatherDuration(exitT: exitT, kind: kind)
         let ember = KnotGeometry.smoothstep(life / 0.18)
             * KnotGeometry.smoothstep(min(1, state.q / 0.22))
             * (1 - KnotGeometry.smoothstep((life - (gather + 0.05)) / 0.30))
         if ember > 0.01 {
+            let centres = KnotMotion.emberCentres(scratch.points, origin: origin)
             drawEmber(
-                canvas, at: scratch.points[0], origin: origin, diameter: 2.4,
+                canvas, centre: centres.0, diameter: 2.4,
                 opacity: ember * state.opacity, glow: dark)
             drawEmber(
-                canvas, at: scratch.points[KnotGeometry.count - 1], origin: origin,
-                diameter: 2.4, opacity: ember * state.opacity, glow: dark)
+                canvas, centre: centres.1, diameter: 2.4,
+                opacity: ember * state.opacity, glow: dark)
         }
     }
 
@@ -324,7 +378,7 @@ struct ComposerKnot: View {
                 opacity: KnotGeometry.inkOpacity * a, dark: dark, glow: false)
             return
         }
-        let level = clock.isMuted ? 0 : scratch.level(from: userLevel, at: t)
+        let level = clock.isMuted ? 0 : scratch.level(from: userLevel, at: clock.now)
         let a = KnotGeometry.smoothstep((t - liveStart) / 0.35)
         let opacity = KnotGeometry.inkOpacity
             + (min(0.96, 0.55 + 0.40 * level) - KnotGeometry.inkOpacity) * a
@@ -363,7 +417,7 @@ struct ComposerKnot: View {
                 startPoint: CGPoint(x: origin.x - lineLength / 2, y: origin.y),
                 endPoint: CGPoint(x: origin.x + lineLength / 2, y: origin.y))
             strokePath(
-                canvas, path: path, width: width, opacity: opacity, dark: dark, glow: true,
+                canvas, path: path, width: width, opacity: opacity, dark: dark, glow: glow,
                 shading: shading)
         } else {
             strokePath(
