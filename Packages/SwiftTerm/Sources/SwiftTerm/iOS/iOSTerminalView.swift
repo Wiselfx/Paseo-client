@@ -3329,6 +3329,10 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
             // pressing the backspace, it will delete chunks of text at a time.
             let oldText = textInputStorage[rangeToDelete.fullRange(in: textInputStorage)]
             trackKoreanResyllabificationDeletion(oldText, range: rangeToDelete)
+            // Paseo: the program deletes before its cursor; bring it to the end of the range.
+            if _markedTextRange == nil {
+                sendCursorMove(toOffset: rangeToDelete.endPosition.offset)
+            }
             sendCountedBackspaceKeys(oldText.count)
 
             textInputStorage.removeSubrange(rangeToDelete.fullRange(in: textInputStorage))

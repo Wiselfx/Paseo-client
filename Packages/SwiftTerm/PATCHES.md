@@ -18,3 +18,11 @@ lands upstream, drop it and move the base.
    continues) and force one repaint of the current screen. `requestRedraw()` is not enough: a
    frame whose snapshot is unchanged asks for no display.
 3. **Display link frame-rate range** (`Apple/FrameDriver.swift`): 80...120 Hz, preferred 120.
+4. **Edits whose range ends away from the caret** (`iOS/iOSTextInput.swift`,
+   `iOS/iOSTerminalView.swift`). The program deletes before its cursor, which the mirror keeps at
+   the caret (the space-bar trackpad sends the arrows to keep them together). `replace` and the
+   ranged `deleteBackward` counted backspaces for the range but sent them wherever the cursor was,
+   so a correction that ended before or after the caret deleted the wrong characters. They now
+   move the cursor to the range end with arrow keys first (`sendCursorMove(toOffset:)`), and
+   `replace` leaves the caret after the replacement, where the program's cursor is. Nothing extra
+   is sent when the range already ends at the caret, so the usual byte sequences are unchanged.

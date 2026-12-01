@@ -143,6 +143,25 @@ extension TerminalView: UITextInput {
         }        
     }
     
+    /// Paseo: moves the program's cursor from the caret to `offset` of the typed text with arrow
+    /// keys, the same keys the space-bar trackpad sends, so edits land where the keyboard thinks
+    /// they do. Nothing is sent when they already agree.
+    func sendCursorMove(toOffset offset: Int) {
+        let caret = _selectedTextRange.endPosition.offset
+        guard caret != offset else { return }
+        let low = TextPosition(offset: min(caret, offset))
+        let high = TextPosition(offset: max(caret, offset))
+        let steps = textInputStorage[TextRange(from: low, to: high).fullRange(in: textInputStorage)].count
+        let left = offset < caret
+        let keys: [UInt8]
+        if left {
+            keys = terminal.applicationCursor ? EscapeSequences.moveLeftApp : EscapeSequences.moveLeftNormal
+        } else {
+            keys = terminal.applicationCursor ? EscapeSequences.moveRightApp : EscapeSequences.moveRightNormal
+        }
+        for _ in 0..<steps { send(keys) }
+    }
+
     public func replace(_ range: UITextRange, withText text: String) {
         guard var r = coerceTextRange(range) else { return }
 
@@ -193,26 +212,20 @@ extension TerminalView: UITextInput {
         if let normalized = normalizedAutoPeriodReplacementText(text, oldText: oldText, rangeToReplace: r) {
             replacementText = normalized
         }
+        // Paseo: the program deletes before its cursor, which sits at the caret. A range that
+        // ends elsewhere (a correction of the word after the caret) needs the cursor moved to its
+        // end first, or the backspaces take out the wrong characters.
+        sendCursorMove(toOffset: r.endPosition.offset)
         sendCountedRawBackspaces(oldText.count)
         self.send (txt: replacementText)
 
         let insertionIndex = r.startPosition.offset
         textInputStorage.replaceSubrange(r.fullRange(in: textInputStorage), with: replacementText)
-        let replacementLength = replacementText.textInputUTF16Count
-        if r.endPosition.offset <= _selectedTextRange.startPosition.offset {
-            let selectionOffset = _selectedTextRange.startPosition.offset - insertionIndex
-            let newSelectionOffset = selectionOffset - r.length + replacementLength
-            let newSelectionIndex = textInputStorage.textInputValidUTF16Offset(newSelectionOffset + insertionIndex, rounding: .forward)
-            let newSelectionEndIndex = textInputStorage.textInputValidUTF16Offset(newSelectionIndex + _selectedTextRange.length, rounding: .forward)
-            _selectedTextRange = TextRange(from: TextPosition(offset:newSelectionIndex), 
-                                            to: TextPosition(offset: newSelectionEndIndex))
-        } else if r.startPosition.offset >= _selectedTextRange.endPosition.offset {
-            // NOOP
-        } else {
-            let insertionEndIndex = textInputStorage.textInputValidUTF16Offset(insertionIndex + replacementLength, rounding: .forward)
-            let insertionEndPosition = TextPosition(offset: insertionEndIndex)
-            _selectedTextRange = TextRange(from: insertionEndPosition,  to: insertionEndPosition)
-        }
+        // The program's cursor now sits after the replacement, and so does the caret.
+        let caretOffset = textInputStorage.textInputValidUTF16Offset(
+            insertionIndex + replacementText.textInputUTF16Count, rounding: .forward)
+        _selectedTextRange = TextRange(from: TextPosition(offset: caretOffset),
+                                       to: TextPosition(offset: caretOffset))
 
         endTextInputEdit()
     }

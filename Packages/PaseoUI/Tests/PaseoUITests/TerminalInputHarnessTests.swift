@@ -115,6 +115,34 @@ final class TerminalInputHarnessTests: XCTestCase {
             rig.surface.insertText("a🙂")
             rig.surface.replace(rig.range(1, 3), withText: "b")
         })
+        // The program deletes before its cursor, so a range that ends elsewhere needs the cursor
+        // moved there first (left and right arrows, as the space-bar trackpad sends).
+        let left = "\u{1b}[D"
+        let right = "\u{1b}[C"
+        results.append(run(
+            "a correction ending before the caret moves the cursor to it first",
+            expect: "echo hello" + String(repeating: left, count: 8) + bs + bs + "l"
+        ) { rig in
+            rig.surface.insertText("echo hello")
+            rig.surface.replace(rig.range(0, 2), withText: "l")
+        })
+        results.append(run(
+            "a correction reaching past the caret moves the cursor right first",
+            expect: "hello world" + String(repeating: right, count: 3) + String(repeating: bs, count: 8) + "x"
+        ) { rig in
+            rig.surface.insertText("hello world")
+            // The trackpad has put the caret after "hello" (it sends its own arrows).
+            rig.surface.selectedTextRange = rig.range(5, 5)
+            rig.surface.replace(rig.range(0, 8), withText: "x")
+        })
+        results.append(run(
+            "typing after a mid-line correction continues at the corrected spot",
+            expect: "echo hello" + String(repeating: left, count: 8) + bs + bs + "l" + "!"
+        ) { rig in
+            rig.surface.insertText("echo hello")
+            rig.surface.replace(rig.range(0, 2), withText: "l")
+            rig.surface.insertText("!")
+        })
         results.append(run("a held delete over text the program wrote keeps sending", expect: String(repeating: bs, count: 6)) { rig in
             rig.surface.feed(text: "$ echo hi")
             for _ in 0..<6 { rig.surface.deleteBackward() }
