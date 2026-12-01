@@ -432,11 +432,17 @@ struct ComposerView: View {
             {
                 DictationOverlay(
                     dictation: dictation,
-                    onCancel: { dictation.cancel() },
+                    // SPEC §15: the dictation exit is spoken, never its start (the mic is live
+                    // and speech would be transcribed).
+                    onCancel: {
+                        dictation.cancel()
+                        AccessibilityNotification.Announcement("Dictation cancelled").post()
+                    },
                     // DV2: daemon dictation has no transcript until the host answers the
                     // finish, so accept (and accept-and-send) wait for it. The on-device path
                     // returns immediately.
                     onAccept: {
+                        AccessibilityNotification.Announcement("Inserted").post()
                         Task { @MainActor in await dictation.finish(keepingDraft: true) }
                     },
                     // Route through `send()` rather than finishing here: `send()` owns the
@@ -445,6 +451,7 @@ struct ComposerView: View {
                     // A failed dictation is abandoned there before the draft is read, so Retry
                     // and Discard can no longer rewrite what is sent.
                     onAcceptAndSend: {
+                        AccessibilityNotification.Announcement("Sent").post()
                         send()
                     },
                     onRetry: retryDictation,
@@ -1438,6 +1445,9 @@ struct ComposerView: View {
             return
         }
         Haptics.selection()
+        // SPEC §15: the entrance is spoken at the tap, inside the 2.0 s capture discard, so it
+        // cannot leak into the transcript.
+        AccessibilityNotification.Announcement("Voice mode on").post()
         VoiceLog.log.info("lane: start requested for \(store.agentId, privacy: .public)")
         Task {
             let ok = await voice.start(agentId: store.agentId)

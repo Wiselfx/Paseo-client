@@ -64,8 +64,24 @@ struct ComposerVoiceWiring: ViewModifier {
                         controller.voiceEngineIfCreated?.meter.reset()
                         controller.voiceEngineIfCreated?.assistantMeter.reset()
                     }
+                    // SPEC §15: one announcement per transition, never per frame.
+                    if voice.isVoiceMode {
+                        AccessibilityNotification.Announcement(
+                            muted ? "Muted" : "Unmuted").post()
+                    }
                 }
-                .onChange(of: voice.phase) { _, phase in
+                .onChange(of: voice.isAssistantAudioPlaying) { wasPlaying, playing in
+                    // A stop clears playback too; that is not a hand-off to the user.
+                    guard voice.isVoiceMode, voice.phase != .stopping else { return }
+                    // The mix crosses 0.5 at the same point playback starts and ends, so the
+                    // spoken hand-off matches the string's morph.
+                    if playing, !wasPlaying {
+                        AccessibilityNotification.Announcement("Assistant speaking").post()
+                    } else if !playing, wasPlaying {
+                        AccessibilityNotification.Announcement("Your turn").post()
+                    }
+                }
+                .onChange(of: voice.phase) { previous, phase in
                     VoiceLog.log.info(
                         "lane phase: \(String(describing: phase), privacy: .public)")
                     // DV28: upstream holds one keep-awake tag (`paseo:voice`) from `startVoice`
@@ -77,6 +93,10 @@ struct ComposerVoiceWiring: ViewModifier {
                     VoiceProbe.emit(.phase(
                         name: String(describing: phase),
                         at: Date.now.timeIntervalSince1970))
+                    // SPEC §15: the exit is spoken once, when the lane actually leaves.
+                    if phase == .disabled, previous == .stopping {
+                        AccessibilityNotification.Announcement("Voice mode off").post()
+                    }
                     switch VoicePhaseCapture.action(for: phase) {
                     // Capture is started once at `.listening` and kept live through waiting and
                     // playback (DV23): the daemon needs the mic for barge-in. Stopping it on a
@@ -127,6 +147,35 @@ struct ComposerVoiceWiring: ViewModifier {
                 }
         }
 
+        /// SPEC §15: "Listening" once the string settles (the live ramp), and "Still connecting"
+        /// once if a late mic holds the line for more than 3 s. Both are scheduled off the same
+        /// event log the animation reads, so they cannot fire for a lane that has moved on.
+        private func announceListening(readyAt: TimeInterval) {
+            guard let startedAt = voice.composerKnot.startedAt else { return }
+            let scale = voice.composerKnot.motionScale
+            let settle = max(readyAt, startedAt + KnotTimeline.voiceLiveStart * scale)
+            let delay = max(0, settle - Date.now.timeIntervalSince1970)
+            Task { @MainActor [voice = voice] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, voice.isVoiceMode, !voice.isMuted,
+                    voice.composerKnot.startedAt == startedAt
+                else { return }
+                AccessibilityNotification.Announcement("Listening").post()
+            }
+
+            let holdLimit = startedAt + KnotTimeline.voiceIntroEnd * scale + 3.0
+            guard readyAt > holdLimit else { return }
+            let holdDelay = max(0, holdLimit - Date.now.timeIntervalSince1970)
+            Task { @MainActor [voice = voice] in
+                try? await Task.sleep(for: .seconds(holdDelay))
+                guard !Task.isCancelled, voice.isVoiceMode,
+                    voice.composerKnot.startedAt == startedAt,
+                    Date.now.timeIntervalSince1970 < readyAt
+                else { return }
+                AccessibilityNotification.Announcement("Still connecting").post()
+            }
+        }
+
         private var voice: VoiceModeSession { controller.session.voiceSession }
 
         private func bind() {
@@ -169,8 +218,9 @@ struct ComposerVoiceWiring: ViewModifier {
                 // `ready` is the end of the startup AEC window (≈2.0 s), inside the 3.86 s
                 // intro. A lane that was already capturing has no future deadline: ready now.
                 let warmupEnd = controller.voiceEngine.inputWarmupEndAt
-                voice.composerKnot.markReady(
-                    at: max(warmupEnd, Date.now.timeIntervalSince1970))
+                let readyAt = max(warmupEnd, Date.now.timeIntervalSince1970)
+                voice.composerKnot.markReady(at: readyAt)
+                announceListening(readyAt: readyAt)
             } catch {
                 controller.showToast(error.localizedDescription)
                 await voice.stop()
