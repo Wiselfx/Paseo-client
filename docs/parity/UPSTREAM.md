@@ -9,7 +9,7 @@ Triaged through: e5edb6efd5 (2026-12-01)
 ## How to triage
 
 1. Run `docs/parity/upstream-new.sh`.
-2. Decide each commit: skip, have, or todo. "Have" means our app already does it; check with a quick grep in `Packages/`. When unsure between have and todo, choose todo and start its cell with `check:`.
+2. Decide each commit: skip, have, or todo. "Have" means our app already does it; check with a quick grep in `Packages/`. Decide with a grep of `Packages/`; use `check:` only when it truly needs a device or a running host to tell.
 3. Add todo commits to the table.
 4. Set the watermark to the newest sha the script printed.
 5. Commit.
@@ -30,49 +30,29 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 
 | Upstream | Subject | What it means for us | Size (S/M/L) |
 |---|---|---|---|
-| 82415b7c15 | feat(usage): live Claude and Codex usage telemetry and poll schedule fix (#11170) | check: Claude and Codex usage numbers update as soon as the host reports a change, not only on the next poll. | S |
-| eae885fba4 | fix(app): hold back a closing code fence while it is still being typed (#7006) | check: While a reply streams, a half-typed closing code fence no longer flashes as a line of code. | S |
-| aa957c9ca9 | fix(app): show focus on the composer frame (#11097) | check: The composer frame shows a focus border while you type in it, as the other inputs do. | S |
-| 08298dcc10 | Show an agent's thinking level when its model does not list it (#10937) | check: An agent's thinking level shows in the composer and the model picker even when its model's list leaves that level out. | S |
-| 990721e134 | fix(app): keep agent metadata after reload (#11265) | check: Agents keep their names and details after an app relaunch instead of showing a blank list until the host answers. | S |
-| df45627da5 | fix(app): measure and draw SVG files in native image previews (#9094) | check: SVG files show as pictures in the file view instead of an empty panel. | S |
-| 0d215ecf29 | fix(app): keep the composer's focus border neutral (#11272) | check: The focused composer frame uses a neutral gray border, not the accent color. | S |
-| e1bb1f8ff1 | Quieter, consistent indent guides in the file trees (#11299) | check: File tree indent guides are quieter and keep the same weight in every theme. | S |
-| 27e35a198d | fix(app): close the keyboard when opening a file from the Files tree (#11320) | check: Opening a match from the Files filter closes the keyboard so the opened file is not covered. | S |
-| d059fcfd10 | Show Schedules when a saved host is still connecting (#11361) | check: The schedules list shows its results while another saved host is still connecting, instead of loading forever. | S |
-| 614b4d3860 | Open Profiles first and even out row heights in mobile Agent settings (#11371) | check: On a phone, a new chat's agent settings open with Profiles expanded when profiles exist. | S |
-| c77a53ffdc | fix(app): hold the launch splash until the restored workspace is on screen (#11348) | check: A cold start keeps the launch screen up until the restored workspace is on screen, without a chain of spinners. | S |
-| 3abb0cb18e | Leave unexpanded Windows variable paths unlinked in chat (#11228) | check: Paths with unexpanded Windows variables such as `%USERPROFILE%` stay plain text in chat instead of becoming links. | S |
-| a9c98a187d | Choose an available model for new session defaults (#9052) | check: A new chat starts on a model the host still offers, not a remembered model that is no longer available. | S |
-| f81d433afc | fix(app): keep batched user messages on distinct timeline row keys (#11324) | check: User messages that arrive in the same batch each stay visible as their own row in the transcript. | S |
-| 75abc739e6 | Fix header taps scrolling panes to the top on iOS (#11262) | check: Tapping a pane header no longer scrolls that pane to the top. | S |
-| 96fee23fbd | Switch Direct connection between Form and URI modes (#11402) | check: The direct connection form can switch between separate host and port fields and a single pasted address. | S |
-| 839d45103b | Reconnect promptly when the app returns to a stalled handshake (#10348) | check: Returning to the app reconnects promptly even when the last connection attempt stalled. | S |
-| bd20e3fe98 | fix(app): keep Markdown table <br> line breaks inside their cells (#9587) | check: A `<br>` inside a Markdown table cell breaks the line instead of showing as literal text. | S |
-| 397d1e14d6 | fix(app): Keep chats synchronized after online connection replacement (#11029) | check: Chats stay in sync when the host connection is replaced while the app is online. | S |
-| 37cb22dac8 | Allow slow provider discovery to finish in project suggestions (#11438) | check: Project suggestions wait for a slow provider to finish instead of dropping its results. | S |
-| 8f696db2f2 | Fix timeline sync when reopening a cached chat (#11464) | check: Reopening a cached chat syncs its timeline without showing a stale view. | S |
-| e350293d13 | fix(app): apply content font size to existing chat messages (#11469) | check: A change to the message text size applies to messages already on screen, not only to new ones. | S |
-| 81357c6e7b | fix(app): keep the Restoring screen up until a restored workspace is ready (#11486) | check: The Restoring screen stays up until the restored workspace is ready to show. | S |
-| 0437922aff | fix(app): preserve filesystem roots in Explorer paths (#11206) | check: Absolute paths keep their leading slash in the Files view, so the filesystem root stays reachable. | S |
-| 7454db9b0d | Show when a worktree archive is pending (#11519) | check: Archiving a worktree shows that the archive is pending until it finishes. | S |
-| 5140065373 | fix(app): send with hardware-keyboard Return on iPhone (#11537) | check: With a hardware keyboard on iPhone, Return sends the message. | S |
-| 753947a118 | fix: 协调 Codex 启动与消息发送的超时期限 (#11547) | check: Codex agents that take a while to start no longer hit a spurious send timeout. | S |
-| b6220fd9c6 | Show the host icon with a status dot on host selectors (#11568) | check: Host pickers show each host's icon with a status dot for its connection state. | S |
-| 16b4c0b25c | Show archiving with a neutral trailing spinner instead of the Working ring (#11574) | check: An archiving workspace shows a neutral spinner, not the working ring. | S |
-| 0a0544fa4f | fix(app): keep chat loading minimal and stop post-load Updating messages flash (#11575) | check: Opening a chat shows one quiet loading state, and the "Updating messages" banner no longer flashes after the chat loads. | S |
-| 43aaf62c7d | fix: prevent workspace update storms on reconnect and batch client directory commits (#11145) | check: Reconnecting to a host with many workspaces no longer stalls or freezes the app. | M |
-| d9497fb1e4 | fix(terminal): report active light/dark palette for OSC, COLORFGBG, and live DEC 2031 theme switches (#11163) | check: Terminal programs see the app's light or dark palette from their first byte, so colors and theme switches match the app. | M |
-| 6ec8941943 | fix(server): report a delegated agent's turn ends as compact tool calls until it settles (#11175) | check: Subagent notices (finished, errored, needs permission, closed) show as compact tool-call rows instead of message bubbles. | M |
-| c026b27639 | Polish model picker stability, rails, and Agent settings profiles (#11280) | check: Agent settings shows Profiles in a collapsed card above Model. | M |
-| c9ec9863ba | Keep worktrees with uncommitted changes when archiving (#11430) | check: Archiving a worktree with uncommitted changes keeps its folder on the host instead of deleting it. | M |
-| 95cc11ab7b | Put agent tools behind one Enable tools setting with tool groups (#11189) | check: Agent tools sit behind one Enable tools switch, with groups for orchestration, schedules, change requests and browser. | M |
-| af36a85a8f | Share workspace services through tunnel providers and remove the service proxy (#11490) | check: A workspace service can be opened as a public link through a tunnel provider, and closed again from the app. | M |
-| 0b5b9b5111 | Warn when a host's daemon key changes, and keep clients out of daemon state (#11452) | check: A host whose daemon key changed shows a warning and asks before the app trusts the new key. | M |
-| 82ef763fc2 | fix(markdown): stabilize incomplete Markdown while streaming (#11572) | check: A reply that is still streaming keeps its Markdown stable, with no flicker from half-formed lists, code and links. | M |
+| 82415b7c15 | feat(usage): live Claude and Codex usage telemetry and poll schedule fix (#11170) | Claude and Codex usage numbers move as soon as the host sees a rate-limit change, instead of only on pull-to-refresh or the next five-minute poll. | S |
+| eae885fba4 | fix(app): hold back a closing code fence while it is still being typed (#7006) | While a reply streams, the one or two backticks of a code block's closing fence no longer flash as a line of code before the block closes. | S |
+| 0d215ecf29 | fix(app): keep the composer's focus border neutral (#11272) | The composer card shows a neutral gray border while you type in it; ours keeps the same hairline border focused or not. | S |
+| 08298dcc10 | Show an agent's thinking level when its model does not list it (#10937) | An agent whose thinking level is missing from its model's list shows no level in the composer and no check in the picker; it should show and check that level. | S |
+| 27e35a198d | fix(app): close the keyboard when opening a file from the Files tree (#11320) | check: on a device, focus the Files filter, tap a match, and confirm the keyboard closes over the opened file; if it stays up, resign the field's focus in `WorkspaceFilesDirectoryList.open(_:)`. | S |
+| 3abb0cb18e | Leave unexpanded Windows variable paths unlinked in chat (#11228) | A Windows path with an unexpanded variable such as `%USERPROFILE%\notes\a.txt` turns its last segment into a link to a file that is not there; it should stay plain text. | S |
+| 96fee23fbd | Switch Direct connection between Form and URI modes (#11402) | The direct connection form can switch between separate host and port fields and one pasted address, carrying the text across; ours has an Advanced URI field that does not convert. | S |
+| 839d45103b | Reconnect promptly when the app returns to a stalled handshake (#10348) | Returning to the app while a connect attempt started in the background is stuck on Connecting waits out the 15 s handshake timeout instead of retrying at once. | S |
+| bd20e3fe98 | fix(app): keep Markdown table <br> line breaks inside their cells (#9587) | A `<br>` inside a Markdown table cell, or anywhere in a reply, shows as literal text instead of a line break. | S |
+| c9ec9863ba | Keep worktrees with uncommitted changes when archiving (#11430) | Archiving a worktree after confirming its uncommitted-changes warning must ask the host to force removal; our archive request has no force flag, so a current host keeps the folder. | S |
+| 7454db9b0d | Show when a worktree archive is pending (#11519) | Tapping Archive on a worktree shows nothing while the host checks it, so people tap again; the row should show a quiet spinner and ignore repeat taps until the warning or the archive starts. | S |
+| 5140065373 | fix(app): send with hardware-keyboard Return on iPhone (#11537) | With a hardware keyboard, Return inserts a newline in the composer and only Command-Return sends; upstream sends on Return on iPad and iPhone. | S |
+| 753947a118 | fix: 协调 Codex 启动与消息发送的超时期限 (#11547) | Sending a message to an agent that is slow to start (Codex) fails with a timeout after 30 s, while the host waits up to 120 s; upstream now allows 150 s. | S |
+| b6220fd9c6 | Show the host icon with a status dot on host selectors (#11568) | Host pickers in Schedules and History show a generic dot or just the name; they should show each host's icon in its colour with a connection-status dot. | S |
+| 9815d68f3b | Redesign model selection across desktop, phones, and provider settings (#11186) | Model pickers list older Claude releases that the host marks legacy among the current models; they should fold under an "Older models" row. Shown-first ordering is already in place. | S |
+| d9497fb1e4 | fix(terminal): report active light/dark palette for OSC, COLORFGBG, and live DEC 2031 theme switches (#11163) | Terminal programs see a dark palette whatever the app theme, because we never send the terminal's colours; send them on create and on theme change so OSC colour queries, COLORFGBG and light/dark switches match. | M |
+| c026b27639 | Polish model picker stability, rails, and Agent settings profiles (#11280) | Agent settings Home has no Profiles card; add one above Model, open for a new chat and collapsed for a running agent, instead of profiles living only inside the Model page. | M |
+| 95cc11ab7b | Put agent tools behind one Enable tools setting with tool groups (#11189) | The Agents settings page still shows the old Enable Paseo tools and Browser tools switches; a current host uses one Enable tools switch with orchestration, schedules, change request and browser groups, so ours may change nothing. | M |
+| 0b5b9b5111 | Warn when a host's daemon key changes, and keep clients out of daemon state (#11452) | Opening a pairing link for a saved host whose daemon key changed shows the ordinary changed-connection sheet; it should warn "Host identity changed" with both fingerprints, and replacing the key should clear the saved password. | M |
+| 82ef763fc2 | fix(markdown): stabilize incomplete Markdown while streaming (#11572) | A reply that is still streaming shows half-formed emphasis, links, headings, list markers and tables as raw text before they snap into place; hold or close them until they complete. | M |
 | 914143e8b0 | Show connected clients and hosts with scopes in Devices settings (#11209) | Devices settings lists the connected clients and hosts, with the scopes each one holds. | M |
-| cb5bcb5a60 | feat(app): act on files from chat links, file tabs, and a filterable Files tree (#11073) | check: Tapping a file link in chat offers the same file actions as the Files view, so a linked file opens the same way from either place. | L |
-| 9815d68f3b | Redesign model selection across desktop, phones, and provider settings (#11186) | check: Model pickers can list the models you choose first, and older Claude models fold away as legacy entries. | L |
+| cb5bcb5a60 | feat(app): act on files from chat links, file tabs, and a filterable Files tree (#11073) | Long-pressing a file link in chat offers nothing; it should offer the Files view's file actions (Reveal in Files, Copy path, Share), as Files rows do. | M |
+| af36a85a8f | Share workspace services through tunnel providers and remove the service proxy (#11490) | A running workspace service can be shared at a public link from the Scripts menu through a tunnel provider and closed again; the old proxy addresses are gone, so today the phone only gets a localhost address it cannot reach. | L |
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
 
