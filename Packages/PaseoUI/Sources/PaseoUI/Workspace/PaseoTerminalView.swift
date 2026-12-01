@@ -197,20 +197,22 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: TerminalView, context: Context) {
-        context.coordinator.configure(
-            store: store, codeFontFamily: codeFontFamily, onOutput: onOutput,
-            onOpenLink: onOpenLink, onExit: onExit,
-            onAttach: onAttach, onCancelUpload: onCancelUpload)
-        context.coordinator.setVisible(isVisible)
-        context.coordinator.select(terminalId: terminalId)
-        context.coordinator.setUpload(upload)
-        // `makeUIView` builds the view before it inherits the hosting traits; this resolves the
-        // panel fill once it is in the hierarchy. Trait changes after that go through the
-        // registration in `makeUIView`.
-        // Keyed by the scheme, never by comparing `UIColor`s: two equal colours in different
-        // colour spaces compare unequal, and re-setting SwiftTerm's background repaints the
-        // whole emulator on every update (lead fix at the E2b merge).
-        PaseoTerminalBackground.apply(to: uiView, coordinator: context.coordinator)
+        context.coordinator.inViewUpdate {
+            context.coordinator.configure(
+                store: store, codeFontFamily: codeFontFamily, onOutput: onOutput,
+                onOpenLink: onOpenLink, onExit: onExit,
+                onAttach: onAttach, onCancelUpload: onCancelUpload)
+            context.coordinator.setVisible(isVisible)
+            context.coordinator.select(terminalId: terminalId)
+            context.coordinator.setUpload(upload)
+            // `makeUIView` builds the view before it inherits the hosting traits; this resolves the
+            // panel fill once it is in the hierarchy. Trait changes after that go through the
+            // registration in `makeUIView`.
+            // Keyed by the scheme, never by comparing `UIColor`s: two equal colours in different
+            // colour spaces compare unequal, and re-setting SwiftTerm's background repaints the
+            // whole emulator on every update (lead fix at the E2b merge).
+            PaseoTerminalBackground.apply(to: uiView, coordinator: context.coordinator)
+        }
     }
 
     static func dismantleUIView(_ uiView: TerminalView, coordinator: Coordinator) {

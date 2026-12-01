@@ -15,8 +15,9 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     /// and erases the wrong lines. Sizes go out at most this often: the first at once, the last
     /// always.
     static let resizeInterval: CFTimeInterval = 0.05
-    /// The longest a replay may suppress generated replies and keystrokes.
-    static let replayDeadline: CFTimeInterval = 3
+    /// How long a replay may go without a byte or an end marker before it counts as broken (the
+    /// stream stalled between its markers). A replay that keeps delivering is never cut short.
+    static let replayStallTimeout: Duration = .seconds(3)
 
     /// The coordinator whose terminal is on screen. Only one terminal is visible at a time, so a
     /// keyboard hand-off has exactly one place to go.
@@ -54,9 +55,9 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     private var attachedSize: TerminalSize?
     private var isAttaching = false
     private var isReplaying = false
-    /// When the current replay began. A replay that never finishes (the connection dropped
-    /// between its markers) must not swallow the user's keystrokes for good.
-    private var replayStartedAt: CFTimeInterval = 0
+    /// Ends a replay that has stalled (the connection dropped between its markers), so it can
+    /// not swallow keystrokes and hold the resize back for good. Re-armed by every replay byte.
+    private var replayWatchdog: Task<Void, Never>?
     private var pendingResize: TerminalSize?
     private var attachTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
@@ -215,10 +216,10 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         attachedSize = nil
         claimed = false
         isAttaching = false
-        isReplaying = false
+        endReplay()
         pendingResize = nil
         scrollAnimator.cancel()
-        scrollState?.reset()
+        writeScrollState { $0.reset() }
         if Self.visibleTerminal === self { Self.visibleTerminal = nil }
         view?.resetToInitialState()
     }
@@ -241,7 +242,29 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
     func scrolled(source: TerminalView, position: Double) {
-        scrollState?.update(position: position, canScroll: source.canScroll)
+        let canScroll = source.canScroll
+        writeScrollState { $0.update(position: position, canScroll: canScroll) }
+    }
+
+    /// SwiftUI is inside `updateUIView`. A scrollback change or a tab switch there makes the
+    /// emulator report its scroll position at once, and writing the pill's state in the middle of
+    /// the update pass is what SwiftUI warns about ("Modifying state during view update").
+    private var isInViewUpdate = false
+
+    /// Runs the body of `updateUIView`; scroll-state writes made inside it wait for the next turn.
+    func inViewUpdate(_ body: () -> Void) {
+        isInViewUpdate = true
+        defer { isInViewUpdate = false }
+        body()
+    }
+
+    private func writeScrollState(_ write: @escaping @MainActor (TerminalScrollState) -> Void) {
+        guard let scrollState else { return }
+        if isInViewUpdate {
+            Task { @MainActor in write(scrollState) }
+        } else {
+            write(scrollState)
+        }
     }
 
     /// The terminal's bell, as the user chose it in Settings → Terminal. SwiftTerm's own default is
@@ -266,11 +289,8 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         // While the daemon's snapshot is streaming in, the parser may emit replies (DSR and
         // friends). Those must not reach the PTY; the replay preamble carries the real input
         // modes. User keystrokes in the replay window are dropped too; a replay takes
-        // milliseconds, and one that outlives `replayDeadline` (the stream broke before its end
-        // marker) stops suppressing.
-        if isReplaying, CACurrentMediaTime() - replayStartedAt > Self.replayDeadline {
-            isReplaying = false
-        }
+        // milliseconds, and one that stalls (the stream broke before its end marker) is ended by
+        // `replayWatchdog`.
         guard !isReplaying else { return }
         guard let store, let terminalId else { return }
         store.sendInput(Data(data), to: terminalId)
@@ -336,7 +356,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
                     // A barrier: live bytes still queued are parsed first, then the snapshot
                     // replaces the screen.
                     self.isReplaying = true
-                    self.replayStartedAt = CACurrentMediaTime()
+                    self.armReplayWatchdog()
                     self.feedQueue.sync {}
                     self.view?.resetToInitialState()
                 case .output(let data):
@@ -344,26 +364,46 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
                     // are then delivered inline, while `isReplaying` still suppresses them. Off the
                     // main thread they would arrive after the replay ended and reach the PTY.
                     if self.isReplaying {
+                        self.armReplayWatchdog()
                         self.view?.feed(byteArray: ArraySlice(data))
                     } else {
                         self.receive(data)
                     }
                 case .replayEnd:
-                    self.isReplaying = false
+                    self.endReplay()
                     // The grid is settled now: send the size the keyboard measured while the
                     // snapshot was parsing.
                     self.applyResize()
                 case .exited(let error):
-                    self.isReplaying = false
+                    self.endReplay()
                     self.onExit(error)
                 }
             }
             // The stream ended without an exit (the attachment was replaced or the connection
             // went away mid-replay): input and resizes must not stay suppressed.
             guard let self, self.attachedId == terminalId else { return }
+            self.endReplay()
+            self.applyResize()
+        }
+    }
+
+    /// Restarts the stall timer. When it runs out the replay is over as far as input and resizes
+    /// go: the end marker is not coming.
+    private func armReplayWatchdog() {
+        replayWatchdog?.cancel()
+        replayWatchdog = Task { [weak self] in
+            try? await Task.sleep(for: Self.replayStallTimeout)
+            guard !Task.isCancelled, let self else { return }
+            self.replayWatchdog = nil
             self.isReplaying = false
             self.applyResize()
         }
+    }
+
+    private func endReplay() {
+        replayWatchdog?.cancel()
+        replayWatchdog = nil
+        isReplaying = false
     }
 
     /// A live output chunk: parsed on the feed queue as soon as it arrives. SwiftTerm marks the
