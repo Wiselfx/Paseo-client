@@ -25,7 +25,8 @@ struct HarnessKnotScreen: View {
                     assistantLevel: assistant,
                     accessibilityValue: "Listening",
                     timeOverride: timeOverride,
-                    overridesActive: true)
+                    overridesActive: true,
+                    reduceMotionOverride: reduceMotion)
                     .frame(width: slotWidth, height: 44)
                 Color.clear.frame(width: 44, height: 44)
             }
@@ -37,7 +38,6 @@ struct HarnessKnotScreen: View {
                 ? Color(red: 32 / 255, green: 32 / 255, blue: 31 / 255)
                 : Color(red: 252 / 255, green: 252 / 255, blue: 251 / 255))
         .environment(\.colorScheme, dark ? .dark : .light)
-        .environment(\.accessibilityReduceMotion, reduceMotion)
     }
 }
 #endif

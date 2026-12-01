@@ -19,11 +19,14 @@ struct ComposerKnot: View {
     /// VoiceOver: the canvas is decoration; this one element carries the phase.
     var accessibilityValue: String = ""
     var accessibilityLabel: String = "Voice level"
-    /// Harness seams: a fixed wall-clock instant (freezes the timeline) and a forced active state.
+    /// Harness seams: a fixed wall-clock instant (freezes the timeline), a forced active state,
+    /// and a forced Reduce Motion state (the environment key is read-only, so it cannot be
+    /// injected through `.environment`).
     var timeOverride: TimeInterval?
     var overridesActive: Bool?
+    var reduceMotionOverride: Bool?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.isSurfaceObscured) private var isSurfaceObscured
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
@@ -79,6 +82,10 @@ struct ComposerKnot: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
         .accessibilityHidden(accessibilityValue.isEmpty)
+    }
+
+    private var reduceMotion: Bool {
+        reduceMotionOverride ?? systemReduceMotion
     }
 
     private var paused: Bool {
