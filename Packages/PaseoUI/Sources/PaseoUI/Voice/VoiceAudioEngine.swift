@@ -70,6 +70,9 @@ final class VoiceAudioEngine {
     private var playbackQueue: [QueuedChunk] = []
     private var isPlayingNow = false
     private var nextNodeID = 0
+    /// After the reply ends naturally with nothing queued, feeds the assistant ring zero-RMS
+    /// windows so the composer's spring releases to idle instead of holding the last syllable.
+    private var assistantSilenceTask: Task<Void, Never>?
     /// The chunk the player is rendering. The schedule completion is `@Sendable`, so it
     /// captures the node id only and reads the completion back here on the main actor.
     private var inFlight: (nodeID: Int, completion: (Bool) -> Void)?
@@ -567,6 +570,8 @@ final class VoiceAudioEngine {
         player.stop()
         isPlayingNow = false
         hasLoggedPlaybackStart = false
+        assistantSilenceTask?.cancel()
+        assistantSilenceTask = nil
         assistantMeter.reset()
     }
 
@@ -574,6 +579,9 @@ final class VoiceAudioEngine {
     /// the window's play time. `AudioLevelMeter` applies the same 0.6/0.15 easing, so the knot's
     /// spring reads an already-calm, 30 Hz signal.
     private func pushAssistantLevels(from buffer: AVAudioPCMBuffer) {
+        // A new chunk owns the ring again: drop any pending silence tail.
+        assistantSilenceTask?.cancel()
+        assistantSilenceTask = nil
         guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { return }
         let rate = buffer.format.sampleRate
         let windowLength = max(1, Int(rate / 30))
@@ -638,9 +646,28 @@ final class VoiceAudioEngine {
                 self.isPlayingNow = false
                 finished.completion(true)
                 self.drainQueue()
+                // The reply ended with no chunk behind it: release the assistant level so the
+                // knot returns to idle instead of breathing the last syllable's amplitude.
+                if !self.isPlayingNow, self.playbackQueue.isEmpty {
+                    self.scheduleAssistantSilence()
+                }
             }
         }
         player.play()
+    }
+
+    /// Eases the assistant ring to zero over ~0.65 s after a natural end. Cancelled the moment
+    /// another chunk is scheduled, so a reply's pauses never read as silence between words.
+    private func scheduleAssistantSilence() {
+        assistantSilenceTask?.cancel()
+        assistantSilenceTask = Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(33))
+                guard let self, !Task.isCancelled else { return }
+                self.assistantMeter.push(rms: 0, at: Date.now.timeIntervalSince1970)
+            }
+            self?.assistantSilenceTask = nil
+        }
     }
 
     /// Upstream arms the AEC warm-up in `playPCMData`
