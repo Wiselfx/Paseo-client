@@ -52,16 +52,17 @@ final class ComposerKnotHarnessTests: XCTestCase {
                 let level = LiveWaveformBuffer()
                 let assistant = LiveWaveformBuffer()
                 var lastLevelTime = -1.0
+                // The reference clips start speaking at 4.2 s (voice) and ~2.4 s (dictation);
+                // feed that level so the live/exit curls are comparable, but leave the 3.86 s
+                // voice hand-off silent like the reference frame.
+                let levelStart = scenario.kind == .voice ? 4.20 : 2.40
+                let levelValue: Float = scenario.kind == .voice ? 0.55 : 0.30
                 for time in scenario.times {
-                    // The reference live clips carry speech; feed a representative 0.55 level
-                    // into the last few frames so the hand-off/exit curls are comparable too.
-                    if time >= KnotTimeline.liveWindow(kind: scenario.kind).start,
-                        time > lastLevelTime
-                    {
+                    if time >= levelStart, time > lastLevelTime {
                         var sample = max(time - 0.35, lastLevelTime)
                         while sample <= time {
-                            level.push(0.55, at: sample)
-                            assistant.push(0.25, at: sample)
+                            level.push(levelValue, at: sample)
+                            assistant.push(0.15, at: sample)
                             sample += 1.0 / 29.0
                         }
                         lastLevelTime = time
