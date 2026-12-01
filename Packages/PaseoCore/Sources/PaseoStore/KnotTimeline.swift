@@ -37,6 +37,17 @@ public enum KnotTimeline {
     public static let pullEaseA = 0.34
     public static let pullEaseB = 0.44
 
+    /// The slot the motion was timed against (a 393 pt phone: slot 273, line 263). Every clock in
+    /// this file is in "design seconds" at that length. A wider slot travels further in the same
+    /// time, so the renderer divides real time by `motionScale` to keep the measured peak point
+    /// speed (1.59 pt/frame pull, 1.97 exit) inside the 2 pt per 120 Hz frame budget. Narrower
+    /// slots keep the designed timing exactly: the budget only ever binds above the reference.
+    public static let referenceLineLength = 263.0
+
+    public static func motionScale(lineLength L: Double) -> Double {
+        max(1, L / referenceLineLength)
+    }
+
     public static func clamp(_ x: Double, _ low: Double = 0, _ high: Double = 1) -> Double {
         min(max(x, low), high)
     }
@@ -127,9 +138,11 @@ public enum KnotTimeline {
         return 0.85 - 0.06 * (1 - cos(2 * .pi * max(t - intro, 0) / 2.4)) / 2
     }
 
-    /// Exit gather: `D = 0.46 + 0.36·u0`, then a 0.18 s rest and a 0.20 s fade.
+    /// Exit gather: `D = 0.46 + 0.36·u0`, then a 0.18 s rest and a 0.20 s fade. A mid-write stop
+    /// has no whole mark to gather to: the written part freezes and evaporates over 0.50 s.
     public static func exitDuration(exitT: Double, kind: ComposerKnotKind) -> Double {
-        0.46 + 0.36 * pullProgress(exitT, kind: kind) + 0.18 + 0.20
+        if kind == .voice, exitT < writeEnd { return 0.50 }
+        return 0.46 + 0.36 * pullProgress(exitT, kind: kind) + 0.18 + 0.20
     }
 
     /// The gather alone (without the rest and fade).
