@@ -9,7 +9,7 @@ Triaged through: e5edb6efd5 (2026-12-01)
 ## How to triage
 
 1. Run `docs/parity/upstream-new.sh`.
-2. Decide each commit: skip, have, or todo. "Have" means our app already does it; check with a quick grep in `Packages/`. Decide with a grep of `Packages/`; use `check:` only when it truly needs a device or a running host to tell.
+2. Decide each commit: skip, have, or todo. Decide have vs todo by grepping `Packages/` for the behaviour; use `check:` only when it truly needs a device or a running host to tell.
 3. Add todo commits to the table.
 4. Set the watermark to the newest sha the script printed.
 5. Commit.
