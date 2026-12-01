@@ -29,18 +29,26 @@ final class ComposerKnotHarnessTests: XCTestCase {
             atPath: outDirectory, withIntermediateDirectories: true)
 
         var measurements: [Measurement] = []
+        let writeFrames = [0.20, 0.50, 0.80, 1.00]
+        let midWriteExitFrames = [0.62, 0.70, 0.85, 1.00, 1.10]
         let voiceFrames = [1.50, 2.10, 2.50, 2.90, 3.30, 3.56, 3.86, 5.00]
         let dictationFrames = [1.50, 2.10, 2.50, 2.90, 3.30, 3.86]
         let exitFrames = [9.60, 9.90, 10.10, 10.30, 10.55]
         let interruptFrames = [2.55, 2.70, 2.90, 3.10, 3.40]
         let dictationExitFrames = [4.40, 4.60, 4.80, 5.00, 5.30]
+        let reduceFrames = [0.40, 1.00, 2.50, 3.50, 4.20]
+        let reduceExitFrames = [9.60, 9.70, 9.90, 10.10]
         let scenarios: [(name: String, kind: ComposerKnotKind, slot: Double,
-                         ready: Double, exitAt: Double?, times: [Double])] = [
-            ("voice", .voice, 273, 2.0, nil, voiceFrames),
-            ("dictation", .dictation, 173, 0.0, nil, dictationFrames),
-            ("voice-exit", .voice, 273, 2.0, 9.60, exitFrames),
-            ("voice-interrupt", .voice, 273, 2.0, 2.55, interruptFrames),
-            ("dictation-exit", .dictation, 173, 0.0, 4.40, dictationExitFrames),
+                         ready: Double, exitAt: Double?, times: [Double], reduce: Bool)] = [
+            ("voice-write", .voice, 273, 2.0, nil, writeFrames, false),
+            ("voice-midwrite-exit", .voice, 273, 2.0, 0.62, midWriteExitFrames, false),
+            ("voice", .voice, 273, 2.0, nil, voiceFrames, false),
+            ("dictation", .dictation, 173, 0.0, nil, dictationFrames, false),
+            ("voice-exit", .voice, 273, 2.0, 9.60, exitFrames, false),
+            ("voice-interrupt", .voice, 273, 2.0, 2.55, interruptFrames, false),
+            ("dictation-exit", .dictation, 173, 0.0, 4.40, dictationExitFrames, false),
+            ("voice-reduce", .voice, 273, 2.0, nil, reduceFrames, true),
+            ("voice-reduce-exit", .voice, 273, 2.0, 9.60, reduceExitFrames, true),
         ]
         var images = 0
         for scenario in scenarios {
@@ -69,7 +77,8 @@ final class ComposerKnotHarnessTests: XCTestCase {
                     }
                     let view = HarnessKnotScreen(
                         session: session, level: level, assistant: assistant,
-                        slotWidth: scenario.slot, dark: dark, timeOverride: time)
+                        slotWidth: scenario.slot, dark: dark,
+                        reduceMotion: scenario.reduce, timeOverride: time)
                         .frame(width: scenario.slot + 104, height: 76)
                     let renderer = ImageRenderer(content: view)
                     renderer.scale = 3
@@ -89,7 +98,7 @@ final class ComposerKnotHarnessTests: XCTestCase {
         }
         measurements.append(Measurement(
             scenario: "renders", metric: "fixed-time PNGs written", value: "\(images)",
-            note: "voice/dictation intro, live exit and mid-pull interrupt, dark and light, at 3×"))
+            note: "write, mid-write exit, intro, live exit, mid-pull interrupt and Reduce Motion, dark and light, at 3×"))
 
         let pacing = try await measurePacing()
         measurements += pacing
@@ -122,8 +131,10 @@ final class ComposerKnotHarnessTests: XCTestCase {
     private func measurePacing() async throws -> [Measurement] {
         let session = ComposerKnotSession(kind: .voice)
         let now = Date.now.timeIntervalSince1970
-        session.begin(at: now - 1.2)
-        session.markReady(at: now - 1.2)
+        // Live, not intro: epoch stamps five seconds back put the renderer in the breathing
+        // string, the state the pacing number exists to measure.
+        session.begin(at: now - 5.0)
+        session.markReady(at: now - 5.0)
         let level = LiveWaveformBuffer()
         let assistant = LiveWaveformBuffer(capacity: 32)
         let screen = HarnessKnotScreen(

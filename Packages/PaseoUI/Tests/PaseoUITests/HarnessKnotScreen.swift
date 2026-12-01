@@ -12,6 +12,7 @@ struct HarnessKnotScreen: View {
     let assistant: LiveWaveformBuffer?
     let slotWidth: Double
     let dark: Bool
+    var reduceMotion: Bool = false
     var timeOverride: TimeInterval?
 
     var body: some View {
@@ -36,6 +37,7 @@ struct HarnessKnotScreen: View {
                 ? Color(red: 32 / 255, green: 32 / 255, blue: 31 / 255)
                 : Color(red: 252 / 255, green: 252 / 255, blue: 251 / 255))
         .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.accessibilityReduceMotion, reduceMotion)
     }
 }
 #endif
