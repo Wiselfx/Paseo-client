@@ -307,7 +307,7 @@ final class VoiceStartupHarnessTests: XCTestCase {
             measurements.append(Measurement(
                 scenario: "voice-warmup", metric: "later reply, same capture: mic dropped",
                 value: String(format: "%.2f s", next - arm),
-                note: "a second discardInput in one capture session is ignored; delivery continues"))
+                note: "a second discardInput after the previous window ended arms a fresh window (startup then reply)"))
         }
         if let arm = restartArm, let next = firstDelivery(after: arm) {
             measurements.append(Measurement(
@@ -317,7 +317,7 @@ final class VoiceStartupHarnessTests: XCTestCase {
         }
         measurements.append(Measurement(
             scenario: "voice-warmup", metric: "warm-up windows armed", value: "\(arms.count)",
-            note: "first reply + the simulated restart; the same-capture arm is ignored"))
+            note: "each arm after the previous window ended counts; windows never stack"))
         measurements.append(Measurement(
             scenario: "voice-warmup", metric: "chunks dropped in the windows",
             value: ends.map(String.init).joined(separator: ", "),

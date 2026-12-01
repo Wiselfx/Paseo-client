@@ -37,5 +37,6 @@ let package = Package(
                 .product(name: "PaseoKit", package: "PaseoCore"),
                 .product(name: "PaseoProtocol", package: "PaseoCore"),
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
-            ]),
+            ],
+            resources: [.process("Fixtures/knot-golden.json")]),
     ])
