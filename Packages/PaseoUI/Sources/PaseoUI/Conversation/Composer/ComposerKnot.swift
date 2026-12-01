@@ -103,17 +103,17 @@ struct ComposerKnot: View {
         // The timeline is in design seconds for the reference slot. Wider slots divide real time
         // by the motion scale so point speed stays inside the budget; level reads stay on the
         // epoch clock the audio rings are stamped with.
-        let scale = KnotTimeline.motionScale(lineLength: lineLength)
-        let t = elapsed / scale
-        let ready = clock.readyElapsed.map { $0 / scale }
+        guard let design = clock.designTimes(lineLength: lineLength) else { return }
+        let t = design.now
+        let ready = design.ready
 
         if let exitAt = clock.exitAt, clock.now >= exitAt {
-            let exitT = (clock.exitElapsed ?? elapsed) / scale
+            let exitT = design.exit ?? t
             drawExit(
                 canvas, origin: origin, lineLength: lineLength, clock: clock, scratch: scratch,
                 userLevel: userLevel, assistantLevel: assistantLevel,
                 dark: dark, reduceMotion: reduceMotion, ready: ready, exitT: exitT,
-                elapsedT: t, life: max(0, (clock.now - exitAt) / scale), now: clock.now)
+                elapsedT: t, life: max(0, t - exitT), now: clock.now)
             return
         }
         if reduceMotion {

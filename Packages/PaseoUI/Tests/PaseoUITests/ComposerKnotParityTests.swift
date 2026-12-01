@@ -145,12 +145,12 @@ final class ComposerKnotParityTests: XCTestCase {
         let clock = KnotClock(
             kind: .voice, startedAt: started, readyAt: started,
             exitAt: nil, mutedAt: nil, isMuted: false, now: now)
-        let elapsed = try XCTUnwrap(clock.elapsed)
-        XCTAssertEqual(elapsed, 5.0, accuracy: 1e-3)
-        let ready = try XCTUnwrap(clock.readyElapsed)
+        let design = try XCTUnwrap(clock.designTimes(lineLength: Self.voiceL))
+        XCTAssertEqual(design.now, 5.0, accuracy: 1e-3)
+        let ready = try XCTUnwrap(design.ready)
         XCTAssertEqual(ready, 0, accuracy: 1e-3)
         XCTAssertEqual(
-            KnotTimeline.liveProgress(t: elapsed, ready: ready, kind: .voice), 1.0,
+            KnotTimeline.liveProgress(t: design.now, ready: ready, kind: .voice), 1.0,
             accuracy: 1e-9, "a live stamp must be live, not epoch-vs-elapsed zero")
     }
 
@@ -161,8 +161,10 @@ final class ComposerKnotParityTests: XCTestCase {
         let clock = KnotClock(
             kind: .voice, startedAt: started, readyAt: started + 2.0,
             exitAt: exitAt, mutedAt: nil, isMuted: false, now: exitAt)
-        let exitElapsed = try XCTUnwrap(clock.exitElapsed)
+        let design = try XCTUnwrap(clock.designTimes(lineLength: Self.voiceL))
+        let exitElapsed = try XCTUnwrap(design.exit)
         XCTAssertEqual(exitElapsed, 2.55, accuracy: 1e-3)
+        XCTAssertEqual(design.now, 2.55, accuracy: 1e-3)
         let u0 = KnotTimeline.pullProgress(exitElapsed, kind: .voice)
         XCTAssertEqual(u0, 0.507, accuracy: 0.002)
         XCTAssertLessThan(u0, 0.99)
@@ -178,6 +180,21 @@ final class ComposerKnotParityTests: XCTestCase {
         // At the stop the frame is the mid-pull shape, not the finished line.
         XCTAssertGreaterThan(
             abs(Double(points[0].x) - (-0.5 * Self.voiceL)), 1.0)
+    }
+
+    /// The level rings are stamped with `Date.now`; the renderer must read them with the same
+    /// epoch clock. Reading with elapsed time returns the oldest filtered sample instead (the
+    /// stale-amplitude failure), which this pins.
+    func testLevelRingIsReadOnTheEpochClock() {
+        let now = Date.now.timeIntervalSince1970
+        let buffer = LiveWaveformBuffer()
+        for index in 0..<60 {
+            buffer.push(index < 30 ? 0.1 : 0.9, at: now - 2 + Double(index) / 28)
+        }
+        let scratch = KnotScratch()
+        XCTAssertGreaterThan(
+            scratch.level(from: buffer, at: now), 0.5,
+            "a quiet head then a loud tail must read loud at the current epoch")
     }
 
     func testWidthScalingKeepsThePeakPointSpeedInsideTheBudget() {

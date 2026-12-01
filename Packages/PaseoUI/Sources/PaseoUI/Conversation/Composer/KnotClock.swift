@@ -31,5 +31,26 @@ struct KnotClock: Sendable {
         guard let startedAt, let exitAt else { return nil }
         return exitAt - startedAt
     }
+
+    /// The times the timeline and geometry functions expect: elapsed seconds divided by the
+    /// slot's motion scale, which is in design seconds for the reference 263 pt line. The
+    /// renderer uses only this conversion, so epoch stamps can never leak into `pullProgress`
+    /// or `liveProgress`.
+    struct DesignTimes: Sendable {
+        var now: Double
+        var ready: Double?
+        var exit: Double?
+        var scale: Double
+    }
+
+    func designTimes(lineLength: Double) -> DesignTimes? {
+        guard let elapsed else { return nil }
+        let scale = KnotTimeline.motionScale(lineLength: lineLength)
+        return DesignTimes(
+            now: elapsed / scale,
+            ready: readyElapsed.map { $0 / scale },
+            exit: exitElapsed.map { $0 / scale },
+            scale: scale)
+    }
 }
 #endif
