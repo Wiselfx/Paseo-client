@@ -40,7 +40,6 @@ struct KnotClock: Sendable {
         var now: Double
         var ready: Double?
         var exit: Double?
-        var scale: Double
     }
 
     func designTimes(lineLength: Double) -> DesignTimes? {
@@ -49,8 +48,7 @@ struct KnotClock: Sendable {
         return DesignTimes(
             now: elapsed / scale,
             ready: readyElapsed.map { $0 / scale },
-            exit: exitElapsed.map { $0 / scale },
-            scale: scale)
+            exit: exitElapsed.map { $0 / scale })
     }
 }
 #endif
