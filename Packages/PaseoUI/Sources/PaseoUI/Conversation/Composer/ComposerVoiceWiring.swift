@@ -60,7 +60,10 @@ struct ComposerVoiceWiring: ViewModifier {
                 }
                 .onChange(of: voice.isMuted) { _, muted in
                     // Muting clears the meter, like the store's own telemetry reset.
-                    if muted { controller.voiceEngineIfCreated?.meter.reset() }
+                    if muted {
+                        controller.voiceEngineIfCreated?.meter.reset()
+                        controller.voiceEngineIfCreated?.assistantMeter.reset()
+                    }
                 }
                 .onChange(of: voice.phase) { _, phase in
                     VoiceLog.log.info(
@@ -163,6 +166,11 @@ struct ComposerVoiceWiring: ViewModifier {
                     controller.voiceEngine.stopCapture()
                     return
                 }
+                // `ready` is the end of the startup AEC window (≈2.0 s), inside the 3.86 s
+                // intro. A lane that was already capturing has no future deadline: ready now.
+                let warmupEnd = controller.voiceEngine.inputWarmupEndAt
+                voice.composerKnot.markReady(
+                    at: max(warmupEnd, Date.now.timeIntervalSince1970))
             } catch {
                 controller.showToast(error.localizedDescription)
                 await voice.stop()

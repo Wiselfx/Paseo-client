@@ -9,8 +9,6 @@ struct ComposerPrimaryButton: View {
     let state: ComposerPrimaryState
     let isEnabled: Bool
     let isMuted: Bool
-    /// Voice mode's levels, drawn as five tiny bars while voice mode is live.
-    let waveform: LiveWaveformBuffer?
     let reduceMotion: Bool
     let onTap: () -> Void
     let onQueue: (() -> Void)?
@@ -60,10 +58,12 @@ struct ComposerPrimaryButton: View {
     }
 
     @ViewBuilder private var content: some View {
-        if state == .voiceActive, let waveform {
-            LiveWaveform(
-                buffer: waveform, isActive: !isMuted, barCount: 5, barWidth: 2.5, barGap: 1.5,
-                maxBarHeight: 14, tint: Palette.onAccent)
+        if state == .voiceActive {
+            // The knot in the row is the level; this disc is only the mute control.
+            Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
+                .font(.composerControl)
+                .foregroundStyle(glyph)
+                .contentTransition(.symbolEffect(.replace.downUp))
         } else {
             Image(systemName: symbol)
                 .font(.composerControl)

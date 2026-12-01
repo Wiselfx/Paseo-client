@@ -62,19 +62,27 @@ final class VoiceCapturePipeline: @unchecked Sendable {
     }
 
     /// Arms the AEC warm-up window: mic input is dropped until `deadline` (E1b). Called from
-    /// the main actor, applied on the capture queue before the next delivery. Only the first
-    /// call per session counts.
+    /// the main actor, applied on the capture queue before the next delivery.
+    ///
+    /// A capture session arms two windows: the startup one (2.0 s from capture start, so it ends
+    /// inside the voice intro) and the reply one (the first PCM playback, when VPIO finally has
+    /// the assistant's voice to converge on). A reply that arrives while the startup window is
+    /// still running extends the same window to its later deadline instead of stacking a second
+    /// one; after a window has ended, the next arm starts a fresh one.
     func discardInput(until deadline: TimeInterval, source: String = "input") {
         queue.async { [weak self] in
-            guard let self, !self.discardArmed else { return }
+            guard let self else { return }
             let now = Date.now.timeIntervalSince1970
+            let wasActive = self.discardUntil > now
             self.discardArmed = true
-            self.discardUntil = deadline
-            self.discardedFrames = 0
-            // Anything already accumulated is inside the window too.
-            self.coalescer.reset()
+            self.discardUntil = max(self.discardUntil, deadline)
+            if !wasActive {
+                self.discardedFrames = 0
+                // Anything already accumulated is inside the window too.
+                self.coalescer.reset()
+            }
             VoiceProbe.emit(.warmupArmed(
-                source: source, seconds: max(0, deadline - now), at: now))
+                source: source, seconds: max(0, self.discardUntil - now), at: now))
         }
     }
 
@@ -114,6 +122,7 @@ final class VoiceCapturePipeline: @unchecked Sendable {
                 return
             }
             discardUntil = 0
+            discardArmed = false
             deliveryAfterWarmup = true
             VoiceLog.log.info("capture: AEC warm-up window ended")
             VoiceProbe.emit(.warmupEnded(

@@ -107,12 +107,14 @@ struct DictationOverlay: View {
             isFailed ? "composer.dictation.discard" : "composer.dictation.cancel")
     }
 
-    /// The live level, the same waveform the voice bar draws (D2 §4), filling the row (E1 §2.3).
+    /// The "Letting Go" knot, the same string the voice bar draws (D2 §4), filling the row
+    /// (E1 §2.3). During the daemon's final transcript it keeps drawing the exit gather.
     private var meter: some View {
-        LiveWaveform(
-            buffer: dictation.waveform, isActive: true,
-            barWidth: ComposerMetrics.waveformBarWidth, barGap: ComposerMetrics.waveformBarGap,
-            maxBarHeight: ComposerMetrics.waveformHeight)
+        ComposerKnot(
+            session: dictation.composerKnot,
+            level: dictation.waveform,
+            accessibilityValue: dictation.isProcessing ? "Transcribing" : "Dictating",
+            accessibilityLabel: "Dictation level")
     }
 
     private func actionButton(

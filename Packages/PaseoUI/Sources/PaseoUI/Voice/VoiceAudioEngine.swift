@@ -22,11 +22,17 @@ final class VoiceAudioEngine {
     /// interruption pauses and resumes capture in place instead.
     var onInterruption: () -> Void = {}
 
-    /// Voice mode's levels (D2 §4): the composer's bars read it, and the store's 0…1 telemetry
+    /// Voice mode's levels (D2 §4): the composer's knot reads it, and the store's 0…1 telemetry
     /// is fed from the same eased value, so the meter and the accessibility percentage agree.
     let waveform: LiveWaveformBuffer
     /// Maps and eases every captured buffer on the capture queue, straight into `waveform`.
     let meter: AudioLevelMeter
+    /// The assistant's playback levels, stamped with each window's play time: the knot morphs
+    /// between the user's voice and the reply instead of popping between modes.
+    let assistantWaveform: LiveWaveformBuffer
+    let assistantMeter: AudioLevelMeter
+    /// When the startup AEC discard ends (seconds since 1970), or 0 if capture is not running.
+    private(set) var inputWarmupEndAt: TimeInterval = 0
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
@@ -54,8 +60,12 @@ final class VoiceAudioEngine {
     private var voiceProcessingEnabled = false
     private var playerAttached = false
     private var hasLoggedPlaybackStart = false
-    /// The AEC warm-up window is armed once per capture session (reset in `startCapture`).
-    private var hasArmedInputWarmup = false
+    /// Two AEC windows per capture session: the startup one (armed at capture start, so it ends
+    /// inside the voice intro) and the reply one (armed at the first PCM playback, when VPIO
+    /// finally has the assistant's voice to converge on). Separate flags because the startup arm
+    /// must not consume the reply arm.
+    private var hasArmedStartupWarmup = false
+    private var hasArmedReplyWarmup = false
     private var interruptionObservers: [NSObjectProtocol] = []
     private var playbackQueue: [QueuedChunk] = []
     private var isPlayingNow = false
@@ -87,6 +97,9 @@ final class VoiceAudioEngine {
         let buffer = LiveWaveformBuffer()
         waveform = buffer
         meter = AudioLevelMeter(band: .voiceChat, buffer: buffer)
+        let assistant = LiveWaveformBuffer()
+        assistantWaveform = assistant
+        assistantMeter = AudioLevelMeter(band: .voiceChat, buffer: assistant)
     }
 
     /// Capture DSP runs off the main actor: the tap only copies samples, the pipeline converts
@@ -300,8 +313,13 @@ final class VoiceAudioEngine {
             // A new session gets its own warm-up window: VPIO's canceller re-converges every
             // time capture starts, and a deadline left over from the last session must not drop
             // this one's first audio. Queued before the tap can deliver anything (E1b).
-            hasArmedInputWarmup = false
+            hasArmedStartupWarmup = false
+            hasArmedReplyWarmup = false
+            inputWarmupEndAt = 0
             capturePipeline.resetWarmupWindow()
+            // The 2.0 s discard starts with the lane, not with the first reply, so it finishes
+            // ≈2.0 s into the 3.86 s voice intro and the string can breathe at the hand-off.
+            armStartupWarmup()
             installInputTap()
             try engine.start()
             guard generation == captureGeneration else {
@@ -351,6 +369,8 @@ final class VoiceAudioEngine {
         VoiceProbe.emit(.captureStop(at: Date.now.timeIntervalSince1970))
         setVoiceProcessingInputMuted(true)
         meter.reset()
+        assistantMeter.reset()
+        inputWarmupEndAt = 0
         removeInputTap()
         engine.stop()
         MicrophoneSessionOwner.voiceCaptureActive = false
@@ -547,6 +567,31 @@ final class VoiceAudioEngine {
         player.stop()
         isPlayingNow = false
         hasLoggedPlaybackStart = false
+        assistantMeter.reset()
+    }
+
+    /// Walks a decoded chunk in ~1/30 s windows, maps each RMS like the mic and stamps it with
+    /// the window's play time. `AudioLevelMeter` applies the same 0.6/0.15 easing, so the knot's
+    /// spring reads an already-calm, 30 Hz signal.
+    private func pushAssistantLevels(from buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0, let samples = buffer.floatChannelData?[0] else { return }
+        let rate = buffer.format.sampleRate
+        let windowLength = max(1, Int(rate / 30))
+        let total = Int(buffer.frameLength)
+        let start = Date.now.timeIntervalSince1970
+        var index = 0
+        while index < total {
+            let count = min(windowLength, total - index)
+            var sum: Float = 0
+            for sample in 0..<count {
+                let value = samples[index + sample]
+                sum += value * value
+            }
+            let rms = (sum / Float(count)).squareRoot()
+            assistantMeter.push(
+                rms: rms, at: start + Double(index) / rate)
+            index += count
+        }
     }
 
     private func drainQueue() {
@@ -576,6 +621,7 @@ final class VoiceAudioEngine {
             VoiceLog.log.info(
                 "playback: start \(next.format, privacy: .public), \(next.data.count) bytes")
         }
+        pushAssistantLevels(from: buffer)
         armInputWarmupIfNeeded()
         isPlayingNow = true
         nextNodeID += 1
@@ -609,13 +655,26 @@ final class VoiceAudioEngine {
     /// barge-in. Only armable while the mic is live — a chunk scheduled while capture is
     /// stopped must not consume the window.
     private func armInputWarmupIfNeeded() {
-        guard isCapturing, !hasArmedInputWarmup else { return }
-        hasArmedInputWarmup = true
+        guard isCapturing, !hasArmedReplyWarmup else { return }
+        hasArmedReplyWarmup = true
         VoiceLog.log.info(
             "capture: AEC warm-up window armed by the first reply — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")
         capturePipeline.discardInput(
             until: Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds,
             source: "reply")
+    }
+
+    /// Arms the startup window and remembers when it ends: the wiring marks the composer knot
+    /// ready at that instant, so `ready ≈ 2.0 s` and the normal intro path runs.
+    private func armStartupWarmup() {
+        guard !hasArmedStartupWarmup else { return }
+        hasArmedStartupWarmup = true
+        let deadline = Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds
+        inputWarmupEndAt = deadline
+        VoiceLog.log.info(
+            "capture: startup AEC warm-up armed — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")
+        capturePipeline.discardInput(
+            until: deadline, source: "startup")
     }
 
     /// Settings → Diagnostics "Test audio". Upstream plays the thinking-tone blob here

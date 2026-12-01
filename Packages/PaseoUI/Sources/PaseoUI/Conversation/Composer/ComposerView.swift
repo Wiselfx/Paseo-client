@@ -109,6 +109,9 @@ struct ComposerView: View {
     /// without the composer body depending on it: a key press already re-renders through the
     /// draft, which is what `isShowing` is read against.
     @State private var recall = ComposerRecall()
+    /// The voice row outlives the lane by one gather (1.0–1.2 s): the stop action has already
+    /// run, but the knot still has to travel home. Cleared by a timer; never animation state.
+    @State private var lingeringVoice: VoiceModeSession?
 
     @Environment(\.composerFocusRequested) private var composerFocusRequested
     /// The panel's "Add to chat" bridge; it asks this composer for a workspace-file pill.
@@ -467,7 +470,9 @@ struct ComposerView: View {
                         .transition(.opacity)
                 }
                 fieldRow
-                if composerExpanded, voiceActiveForAgent || voice?.phase == .starting {
+                if composerExpanded,
+                    voiceActiveForAgent || voice?.phase == .starting || lingeringVoice != nil
+                {
                     voiceBar
                 }
                 if composerExpanded { composerControlRow }
@@ -486,6 +491,9 @@ struct ComposerView: View {
                 onAdd: addForgeAttachment)
         }
         .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: composerExpanded)
+        .onChange(of: voiceActiveForAgent) { _, active in
+            voiceVisibilityChanged(active)
+        }
         .onChange(of: composerFocusRequested.wrappedValue) { _, requested in
             guard requested else { return }
             focused = true
@@ -812,8 +820,30 @@ struct ComposerView: View {
     }
 
     @ViewBuilder private var voiceBar: some View {
-        if let voice, let controller {
-            VoiceBar(voice: voice, engine: controller.voiceEngine)
+        if let voice, let controller,
+            voice.isVoiceMode || voice.phase == .starting || lingeringVoice === voice
+        {
+            VoiceBar(
+                voice: voice,
+                engine: controller.voiceEngine,
+                isExiting: !voice.isVoiceMode && voice.phase != .starting)
+        }
+    }
+
+    /// Keeps the stopped row on screen for the gather, then drops it. The lane is already gone;
+    /// this is the only reason the visual outlives it.
+    private func voiceVisibilityChanged(_ active: Bool) {
+        guard let voice else { return }
+        if active {
+            lingeringVoice = nil
+            return
+        }
+        guard voice.composerKnot.exitAt != nil else { return }
+        lingeringVoice = voice
+        let remaining = voice.composerKnot.exitRemaining()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(remaining + 0.05))
+            if lingeringVoice === voice { lingeringVoice = nil }
         }
     }
 
@@ -863,7 +893,6 @@ struct ComposerView: View {
             state: primaryState,
             isEnabled: primaryIsEnabled,
             isMuted: voice?.isMuted ?? false,
-            waveform: primaryState == .voiceActive ? controller?.voiceEngine.waveform : nil,
             reduceMotion: reduceMotion,
             onTap: primaryTap,
             onQueue: onQueue)

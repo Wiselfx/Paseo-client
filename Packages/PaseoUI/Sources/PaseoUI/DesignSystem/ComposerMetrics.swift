@@ -67,11 +67,6 @@ enum ComposerMetrics {
     static let chipTextRole: TextRole = .callout
     /// A chip's paired glyph. The provider's brand mark is a shape, not a glyph; it stays 16.
     static let chipIconSize: GlyphSize = .large
-    /// The waveform's tallest bar, in the dictation overlay and the voice bar.
-    static let waveformHeight: CGFloat = 28
-    static let waveformBarWidth: CGFloat = 3
-    static let waveformBarGap: CGFloat = 2
-
     // MARK: The context meter (H3 §1)
 
     /// The ring inside the meter's 36 pt slot. 20 pt is the painted height of the row's glyphs,

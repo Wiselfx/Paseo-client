@@ -5,10 +5,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The live voice row: mute toggle, live level, stop/interrupt (upstream wording).
+/// The live voice row: mute toggle, the "Letting Go" knot, stop/interrupt (upstream wording).
 struct VoiceBar: View {
     let voice: VoiceModeSession
     let engine: VoiceAudioEngine
+    /// The lane has already ended and the row is only being kept for the gather.
+    var isExiting: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -30,16 +32,16 @@ struct VoiceBar: View {
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel(voice.isMuted ? "Unmute voice" : "Mute voice")
             .accessibilityIdentifier("composer.voice.mute")
+            .disabled(isExiting || voice.phase == .stopping)
 
-            // The live level fills everything between the two circles (E1 §2.3). The bar reads
-            // the level from its own ring at draw time; this view never reads `voice.volume`, so
-            // an audio buffer cannot re-evaluate the composer (H1 §3).
-            LiveWaveform(
-                buffer: engine.waveform, isActive: !voice.isMuted,
-                barWidth: ComposerMetrics.waveformBarWidth, barGap: ComposerMetrics.waveformBarGap,
-                maxBarHeight: ComposerMetrics.waveformHeight,
-                tint: meterTint,
-                accessibilityText: "Voice volume")
+            // The knot fills everything between the two circles (E1 §2.3). It reads its levels
+            // from the engine's rings at draw time; this view never reads `voice.volume`, so an
+            // audio buffer cannot re-evaluate the composer (H1 §3).
+            ComposerKnot(
+                session: voice.composerKnot,
+                level: engine.waveform,
+                assistantLevel: engine.assistantWaveform,
+                accessibilityValue: accessibilityValue)
                 .padding(.horizontal, ComposerMetrics.controlOverhang)
                 .accessibilityIdentifier("composer.voice.volume")
 
@@ -55,19 +57,21 @@ struct VoiceBar: View {
             .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
             .accessibilityLabel("Stop realtime voice and interrupt turn")
             .accessibilityIdentifier("composer.voice.stop")
-            .disabled(voice.phase == .stopping)
+            .disabled(isExiting || voice.phase == .stopping)
         }
         // The circles sit 8 pt from the card's edge, like every other row (E1 §4).
         .padding(.horizontal, -ComposerMetrics.controlOverhang)
     }
 
-    /// Server VAD is the only signal that the *daemon* can hear the user; the capture level
-    /// itself drives the bar heights. Upstream's `VolumeMeter` shows it as the meter's white
-    /// state — dim in silence, bright while the daemon hears speech, dimmer still when muted —
-    /// so the row visibly reacts to the daemon rather than only to the local mic.
-    private var meterTint: Color {
-        if voice.isMuted { return Palette.ink.opacity(0.3) }
-        return Palette.ink.opacity(voice.isSpeaking ? 0.9 : 0.5)
+    /// VoiceOver's value for the knot. Updated on phase changes only (the view body observes the
+    /// session), never per frame.
+    private var accessibilityValue: String {
+        if isExiting { return "Voice mode off" }
+        if voice.isMuted { return "Muted" }
+        if voice.isAssistantAudioPlaying || voice.phase == .playing { return "Assistant speaking" }
+        if voice.isSpeaking { return "You're speaking" }
+        if voice.composerKnot.readyAt == nil { return "Connecting" }
+        return "Listening"
     }
 }
 #endif

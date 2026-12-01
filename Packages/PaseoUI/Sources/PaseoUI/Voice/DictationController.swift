@@ -44,7 +44,7 @@ final class DictationController: NSObject {
         var title: String
         var message: String
     }
-    /// The dictation's live levels, drawn by `LiveWaveform` in the overlay.
+    /// The dictation's live levels, drawn by the composer knot in the overlay.
     ///
     /// The only carrier of the level (E1 §2.4): a plain reference the renderer reads when it
     /// draws. An `@Observable` level here was read by the composer's body, so every audio buffer
@@ -52,6 +52,8 @@ final class DictationController: NSObject {
     let waveform: LiveWaveformBuffer
     /// Maps and eases each tap buffer on the audio thread, into `waveform`.
     let meter: AudioLevelMeter
+    /// The composer's "Letting Go" event log. The controller owns it, not the view.
+    let composerKnot = ComposerKnotSession(kind: .dictation)
     /// One dB line a second, so a flat meter can be diagnosed from a log instead of a guess.
     private let levelLog = LevelLog()
     /// Seconds since recording started, to the whole second (the overlay's `mm:ss` timer).
@@ -306,6 +308,9 @@ final class DictationController: NSObject {
         // still becomes true, and no `.ended` could resume it.
         observeAudioEvents()
         startedAt = Date.now
+        // Dictation blooms the mark and can speak at once: the mic is ready at the start.
+        composerKnot.begin(at: startedAt.timeIntervalSince1970)
+        composerKnot.markReady(at: startedAt.timeIntervalSince1970)
 
         if let recognizer, let bufferRequest {
             recognition = Self.startRecognition(recognizer, request: bufferRequest) {
@@ -383,6 +388,8 @@ final class DictationController: NSObject {
         duration = 0
         meter.reset()
         startedAt = now
+        composerKnot.begin(at: now.timeIntervalSince1970)
+        composerKnot.markReady(at: now.timeIntervalSince1970)
         isListening = true
         isStarting = false
         VoiceProbe.emit(.dictationLive(at: now.timeIntervalSince1970))
@@ -429,6 +436,8 @@ final class DictationController: NSObject {
         // with the (empty) dictation snapshot — send() calls this before reading the draft.
         let wasRecording = isListening || isStarting || engine != nil
         guard wasRecording else { return }
+        // The stop action runs now; the gather is visual only.
+        composerKnot.beginExit()
         VoiceProbe.emit(.dictationStop(
             reason: reason, at: Date.now.timeIntervalSince1970))
         // A stop during the permission/tap start has no transcript to commit; emitting the
