@@ -243,6 +243,30 @@ struct TerminalsStoreTests {
         #expect(outputs.contains(.output(Data("after reconnect".utf8))))
     }
 
+    /// On a legacy host the unsubscribe names the terminal, so a reattach must not subscribe until
+    /// the previous attachment's unsubscribe has left: otherwise the late unsubscribe kills the
+    /// new stream.
+    @Test func reattachSendsTheLegacyUnsubscribeBeforeTheNextSubscribe() async throws {
+        let client = FakeDaemonClient()
+        let unsubscribesAtSubscribe = LockedLog()
+        client.onSubscribeTerminal { [client] _ in
+            unsubscribesAtSubscribe.append(
+                client.messages(of: UnsubscribeTerminalRequest.self).count)
+            return try Self.subscribeResponse()
+        }
+
+        let store = TerminalsStore(client: client)
+        await store.handle(connection: .connected(try Load.serverInfo()))
+        let terminalId = try #require(try Self.createResponse().terminal?.id)
+        _ = await store.attach(terminalId, size: TerminalSize(rows: 24, cols: 80))
+        // Input queued ahead of the detach keeps the pump busy, as it is while typing.
+        store.sendInput("ls", to: terminalId)
+        _ = await store.attach(terminalId, size: TerminalSize(rows: 24, cols: 80))
+
+        #expect(unsubscribesAtSubscribe.values == [0, 1])
+        #expect(store.isAttached(terminalId))
+    }
+
     // MARK: Input, resize and capture
 
     @Test func inputAndResizeAreFireAndForget() async throws {
@@ -466,6 +490,23 @@ private final class LockedCounter: @unchecked Sendable {
     func increment() {
         lock.lock()
         count += 1
+        lock.unlock()
+    }
+}
+
+private final class LockedLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Int] = []
+
+    var values: [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ value: Int) {
+        lock.lock()
+        storage.append(value)
         lock.unlock()
     }
 }

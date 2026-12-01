@@ -16,6 +16,11 @@ struct TerminalOutbox {
         case message(@Sendable () async throws -> Void)
     }
 
+    /// The most keyboard text one merged message carries. Merging only happens while a send is in
+    /// flight, so there is no flush delay to bound; the cap keeps a stalled send from growing one
+    /// string without limit, and a recovered socket gets several ordinary messages.
+    static let maxMergedBytes = 4096
+
     private var entries: [Entry] = []
     /// How many entries the queue is holding, for tests and the pump's idle check.
     var count: Int { entries.count }
@@ -23,7 +28,8 @@ struct TerminalOutbox {
 
     mutating func append(_ entry: Entry) {
         if case .input(let terminalId, let text) = entry,
-            case .input(let lastId, let lastText)? = entries.last, lastId == terminalId
+            case .input(let lastId, let lastText)? = entries.last, lastId == terminalId,
+            lastText.utf8.count + text.utf8.count <= Self.maxMergedBytes
         {
             entries[entries.count - 1] = .input(terminalId: terminalId, text: lastText + text)
             return

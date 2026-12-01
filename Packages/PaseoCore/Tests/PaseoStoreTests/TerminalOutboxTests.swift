@@ -45,4 +45,20 @@ import Testing
         #expect(outbox.take() == nil)
         #expect(outbox.isEmpty)
     }
+
+    @Test func mergedInputIsCappedAndKeepsItsBytes() {
+        var outbox = TerminalOutbox()
+        let chunk = String(repeating: "x", count: 1000)
+        for _ in 0..<10 { outbox.append(.input(terminalId: "a", text: chunk)) }
+        // 10,000 bytes at 4,096 per message: three messages, every byte still in order.
+        #expect(outbox.count == 3)
+        var total = 0
+        while let entry = outbox.take() {
+            if case .input(_, let text) = entry {
+                #expect(text.utf8.count <= TerminalOutbox.maxMergedBytes)
+                total += text.utf8.count
+            }
+        }
+        #expect(total == 10_000)
+    }
 }

@@ -314,6 +314,11 @@ public final class TerminalsStore {
             continuation: continuation)
         attachments[terminalId] = attachment
 
+        // `detach` queued a legacy unsubscribe by terminal id. It must reach the daemon before
+        // this subscribe does, or it tears down the stream we are about to open.
+        await flushOutbox()
+        guard attachments[terminalId]?.id == token else { return (token, stream) }
+
         await establish(attachment, reportTransportFailure: true)
         return (token, stream)
     }
@@ -597,7 +602,11 @@ public final class TerminalsStore {
             // just got, by id on a modern socket and through the legacy RPC otherwise.
             guard attachments[attachment.terminalId]?.id == attachment.id else {
                 if response.slot != nil {
+                    // The legacy unsubscribe names the terminal, not the subscription: when a
+                    // newer attachment of the same terminal exists it would tear that one down.
+                    let replaced = attachments[attachment.terminalId] != nil
                     await client.releaseSubscription(response.subscriptionId) { [client] in
+                        guard !replaced else { return }
                         _ = try? await client.send(
                             UnsubscribeTerminalRequest(terminalId: attachment.terminalId))
                     }
@@ -781,6 +790,12 @@ public final class TerminalsStore {
     private func send<M: PaseoOutboundMessage>(_ message: M) {
         let client = self.client
         enqueue(.message { try await client.send(message) })
+    }
+
+    /// Returns once everything queued so far has been handed to the socket. A request that waits
+    /// for a response (subscribe) calls this first so it cannot overtake a queued message.
+    private func flushOutbox() async {
+        while let pump = outboxPump { await pump.value }
     }
 
     private func enqueue(_ entry: TerminalOutbox.Entry) {
