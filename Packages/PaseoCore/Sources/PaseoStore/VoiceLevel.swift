@@ -121,6 +121,26 @@ public final class LiveWaveformBuffer: @unchecked Sendable {
         return true
     }
 
+    /// The newest samples, oldest first, copied into caller-owned arrays. No allocation: the
+    /// composer's renderer calls this from its own tick with its fixed ring. Returns how many
+    /// samples were written; zero when nothing has been pushed yet.
+    @discardableResult
+    public func copyLatest(
+        into levels: inout [Float], times: inout [TimeInterval]
+    ) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hasPushed else { return 0 }
+        let wanted = min(min(levels.count, times.count), self.levels.count)
+        let count = self.levels.count
+        for offset in 0..<wanted {
+            let index = (next + count - wanted + offset) % count
+            levels[offset] = self.levels[index]
+            times[offset] = self.times[index]
+        }
+        return wanted
+    }
+
     /// The newest `count` levels, oldest first, with each sample's age in bar slots.
     public func snapshot(
         count: Int, at now: TimeInterval = Date.now.timeIntervalSince1970

@@ -90,6 +90,10 @@ public final class VoiceModeSession {
     /// Server-side VAD (`voice_input_state`): the daemon hears the user speaking.
     public private(set) var isSpeaking = false
 
+    /// The composer's "Letting Go" event log. Owned here, not in a view, so a recycled composer
+    /// never replays the entrance.
+    public let composerKnot = ComposerKnotSession(kind: .voice)
+
     /// Whether the daemon says realtime voice is usable (gate for the composer button).
     public private(set) var isVoiceAvailable = false
     /// The daemon's reason when voice is unusable ("" when usable).
@@ -154,6 +158,8 @@ public final class VoiceModeSession {
         }
         if activeAgentId == agentId, isVoiceMode { return true }
 
+        // The entrance starts at the tap; the daemon round-trip must not delay the pen.
+        composerKnot.begin()
         let generation = self.generation + 1
         self.generation = generation
         let wasVoice = isVoiceMode
@@ -176,6 +182,7 @@ public final class VoiceModeSession {
                 transportReady = false
                 phase = .disabled
                 isVoiceSwitching = false
+                composerKnot.reset()
                 return false
             }
             guard generation == self.generation else { return false }
@@ -192,6 +199,7 @@ public final class VoiceModeSession {
             transportReady = false
             phase = .disabled
             isVoiceSwitching = false
+            composerKnot.reset()
             return false
         }
     }
@@ -205,6 +213,8 @@ public final class VoiceModeSession {
     public func stop() async -> Bool {
         let wasStarting = phase == .starting
         guard wasStarting || isVoiceMode else { return true }
+        // The stop action runs immediately; the gather is only the visual layer.
+        composerKnot.beginExit()
         let agentId = activeAgentId
         let generation = self.generation + 1
         self.generation = generation
@@ -239,6 +249,7 @@ public final class VoiceModeSession {
     public func setMuted(_ muted: Bool) {
         guard isMuted != muted else { return }
         isMuted = muted
+        composerKnot.setMuted(muted)
         if muted {
             clearCaptureTelemetry()
         }
