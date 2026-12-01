@@ -195,6 +195,14 @@ jobs:
           else
             echo "No report.md was written"
           fi
+          # Harnesses that run together each leave a report-<name>.md; report.md only holds the last.
+          for F in "$RUNNER_TEMP"/harness/report-*.md; do
+            [ -f "$F" ] || continue
+            echo "::group::$(basename "$F")"
+            cat "$F"
+            echo "::endgroup::"
+            cat "$F" >> "$GITHUB_STEP_SUMMARY"
+          done
           for F in "$RUNNER_TEMP"/harness/*.txt; do
             [ -f "$F" ] || continue
             echo "::group::$(basename "$F")"

@@ -6,38 +6,6 @@ import XCTest
 
 @testable import PaseoUI
 
-/// Counts the frames the terminal presents. `TerminalView.onFramePresented` is a process-wide
-/// hook that may run on a Metal thread, so the count is guarded.
-private final class FrameCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var times: [CFTimeInterval] = []
-
-    func record() {
-        let now = CACurrentMediaTime()
-        lock.lock()
-        times.append(now)
-        lock.unlock()
-    }
-
-    func reset() {
-        lock.lock()
-        times.removeAll()
-        lock.unlock()
-    }
-
-    var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return times.count
-    }
-
-    var snapshot: [CFTimeInterval] {
-        lock.lock()
-        defer { lock.unlock() }
-        return times
-    }
-}
-
 /// Pins the refresh guarantees: a covered terminal draws nothing, uncovering it repaints without
 /// any new output, an idle terminal presents nothing, and the app returning to the foreground
 /// repaints. Also reports the frame cadence under a steady stream (the simulator caps the display
@@ -55,11 +23,13 @@ final class TerminalRefreshHarnessTests: XCTestCase {
     }
 
     func testRefreshGuarantees() async throws {
-        let counter = FrameCounter()
+        let counter = HarnessFrameCounter()
         TerminalView.onFramePresented = { counter.record() }
         defer { TerminalView.onFramePresented = nil }
 
-        let surface = PaseoTerminalSurface(frame: CGRect(x: 0, y: 0, width: 393, height: 600), font: PaseoTerminalFont.current())
+        // Built the way the app builds it (`makeUIView`): a zero frame, the delegate, then the
+        // size from layout, so the emulator reports its grid.
+        let surface = PaseoTerminalSurface(frame: .zero, font: PaseoTerminalFont.current())
         let delegate = HarnessTerminalDelegate()
         surface.terminalDelegate = delegate
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
@@ -67,11 +37,16 @@ final class TerminalRefreshHarnessTests: XCTestCase {
         controller.view.addSubview(surface)
         window.rootViewController = controller
         window.makeKeyAndVisible()
+        surface.frame = CGRect(x: 0, y: 0, width: 393, height: 600)
         window.layoutIfNeeded()
         try await wait(400)
 
         var steps: [Step] = []
         let rows = delegate.size?.rows ?? 30
+        steps.append(Step(
+            name: "the emulator reports its grid after layout",
+            value: "\(delegate.size?.cols ?? 0)x\(delegate.size?.rows ?? 0)",
+            ok: (delegate.size?.cols ?? 0) > 0 && (delegate.size?.rows ?? 0) > 0))
         let metal = surface.isUsingMetalRenderer
 
         // 1. Visible: output reaches the screen.
