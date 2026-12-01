@@ -49,12 +49,15 @@ final class ComposerKnotParityTests: XCTestCase {
             let kind: ComposerKnotKind = scenario.kind == "voice" ? .voice : .dictation
             var scenarioWorst = 0.0
             for sample in scenario.samples {
+                // Exit samples record the frozen stop frame: their u/grip are those at exitT,
+                // while the points are the gather at t.
+                let clockTime = scenario.exitT ?? sample.t
                 XCTAssertEqual(
-                    KnotTimeline.pullProgress(sample.t, kind: kind), sample.u,
-                    accuracy: 1e-9, "\(scenario.name) u at \(sample.t)")
+                    KnotTimeline.pullProgress(clockTime, kind: kind), sample.u,
+                    accuracy: 1e-9, "\(scenario.name) u at \(clockTime)")
                 XCTAssertEqual(
-                    KnotTimeline.gripProgress(sample.t, kind: kind), sample.grip,
-                    accuracy: 1e-9, "\(scenario.name) grip at \(sample.t)")
+                    KnotTimeline.gripProgress(clockTime, kind: kind), sample.grip,
+                    accuracy: 1e-9, "\(scenario.name) grip at \(clockTime)")
 
                 var points = [CGPoint](repeating: .zero, count: KnotGeometry.count)
                 if let exitT = scenario.exitT {
@@ -129,11 +132,15 @@ final class ComposerKnotParityTests: XCTestCase {
             var firstU: Double?
             var previous = [CGPoint](repeating: .zero, count: KnotGeometry.count)
             var current = [CGPoint](repeating: .zero, count: KnotGeometry.count)
-            let frames = 120 * 3
-            for step in 0...frames {
-                let t = KnotTimeline.pullStart(kind: kind)
-                    + (KnotTimeline.pullEnd(kind: kind) - KnotTimeline.pullStart(kind: kind))
-                        * Double(step) / Double(frames)
+            // The invariant is a 120 Hz frame budget: sample exactly at 1/120 s, like the
+            // reference check, not on an arbitrary normalized grid.
+            let start = KnotTimeline.pullStart(kind: kind)
+            let end = KnotTimeline.pullEnd(kind: kind)
+            var step = 0
+            while true {
+                let t = start + Double(step) / 120
+                if t >= end { break }
+                step += 1
                 let u = KnotTimeline.pullProgress(t, kind: kind)
                 let grip = KnotTimeline.gripProgress(t, kind: kind)
                 if u >= 1 {
