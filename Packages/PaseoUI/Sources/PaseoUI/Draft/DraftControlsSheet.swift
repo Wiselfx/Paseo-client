@@ -29,12 +29,12 @@ struct DraftControlsSheet: View {
     init(session: HostSession, draft: DraftSession) {
         self.session = session
         self.draft = draft
-        let providers = session.agentControl.providers.filter(\.enabled)
-        let profiles = AgentProfilesPickerModel.applicable(
-            session.hostSettings.profiles, availableProviders: providers.map(\.provider))
+        // The catalogue can load after this sheet opens, so the seed reads the host's saved
+        // profiles rather than the provider-filtered list the page computes. A profile that does
+        // not apply to an enabled provider never shows the card, so the answer stays right.
         _profilesExpanded = State(
             initialValue: AgentProfilesCard.presentation(
-                isDraft: true, hasProfiles: !profiles.isEmpty,
+                isDraft: true, hasProfiles: !session.hostSettings.profiles.isEmpty,
                 featureOn: session.hostSettings.supportsProfiles
             ).initiallyExpanded)
     }
