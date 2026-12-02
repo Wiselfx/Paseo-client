@@ -224,6 +224,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let startedAt = CACurrentMediaTime()
         // The launch work the app does after its first frame: connect, fetch the directory, open
         // the restored conversation. The shell is hosted at the same time, as RootView does.
@@ -293,6 +297,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let startedAt = CACurrentMediaTime()
         let store = session.conversation(for: "long-0")
         let (window, _) = PerfHarness.makeWindow(ChatScreen(session: session, store: store))
@@ -365,6 +373,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let startedAt = CACurrentMediaTime()
         var latencies: [Double] = []
         var footprints: [Double] = []
@@ -479,13 +491,17 @@ final class PerfBaselineHarnessTests: XCTestCase {
             session: session, selectedAgentId: nil, onSelectAgent: { _ in },
             onRecoverWorkspace: { _ in }, onNewSession: { _ in }, onNewAgent: { _ in },
             onOpenWorkspaceTerminal: { _, _ in }, currentWorkspaceId: nil, onDisconnect: {},
-            addProjectRequest: .constant(false))
+            onTogglePanel: nil, addProjectRequest: .constant(false))
             .environment(\.hostFleet, Optional(fleet))
             .environment(\.hostSwitch, Optional(HostSwitchContext()))
         let probe = PerfFrameProbe()
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let startedAt = CACurrentMediaTime()
         let (window, _) = PerfHarness.makeWindow(sidebar)
         let firstFrame = await PerfHarness.firstFrame(probe, since: startedAt)
@@ -606,6 +622,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let startedAt = CACurrentMediaTime()
         var applyTimes: [Double] = []
         var previousFrames: [Int: CGFloat] = [:]
@@ -719,6 +739,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let startedAt = CACurrentMediaTime()
         var sentBytes = 0
         var chunkIndex = 0
@@ -821,6 +845,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        defer {
+            _ = probe.stop()
+            _ = memory.stop()
+        }
         let draftLengthBefore = store.draft.count
         var latencies: [Double] = []
         for _ in 0..<40 {

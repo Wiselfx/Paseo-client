@@ -27,6 +27,9 @@ enum PerfHarness {
         } else {
             window = UIWindow(frame: screen)
         }
+        window.traitOverrides.userInterfaceStyle = .dark
+        window.traitOverrides[ThemeChoiceTrait.self] = .dark
+        window.backgroundColor = UIColor(Palette.background)
         window.rootViewController = controller
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
