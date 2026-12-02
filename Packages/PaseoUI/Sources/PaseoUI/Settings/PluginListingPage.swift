@@ -290,15 +290,11 @@ struct PluginListingPage: View {
                 // The failure takes the loaded overview's slot, so the page's end holds still.
                 .frame(minHeight: PluginOverviewSkeleton.minimumHeight, alignment: .top)
                 .panelRow(Palette.background)
-            } header: {
-                PageSectionHeader("Overview")
             }
         } else if catalog.isLoadingDetail(listingID) {
             Section {
                 PluginOverviewSkeleton()
                     .panelRow(Palette.background)
-            } header: {
-                PageSectionHeader("Overview")
             }
         }
     }

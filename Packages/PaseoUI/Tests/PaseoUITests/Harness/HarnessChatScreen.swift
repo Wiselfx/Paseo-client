@@ -10,9 +10,12 @@ struct HarnessChatScreen: View {
     let controller: ChatController
     let topBar: CGFloat
     let bottomBar: CGFloat
+    /// The prose renderer the file-link measurement compares. Production leaves `.automatic`.
+    var linkRenderer: ProseLinkRenderer = .automatic
 
     var body: some View {
         TranscriptView(store: store, controller: controller)
+            .environment(\.proseLinkRenderer, linkRenderer)
             .safeAreaInset(edge: .top, spacing: 0) {
                 Color.clear.frame(height: topBar)
             }

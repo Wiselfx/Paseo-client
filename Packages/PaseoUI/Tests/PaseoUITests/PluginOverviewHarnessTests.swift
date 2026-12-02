@@ -8,9 +8,10 @@ import XCTest
 /// d131b54230: measures the overview slot in the real skeleton and the real rendered README.
 ///
 /// The short-README case keeps the placeholder's slot: the loaded overview is floored at the same
-/// minimum, so the page's bottom does not shrink. The realistic-README case puts Details above the
-/// overview (the page's order) and measures the top of the overview before and after the README
-/// lands: a document many screens tall changes the content below Details, never Details itself.
+/// minimum, so the page's bottom does not shrink. The realistic-README case mirrors the page's
+/// owner-decided order (Details above the overview, see `docs/parity/UPSTREAM.md`) and measures the
+/// overview's top before and after the README lands. A document many screens tall grows below
+/// Details, never through it; the test is the regression guard on that order.
 /// It fails only when the measure itself breaks; the numbers are written to `HARNESS_OUT/report*.md`.
 @MainActor
 final class PluginOverviewHarnessTests: XCTestCase {

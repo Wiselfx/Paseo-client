@@ -10,6 +10,16 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     let events: AsyncStream<DaemonEvent>
     let states: AsyncStream<ConnectionState>
     private let page: FetchAgentTimelineRequest.Response
+    private let lock = NSLock()
+    private var recordedTypes: [String] = []
+
+    /// Every request type this fake has seen, in order. A test can assert that a rejected action
+    /// never reached the daemon (`FileExplorerRequest.type` is a file read).
+    var requestedTypes: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedTypes
+    }
 
     init(page: FetchAgentTimelineRequest.Response) {
         let (events, _) = AsyncStream<DaemonEvent>.makeStream()
@@ -20,10 +30,17 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     }
 
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
+        record(R.type)
         guard request is FetchAgentTimelineRequest, let typed = page as? R.Response else {
             throw Unanswered(request: R.type)
         }
         return typed
+    }
+
+    private func record(_ type: String) {
+        lock.lock()
+        recordedTypes.append(type)
+        lock.unlock()
     }
 
     func initiate<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> InitiatedResponse<R> {

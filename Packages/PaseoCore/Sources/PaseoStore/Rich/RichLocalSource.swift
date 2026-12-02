@@ -102,8 +102,13 @@ public enum RichLocalSource: Sendable, Equatable, Hashable {
         if trimmed.hasPrefix("\\\\?\\") || trimmed.hasPrefix("\\\\.\\") { return nil }
 
         // UNC (`\\host\share\…` or `//host/share/…`): accepted only when the host is this
-        // machine (empty or `localhost`), which is mapped to a POSIX path.
-        if trimmed.hasPrefix("\\\\") || trimmed.hasPrefix("//") {
+        // machine (empty or `localhost`), which is mapped to a POSIX path. A leading pair mixes
+        // `/` and `\` too (`/\host\share`, `\/host/share`): upstream treats the two separators as
+        // interchangeable, so a mixed spelling must not fall through as a POSIX path.
+        let leading = trimmed.prefix(2)
+        let isNetworkPath =
+            leading.count == 2 && leading.allSatisfy { $0 == "/" || $0 == "\\" }
+        if isNetworkPath {
             return localUNC(trimmed)
         }
 
@@ -124,11 +129,17 @@ public enum RichLocalSource: Sendable, Equatable, Hashable {
     /// `file:///abs/a.png` → `/abs/a.png`; `file://localhost/abs` → `/abs`. A `file:` URI with a
     /// host other than `localhost` names another machine, and a URI that does not parse is not
     /// a path. A query or fragment is dropped by `URL.path`.
+    ///
+    /// A `file:` URI can wrap a remote path in its *path* instead of its host:
+    /// `file:///\\host\share\x.png` and `file:///%5C%5Chost%5Cshare%5Cx.png` both decode to
+    /// `/\\host\share\x.png`. Run the decoded path through the same checks, so its leading URI
+    /// slash cannot smuggle a UNC share or device namespace past the guard.
     private static func validateFileURI(_ raw: String) -> String? {
         guard let url = URL(string: raw), url.isFileURL else { return nil }
         if let host = url.host, !host.isEmpty, host.lowercased() != "localhost" { return nil }
         let path = url.path(percentEncoded: false)
-        return path.isEmpty ? nil : path
+        guard !path.isEmpty else { return nil }
+        return validate(path)
     }
 
     /// A `\\host\share\…` / `//host/share/…` path when the host is this machine, else nil.

@@ -182,6 +182,25 @@ import Testing
     }
     #expect(fileParts.soleLinkTarget == nil)
 }
+
+@Test func markdownContainsLinkCoversFileLinksAmongText() {
+    let plain = MarkdownDocumentModel(source: "Nothing to open here.")
+    guard case .paragraph(let plainParts) = plain.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(!plainParts.containsWebLink)
+
+    let mixedFile = MarkdownDocumentModel(
+        source: FilePathLinks.linkified(
+            markdown: "Updated Sources/App/File0.swift and notes/turn-0.md beside it."))
+    guard case .paragraph(let mixedParts) = mixedFile.blocks[0] else {
+        Issue.record("Expected paragraph")
+        return
+    }
+    #expect(mixedParts.containsWebLink, "the file links are why this run takes the text-view path")
+    #expect(mixedParts.soleLinkTarget == nil)
+}
 @Test func markdownEmptyAndEscapedMarkersRemainLiteral() {
     #expect(MarkdownDocumentModel(source: " \n ").blocks.isEmpty)
     #expect(

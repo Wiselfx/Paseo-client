@@ -781,7 +781,11 @@ extension EnvironmentValues {
     /// Share a chat file link through the same socket read and share sheet the file viewer uses.
     func shareFile(_ path: String) {
         Task { @MainActor [weak self] in
-            guard let self, let descriptor = self.fileLinkWorkspace() else { return }
+            guard let self else { return }
+            guard let descriptor = self.fileLinkWorkspace() else {
+                self.showToast("No file found")
+                return
+            }
             guard await self.fileLinkExists(path) else {
                 self.showToast("No file found")
                 return
@@ -1504,29 +1508,24 @@ extension EnvironmentValues {
 
     /// Opens an inline prose image full screen through the same loader the cards use. A workspace
     /// path is read first (cached, off main); a remote one is the viewer's own job.
-    private func presentInlineImage(_ image: MarkdownImage) {
-        let remote = ["http://", "https://", "data:", "blob:"].contains {
-            image.source.trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased().hasPrefix($0)
-        }
-        if remote {
+    func presentInlineImage(_ image: MarkdownImage) {
+        switch ProseImageSource.classify(image.source) {
+        case .remote:
             inlineImage = InlineProseImage(markdown: image, uiImage: nil)
-            return
-        }
-        // UNC hosts, Win32 device namespaces and remote `file:` URIs are not readable files:
-        // reject them before the daemon read (f4a6d7841c). The rejected shapes are pinned in
-        // `RichLocalSourceTests`, so no `files.fetch` can be sent for them.
-        guard let path = RichLocalSource.validate(image.source) else {
+        case .rejected:
+            // UNC hosts, Win32 device namespaces and remote `file:` URIs are not readable files:
+            // reject them before the daemon read (f4a6d7841c). The rejected shapes are pinned in
+            // `RichLocalSourceTests`, so no `files.fetch` can be sent for them.
             showToast("Couldn't read that image.")
-            return
-        }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let loaded = await self.loadImage(path: path) else {
-                self.showToast("Couldn't read that image.")
-                return
+        case .local(let path):
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let loaded = await self.loadImage(path: path) else {
+                    self.showToast("Couldn't read that image.")
+                    return
+                }
+                self.inlineImage = InlineProseImage(markdown: image, uiImage: loaded)
             }
-            self.inlineImage = InlineProseImage(markdown: image, uiImage: loaded)
         }
     }
 

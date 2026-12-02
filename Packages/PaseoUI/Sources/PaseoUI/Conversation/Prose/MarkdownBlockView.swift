@@ -16,6 +16,7 @@ struct MarkdownBlockView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.proseLinkRenderer) private var linkRenderer
 
     private var theme: ClaudeMarkdownTheme { context.theme }
 
@@ -32,7 +33,9 @@ struct MarkdownBlockView: View {
                 let imageContent = context.imageContent
             {
                 imageContent(image)
-            } else if content.containsWebLink, content.soleLinkTarget == nil {
+            } else if content.containsWebLink, content.soleLinkTarget == nil,
+                linkRenderer == .automatic
+            {
                 // A link among other text: `Text` cannot say which link a press landed on, so
                 // the paragraph goes through the text view whose text-item menu can (CH30).
                 MarkdownLinkedText(
@@ -52,7 +55,9 @@ struct MarkdownBlockView: View {
                 theme.headingFonts.isEmpty
                 ? ProseFonts.serif(size: theme.bodySize, relativeTo: .headline, weight: .semibold)
                 : theme.headingFonts[min(max(level - 1, 0), theme.headingFonts.count - 1)]
-            if content.containsWebLink, content.soleLinkTarget == nil {
+            if content.containsWebLink, content.soleLinkTarget == nil,
+                linkRenderer == .automatic
+            {
                 MarkdownLinkedText(
                     content: content, theme: theme, font: font,
                     isDark: colorScheme == .dark, typeSize: dynamicTypeSize,

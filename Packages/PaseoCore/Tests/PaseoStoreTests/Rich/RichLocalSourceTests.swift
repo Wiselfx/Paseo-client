@@ -71,9 +71,15 @@ struct RichLocalSourceTests {
     func validateRejectsRemoteNamespaces() {
         #expect(RichLocalSource.validate("\\\\host\\share\\a.png") == nil)
         #expect(RichLocalSource.validate("//host/share/a.png") == nil)
+        // Mixed separators name the same UNC share, so they are rejected too.
+        #expect(RichLocalSource.validate("/\\host\\share\\x.png") == nil)
+        #expect(RichLocalSource.validate("\\/host/share/x.png") == nil)
         #expect(RichLocalSource.validate("\\\\?\\C:\\a.png") == nil)
         #expect(RichLocalSource.validate("\\\\.\\pipe\\x") == nil)
         #expect(RichLocalSource.validate("file://host/share/a.png") == nil)
+        // A `file:` URI can wrap the UNC share in its path, plain or percent-encoded.
+        #expect(RichLocalSource.validate("file:///\\\\host\\share\\x.png") == nil)
+        #expect(RichLocalSource.validate("file:///%5C%5Chost%5Cshare%5Cx.png") == nil)
         #expect(RichLocalSource.validate("   ") == nil)
         #expect(RichLocalSource.validate("file://") == nil)
     }
@@ -86,6 +92,8 @@ struct RichLocalSourceTests {
         #expect(RichLocalSource.validate("file:///abs/a.png") == "/abs/a.png")
         #expect(RichLocalSource.validate("file://localhost/abs/a.png") == "/abs/a.png")
         #expect(RichLocalSource.validate("relative/a.png") == "relative/a.png")
+        // A `file:` URI naming this machine's UNC share maps to a POSIX path, like the bare form.
+        #expect(RichLocalSource.validate("file:///\\\\localhost\\share\\a.png") == "/share/a.png")
     }
 
     // MARK: - The file-path pattern's number rule (J2 §5)

@@ -6,8 +6,9 @@ import UIKit
 @testable import PaseoUI
 
 /// d131b54230: the overview slot is document-proportioned while the README loads. The overview is
-/// the listing page's last section (below Details), so a long README's growth cannot move Details;
-/// the shared minimum keeps a short README from shrinking the page's bottom.
+/// the listing page's last section (below Details; the page order is an owner decision recorded in
+/// `docs/parity/UPSTREAM.md`), so a long README's growth cannot move Details; the shared minimum
+/// keeps a short README from shrinking the page's bottom.
 @MainActor
 struct PluginOverviewSkeletonTests {
     private func height<V: View>(_ view: V, width: CGFloat = 320) -> CGFloat {
