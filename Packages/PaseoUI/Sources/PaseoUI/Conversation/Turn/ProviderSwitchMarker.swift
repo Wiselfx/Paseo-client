@@ -11,7 +11,14 @@ import SwiftUI
 struct ProviderSwitchMarker: View {
     let item: TimelineItem.ProviderSwitch
 
-    @State private var expanded = false
+    @State private var expanded: Bool
+
+    /// `initiallyExpanded` exists for the simulator harness, which measures both layouts; the
+    /// transcript always starts collapsed.
+    init(item: TimelineItem.ProviderSwitch, initiallyExpanded: Bool = false) {
+        self.item = item
+        _expanded = State(initialValue: initiallyExpanded)
+    }
 
     private var hasContext: Bool { item.context != nil }
 
