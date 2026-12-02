@@ -18,10 +18,11 @@ import XCTest
 ///       -f only_testing=PaseoUITests/PerfBaselineHarnessTests/test03Switch
 ///
 /// The numeric prefix pins the run order (XCTest otherwise sorts selectors alphabetically): the
-/// cold-launch journey must run first so its first-use warmup stays attributable to it. It renders
-/// production views (the connected shell, `ChatScreen`, `PaseoSidebar`, the real terminal surface,
-/// the composer) with deterministic daemon payloads, drives them in small steps, and writes
-/// `report.md` / `report.json` to `HARNESS_OUT`.
+/// first-use journey must run first so its one-time warmups stay attributable to it. It measures
+/// the first mount of the shell in an already-running process; process launch is measured by
+/// App/PaseoUITests/PerfLaunchTests. It renders production views (the connected shell, `ChatScreen`,
+/// `PaseoSidebar`, the real terminal surface, the composer) with deterministic daemon payloads,
+/// drives them in small steps, and writes `report.md` / `report.json` to `HARNESS_OUT`.
 ///
 /// It is a measurement, not a pass/fail budget: it fails only when the harness itself cannot get a
 /// number (a view never appeared, a store never became ready). Every journey runs three times;

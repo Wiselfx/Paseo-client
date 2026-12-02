@@ -27,6 +27,17 @@ final class PerfLaunchTests: XCTestCase {
         }
     }
 
+    /// The `launch()` call itself, timed with a clock. It includes XCUITest's automation-session
+    /// handshake and its wait for the app to idle, so it is an upper bound on process launch; it is
+    /// useful because XCTest always prints it, while the launch metric's values live in xcresult.
+    func test00ProcessLaunchCall() throws {
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        measure(metrics: [XCTClockMetric()], options: options) {
+            app.launch()
+        }
+    }
+
     /// Launch to the first screen the user can act on. The welcome screen is expected offline; a
     /// composer is accepted when the simulator already has a saved host.
     func test02LaunchToFirstInteractive() throws {
