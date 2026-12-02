@@ -196,6 +196,7 @@ final class DictationController: NSObject {
             }
         }
         let recordAuthorized = await AVAudioApplication.requestRecordPermission()
+        VoiceLog.log.info("dictation: recordPermission granted=\(recordAuthorized)")
         guard generation == self.generation else { isStarting = false; return }
         guard recordAuthorized else {
             isStarting = false
@@ -646,6 +647,8 @@ final class DictationController: NSObject {
     private func installDaemonTap(on engine: AVAudioEngine) {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        VoiceLog.log.info(
+            "dictation: tap format \(format.sampleRate, privacy: .public) Hz, \(format.channelCount) ch, interleaved \(format.isInterleaved)")
         let relay = DictationPCMRelay()
         pcmRelay = relay
         pcmRelayTask?.cancel()

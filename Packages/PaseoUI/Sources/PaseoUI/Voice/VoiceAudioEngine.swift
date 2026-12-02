@@ -31,9 +31,6 @@ final class VoiceAudioEngine {
     /// between the user's voice and the reply instead of popping between modes.
     let assistantWaveform: LiveWaveformBuffer
     let assistantMeter: AudioLevelMeter
-    /// When the startup AEC discard ends (seconds since 1970), or 0 if capture is not running.
-    private(set) var inputWarmupEndAt: TimeInterval = 0
-
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     /// The thinking tone gets its own node: it must never sit in the TTS queue or touch a
@@ -60,11 +57,9 @@ final class VoiceAudioEngine {
     private var voiceProcessingEnabled = false
     private var playerAttached = false
     private var hasLoggedPlaybackStart = false
-    /// Two AEC windows per capture session: the startup one (armed at capture start, so it ends
-    /// inside the voice intro) and the reply one (armed at the first PCM playback, when VPIO
-    /// finally has the assistant's voice to converge on). Separate flags because the startup arm
-    /// must not consume the reply arm.
-    private var hasArmedStartupWarmup = false
+    /// The reply AEC window is armed once per capture session, by the first PCM playback, when
+    /// VPIO finally has the assistant's voice to converge on (upstream `playPCMData`). Capture
+    /// start never discards.
     private var hasArmedReplyWarmup = false
     private var interruptionObservers: [NSObjectProtocol] = []
     private var playbackQueue: [QueuedChunk] = []
@@ -122,7 +117,9 @@ final class VoiceAudioEngine {
     /// Throws unless mic recording was granted (asks first, like dictation).
     func requestMicPermission() async throws {
         // AVAudioApplication (iOS 17+) replaces the deprecated AVAudioSession permission API.
-        switch AVAudioApplication.shared.recordPermission {
+        let permission = AVAudioApplication.shared.recordPermission
+        VoiceLog.log.info("capture: recordPermission=\(Self.permissionName(permission), privacy: .public)")
+        switch permission {
         case .granted:
             return
         case .undetermined:
@@ -132,6 +129,15 @@ final class VoiceAudioEngine {
             throw Self.micDenied
         @unknown default:
             return
+        }
+    }
+
+    private static func permissionName(_ permission: AVAudioApplication.recordPermission) -> String {
+        switch permission {
+        case .granted: return "granted"
+        case .denied: return "denied"
+        case .undetermined: return "undetermined"
+        @unknown default: return "unknown"
         }
     }
 
@@ -313,16 +319,12 @@ final class VoiceAudioEngine {
                 pendingDeactivation = Task { await Self.deactivateSessionOffMain() }
                 return
             }
-            // A new session gets its own warm-up window: VPIO's canceller re-converges every
-            // time capture starts, and a deadline left over from the last session must not drop
-            // this one's first audio. Queued before the tap can deliver anything (E1b).
-            hasArmedStartupWarmup = false
+            // A new session gets a clean resampler and no warm-up window: VPIO's canceller
+            // re-converges every time capture starts, and a deadline left over from the last
+            // session must not drop this one's first audio. Queued before the tap can deliver
+            // anything (E1b). The first reply chunk arms the only discard window.
             hasArmedReplyWarmup = false
-            inputWarmupEndAt = 0
             capturePipeline.resetWarmupWindow()
-            // The 2.0 s discard starts with the lane, not with the first reply, so it finishes
-            // ≈2.0 s into the 3.86 s voice intro and the string can breathe at the hand-off.
-            armStartupWarmup()
             installInputTap()
             try engine.start()
             guard generation == captureGeneration else {
@@ -373,7 +375,6 @@ final class VoiceAudioEngine {
         setVoiceProcessingInputMuted(true)
         meter.reset()
         assistantMeter.reset()
-        inputWarmupEndAt = 0
         removeInputTap()
         engine.stop()
         MicrophoneSessionOwner.voiceCaptureActive = false
@@ -400,6 +401,8 @@ final class VoiceAudioEngine {
     private func installInputTap() {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        VoiceLog.log.info(
+            "capture: tap format \(format.sampleRate, privacy: .public) Hz, \(format.channelCount) ch, interleaved \(format.isInterleaved)")
         let pipeline = capturePipeline
         // Explicitly @Sendable: a closure formed in this @MainActor class would otherwise be
         // main-actor isolated, and Swift 6's runtime check traps when the audio thread calls it.
@@ -680,7 +683,8 @@ final class VoiceAudioEngine {
     /// hole between turns. The thinking cue deliberately does not arm it: the cue plays while
     /// the user is most likely to barge in, and dropping those two seconds would mute the
     /// barge-in. Only armable while the mic is live — a chunk scheduled while capture is
-    /// stopped must not consume the window.
+    /// stopped must not consume the window. Capture start never arms it (upstream does not
+    /// discard at capture start either).
     private func armInputWarmupIfNeeded() {
         guard isCapturing, !hasArmedReplyWarmup else { return }
         hasArmedReplyWarmup = true
@@ -689,19 +693,6 @@ final class VoiceAudioEngine {
         capturePipeline.discardInput(
             until: Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds,
             source: "reply")
-    }
-
-    /// Arms the startup window and remembers when it ends: the wiring marks the composer knot
-    /// ready at that instant, so `ready ≈ 2.0 s` and the normal intro path runs.
-    private func armStartupWarmup() {
-        guard !hasArmedStartupWarmup else { return }
-        hasArmedStartupWarmup = true
-        let deadline = Date.now.timeIntervalSince1970 + VoiceCapturePipeline.warmupDiscardSeconds
-        inputWarmupEndAt = deadline
-        VoiceLog.log.info(
-            "capture: startup AEC warm-up armed — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")
-        capturePipeline.discardInput(
-            until: deadline, source: "startup")
     }
 
     /// Settings → Diagnostics "Test audio". Upstream plays the thinking-tone blob here

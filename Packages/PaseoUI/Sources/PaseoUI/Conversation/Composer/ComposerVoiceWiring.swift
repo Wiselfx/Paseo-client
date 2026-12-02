@@ -215,10 +215,9 @@ struct ComposerVoiceWiring: ViewModifier {
                     controller.voiceEngine.stopCapture()
                     return
                 }
-                // `ready` is the end of the startup AEC window (≈2.0 s), inside the 3.86 s
-                // intro. A lane that was already capturing has no future deadline: ready now.
-                let warmupEnd = controller.voiceEngine.inputWarmupEndAt
-                let readyAt = max(warmupEnd, Date.now.timeIntervalSince1970)
+                // Capture start never discards audio: the knot is ready as soon as the tap is
+                // live. The AEC window is armed later, by the first reply chunk.
+                let readyAt = Date.now.timeIntervalSince1970
                 voice.composerKnot.markReady(at: readyAt)
                 announceListening(readyAt: readyAt)
             } catch {
