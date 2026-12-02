@@ -468,6 +468,11 @@ final class PerfBaselineHarnessTests: XCTestCase {
         fleet.attach(
             secondSession, id: UUID(), label: "Build box", serverID: "srv-perf-2",
             asPrimary: false)
+        // The All-hosts section re-derives this on every observed agent change, so its cost is a
+        // direct part of the scroll/update load. Time it off the measured window.
+        let aggregationStart = CACurrentMediaTime()
+        for _ in 0..<50 { _ = fleet.aggregatedAgents }
+        let aggregationUs = (CACurrentMediaTime() - aggregationStart) / 50 * 1_000_000
 
         let sidebar = PaseoSidebar(
             session: session, selectedAgentId: nil, onSelectAgent: { _ in },
@@ -538,6 +543,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 + "\(format(firstFrame ?? -1)) ms")
         return [
             "firstFrameMs": firstFrame ?? -1,
+            "aggregationUs": aggregationUs,
             "scrollSeconds": scrollSeconds,
             "contentHeight": Double(scrollView.contentSize.height),
             "viewportHeight": Double(scrollView.bounds.height),
