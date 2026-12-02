@@ -73,6 +73,7 @@ final class PluginOverviewHarnessTests: XCTestCase {
             }
         }
         .frame(width: width)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
         let host = UIHostingController(rootView: content)
         let window = makeWindow()
