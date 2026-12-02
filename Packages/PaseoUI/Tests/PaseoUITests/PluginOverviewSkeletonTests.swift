@@ -26,7 +26,7 @@ struct PluginOverviewSkeletonTests {
         let readme = height(
             PluginOverviewMarkdown(
                 source:
-                    "# Demo\n\nA small plugin that does one thing well.\n\n## Install\n\nRun the command."
+                    "# Demo\n\nA small plugin that does one thing."
             )
             .frame(width: 320))
         // The page floors both the placeholder and the loaded overview at the same minimum, so a

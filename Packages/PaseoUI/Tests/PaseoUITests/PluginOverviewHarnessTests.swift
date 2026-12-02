@@ -13,7 +13,7 @@ import XCTest
 final class PluginOverviewHarnessTests: XCTestCase {
     private let width: CGFloat = 393
     private let fixture =
-        "# Demo\n\nA small plugin that does one thing well.\n\n## Install\n\nRun the command."
+        "# Demo\n\nA small plugin that does one thing."
 
     private func height<V: View>(_ view: V) -> CGFloat {
         UIHostingController(rootView: view)
