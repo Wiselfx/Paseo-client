@@ -170,7 +170,7 @@ final class PluginOverviewHarnessTests: XCTestCase {
 private struct OverviewTopMarker: UIViewRepresentable {
     static let identifier = "plugin.overview.top"
 
-    func makeUIView(context: Context) -> MarkerUIView { MarkerUIView() }
+    func makeUIView(context: Context) -> MarkerUIView { MarkerUIView(frame: .zero) }
 
     func updateUIView(_ uiView: MarkerUIView, context: Context) {}
 
