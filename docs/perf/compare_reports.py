@@ -61,6 +61,8 @@ def summarize(journey):
         return run.get("memoryDeltaMB", run.get("peakMB", 0.0))
 
     return {
+        "label": label,
+        "has_delta": any("memoryDeltaMB" in run for run in runs),
         "latency": median(run.get(label) for run in runs),
         "p95": median(frame.get("p95ms") for frame in frames),
         "hitch": median(frame.get("hitchTimeRatio") for frame in frames),
@@ -91,12 +93,19 @@ def main():
     for name in sorted(set(old) & set(new)):
         before = summarize(old[name])
         after = summarize(new[name])
-        for metric, unit in (
-            ("latency", "ms/%"),
-            ("p95", "ms"),
-            ("hitch", "%"),
-            ("memory", "MB"),
-        ):
+        for metric in ("latency", "p95", "hitch", "memory"):
+            if metric == "latency" and before["label"] != after["label"]:
+                print(
+                    f"{name[:44]:44} {'latency':10} "
+                    f"{'--':>8} {'--':>8} n/a (label {before['label']} -> {after['label']})"
+                )
+                continue
+            if metric == "memory" and before["has_delta"] != after["has_delta"]:
+                print(
+                    f"{name[:44]:44} {'memory':10} "
+                    f"{'--':>8} {'--':>8} n/a (peak -> journey delta)"
+                )
+                continue
             display_before = before[metric] * (100 if metric == "hitch" else 1)
             display_after = after[metric] * (100 if metric == "hitch" else 1)
             print(
