@@ -241,7 +241,10 @@ public struct ConnectView: View {
     private var modeBinding: Binding<DirectConnectionInput.Mode> {
         Binding(
             get: { directConnectionMode },
-            set: { mode in apply(directInput.switching(to: mode)) })
+            set: { mode in
+                guard mode != directConnectionMode else { return }
+                apply(directInput.switching(to: mode))
+            })
     }
 
     /// Writes one mode's values into the screen's storage; the other mode's values are dropped,

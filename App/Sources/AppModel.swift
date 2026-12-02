@@ -145,7 +145,7 @@ final class AppModel {
         directConnectionMode =
             defaults.string(forKey: Keys.directConnectionMode)
             .flatMap(DirectConnectionInput.Mode.init(rawValue:))
-            ?? (cleanedURI.isEmpty ? .form : .uri)
+            ?? (cleanedURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .form : .uri)
         // The Keychain read, the legacy-host migration, the host refresh and the first connect
         // are all deferred to `start()` (R11 §1): the first frame must not wait on them.
         password = ""

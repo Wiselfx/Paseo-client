@@ -191,9 +191,10 @@ public enum DirectConnectionInput: Equatable, Sendable {
             query = queryText
             rest = String(rest[..<mark])
         }
-        let authority =
-            rest.split(whereSeparator: { $0 == "/" || $0 == "?" || $0 == "#" }).first.map(String.init)
-            ?? ""
+        let authorityPart = rest.split(whereSeparator: {
+            $0 == "/" || $0 == "?" || $0 == "#"
+        }).first
+        let authority = authorityPart.map { String($0) } ?? ""
         // Upstream's URLSearchParams decodes `+` as a space; URLComponents does not.
         let items = query.map { queryItems($0) } ?? []
 
