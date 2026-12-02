@@ -126,6 +126,8 @@ public final class DictationStreamSender {
     private var isFinishing = false
     private var finishContinuation: CheckedContinuation<FinishSignal?, Never>?
     private var finishTimeoutTask: Task<Void, Never>?
+    /// Identifies the waiter `finishTimeoutTask` belongs to; see `drainGeneration`.
+    private var finishWaiterGeneration = 0
     private var pendingFinishSignals: [FinishSignal] = []
 
     init(
@@ -567,19 +569,26 @@ public final class DictationStreamSender {
 
     private func nextFinishSignal(timeout: Duration?) async -> FinishSignal? {
         if !pendingFinishSignals.isEmpty { return pendingFinishSignals.removeFirst() }
+        finishWaiterGeneration += 1
+        let generation = finishWaiterGeneration
         return await withCheckedContinuation {
             (continuation: CheckedContinuation<FinishSignal?, Never>) in
             finishContinuation = continuation
             guard let timeout else { return }
             finishTimeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: timeout)
-                guard let self, self.finishContinuation != nil else { return }
+                // A cancelled sleep returns at once; without this guard it can resolve the
+                // next waiter (e.g. the final-outcome wait) as a timeout.
+                guard let self, self.finishWaiterGeneration == generation,
+                    self.finishContinuation != nil
+                else { return }
                 self.resumeFinish(nil)
             }
         }
     }
 
     private func deliverFinishSignal(_ signal: FinishSignal) {
+        finishWaiterGeneration += 1
         if let continuation = finishContinuation {
             finishContinuation = nil
             finishTimeoutTask?.cancel()
@@ -591,6 +600,7 @@ public final class DictationStreamSender {
     }
 
     private func resumeFinish(_ signal: FinishSignal?) {
+        finishWaiterGeneration += 1
         finishTimeoutTask?.cancel()
         finishTimeoutTask = nil
         let continuation = finishContinuation
