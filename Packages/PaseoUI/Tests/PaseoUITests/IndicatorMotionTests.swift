@@ -88,21 +88,26 @@ import Testing
         let frame = 1.0 / 60.0
         var clock = IndicatorHoldClock()
         clock.setRunning(true, at: zero)
-        // Run for half a second, hold for the drawer's slide (the phase freezes), then resume.
-        clock.setRunning(false, at: zero.addingTimeInterval(30 * frame))
-        clock.setRunning(true, at: zero.addingTimeInterval(60 * frame))
+        // Run 0.85 s, hold 0.5 s for the drawer's slide, then resume at 1.35 s. The held phase
+        // is mid-sweep (0.55 s of active time), while the wall clock is 0.05 s into the rest
+        // third — the exact state where a wall-anchored schedule would go quiet.
+        clock.setRunning(false, at: zero.addingTimeInterval(51 * frame))
+        clock.setRunning(true, at: zero.addingTimeInterval(81 * frame))
 
-        let now = zero.addingTimeInterval(60 * frame)
+        let now = zero.addingTimeInterval(81 * frame)
         let schedule = ClaudeSweepSchedule(now: now, elapsed: clock.elapsed(at: now), paused: false)
         let active = ClaudeMotion.statusPeriod * (2.0 / 3.0)
         let oneStep = active / Double(ClaudeMotion.sweepSteps)
 
-        // The held clock is mid-sweep; a wake-up must land in the current step, not after the
-        // wall-clock rest the old schedule would still have been sitting in.
+        // A wake-up must land in the next active step, not after the wall-clock rest.
         var iterator = schedule.entries(from: now, mode: .normal).makeIterator()
         _ = iterator.next()
         let next = try #require(iterator.next())
         #expect(next.timeIntervalSince(now) <= oneStep + 1e-9)
+        // A hair past the entry, as the label draws it, so Date precision cannot floor back.
+        let phaseNow = try #require(ClaudeSweep.phase(elapsed: clock.elapsed(at: now) + 0.001))
+        let phaseNext = try #require(ClaudeSweep.phase(elapsed: clock.elapsed(at: next) + 0.001))
+        #expect(abs(phaseNext - phaseNow - oneStep) < 1e-9)
 
         // A full period after the hold draws every active step, with the phase read from the
         // same held clock the label uses.
@@ -112,7 +117,9 @@ import Testing
         var last = now
         while let entry = entries.next(), entry <= horizon {
             last = entry
-            guard let phase = ClaudeSweep.phase(elapsed: clock.elapsed(at: entry)) else { continue }
+            guard
+                let phase = ClaudeSweep.phase(elapsed: clock.elapsed(at: entry) + 0.001)
+            else { continue }
             steps.insert(Int(phase * Double(ClaudeMotion.sweepSteps)))
         }
         #expect(last.timeIntervalSince(now) >= ClaudeMotion.statusPeriod)
