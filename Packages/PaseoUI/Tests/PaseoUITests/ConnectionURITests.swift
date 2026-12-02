@@ -140,5 +140,122 @@ struct ConnectionURITests {
             ConnectionURI.storable("tcp://example.com:6767?ssl=true")
                 == "tcp://example.com:6767?ssl=true")
     }
+
+    // MARK: Direct connection Form / URI modes (96fee23fbd)
+
+    private func form(
+        host: String = "", port: String = "6767", useTLS: Bool = false, password: String = ""
+    ) -> DirectConnectionInput {
+        .form(.init(host: host, port: port, useTLS: useTLS, password: password))
+    }
+
+    private func uri(_ text: String) -> DirectConnectionInput {
+        .uri(.init(uri: text))
+    }
+
+    @Test func directOpensAsAnEmptyFormOnTheDefaultPort() {
+        #expect(
+            DirectConnectionInput.open()
+                == .form(.init(host: "", port: "6767", useTLS: false, password: "")))
+    }
+
+    @Test func formToURIBuildsTheExactAddress() {
+        #expect(
+            form(host: "192.168.1.20", useTLS: true, password: "pw")
+                .switching(to: .uri)
+                == uri("tcp://192.168.1.20:6767?ssl=true&password=pw"))
+        // A host:port or URL pasted into Host overrides the port field.
+        #expect(
+            form(host: "myhost:7000").switching(to: .uri) == uri("tcp://myhost:7000"))
+        #expect(
+            form(host: "http://myhost:7000/").switching(to: .uri)
+                == uri("tcp://myhost:7000"))
+        // IPv6 is bracketed.
+        #expect(
+            form(host: "::1", port: "7000").switching(to: .uri) == uri("tcp://[::1]:7000"))
+        // Reserved characters are form-encoded and come back intact.
+        let encoded = form(host: "h", password: "a&b=c d").switching(to: .uri)
+        #expect(encoded == uri("tcp://h:6767?password=a%26b%3Dc+d"))
+        #expect(encoded.switching(to: .form) == form(host: "h", password: "a&b=c d"))
+    }
+
+    @Test func anInvalidPortCarriesOverSoConnectCanReportIt() {
+        #expect(
+            form(host: "host", port: "abc").switching(to: .uri) == uri("tcp://host:abc"))
+        #expect(
+            uri("tcp://host:abc").switching(to: .form)
+                == form(host: "host", port: "abc"))
+    }
+
+    @Test func uriToFormParsesLenientlyAndRoundTrips() {
+        #expect(DirectConnectionInput.uri(.init(uri: "")).switching(to: .form) == .open())
+        #expect(
+            uri("tcp://h:7443?ssl=true&password=x").switching(to: .form)
+                == form(host: "h", port: "7443", useTLS: true, password: "x"))
+        #expect(
+            uri("tcp://myhost").switching(to: .form)
+                == form(host: "myhost", port: "6767"))
+        #expect(uri("myhost:70").switching(to: .form) == form(host: "myhost", port: "70"))
+        #expect(
+            uri("tcp://[::1]:7000?ssl=true").switching(to: .form)
+                == form(host: "::1", port: "7000", useTLS: true))
+
+        for input in [
+            form(host: "example.paseo.test", port: "7443", useTLS: true, password: "secret"),
+            form(host: "::1", port: "7000"),
+            form(host: "h", port: "abc"),
+        ] {
+            #expect(input.switching(to: .uri).switching(to: .form) == input)
+        }
+    }
+
+    @Test func aPairingLinkCannotSwitchToForm() {
+        let relay = uri("relay://relay.paseo.test:443/srv_abc?key=daemon-key&ssl=true")
+        #expect(!relay.canSwitchToForm)
+        #expect(relay.switching(to: .form) == relay)
+        #expect(!uri("https://app.paseo.sh/#connect=abc").canSwitchToForm)
+        #expect(!uri("https://app.paseo.sh/#offer=eyJ2IjoyfQ").canSwitchToForm)
+        #expect(uri("tcp://h:1").canSwitchToForm)
+    }
+
+    @Test func typingAURIOrPairingLinkInHostSwitchesMode() {
+        for text in ["host:7000", "http://host:7000/", "[::1]:7000"] {
+            #expect(DirectConnectionInput.open().editingHost(text) == form(host: text))
+        }
+        #expect(
+            DirectConnectionInput.open().editingHost("tcp://h:7000?password=x")
+                == uri("tcp://h:7000?password=x"))
+        let relay = "relay://relay.paseo.test:443/srv_abc?key=daemon-key&ssl=true"
+        #expect(DirectConnectionInput.open().editingHost(relay) == uri(relay))
+        #expect(
+            DirectConnectionInput.open().editingHost("https://app.paseo.sh/#connect=abc")
+                == uri("https://app.paseo.sh/#connect=abc"))
+    }
+
+    @Test func editingTheURIToAnotherHostDropsThePromptPassword() {
+        let prompted = uri("tcp://h:7000").promptingForPassword().editingPromptPassword("pw")
+        #expect(prompted == .uri(.init(
+            uri: "tcp://h:7000", prompt: .init(host: "h:7000", password: "pw"))))
+        // Same target, or still incomplete: the prompt stays.
+        #expect(prompted.editingURI("tcp://h:7000?ssl=true").promptEqual(prompted))
+        #expect(prompted.editingURI("tcp://").promptEqual(prompted))
+        // A different target drops it.
+        #expect(prompted.editingURI("tcp://h:70").promptEqual(uri("tcp://h:70")))
+    }
+
+    @Test func aPairingLinksPromptNamesTheServerID() {
+        let relay = "relay://relay.paseo.test:443/srv_abc?key=daemon-key&ssl=true"
+        let prompted = uri(relay).promptingForPassword()
+        #expect(prompted == .uri(.init(
+            uri: relay, prompt: .init(host: "srv_abc", password: ""))))
+    }
+}
+
+extension DirectConnectionInput {
+    /// Whether two URI inputs carry the same password prompt (the URI text may differ).
+    fileprivate func promptEqual(_ other: DirectConnectionInput) -> Bool {
+        guard case .uri(let mine) = self, case .uri(let theirs) = other else { return false }
+        return mine.prompt == theirs.prompt
+    }
 }
 #endif

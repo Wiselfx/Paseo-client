@@ -88,6 +88,7 @@ struct RootView: View {
         ConnectView(
             host: $model.host, port: $model.port, password: $model.password,
             useTLS: $model.useTLS, connectionURI: $model.connectionURI,
+            directConnectionMode: $model.directConnectionMode,
             status: status, hosts: model.savedHostsSnapshot,
             onConnect: { Task { await model.connect() } },
             onRelayLink: { payload in stagePairing(payload) },
@@ -215,6 +216,7 @@ struct RootView: View {
             ConnectView(
                 host: $model.host, port: $model.port, password: $model.password,
                 useTLS: $model.useTLS, connectionURI: $model.connectionURI,
+                directConnectionMode: $model.directConnectionMode,
                 status: model.addHostStatus, hosts: model.savedHostsSnapshot,
                 onConnect: { Task { await model.connectAddedHost() } },
                 onRelayLink: { payload in

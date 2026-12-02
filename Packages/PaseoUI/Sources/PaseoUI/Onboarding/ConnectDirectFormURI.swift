@@ -1,0 +1,35 @@
+#if canImport(UIKit)
+import SwiftUI
+
+/// The URI mode of the direct connection: one address, which may be a `tcp://` URI or a
+/// pairing link. Connect reads only this field in this mode.
+struct ConnectDirectFormURI: View {
+    @Binding var uri: String
+    let error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            TextField(
+                "Connection URI", text: $uri,
+                prompt: Text("tcp://host:6767?ssl=true").foregroundStyle(Palette.captionInk)
+            )
+            .font(.paseo(.code))
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .textContentType(.URL)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .accessibilityIdentifier("connect.uri")
+            Text(
+                error
+                    ?? "tcp://, ws:// or wss://, or a pairing link. A pairing link opens the pairing sheet."
+            )
+            .font(.paseo(.caption))
+            .foregroundStyle(error == nil ? Palette.secondaryInk : Palette.failureInk)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+        }
+    }
+}
+#endif

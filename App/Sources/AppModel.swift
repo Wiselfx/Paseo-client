@@ -23,6 +23,11 @@ final class AppModel {
     var connectionURI: String {
         didSet { defaults.set(ConnectionURI.storable(connectionURI), forKey: Keys.connectionURI) }
     }
+    /// Which direct-connection input Connect reads (upstream 96fee23fbd). Persisted so the screen
+    /// reopens in the mode the user left it in.
+    var directConnectionMode: DirectConnectionInput.Mode {
+        didSet { defaults.set(directConnectionMode.rawValue, forKey: Keys.directConnectionMode) }
+    }
     private(set) var phase: Phase = .setup(.idle)
 
     /// Saved daemons (labels, URLs; passwords live per-host in the Keychain).
@@ -117,6 +122,7 @@ final class AppModel {
         static let port = "daemon.port"
         static let useTLS = "daemon.useTLS"
         static let connectionURI = "daemon.connectionURI"
+        static let directConnectionMode = "daemon.directConnectionMode"
         static let clientId = "client.id"
         static let passwordAccount = "daemon-password"
         /// Set on the first successful connection; gates the first-run welcome screen.
@@ -134,6 +140,12 @@ final class AppModel {
         if cleanedURI != storedURI {
             defaults.set(cleanedURI, forKey: Keys.connectionURI)
         }
+        // Migration from the Advanced field: a stored URI means the user was using it. Otherwise
+        // Direct opens in Form mode, upstream's default.
+        directConnectionMode =
+            defaults.string(forKey: Keys.directConnectionMode)
+            .flatMap(DirectConnectionInput.Mode.init(rawValue:))
+            ?? (cleanedURI.isEmpty ? .form : .uri)
         // The Keychain read, the legacy-host migration, the host refresh and the first connect
         // are all deferred to `start()` (R11 §1): the first frame must not wait on them.
         password = ""
@@ -188,9 +200,11 @@ final class AppModel {
         case failure(String)
     }
 
+    /// Connect reads only the visible mode (upstream 96fee23fbd): the form fields in Form mode,
+    /// the URI field in URI mode. A hidden mode's leftover values are never dialed.
     private func directConnectPlan() -> DirectConnectPlan {
-        switch ConnectionURI.parse(connectionURI) {
-        case .empty:
+        switch directConnectionMode {
+        case .form:
             let credential = password.isEmpty ? nil : Credential.password(password)
             let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedHost.isEmpty,
@@ -200,19 +214,21 @@ final class AppModel {
                     host: trimmedHost, port: portNumber, useTLS: useTLS, credential: credential)
             else { return .failure("That host or port doesn't look right.") }
             return .endpoint(built, label: trimmedHost, passwordToSave: nil)
-        case .relay:
-            return .relay
-        case .invalid(let message):
-            return .failure(message)
-        case .valid(let parsed):
-            // A password in the URI overrides the field, the same way the URI overrides host,
-            // port and TLS while filled.
-            let effectivePassword = parsed.password ?? password
-            let credential =
-                effectivePassword.isEmpty ? nil : Credential.password(effectivePassword)
-            return .endpoint(
-                DaemonEndpoint(url: parsed.url, credential: credential),
-                label: parsed.displayHost, passwordToSave: parsed.password)
+        case .uri:
+            switch ConnectionURI.parse(connectionURI) {
+            case .empty:
+                return .failure("Connection URI is required.")
+            case .relay:
+                return .relay
+            case .invalid(let message):
+                return .failure(message)
+            case .valid(let parsed):
+                // A password in the URI is the only credential URI mode carries.
+                let credential = parsed.password.map { Credential.password($0) }
+                return .endpoint(
+                    DaemonEndpoint(url: parsed.url, credential: credential),
+                    label: parsed.displayHost, passwordToSave: parsed.password)
+            }
         }
     }
 

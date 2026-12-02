@@ -16,6 +16,9 @@ public struct ConnectView: View {
     @Binding var password: String
     @Binding var useTLS: Bool
     @Binding var connectionURI: String
+    /// Which input Connect reads: the form fields or the URI field. The hidden mode keeps no
+    /// values (upstream 96fee23fbd).
+    @Binding var directConnectionMode: DirectConnectionInput.Mode
     var status: Status
     /// Every saved daemon, most recent first. Provided by the app.
     var hosts: [HostSwitchEntry]
@@ -28,7 +31,8 @@ public struct ConnectView: View {
     var onRenameSaved: (UUID, String) -> Void
 
     @State private var showAddForm: Bool
-    @State private var showAdvanced = false
+    /// The password a host asked for after Connect, tied to the URI's current target.
+    @State private var uriPrompt: DirectConnectionInput.PasswordPrompt?
     @State private var renameTarget: HostSwitchEntry?
     @State private var renameText = ""
     /// Bumped when a rename is saved; drives the confirmation haptic.
@@ -38,7 +42,8 @@ public struct ConnectView: View {
 
     public init(
         host: Binding<String>, port: Binding<String>, password: Binding<String>,
-        useTLS: Binding<Bool>, connectionURI: Binding<String>, status: Status,
+        useTLS: Binding<Bool>, connectionURI: Binding<String>,
+        directConnectionMode: Binding<DirectConnectionInput.Mode>, status: Status,
         hosts: [HostSwitchEntry], onConnect: @escaping () -> Void,
         onRelayLink: @escaping (String) -> Void,
         onConnectSaved: @escaping (UUID) -> Void,
@@ -53,6 +58,7 @@ public struct ConnectView: View {
         _password = password
         _useTLS = useTLS
         _connectionURI = connectionURI
+        _directConnectionMode = directConnectionMode
         self.status = status
         self.hosts = hosts
         self.onConnect = onConnect
@@ -84,13 +90,26 @@ public struct ConnectView: View {
     private var hostError: String? {
         trimmedHost.contains(" ") ? "The host can't contain spaces." : nil
     }
+    /// The visible mode's input. The hidden mode contributes nothing.
+    private var directInput: DirectConnectionInput {
+        switch directConnectionMode {
+        case .form:
+            .form(
+                .init(host: host, port: port, useTLS: useTLS, password: password))
+        case .uri:
+            .uri(.init(uri: connectionURI, prompt: uriPrompt))
+        }
+    }
     private var canConnect: Bool {
         guard !connecting else { return false }
-        switch uriState {
-        case .valid, .relay: return true
-        case .invalid: return false
-        case .empty:
+        switch directConnectionMode {
+        case .form:
             return !trimmedHost.isEmpty && hostError == nil && portNumber != nil
+        case .uri:
+            switch uriState {
+            case .valid, .relay: return true
+            case .invalid, .empty: return false
+            }
         }
     }
 
@@ -111,8 +130,9 @@ public struct ConnectView: View {
                         Group {
                             if showAddForm || hosts.isEmpty {
                                 ConnectDirectForm(
-                                    host: $host, port: $port, password: $password, useTLS: $useTLS,
-                                    connectionURI: $connectionURI, showAdvanced: $showAdvanced,
+                                    host: hostFieldBinding, port: $port, password: $password,
+                                    useTLS: $useTLS, connectionURI: uriFieldBinding,
+                                    mode: modeBinding,
                                     showsBackButton: !hosts.isEmpty,
                                     portError: portError, hostError: hostError, uriError: uriError,
                                     canConnect: canConnect,
@@ -192,10 +212,61 @@ public struct ConnectView: View {
         }
     }
 
-    /// Connect, unless the Advanced field holds a pairing link: that one goes to the pairing
-    /// sheet (confirmation, password prompt), never to the direct dialer.
+    // MARK: Direct connection modes
+
+    /// Typing or pasting a URI or pairing link into Host switches to URI mode.
+    private var hostFieldBinding: Binding<String> {
+        Binding(
+            get: { host },
+            set: { text in
+                switch directInput.editingHost(text) {
+                case .form(let form):
+                    host = form.host
+                case .uri(let input):
+                    apply(input)
+                }
+            })
+    }
+
+    private var uriFieldBinding: Binding<String> {
+        Binding(
+            get: { connectionURI },
+            set: { text in
+                if case .uri(let input) = directInput.editingURI(text) {
+                    apply(input)
+                }
+            })
+    }
+
+    private var modeBinding: Binding<DirectConnectionInput.Mode> {
+        Binding(
+            get: { directConnectionMode },
+            set: { mode in apply(directInput.switching(to: mode)) })
+    }
+
+    /// Writes one mode's values into the screen's storage; the other mode's values are dropped,
+    /// as upstream's hidden mode keeps none.
+    private func apply(_ input: DirectConnectionInput) {
+        switch input {
+        case .form(let form):
+            directConnectionMode = .form
+            host = form.host
+            port = form.port
+            useTLS = form.useTLS
+            password = form.password
+            connectionURI = ""
+            uriPrompt = nil
+        case .uri(let input):
+            directConnectionMode = .uri
+            connectionURI = input.uri
+            uriPrompt = input.prompt
+        }
+    }
+
+    /// Connect, unless URI mode holds a pairing link: that one goes to the pairing sheet
+    /// (confirmation, password prompt), never to the direct dialer.
     private func submit() {
-        if case .relay = uriState {
+        if directConnectionMode == .uri, case .relay = uriState {
             onRelayLink(connectionURI.trimmingCharacters(in: .whitespacesAndNewlines))
         } else {
             onConnect()
