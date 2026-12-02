@@ -102,7 +102,9 @@ import Testing
         // A wake-up must land in the next active step, not after the wall-clock rest.
         var iterator = schedule.entries(from: now, mode: .normal).makeIterator()
         _ = iterator.next()
-        let next = try #require(iterator.next())
+        // `#require` expands to a closure, so the mutating `next()` must happen outside it.
+        let nextValue = iterator.next()
+        let next = try #require(nextValue)
         #expect(next.timeIntervalSince(now) <= oneStep + 1e-9)
         // A hair past the entry, as the label draws it, so Date precision cannot floor back.
         let phaseNow = try #require(ClaudeSweep.phase(elapsed: clock.elapsed(at: now) + 0.001))
