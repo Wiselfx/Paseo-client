@@ -19,11 +19,23 @@ final class VoiceCheck {
 
     func run(host: HostSession?) async -> Outcome {
         let session = AVAudioSession.sharedInstance()
-        let permission = AVAudioApplication.shared.recordPermission
-        var permissionLabel = Self.permissionName(permission)
-        if permission == .undetermined {
+        var permissionLabel: String
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            permissionLabel = "granted"
+        case .denied:
+            permissionLabel = "denied"
+        case .undetermined:
+            permissionLabel = "undetermined"
             _ = await AVAudioApplication.requestRecordPermission()
-            permissionLabel = Self.permissionName(AVAudioApplication.shared.recordPermission)
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted: permissionLabel = "granted"
+            case .denied: permissionLabel = "denied"
+            case .undetermined: break
+            @unknown default: break
+            }
+        @unknown default:
+            permissionLabel = "unknown"
         }
         let granted = AVAudioApplication.shared.recordPermission == .granted
 
@@ -52,15 +64,18 @@ final class VoiceCheck {
         let engine = AVAudioEngine()
         var engineError: String?
         var tapFormat = "—"
+        var voiceProcessing = false
         var pipeline: VoiceCapturePipeline?
         var relay: DictationPCMRelay?
         var pump: Task<Void, Never>?
         var sender: DictationStreamSender?
+        var hostConnected = false
         var stats = VoiceCapturePipeline.Stats()
         var tapInstalled = false
 
         if granted, sessionError == nil {
-            await Self.enableVoiceProcessing(VoiceInputNodeBox(node: engine.inputNode))
+            voiceProcessing = await Self.enableVoiceProcessing(
+                VoiceInputNodeBox(node: engine.inputNode))
             let format = engine.inputNode.outputFormat(forBus: 0)
             tapFormat = "\(format.sampleRate) Hz, \(format.channelCount) ch, "
                 + "interleaved \(format.isInterleaved)"
@@ -72,6 +87,7 @@ final class VoiceCheck {
             }
             pipeline = capture
             if let host, case .connected = host.connection {
+                hostConnected = true
                 let streamSender = host.makeDictationStreamSender()
                 sender = streamSender
                 pump = Task { @MainActor in
@@ -103,7 +119,7 @@ final class VoiceCheck {
         stats = pipeline?.statsSnapshot() ?? VoiceCapturePipeline.Stats()
         relay?.finish()
         _ = await pump?.value
-        let hadHost = sender != nil
+        let hadHost = hostConnected
 
         var transcript: String?
         var wireError: String?
@@ -141,7 +157,7 @@ final class VoiceCheck {
         lines.append("Output route: \(outputRoute)")
         if let sessionError { lines.append("Session error: \(sessionError)") }
         lines.append("Input format after VPIO: \(tapFormat)")
-        lines.append("Voice processing (AEC) requested: \(granted && sessionError == nil)")
+        lines.append("Voice processing (AEC): \(voiceProcessing ? "on" : "off")")
         if let engineError { lines.append("Engine error: \(engineError)") }
         lines.append("")
         lines.append("Buffers captured: \(stats.buffers)")
@@ -207,15 +223,6 @@ final class VoiceCheck {
 
     // MARK: Helpers
 
-    private static func permissionName(_ permission: AVAudioApplication.recordPermission) -> String {
-        switch permission {
-        case .granted: return "granted"
-        case .denied: return "denied"
-        case .undetermined: return "undetermined"
-        @unknown default: return "unknown"
-        }
-    }
-
     private static func route(_ port: AVAudioSessionPortDescription?) -> String {
         guard let port else { return "none" }
         return "\(port.portType.rawValue) (\(port.portName))"
@@ -233,8 +240,13 @@ final class VoiceCheck {
         try session.setActive(true, options: .notifyOthersOnDeactivation)
     }
 
-    nonisolated private static func enableVoiceProcessing(_ box: VoiceInputNodeBox) async {
-        try? box.node.setVoiceProcessingEnabled(true)
+    nonisolated private static func enableVoiceProcessing(_ box: VoiceInputNodeBox) async -> Bool {
+        do {
+            try box.node.setVoiceProcessingEnabled(true)
+            return true
+        } catch {
+            return false
+        }
     }
 }
 #endif

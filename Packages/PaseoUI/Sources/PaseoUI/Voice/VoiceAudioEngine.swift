@@ -118,7 +118,14 @@ final class VoiceAudioEngine {
     func requestMicPermission() async throws {
         // AVAudioApplication (iOS 17+) replaces the deprecated AVAudioSession permission API.
         let permission = AVAudioApplication.shared.recordPermission
-        VoiceLog.log.info("capture: recordPermission=\(Self.permissionName(permission), privacy: .public)")
+        let permissionName: String
+        switch permission {
+        case .granted: permissionName = "granted"
+        case .denied: permissionName = "denied"
+        case .undetermined: permissionName = "undetermined"
+        @unknown default: permissionName = "unknown"
+        }
+        VoiceLog.log.info("capture: recordPermission=\(permissionName, privacy: .public)")
         switch permission {
         case .granted:
             return
@@ -129,15 +136,6 @@ final class VoiceAudioEngine {
             throw Self.micDenied
         @unknown default:
             return
-        }
-    }
-
-    private static func permissionName(_ permission: AVAudioApplication.recordPermission) -> String {
-        switch permission {
-        case .granted: return "granted"
-        case .denied: return "denied"
-        case .undetermined: return "undetermined"
-        @unknown default: return "unknown"
         }
     }
 

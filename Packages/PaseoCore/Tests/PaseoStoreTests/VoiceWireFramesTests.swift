@@ -91,8 +91,8 @@ struct VoiceWireFramesTests {
         #expect(finish.finalSeq == parts.count - 1)
 
         var outbound: [String] = []
-        let startJSON = try #require(
-            try JSONSerialization.jsonObject(with: Data(encode(start).utf8)) as? [String: Any])
+        let startData = try JSONSerialization.jsonObject(with: Data(encode(start).utf8))
+        let startJSON = try #require(startData as? [String: Any])
         #expect(startJSON["type"] as? String == "session")
         let startMessage = try #require(startJSON["message"] as? [String: Any])
         #expect(startMessage["type"] as? String == "dictation_stream_start")
@@ -103,8 +103,8 @@ struct VoiceWireFramesTests {
 
         for (index, chunk) in chunks.enumerated() {
             let text = try encode(chunk)
-            let root = try #require(
-                try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            let rootObject = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            let root = try #require(rootObject as? [String: Any])
             #expect(root["type"] as? String == "session")
             let message = try #require(root["message"] as? [String: Any])
             #expect(message["type"] as? String == "dictation_stream_chunk")
@@ -118,8 +118,8 @@ struct VoiceWireFramesTests {
         }
 
         let finishText = try encode(finish)
-        let finishRoot = try #require(
-            try JSONSerialization.jsonObject(with: Data(finishText.utf8)) as? [String: Any])
+        let finishObject = try JSONSerialization.jsonObject(with: Data(finishText.utf8))
+        let finishRoot = try #require(finishObject as? [String: Any])
         let finishMessage = try #require(finishRoot["message"] as? [String: Any])
         #expect(finishMessage["type"] as? String == "dictation_stream_finish")
         #expect(finishMessage["dictationId"] as? String == Self.dictationID)
@@ -161,8 +161,8 @@ struct VoiceWireFramesTests {
             #expect(chunk.isLast == false)
             #expect(Data(base64Encoded: chunk.audio) == parts[index])
             let text = try encode(chunk)
-            let root = try #require(
-                try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+            let rootObject = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            let root = try #require(rootObject as? [String: Any])
             #expect(root["type"] as? String == "session")
             let message = try #require(root["message"] as? [String: Any])
             #expect(message["type"] as? String == "voice_audio_chunk")

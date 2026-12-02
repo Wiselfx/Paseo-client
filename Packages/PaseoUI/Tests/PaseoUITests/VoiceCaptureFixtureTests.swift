@@ -6,6 +6,49 @@ import XCTest
 
 @testable import PaseoUI
 
+/// A clock the pipeline reads on its capture queue; the test advances it in simulated time.
+private final class VoiceTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval
+
+    init(_ value: TimeInterval = 0) { self.value = value }
+
+    func now() -> TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ time: TimeInterval) {
+        lock.lock()
+        value = time
+        lock.unlock()
+    }
+}
+
+private final class VoiceTestDeliveryLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(at: TimeInterval, pcm: Data)] = []
+
+    func append(at time: TimeInterval, pcm: Data) {
+        lock.lock()
+        entries.append((time, pcm))
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        entries.removeAll()
+        lock.unlock()
+    }
+
+    var all: [(at: TimeInterval, pcm: Data)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+}
+
 /// Device-free proof that the real `VoiceCapturePipeline` turns a 48 kHz microphone stream into
 /// the 16 kHz int16 PCM the daemon transcribes, across buffer sizes and input rates, with no
 /// silent converter and no gap. It also pins the AEC warm-up rule: capture start discards
@@ -19,49 +62,6 @@ final class VoiceCaptureFixtureTests: XCTestCase {
     private static let fixtureSamples = 61_486
 
     // MARK: Harness
-
-    /// A clock the pipeline reads on its capture queue; the test advances it in simulated time.
-    private final class SimulatedClock: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: TimeInterval
-
-        init(_ value: TimeInterval = 0) { self.value = value }
-
-        func now() -> TimeInterval {
-            lock.lock()
-            defer { lock.unlock() }
-            return value
-        }
-
-        func set(_ time: TimeInterval) {
-            lock.lock()
-            value = time
-            lock.unlock()
-        }
-    }
-
-    private final class DeliveryLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private var entries: [(at: TimeInterval, pcm: Data)] = []
-
-        func append(at time: TimeInterval, pcm: Data) {
-            lock.lock()
-            entries.append((time, pcm))
-            lock.unlock()
-        }
-
-        func clear() {
-            lock.lock()
-            entries.removeAll()
-            lock.unlock()
-        }
-
-        var all: [(at: TimeInterval, pcm: Data)] {
-            lock.lock()
-            defer { lock.unlock() }
-            return entries
-        }
-    }
 
     private struct CaptureRun {
         var samples: [Int16]
@@ -82,8 +82,8 @@ final class VoiceCaptureFixtureTests: XCTestCase {
     func testCaptureConvertsEveryRouteWithoutLosingAudio() throws {
         let fixture = try Self.voiceFixture()
         let float48 = try Self.float48Fixture()
-        let clock = SimulatedClock()
-        let log = DeliveryLog()
+        let clock = VoiceTestClock()
+        let log = VoiceTestDeliveryLog()
         let meter = AudioLevelMeter(band: .voiceChat, buffer: LiveWaveformBuffer())
         let pipeline = VoiceCapturePipeline(
             meter: meter,
@@ -165,8 +165,8 @@ final class VoiceCaptureFixtureTests: XCTestCase {
     func testVoiceWarmupOnlyDropsTheReplyWindow() throws {
         let float48 = try Self.float48Fixture()
         let fixture = try Self.voiceFixture()
-        let clock = SimulatedClock()
-        let log = DeliveryLog()
+        let clock = VoiceTestClock()
+        let log = VoiceTestDeliveryLog()
         let meter = AudioLevelMeter(band: .voiceChat, buffer: LiveWaveformBuffer())
         let pipeline = VoiceCapturePipeline(
             meter: meter,
@@ -261,7 +261,7 @@ final class VoiceCaptureFixtureTests: XCTestCase {
     // MARK: Capture driver
 
     private func capture(
-        pipeline: VoiceCapturePipeline, clock: SimulatedClock, log: DeliveryLog,
+        pipeline: VoiceCapturePipeline, clock: VoiceTestClock, log: VoiceTestDeliveryLog,
         samples: [Float], rate: Double, chunkFrames: Int,
         discard: (armAt: Double, until: Double)?
     ) throws -> CaptureRun {
