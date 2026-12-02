@@ -38,12 +38,11 @@ public final class ConnectedClientsStore {
         self.client = client
     }
 
-    /// The sessions with this device first, then the daemon's order.
+    /// The sessions with this device first, then the daemon's order. A stable partition keeps
+    /// the daemon's order; a `sorted` comparator that answers false for ties does not guarantee
+    /// it.
     public var orderedSessions: [DaemonSessionSummary] {
-        sessions.sorted { first, second in
-            if first.isCurrentSession != second.isCurrentSession { return first.isCurrentSession }
-            return false
-        }
+        sessions.filter { $0.isCurrentSession } + sessions.filter { !$0.isCurrentSession }
     }
 
     /// Reads the host's capabilities on every `server_info`.

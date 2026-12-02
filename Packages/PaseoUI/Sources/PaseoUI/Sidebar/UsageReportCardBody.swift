@@ -11,6 +11,8 @@ struct UsageReportCardBody: View {
     let pinnable: Bool
     let onTogglePin: (String) -> Void
     let onRefresh: (() -> Void)?
+    /// A targeted load for this report is in flight; the header disables its Refresh.
+    var isRefreshing = false
     let now: Date
 
     var body: some View {
@@ -20,7 +22,8 @@ struct UsageReportCardBody: View {
         }
         VStack(alignment: .leading, spacing: Space.md) {
             UsageReportCardHeader(
-                report: report, content: content, now: now, onRefresh: onRefresh)
+                report: report, content: content, now: now, onRefresh: onRefresh,
+                isRefreshing: isRefreshing)
             if let notice = content.notice {
                 // A neutral instruction, not a failure: "Not checked yet. Antigravity usage
                 // updates only when you refresh it." (upstream cfa4536358).

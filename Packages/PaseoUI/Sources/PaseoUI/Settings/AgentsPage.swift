@@ -14,6 +14,10 @@ struct AgentsPage: View {
     /// save finishes (successfully or not).
     @State private var optimisticToolsEnabled: Bool?
     @State private var optimisticToolGroups: [AgentToolGroup: Bool] = [:]
+    /// The last save that started for each control. A finishing save clears the optimistic value
+    /// only when it is still the newest one; an earlier save must not undo a later tap.
+    @State private var masterToolsSaveGeneration = 0
+    @State private var groupToolsSaveGenerations: [AgentToolGroup: Int] = [:]
     @FocusState private var appendPromptFocused: Bool
 
     private var hostSettings: HostSettingsStore { session.hostSettings }
@@ -222,36 +226,50 @@ struct AgentsPage: View {
     private var toolsEnabledBinding: Binding<Bool> {
         Binding(
             get: { optimisticToolsEnabled ?? agentTools.enabled },
-            set: { enabled in
-                Haptics.selection()
-                optimisticToolsEnabled = enabled
-                let patch = AgentToolsConfig.masterPatch(
-                    enabled: enabled,
-                    supportsToolsConfig: hostSettings.supportsDaemonToolsConfig)
-                Task {
-                    _ = await hostSettings.save(patch)
-                    // On success the config now holds the new value; on failure this reverts.
-                    optimisticToolsEnabled = nil
-                }
-            })
+            set: setToolsEnabled)
+    }
+
+    private func setToolsEnabled(_ enabled: Bool) {
+        Haptics.selection()
+        optimisticToolsEnabled = enabled
+        let patch = AgentToolsConfig.masterPatch(
+            enabled: enabled,
+            supportsToolsConfig: hostSettings.supportsDaemonToolsConfig)
+        let generation = masterToolsSaveGeneration + 1
+        masterToolsSaveGeneration = generation
+        Task {
+            _ = await hostSettings.save(patch)
+            // On success the config now holds the new value; on failure this reverts. A later
+            // tap owns the optimistic value now, so an earlier save leaves it alone.
+            guard masterToolsSaveGeneration == generation else { return }
+            optimisticToolsEnabled = nil
+        }
     }
 
     private func groupBinding(_ group: AgentToolGroup) -> Binding<Bool> {
         Binding(
             get: { optimisticToolGroups[group] ?? agentTools.groups[group] },
-            set: { enabled in
-                Haptics.selection()
-                optimisticToolGroups[group] = enabled
-                guard
-                    let patch = AgentToolsConfig.groupPatch(
-                        group, enabled: enabled,
-                        supportsToolsConfig: hostSettings.supportsDaemonToolsConfig)
-                else { return }
-                Task {
-                    _ = await hostSettings.save(patch)
-                    optimisticToolGroups[group] = nil
-                }
-            })
+            set: { enabled in setToolGroup(group, enabled: enabled) })
+    }
+
+    private func setToolGroup(_ group: AgentToolGroup, enabled: Bool) {
+        Haptics.selection()
+        guard
+            let patch = AgentToolsConfig.groupPatch(
+                group, enabled: enabled,
+                supportsToolsConfig: hostSettings.supportsDaemonToolsConfig)
+        else { return }
+        // Only flip once the host can take the change; an optimistic value over a patch that never
+        // ships would stay on screen as if saved.
+        optimisticToolGroups[group] = enabled
+        let generation = (groupToolsSaveGenerations[group] ?? 0) + 1
+        groupToolsSaveGenerations[group] = generation
+        Task {
+            _ = await hostSettings.save(patch)
+            // A later tap owns the optimistic value now, so an earlier save leaves it alone.
+            guard groupToolsSaveGenerations[group] == generation else { return }
+            optimisticToolGroups[group] = nil
+        }
     }
 
     // MARK: System prompt

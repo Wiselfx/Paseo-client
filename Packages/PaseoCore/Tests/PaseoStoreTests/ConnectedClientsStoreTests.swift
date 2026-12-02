@@ -87,6 +87,20 @@ struct ConnectedClientsStoreTests {
         #expect(client.requests(DaemonClientsListRequest.self).first?.observe == true)
     }
 
+    @Test func thisDeviceComesFirstAndTheDaemonOrderOtherwise() async throws {
+        let client = FakeDaemonClient()
+        let listed = try response(sessions: [
+            sessionJSON("a"), sessionJSON("b", current: true), sessionJSON("c"),
+        ])
+        client.on(DaemonClientsListRequest.self) { _ in listed }
+        let store = ConnectedClientsStore(client: client)
+        store.update(serverInfo: try serverInfo(features: ["connectedClients": true]))
+
+        await store.load()
+        // A stable partition, not a comparator that answers false for ties.
+        #expect(store.orderedSessions.map(\.sessionId) == ["b", "a", "c"])
+    }
+
     @Test func leavingTheCardReleasesTheObservation() async throws {
         let client = FakeDaemonClient()
         let listed = try response(sessions: [sessionJSON("a")])

@@ -378,13 +378,16 @@ public enum UsageReport: Sendable, Hashable, Decodable {
         }
     }
 
-    /// The string when it parses as an ISO 8601 instant, else nil.
+    /// The string when it parses as an ISO 8601 instant, else nil. The same rule the poll
+    /// scheduler reads a `retryAt` with (`PaseoDate.parseUncached`), so a time this accepts is one
+    /// the schedule can act on. Parsing with `Date(_:strategy:)` allocates no formatter per call.
     private static func validISO8601Date(_ value: String) -> String? {
-        let plain = ISO8601DateFormatter()
-        if plain.date(from: value) != nil { return value }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: value) != nil ? value : nil
+        let date =
+            (try? Date(
+                value,
+                strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))
+            ?? (try? Date(value, strategy: .iso8601))
+        return date != nil ? value : nil
     }
 }
 

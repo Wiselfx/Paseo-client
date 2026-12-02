@@ -11,10 +11,6 @@ import SwiftUI
 struct ConnectedClientsCard: View {
     let session: HostSession
 
-    @Environment(\.scenePhase) private var scenePhase
-    /// Guards the idle-triggered reload from firing for a card that is already leaving.
-    @State private var isVisible = false
-
     private var store: ConnectedClientsStore { session.connectedClients }
 
     private var isOnline: Bool {
@@ -22,26 +18,11 @@ struct ConnectedClientsCard: View {
         return false
     }
 
-    /// The card owns its load trigger: the connection coming back or the app returning to the
-    /// foreground restarts the task, and the store returning to `.idle` (a reconnect resets it)
-    /// starts a load. The key deliberately omits `phase`: including it would cancel the task the
-    /// instant its own load sets `.loading`.
-    private struct LoadKey: Equatable {
-        let active: Bool
-        let online: Bool
-        /// Learned from `server_info`; the first frame renders before it arrives.
-        let supported: Bool
-        let canView: Bool
-    }
-
-    private var loadKey: LoadKey {
-        LoadKey(
-            active: scenePhase == .active, online: isOnline,
-            supported: store.isSupported, canView: store.canViewClients)
-    }
-
     var body: some View {
         Group {
+            // Owns the load triggers on one zero-height row. On this `Group` they would run once
+            // per client row, and a row scrolling off screen would release the observation.
+            ConnectedClientsLifecycle(store: store, isOnline: isOnline)
             if !isOnline {
                 ConnectedClientsStateRow(
                     title: "Unable to load connected clients",
@@ -68,22 +49,6 @@ struct ConnectedClientsCard: View {
                     ConnectedClientList(store: store)
                 }
             }
-        }
-        .task(id: loadKey) {
-            guard scenePhase == .active, isOnline else { return }
-            await store.loadIfNeeded()
-        }
-        .onChange(of: store.phase) { _, phase in
-            // `.idle` means a connection finished resetting the store: ask again.
-            guard isVisible, phase == .idle, scenePhase == .active, isOnline else { return }
-            Task { await store.loadIfNeeded() }
-        }
-        .onAppear { isVisible = true }
-        .onDisappear {
-            // Stop the daemon's pushed snapshots once there is no card to read them. Fall out of
-            // the idle-triggered reload first, or releasing would start a new observation.
-            isVisible = false
-            Task { await store.stopObserving() }
         }
         .accessibilityIdentifier("settings.devices.connectedClients")
     }

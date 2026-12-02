@@ -7,7 +7,7 @@ import Testing
 @testable import PaseoStore
 
 /// Lets two concurrent loads meet inside their request handlers before either answers.
-private actor Gate {
+private actor NamedGate {
     private var opened: Set<String> = []
     private var waiters: [String: CheckedContinuation<Void, Never>] = [:]
 
@@ -114,7 +114,7 @@ struct HostUsageStreamingTests {
         let (store, client) = try makeStore()
         let claude = try Fixture.usageReportAvailable()
         let copilot = try Fixture.usageReportSecond()
-        let gate = Gate()
+        let gate = NamedGate()
 
         client.on(UsageListReportsRequest.self) { request in
             if request.reportIds == ["a"] {

@@ -11,6 +11,8 @@ struct UsageReportCardHeader: View {
     let content: UsageReportContent
     let now: Date
     let onRefresh: (() -> Void)?
+    /// A targeted load for this report is in flight; the Refresh is disabled meanwhile.
+    var isRefreshing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -34,14 +36,19 @@ struct UsageReportCardHeader: View {
                         .background(Palette.chip, in: .capsule)
                 }
                 if let onRefresh {
-                    Menu {
-                        Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                    Button(action: onRefresh) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.glyph(.regular, weight: .medium))
+                            .frame(width: Metrics.hitSize, height: Metrics.hitSize)
+                            .contentShape(.rect)
                     }
-                    .labelStyle(.iconOnly)
-                    .accessibilityLabel("Usage options")
-                    .accessibilityHint("Refresh this account's usage")
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.secondaryInk)
+                    .disabled(isRefreshing)
+                    .accessibilityLabel(
+                        isRefreshing
+                            ? "Refreshing \(report.sourceLabel) usage"
+                            : "Refresh \(report.sourceLabel) usage")
                     .accessibilityIdentifier("usage.refresh.\(report.id)")
                 }
             }

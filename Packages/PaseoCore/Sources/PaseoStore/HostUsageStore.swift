@@ -98,6 +98,9 @@ public final class HostUsageStore {
     /// Counts every load that starts. A load that saw another one start before it finished merges
     /// instead of settling, so it never drops the other load's accounts.
     private var loadCount = 0
+    /// Targeted refreshes in flight per report. A card can ask again before the first request
+    /// finishes, so a count rather than a flag decides when its Refresh re-enables.
+    private var targetedRefreshCounts: [String: Int] = [:]
 
     private struct PendingLoad {
         var reports: [UsageReportEntry] = []
@@ -105,6 +108,12 @@ public final class HostUsageStore {
 
     public init(client: any DaemonClient) {
         self.client = client
+    }
+
+    /// True while a targeted refresh for this report is in flight. A card disables its Refresh
+    /// until the load it started finishes, so a double tap cannot queue the same request twice.
+    public func isRefreshing(reportId: String) -> Bool {
+        targetedRefreshCounts[reportId, default: 0] > 0
     }
 
     /// Loads the host's usage reports. On modern hosts the daemon streams one update per
@@ -121,8 +130,21 @@ public final class HostUsageStore {
         let movesHostSchedule = reportIds == nil
         loadCount += 1
         let loadGeneration = loadCount
+        if let reportIds {
+            for id in reportIds { targetedRefreshCounts[id, default: 0] += 1 }
+        }
         defer {
             if movesHostSchedule { lastAttemptAt = Date() }
+            if let reportIds {
+                for id in reportIds {
+                    let remaining = (targetedRefreshCounts[id] ?? 1) - 1
+                    if remaining > 0 {
+                        targetedRefreshCounts[id] = remaining
+                    } else {
+                        targetedRefreshCounts[id] = nil
+                    }
+                }
+            }
         }
         guard isSupported else {
             phase = .failed(Self.unsupportedMessage)

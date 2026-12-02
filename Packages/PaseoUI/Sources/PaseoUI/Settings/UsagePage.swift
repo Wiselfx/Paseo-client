@@ -160,7 +160,9 @@ struct UsagePage: View {
                                     forceRefresh: true, reportIds: [report.id])
                             }
                         }
-                        : nil)
+                        : nil,
+                    isRefreshing: report.refresh == .manual
+                        && hostUsage.isRefreshing(reportId: report.id))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(

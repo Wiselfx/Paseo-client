@@ -71,7 +71,9 @@ struct ClaudeUsageReportsSheet: View {
                                                 forceRefresh: true, reportIds: [report.id])
                                         }
                                     }
-                                    : nil
+                                    : nil,
+                                isRefreshing: report.refresh == .manual
+                                    && session.hostUsage.isRefreshing(reportId: report.id)
                             )
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)

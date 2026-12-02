@@ -31,6 +31,22 @@ final class UsageReportClockTests: XCTestCase {
                 retryAt: "2026-12-01T00:14:30.000Z"))
     }
 
+    /// A failure whose retry time is a real offset from now, so the drawn countdown is not in the
+    /// past (the TimelineView reads the real clock).
+    private static func report(retryAfter seconds: TimeInterval) -> UsageReportEntry {
+        let now = Date.now
+        let iso = ISO8601DateFormatter()
+        return UsageReportEntry(
+            id: "claude:account",
+            fetchedAt: iso.string(from: now),
+            sourceId: "claude",
+            sourceLabel: "Claude",
+            refresh: .automatic,
+            report: .failure(
+                error: "Rate limited by Claude.",
+                retryAt: iso.string(from: now.addingTimeInterval(seconds))))
+    }
+
     func testTheRetryCountdownFollowsTheInjectedClock() throws {
         let report = Self.report()
         let early = Self.start
@@ -54,6 +70,17 @@ final class UsageReportClockTests: XCTestCase {
             early: UsageModel.resolve(report, now: early).messages.joined(separator: " / "),
             later: UsageModel.resolve(report, now: later).messages.joined(separator: " / "),
             firstBytes: first.count, secondBytes: second.count)
+    }
+
+    /// Draws the real `UsageReportCard`, whose only route to `UsageReportCardBody` is its
+    /// `TimelineView`. Two retry times far enough apart must draw different countdowns, so the
+    /// timeline is feeding its clock to the body (and the card is not drawing one frozen reading).
+    func testTheCardTimelineFeedsItsClockToTheBody() throws {
+        let first = try Self.render(Self.timelineCard(report: Self.report(retryAfter: 20 * 60)))
+        let second = try Self.render(Self.timelineCard(report: Self.report(retryAfter: 5 * 60)))
+        XCTAssertNotEqual(
+            first, second,
+            "the card's TimelineView drew the same countdown for two retry times")
     }
 
     /// The harness workflow requires the run to leave something in `HARNESS_OUT`.
@@ -91,6 +118,16 @@ final class UsageReportClockTests: XCTestCase {
             onTogglePin: { _ in },
             onRefresh: nil,
             now: now)
+    }
+
+    /// The production card, TimelineView included.
+    private static func timelineCard(report: UsageReportEntry) -> some View {
+        UsageReportCard(
+            report: report,
+            displayAs: .used,
+            pinnedWindowIds: [],
+            pinnable: false,
+            onTogglePin: { _ in })
     }
 
     private static func render(_ view: some View) throws -> Data {

@@ -36,16 +36,25 @@ struct SidebarUsageDriver: View {
             // showing the footer keeps the five-minute schedule (upstream
             // `nextUsagePollDelayMs`, 82415b7c15). A failed report, or one waiting on a retry,
             // is asked for sooner.
-            let delay = UsageModel.nextPollDelay(
-                reports: session.hostUsage.reports,
-                updatedAt: session.hostUsage.lastPollUpdatedAt,
-                now: Date(),
-                interval: HostUsageStore.automaticPollInterval,
-                errorInterval: HostUsageStore.failedReportPollInterval)
-            try? await Task.sleep(for: .seconds(delay))
+            try? await Task.sleep(for: .seconds(nextPollDelay()))
             guard !Task.isCancelled else { return }
+            // Upstream runs its `refetchInterval` function again after every data update. A
+            // drawer-open load or a pushed report can move the schedule while this task sleeps;
+            // ask again only when the recomputed wait has run out, otherwise sleep the new one.
+            // Without this a load the driver did not make was followed by a redundant poll less
+            // than five minutes later (82415b7c15).
+            guard nextPollDelay() <= 1 else { continue }
             _ = await session.hostUsage.load(forceRefresh: false)
         }
+    }
+
+    private func nextPollDelay() -> TimeInterval {
+        UsageModel.nextPollDelay(
+            reports: session.hostUsage.reports,
+            updatedAt: session.hostUsage.lastPollUpdatedAt,
+            now: Date(),
+            interval: HostUsageStore.automaticPollInterval,
+            errorInterval: HostUsageStore.failedReportPollInterval)
     }
 }
 #endif
