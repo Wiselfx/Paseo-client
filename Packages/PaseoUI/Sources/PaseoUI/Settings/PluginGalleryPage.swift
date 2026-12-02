@@ -51,7 +51,7 @@ struct PluginGalleryPage: View {
             if isConnected, isSupported, let index = catalog.index {
                 PluginFilterRow(index: index, category: $category, sort: $sort)
                 if isBrowsingAll, !PluginDirectory.featured(index).isEmpty {
-                    PluginFeaturedSection(index: index, language: language)
+                    PluginFeaturedSection(session: session, index: index, language: language)
                 }
                 PluginListingSection(
                     session: session,
@@ -275,6 +275,7 @@ struct PluginGalleryPage: View {
 
 /// Every featured listing in a swipeable row, in the maintainer's order.
 private struct PluginFeaturedSection: View {
+    let session: HostSession
     let index: PluginRegistryIndex
     let language: String
 
@@ -283,7 +284,8 @@ private struct PluginFeaturedSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: Space.md) {
                     ForEach(PluginDirectory.featured(index)) { listing in
-                        PluginFeaturedCard(listing: listing, language: language)
+                        PluginFeaturedCard(
+                            session: session, listing: listing, language: language)
                     }
                 }
                 .padding(.horizontal, Space.lg)
@@ -298,6 +300,7 @@ private struct PluginFeaturedSection: View {
 
 /// A featured listing: its first image, icon, name, description and install count.
 private struct PluginFeaturedCard: View {
+    let session: HostSession
     let listing: PluginListing
     let language: String
 
@@ -345,8 +348,14 @@ private struct PluginFeaturedCard: View {
             .contentShape(RoundedRectangle(cornerRadius: Radius.md))
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture().onEnded { warmDetail() })
         .accessibilityElement(children: .combine)
         .accessibilityLabel([text.name, text.description, meta].joined(separator: ". "))
+    }
+
+    /// Warm the overview on press so the listing page opens with it ready (d131b54230).
+    private func warmDetail() {
+        Task { await session.pluginCatalog.loadDetail(id: listing.id) }
     }
 
     @ViewBuilder private var media: some View {
@@ -582,7 +591,15 @@ private struct PluginListingRow: View {
             trailingControl
                 .padding(.trailing, Space.lg)
         }
+        .simultaneousGesture(TapGesture().onEnded { warmDetail() })
         .panelRow()
+    }
+
+    /// Warm the overview on press so the listing page opens with it ready (d131b54230). The
+    /// catalog de-duplicates, so a press followed by the page's own `loadDetail` sends one
+    /// `plugin.registry.get`.
+    private func warmDetail() {
+        Task { await session.pluginCatalog.loadDetail(id: listing.id) }
     }
 
     @ViewBuilder private var trailingControl: some View {

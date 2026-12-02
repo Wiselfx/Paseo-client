@@ -270,6 +270,7 @@ struct PluginListingPage: View {
                 )
                 .padding(.horizontal, Space.lg)
                 .padding(.vertical, Space.md)
+                .frame(minHeight: PluginOverviewSkeleton.minimumHeight, alignment: .topLeading)
                 .panelRow(Palette.background)
             } header: {
                 PageSectionHeader("Overview")
@@ -280,13 +281,18 @@ struct PluginListingPage: View {
                     .failure, title: "Couldn't load this plugin's overview", message: error,
                     action: ("Try again", retry)
                 )
+                // The failure takes the loaded overview's slot, so Details never moves in.
+                .frame(minHeight: PluginOverviewSkeleton.minimumHeight, alignment: .top)
                 .panelRow(Palette.background)
+            } header: {
+                PageSectionHeader("Overview")
             }
         } else if catalog.isLoadingDetail(listingID) {
             Section {
-                LoadingState("Loading overview…")
-                    .frame(height: 120)
+                PluginOverviewSkeleton()
                     .panelRow(Palette.background)
+            } header: {
+                PageSectionHeader("Overview")
             }
         }
     }
