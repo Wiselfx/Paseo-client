@@ -132,7 +132,8 @@ public enum RichLocalSource: Sendable, Equatable, Hashable {
     private static func localUNC(_ raw: String) -> String? {
         let body = raw.dropFirst(2)
         let parts = body.split(whereSeparator: { $0 == "\\" || $0 == "/" })
-        guard let host = parts.first else { return nil }
+        guard let first = parts.first else { return nil }
+        let host = String(first)
         if host == "." || host == "?" { return nil }
         if !host.isEmpty, host.lowercased() != "localhost" { return nil }
         let rest = parts.dropFirst().joined(separator: "/")
