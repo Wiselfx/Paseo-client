@@ -174,7 +174,7 @@ struct ComposerView: View {
                 // The only part of the composer that reads the text on every keystroke.
                 ComposerMenus(
                     store: store, controller: controller, recall: recall, focused: $focused)
-                if controller.isQueueNonEmpty {
+                if controller.showsQueue {
                     ComposerQueueStack(
                         controller: controller, focused: $focused,
                         sendBehavior: defaultSendBehavior)
@@ -207,7 +207,7 @@ struct ComposerView: View {
         // card widens while it grows, so the field slides instead of jumping (E1 §4).
         .animation(
             Motion.disclosure.resolved(reduceMotion: reduceMotion), value: composerExpanded)
-        .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: queueIsEmpty == false)
+        .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: queueIsVisible)
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: fastModeActive)
         .onChange(of: photoSelection) { _, items in
             guard !items.isEmpty else { return }
@@ -416,7 +416,7 @@ struct ComposerView: View {
         return controller.session.voiceSession.isVoiceMode(for: store.agentId)
     }
 
-    private var queueIsEmpty: Bool { controller?.isQueueNonEmpty == true }
+    private var queueIsVisible: Bool { controller?.showsQueue == true }
 
     private var defaultSendBehavior: DefaultSendBehavior {
         DefaultSendBehavior(rawValue: defaultSend) ?? .steer

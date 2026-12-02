@@ -1060,10 +1060,21 @@ extension EnvironmentValues {
             // A local queue written by a build that predates the host queue stays on disk. It is
             // never uploaded into the host queue; see `flushQueuedMessage`. This lane leaves it
             // invisible; a follow-up can surface it as a local-only group so it can be edited or
-            // sent again.
+            // sent again (tracked in docs/parity/UPSTREAM.md).
             return !session.agentQueue.queue(for: store.agentId).items.isEmpty
         }
         return !composerQueue.queue(for: store.agentId).isEmpty
+    }
+
+    /// Whether the composer draws the queue area. A failed load shows the retry row even when no
+    /// rows have arrived; `isQueueNonEmpty` stays about rows the queue can send.
+    var showsQueue: Bool {
+        guard supportsHostQueue else {
+            return !composerQueue.queue(for: store.agentId).isEmpty
+        }
+        let state = session.agentQueue.queue(for: store.agentId)
+        if case .failed = state.status { return true }
+        return !state.items.isEmpty
     }
 
     /// The host owns the queue when it advertises `features.agentMessageQueue` (daemon 0.18.2+).
@@ -1188,7 +1199,10 @@ extension EnvironmentValues {
     func editHostQueuedMessage(_ message: QueuedAgentMessage) async -> Bool {
         let outcome = await session.agentQueue.withdraw(
             agentId: store.agentId, messageId: message.id)
-        guard let outcome else { return false }
+        guard let outcome else {
+            showToast("Message is already sending")
+            return false
+        }
         switch outcome {
         case .withdrawn(let item):
             let restored = item ?? message
@@ -1202,7 +1216,11 @@ extension EnvironmentValues {
             attachmentStore.addReturned(
                 (restored.attachments ?? []).map(DraftAttachment.init), for: store.agentId)
             return true
-        case .notWithdrawn, .failed:
+        case .notWithdrawn(let reason):
+            if reason != "not_found" { showToast("Message is already sending") }
+            return false
+        case .failed(let error):
+            showToast(error)
             return false
         }
     }

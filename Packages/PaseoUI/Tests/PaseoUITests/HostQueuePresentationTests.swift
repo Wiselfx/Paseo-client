@@ -36,6 +36,11 @@ import Testing
         #expect(!presented.disabled)
     }
 
+    @Test func theReadersOwnTextKeepsItsWhitespace() {
+        let presented = row(message(text: "  first line\nsecond  line  "))
+        #expect(presented.preview == "  first line\nsecond  line  ")
+    }
+
     @Test func anAgentMessageNamesItsKnownAgent() {
         let sender = QueuedMessageSender.agentMessage(
             agentId: "agent-1", serverId: "host", title: "Old title")

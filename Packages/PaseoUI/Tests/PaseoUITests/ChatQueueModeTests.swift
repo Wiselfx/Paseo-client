@@ -245,6 +245,29 @@ struct ChatQueueModeTests {
         #expect(toast.current?.message == "host refused")
     }
 
+    @Test func editingAHostRowThatIsAlreadySendingSaysSo() async throws {
+        let message = queuedMessage(id: "m1", seq: 1, text: "busy")
+        let client = SyntheticDaemonClient(
+            page: try SyntheticHistory.page(turns: 0),
+            agentQueue: queueResponse([message]))
+        client.onAgentQueueWithdraw = { request in
+            AgentQueueWithdrawRequest.Response(
+                requestId: request.requestId, agentId: request.agentId,
+                messageId: request.messageId, withdrawn: false,
+                reason: "already_dispatching")
+        }
+        let (session, _, controller) = try await makeController(
+            client: client, supported: true)
+        let toast = ToastCenter()
+        controller.toastCenter = toast
+        let queued = await waitForQueue(session)
+
+        let edited = await controller.editHostQueuedMessage(queued[0])
+
+        #expect(!edited)
+        #expect(toast.current?.message == "Message is already sending")
+    }
+
     // MARK: Host queue helpers
 
     private func makeController(

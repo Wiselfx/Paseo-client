@@ -55,6 +55,7 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | af36a85a8f | Share workspace services through tunnel providers and remove the service proxy (#11490) | A running workspace service can be shared at a public link from the Scripts menu through a tunnel provider and closed again; the old proxy addresses are gone, so today the phone only gets a localhost address it cannot reach. | L |
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
+| — | Surface a local queue hidden by the host queue | After a host starts advertising `agentMessageQueue`, rows in `composer-queues.json` written by an older build are hidden and cannot be edited or sent; show them as a local-only group. | S |
 
 ## Client notes
 

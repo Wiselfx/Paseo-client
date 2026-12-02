@@ -17,8 +17,13 @@ struct HostQueueTrack: View {
 
     var body: some View {
         let state = controller.session.agentQueue.queue(for: controller.store.agentId)
-        let titles = agentTitlesByID
+        // Only rows with an agent sender need the agent list, so a queue of the reader's own
+        // messages never subscribes this view to every agent update.
+        let titles = agentTitles(neededBy: state.items)
         VStack(alignment: .leading, spacing: Space.xs) {
+            if case .failed(let message) = state.status {
+                HostQueueErrorRow(message: message, onRetry: retry)
+            }
             if let notice = HostQueuePresentation.notice(
                 held: state.held, itemCount: state.items.count)
             {
@@ -35,15 +40,17 @@ struct HostQueueTrack: View {
                 }
                 .padding(.horizontal, 10)
             }
-            QueueTrackScroll(cap: cap) {
-                VStack(spacing: 0) {
-                    ForEach(state.items) { message in
-                        HostQueueRow(
-                            row: row(for: message, busy: state.isBusy(message.id),
-                                titles: titles),
-                            onEdit: { edit(message) },
-                            onSendNow: { sendNow(message) },
-                            onRemove: { remove(message) })
+            if !state.items.isEmpty {
+                QueueTrackScroll(cap: cap) {
+                    VStack(spacing: 0) {
+                        ForEach(state.items) { message in
+                            HostQueueRow(
+                                row: row(for: message, busy: state.isBusy(message.id),
+                                    titles: titles),
+                                onEdit: { edit(message) },
+                                onSendNow: { sendNow(message) },
+                                onRemove: { remove(message) })
+                        }
                     }
                 }
             }
@@ -53,10 +60,13 @@ struct HostQueueTrack: View {
         .padding(.bottom, 6)
     }
 
-    /// Every agent title once per body, so a row does not search the agent list for each sender.
-    private var agentTitlesByID: [String: String] {
+    /// Every agent title once per body, and only when a row names an agent, so a row does not
+    /// search the agent list for each sender.
+    private func agentTitles(neededBy items: [QueuedAgentMessage]) -> [String: String] {
+        let ids = Set(items.compactMap { $0.sender.agentId })
+        guard !ids.isEmpty else { return [:] }
         var titles: [String: String] = [:]
-        for agent in controller.session.agents {
+        for agent in controller.session.agents where ids.contains(agent.id) {
             if let title = agent.title { titles[agent.id] = title }
         }
         return titles
@@ -74,6 +84,11 @@ struct HostQueueTrack: View {
             busy: busy)
     }
 
+    private func retry() {
+        let agentId = controller.store.agentId
+        Task { await controller.session.agentQueue.activate(agentId: agentId) }
+    }
+
     private func edit(_ message: QueuedAgentMessage) {
         Task {
             if await controller.editHostQueuedMessage(message) { focused = true }
@@ -86,6 +101,18 @@ struct HostQueueTrack: View {
 
     private func remove(_ message: QueuedAgentMessage) {
         Task { await controller.removeHostQueuedMessage(message) }
+    }
+}
+
+private extension QueuedMessageSender {
+    /// The agent this sender names, when a row's label needs its title.
+    var agentId: String? {
+        switch self {
+        case .agentMessage(let agentId, _, _), .agentNotification(let agentId, _, _, _):
+            agentId.isEmpty ? nil : agentId
+        case .user, .changeRequestUpdate, .unknown:
+            nil
+        }
     }
 }
 #endif

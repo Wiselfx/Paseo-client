@@ -107,6 +107,7 @@ struct HostQueueRow: View {
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(label)
+        .accessibilityValue(row.preview)
     }
 }
 #endif

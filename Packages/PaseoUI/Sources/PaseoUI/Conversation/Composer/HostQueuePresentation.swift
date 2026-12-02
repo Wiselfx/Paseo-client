@@ -32,10 +32,14 @@ struct HostQueuePresentation {
         busy: Bool
     ) -> Row {
         let sender = senderParts(for: message.sender, agentTitle: agentTitle)
+        // Agent rows are written with blank lines and Markdown; run them together so a two-line
+        // preview carries text (upstream `view.ts` `replace(/\s+/g, " ")`). The reader's own text
+        // is shown exactly as typed.
         let preview: String =
             switch message.sender {
             case .changeRequestUpdate(let url): url
-            default: Self.collapseWhitespace(message.text)
+            case .agentMessage, .agentNotification: Self.collapseWhitespace(message.text)
+            case .user, .unknown: message.text
             }
         return Row(
             id: message.id,
