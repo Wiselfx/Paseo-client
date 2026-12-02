@@ -806,7 +806,7 @@ public final class HostSession {
                 dictationStreams.dispatch(
                     .error(
                         dictationId: payload.dictationId, error: payload.error,
-                        retryable: payload.retryable))
+                        retryable: payload.retryable, reasonCode: payload.reasonCode))
             }
         default:
             break

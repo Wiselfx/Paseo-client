@@ -324,9 +324,9 @@ final class VoiceStartupHarnessTests: XCTestCase {
             scenario: "voice-warmup", metric: "warm-up windows armed", value: "\(arms.count)",
             note: "each arm after the previous window ended counts; windows never stack"))
         measurements.append(Measurement(
-            scenario: "voice-warmup", metric: "chunks dropped in the windows",
+            scenario: "voice-warmup", metric: "input frames dropped in the windows",
             value: ends.map(String.init).joined(separator: ", "),
-            note: "capture buffers dropped inside each window"))
+            note: "input frames dropped inside each window"))
 
         return (
             measurements,

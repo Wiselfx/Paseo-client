@@ -217,5 +217,5 @@ public enum DictationStreamServerEvent: Sendable, Equatable {
     case finishAccepted(dictationId: String, timeoutMs: Int)
     case partial(dictationId: String, text: String)
     case final(dictationId: String, text: String)
-    case error(dictationId: String, error: String, retryable: Bool)
+    case error(dictationId: String, error: String, retryable: Bool, reasonCode: String?)
 }

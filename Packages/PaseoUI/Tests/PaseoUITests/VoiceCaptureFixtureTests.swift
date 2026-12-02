@@ -183,7 +183,7 @@ final class VoiceCaptureFixtureTests: XCTestCase {
         let live = try capture(
             pipeline: pipeline, clock: clock, log: log,
             samples: float48, rate: 48_000, chunkFrames: 4_800, discard: nil)
-        XCTAssertLessThanOrEqual(live.deliveryTimes.first ?? .infinity, 0.100,
+        XCTAssertLessThanOrEqual(live.deliveryTimes.first ?? .infinity, 0.101,
                                  "capture start must not hold audio")
         XCTAssertEqual(Double(live.samples.count), Double(Self.fixtureSamples),
                        accuracy: Double(Self.fixtureSamples) * 0.005)

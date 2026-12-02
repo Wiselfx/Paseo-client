@@ -316,12 +316,13 @@ public final class DictationStreamSender {
         case .final(let id, let text):
             guard id == dictationId else { return }
             deliverFinishSignal(.final(text))
-        case .error(let id, let message, _):
+        case .error(let id, let message, _, let reasonCode):
             guard id == dictationId else { return }
-            if streamFailure == nil { streamFailure = .stream(message) }
-            finishStart(id: id, result: .failure(Failure.stream(message)))
+            let detail = Self.streamText(message, reasonCode: reasonCode)
+            if streamFailure == nil { streamFailure = .stream(detail) }
+            finishStart(id: id, result: .failure(Failure.stream(detail)))
             resolveDrain(timedOut: false)
-            deliverFinishSignal(.error(message))
+            deliverFinishSignal(.error(detail))
         }
     }
 
@@ -499,6 +500,14 @@ public final class DictationStreamSender {
         let continuation = drainContinuation
         drainContinuation = nil
         continuation?.resume(returning: !timedOut)
+    }
+
+    /// `message (reasonCode)` when the daemon supplied a machine reason, else the message.
+    private static func streamText(_ message: String, reasonCode: String?) -> String {
+        guard let reasonCode = reasonCode?.trimmingCharacters(in: .whitespaces),
+            !reasonCode.isEmpty
+        else { return message }
+        return "\(message) (\(reasonCode))"
     }
 
     private func throwStreamFailure() throws {
