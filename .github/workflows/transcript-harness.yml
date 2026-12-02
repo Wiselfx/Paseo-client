@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   harness:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       PKG_DIR: Packages/PaseoUI
@@ -98,6 +98,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" || true
 
       - name: List the package schemes
+        if: false
         working-directory: ${{ env.PKG_DIR }}
         run: |
           cat > "$RUNNER_TEMP/list_schemes.py" <<'PY'
@@ -132,10 +133,10 @@ jobs:
           mkdir -p "$REPORT"
           # Candidates in order. Forum evidence says a '<Package>-Package' scheme appears only for
           # multi-product packages; PaseoUI has one product, so PaseoUI is the expected name (UNVERIFIED).
-          CANDIDATES=""
-          for S in PaseoUI-Package PaseoUI; do
-            if grep -qx "$S" "$RUNNER_TEMP/schemes.txt"; then CANDIDATES="$CANDIDATES $S"; fi
-          done
+          # macos-26's Xcode 26.x crashes in IDESwiftPackageCore while loading a workspace with a
+          # local package dependency (harness/perf-baseline-macos log), so skip -list and use the
+          # one scheme SwiftPM synthesizes for this single-product package.
+          CANDIDATES="PaseoUI"
           if [ -z "$CANDIDATES" ]; then
             echo "::error::Neither PaseoUI-Package nor PaseoUI is listed by xcodebuild -list"
             exit 1
