@@ -27,6 +27,7 @@ struct PluginOverviewMarkdown: View {
     /// The action policy the view runs: an https link opens, a code block copies, and every other
     /// action (a local image, an unsupported block) is inert. Split out so the policy is tested
     /// through the same calls the view makes, not only through `httpsURL`.
+    @MainActor
     static func handle(
         _ action: MarkdownAction,
         open: (URL) -> Void,

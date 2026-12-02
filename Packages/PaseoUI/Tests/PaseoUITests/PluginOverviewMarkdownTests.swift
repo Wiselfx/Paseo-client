@@ -44,6 +44,7 @@ struct PluginOverviewMarkdownTests {
         #expect(PluginOverviewMarkdown.httpsURL("\\\\host\\share\\shot.png") == nil)
     }
 
+    @MainActor
     @Test("the action policy opens only https links and copies code")
     func actionPolicy() throws {
         let https = try #require(URL(string: "https://example.com/guide"))
