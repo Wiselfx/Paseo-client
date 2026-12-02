@@ -210,6 +210,21 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Compare with the committed baseline (informational)
+        if: always()
+        run: |
+          REPORT="$RUNNER_TEMP/harness/report.json"
+          BASE="docs/perf/baseline-2026-12-02.json"
+          if [ -f "$REPORT" ] && [ -f "$BASE" ]; then
+            echo "::group::compare_reports (non-gating; changes inside the baseline noise are marked)"
+            # --warn-only keeps this informative: later waves decide when the numbers are quiet
+            # enough to gate on. The committed baseline's spread table carries the noise floor.
+            python3 docs/perf/compare_reports.py "$BASE" "$REPORT" --warn-only || true
+            echo "::endgroup::"
+          else
+            echo "No report or no committed baseline; skipping the comparison."
+          fi
+
       - name: List errors
         if: failure()
         run: |

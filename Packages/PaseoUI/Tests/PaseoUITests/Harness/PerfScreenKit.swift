@@ -311,12 +311,38 @@ enum PerfReportWriter {
     }
 
     /// The runs the summary medians use: warmup runs stay in the per-run tables but do not pull a
-    /// first-use outlier into the headline.
+    /// first-use outlier into the headline. A journey with a warmup is summarised as two rows, so
+    /// the first-use cost and the steady state are never averaged into one misleading number.
+    private static func summaryRows(
+        _ journey: PerfJourneyReport
+    ) -> [(runs: [[String: Any]], label: String)] {
+        guard journey.warmupRuns > 0, journey.runs.count > journey.warmupRuns else {
+            return [(journey.runs, "")]
+        }
+        return [
+            (Array(journey.runs.prefix(journey.warmupRuns)), " (first use, warmup)"),
+            (Array(journey.runs.dropFirst(journey.warmupRuns)), " (steady)"),
+        ]
+    }
+
     private static func summaryRuns(_ journey: PerfJourneyReport) -> [[String: Any]] {
         guard journey.warmupRuns > 0, journey.runs.count > journey.warmupRuns else {
             return journey.runs
         }
         return Array(journey.runs.dropFirst(journey.warmupRuns))
+    }
+
+    private static func spread(
+        _ values: [Double]
+    ) -> (minimum: Double, median: Double, maximum: Double, cv: Double) {
+        guard !values.isEmpty else { return (0, 0, 0, 0) }
+        return (
+            values.min() ?? 0, PerfHarness.median(values), values.max() ?? 0,
+            PerfHarness.coefficientOfVariation(values))
+    }
+
+    private static func frameValue(_ run: [String: Any], _ key: String) -> Double {
+        number((run["frames"] as? [String: Any])?[key])
     }
 
     private static func formatLatency(_ value: Double, _ unit: String) -> String {
@@ -330,50 +356,94 @@ enum PerfReportWriter {
         markdown +=
             "Every journey runs the production views in a phone-sized window; data is decoded by "
             + "the production response types. Frame pacing is a CADisplayLink on the main run loop "
-            + "(budget = the display link's own); a hitch is an interval over 1.5 budgets. Memory is "
-            + "`TASK_VM_INFO.phys_footprint`, sampled every 50 ms; `mem Δ MB` is the peak minus the "
-            + "journey's start, so a later journey's inherited high-water mark does not hide its own "
-            + "growth. Body counts come from the production `PaseoPerf` counters, forced on in the "
-            + "test process only. Simulator numbers are not device numbers; use them to rank and to "
-            + "compare revisions.\n\n"
+            + "(budget = the display link's own); a hitch is an interval over 1.5 budgets. The "
+            + "`@16.7` columns repeat the same arithmetic against a fixed 60 Hz budget, because the "
+            + "composer window sometimes coalesces to ~27 ms and the link's own budget then flatters "
+            + "it. Memory is `TASK_VM_INFO.phys_footprint`, sampled every 50 ms; `mem Δ MB` is the "
+            + "peak minus the journey's start, so a later journey's inherited high-water mark does "
+            + "not hide its own growth. Body counts come from the production `PaseoPerf` counters, "
+            + "forced on in the test process only. Simulator numbers are not device numbers; use "
+            + "them to rank and to compare revisions.\n\n"
         markdown +=
             "**Fixture host, not a real daemon.** Every journey talks to an in-process "
             + "`PerfDaemonClient` that answers only the agent directory, workspaces, timeline pages "
-            + "and the timeline subscription. Terminal echo back from the PTY, image bytes and the "
-            + "real WebSocket decode are not exercised. The cold-launch and terminal numbers will "
-            + "move once a real host is attached; the others measure view and store work that does "
-            + "not depend on the wire.\n\n"
+            + "and the timeline subscription. The terminal journey's echo is scripted from the "
+            + "fixture (the typed byte is sent straight back), so it exercises the draw path but not "
+            + "line-discipline echo or a real round trip. Image bytes and the real WebSocket decode "
+            + "are not exercised. The first-mount and terminal numbers will move once a real host "
+            + "is attached; the others measure view and store work that does not depend on the wire.\n\n"
 
         markdown += "## Summary\n\n"
         markdown +=
-            "| Journey | Latency | p50 frame | p95 frame | hitches | hitch time | mem Δ MB | peak MB |\n"
-        markdown += "|---|---|---|---|---|---|---|---|\n"
+            "| Journey | Latency | p50 frame | p95 frame | hitches | hitch time | hitches@16.7 | hitch@16.7 | mem Δ MB | peak MB |\n"
+        markdown += "|---|---|---|---|---|---|---|---|---|---|\n"
         for journey in journeys {
-            let runs = summaryRuns(journey)
-            let latencies = runs.map { number($0[journey.latencyLabel]) }
-            let p50 = runs.map { number(($0["frames"] as? [String: Any])?["p50ms"]) }
-            let p95 = runs.map { number(($0["frames"] as? [String: Any])?["p95ms"]) }
-            let hitches = runs.map { number(($0["frames"] as? [String: Any])?["hitches"]) }
-            let hitchRatio = runs.map {
-                number(($0["frames"] as? [String: Any])?["hitchTimeRatio"])
+            for row in summaryRows(journey) {
+                let runs = row.runs
+                let latencies = runs.map { number($0[journey.latencyLabel]) }
+                let p50 = runs.map { frameValue($0, "p50ms") }
+                let p95 = runs.map { frameValue($0, "p95ms") }
+                let hitches = runs.map { frameValue($0, "hitches") }
+                let hitchRatio = runs.map { frameValue($0, "hitchTimeRatio") }
+                let referenceHitches = runs.map { frameValue($0, "referenceHitches") }
+                let referenceRatio = runs.map { frameValue($0, "referenceHitchTimeRatio") }
+                let delta = runs.map { run -> Double in
+                    if let value = run["memoryDeltaMB"] { return number(value) }
+                    return number(run["peakMB"])
+                }
+                let peak = runs.map { number($0["peakMB"]) }
+                let latencyText = formatLatency(
+                    PerfHarness.median(latencies), journey.latencyUnit)
+                markdown +=
+                    "| \(journey.name + row.label) | \(latencyText) (\(journey.latencyLabel)) | "
+                    + "\(f(PerfHarness.median(p50))) ms | \(f(PerfHarness.median(p95))) ms | "
+                    + "\(Int(PerfHarness.median(hitches))) | "
+                    + "\(f(PerfHarness.median(hitchRatio) * 100, 1))% | "
+                    + "\(Int(PerfHarness.median(referenceHitches))) | "
+                    + "\(f(PerfHarness.median(referenceRatio) * 100, 1))% | "
+                    + "\(f(PerfHarness.median(delta), 1)) | \(f(PerfHarness.median(peak), 1)) |\n"
             }
-            let delta = runs.map { run -> Double in
-                if let value = run["memoryDeltaMB"] { return number(value) }
-                return number(run["peakMB"])
-            }
-            let peak = runs.map { number($0["peakMB"]) }
-            let latencyText = formatLatency(PerfHarness.median(latencies), journey.latencyUnit)
-            markdown +=
-                "| \(journey.name) | \(latencyText) (\(journey.latencyLabel)) | "
-                + "\(f(PerfHarness.median(p50))) ms | \(f(PerfHarness.median(p95))) ms | "
-                + "\(Int(PerfHarness.median(hitches))) | "
-                + "\(f(PerfHarness.median(hitchRatio) * 100, 1))% | "
-                + "\(f(PerfHarness.median(delta), 1)) | \(f(PerfHarness.median(peak), 1)) |\n"
         }
         if journeys.contains(where: { $0.warmupRuns > 0 }) {
             markdown +=
-                "\nSummary medians exclude the leading warmup run(s) flagged below; the per-run "
-                + "tables keep them so the first-use cost stays visible.\n"
+                "\nA journey with a warmup is shown twice: first use (the leading warmup run) and "
+                + "steady state (the rest). The two are never averaged into one headline.\n"
+        }
+
+        // Run-to-run spread and noise floor. Three repetitions cannot resolve a small change; this
+        // table is what later waves compare against instead of treating a median as a point.
+        markdown += "\n## Run-to-run spread and noise floor\n\n"
+        markdown +=
+            "min / median / max across the summary runs, and coefficient of variation (stdev / "
+            + "mean). A change smaller than the CV for that metric is not distinguishable from run "
+            + "noise in this sample.\n\n"
+        markdown += "| Journey | metric | min | median | max | CV |\n"
+        markdown += "|---|---|---|---|---|---|\n"
+        var spreadJSON: [[String: Any]] = []
+        for journey in journeys {
+            let runs = summaryRuns(journey)
+            let metrics: [(String, [Double])] = [
+                (journey.latencyLabel, runs.map { number($0[journey.latencyLabel]) }),
+                ("p95frameMs", runs.map { frameValue($0, "p95ms") }),
+                ("hitches", runs.map { frameValue($0, "hitches") }),
+                ("hitchTimeRatio", runs.map { frameValue($0, "hitchTimeRatio") }),
+                ("referenceHitchTimeRatio",
+                 runs.map { frameValue($0, "referenceHitchTimeRatio") }),
+                ("memoryDeltaMB", runs.map { number($0["memoryDeltaMB"]) }),
+            ]
+            var journeyNoise: [String: Any] = [:]
+            for (label, values) in metrics {
+                let stats = spread(values)
+                markdown +=
+                    "| \(journey.name) | \(label) | \(f(stats.minimum, 2)) | "
+                    + "\(f(stats.median, 2)) | \(f(stats.maximum, 2)) | "
+                    + "\(f(stats.cv * 100, 1))% |\n"
+                journeyNoise[label] = [
+                    "min": stats.minimum, "median": stats.median, "max": stats.maximum,
+                    "cv": stats.cv,
+                ]
+            }
+            spreadJSON.append(["name": journey.name, "metrics": journeyNoise])
         }
 
         var noise: [(String, Double)] = []
@@ -393,8 +463,8 @@ enum PerfReportWriter {
                 markdown += "- " + journey.notes.joined(separator: "\n- ") + "\n\n"
             }
             markdown +=
-                "| Run | \(journey.latencyLabel) (\(journey.latencyUnit)) | frames | p50 ms | p95 ms | p99 ms | hitches | dropped | hitch time | worst ms | mem Δ MB | peak MB |\n"
-            markdown += "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| Run | \(journey.latencyLabel) (\(journey.latencyUnit)) | frames | p50 ms | p95 ms | p99 ms | hitches | dropped | hitch time | hitches@16.7 | hitch@16.7 | worst ms | mem start | mem Δ | mem end | peak MB |\n"
+            markdown += "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
             for (index, run) in journey.runs.enumerated() {
                 let frames = run["frames"] as? [String: Any] ?? [:]
                 let value = formatLatency(
@@ -405,8 +475,12 @@ enum PerfReportWriter {
                     + "\(f(frames["p95ms"] as? Double ?? 0)) | \(f(frames["p99ms"] as? Double ?? 0)) | "
                     + "\(frames["hitches"] as? Int ?? 0) | \(frames["droppedFrames"] as? Int ?? 0) | "
                     + "\(f((frames["hitchTimeRatio"] as? Double ?? 0) * 100, 1))% | "
+                    + "\(frames["referenceHitches"] as? Int ?? 0) | "
+                    + "\(f((frames["referenceHitchTimeRatio"] as? Double ?? 0) * 100, 1))% | "
                     + "\(f(frames["worstMs"] as? Double ?? 0)) | "
+                    + "\(f(run["memoryStartMB"] as? Double ?? 0, 1)) | "
                     + "\(f(run["memoryDeltaMB"] as? Double ?? 0, 1)) | "
+                    + "\(f(run["memoryEndMB"] as? Double ?? 0, 1)) | "
                     + "\(f(run["peakMB"] as? Double ?? 0, 1)) |\n"
             }
             if journey.warmupRuns > 0 {
@@ -417,7 +491,8 @@ enum PerfReportWriter {
 
             // Everything the journey measured beyond the fixed columns.
             let extraKeys = Set(journey.runs.flatMap { $0.keys }).subtracting([
-                journey.latencyLabel, "frames", "peakMB", "memoryDeltaMB", "bodies",
+                journey.latencyLabel, "frames", "peakMB", "memoryStartMB", "memoryDeltaMB",
+                "memoryEndMB", "bodies",
             ]).sorted()
             if !extraKeys.isEmpty {
                 markdown += "\n| Run | " + extraKeys.joined(separator: " | ") + " |\n"
@@ -450,8 +525,8 @@ enum PerfReportWriter {
         let noisiest = noise.sorted { $0.1 > $1.1 }.prefix(5)
         markdown += "\n## Noisiest numbers\n\n"
         markdown +=
-            "Coefficient of variation across the runs (stdev / mean). Anything above ~15% is a "
-            + "number to treat as a range, not a point.\n\n"
+            "Coefficient of variation across the runs (stdev / mean). Anything above ~20% is a "
+            + "number to treat as a range, not a point; the spread table above has every metric.\n\n"
         for (label, value) in noisiest {
             markdown += "- \(label): \(f(value * 100, 1))%\n"
         }
@@ -472,7 +547,7 @@ enum PerfReportWriter {
             ])
         }
         let json: [String: Any] = [
-            "device": device, "journeys": jsonJourneys,
+            "device": device, "journeys": jsonJourneys, "spread": spreadJSON,
             "noise": Dictionary(uniqueKeysWithValues: noise.map { ($0.0, $0.1) }),
         ]
         let data = try JSONSerialization.data(

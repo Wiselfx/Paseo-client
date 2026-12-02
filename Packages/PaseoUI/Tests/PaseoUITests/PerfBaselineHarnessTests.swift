@@ -49,18 +49,21 @@ final class PerfBaselineHarnessTests: XCTestCase {
 
     func test01ColdLaunch() async throws {
         try await measure(
-            name: "Cold launch to interactive (fixture host)",
+            name: "First mount of the shell + restored chat (warm process)",
             latencyLabel: "interactiveMs",
             warmupRuns: 1,
             journeyNotes: [
-                "A fresh HostSession and a fresh HostShellView; the remembered screen opens the "
-                    + "conversation. This is the view-tree cold host, not process launch (dyld, "
-                    + "AppModel and the unsigned-IPA launch are outside the package test host).",
+                "This is NOT process launch: the XCTest process is already running, so dyld, "
+                    + "AppModel, the unsigned-IPA launch and the first UIKit frame are outside it. "
+                    + "A separate App/PaseoUITests launch test measures the process; this journey "
+                    + "measures the first mount of a fresh HostSession and HostShellView and the "
+                    + "restored conversation in an already-warm process.",
                 "firstFrameMs is the first presented frame after the window is made key; "
                     + "interactiveMs adds the restored conversation's store load and composer mount.",
                 "This method runs first in the process by design, so run 1 carries the one-time "
-                    + "ComposerWarmup and first-use code highlight. Run 1 is reported as a warmup "
-                    + "outlier; the summary median covers runs 2-3.",
+                    + "ComposerWarmup and first-use code highlight. Run 1 (first use) and runs 2-3 "
+                    + "(steady) are reported as separate summary rows; the run-1 spread between CI "
+                    + "runs was 6.7-9.2 s.",
                 "Fixture host: the restored timeline is decoded in-process, not fetched over a "
                     + "WebSocket, so this number will move once a real host is attached.",
             ]
@@ -141,9 +144,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "The real PaseoTerminalView against a real TerminalsStore and a scripted daemon, "
                     + "fed \(Self.terminalFloodBytes / (1024 * 1024)) MB of coloured output in ~3.5 KB "
                     + "frames at a 2 ms cadence. inputP95Ms is keystroke-to-PTY after the flood "
-                    + "(TerminalInput reaching the scripted daemon).",
-                "Fixture host: the echo path back from the daemon needs a real daemon and is not "
-                    + "simulated, so this number will move once a real host is attached.",
+                    + "(TerminalInput reaching the scripted daemon); echoP95Ms is keystroke-to-next-"
+                    + "frame after the fixture sends the typed byte back as terminal output.",
+                "Fixture host: the echo is scripted, not a real PTY line-discipline echo, and the "
+                    + "round trip is immediate. The real WebSocket decode is not exercised.",
             ]
         ) { try await self.terminalRun($0) }
     }
@@ -157,6 +161,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "is a programmatic `UITextView.insertText` (what the keyboard calls), timed to "
                     + "the next presented frame. The test host has no hardware keyboard, so the "
                     + "keyboard-avoidance resize is not part of this number.",
+                "The display link sometimes coalesces to a ~27 ms budget in this window. Hitch time "
+                    + "is reported both against that budget and against a fixed 16.67 ms budget; "
+                    + "keystrokeP95Ms is the trustworthy headline.",
             ]
         ) { try await self.composerRun($0) }
     }
@@ -265,6 +272,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
 
         let stats = probe.stop()
         let peakMB = memory.stop()
+        let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
         let bodies = PerfHarness.drainBodies()
         let requestMs = client.firstTimelineRequest("cold-0").map { ($0 - startedAt) * 1000 } ?? -1
         await PerfHarness.release(window)
@@ -283,7 +291,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "turns": 80,
             "settled": settle.settled,
             "frames": stats.json,
+            "memoryStartMB": memoryStartMB,
             "memoryDeltaMB": peakMB - memoryStartMB,
+            "memoryEndMB": endMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -339,6 +349,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
 
         let stats = probe.stop()
         let peakMB = memory.stop()
+        let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
         let bodies = PerfHarness.drainBodies()
         let entries = store.timeline.rows.count
         await PerfHarness.release(window)
@@ -354,7 +365,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "turns": store.turns.count,
             "contentHeight": Double(collectionView.contentSize.height),
             "frames": stats.json,
+            "memoryStartMB": memoryStartMB,
             "memoryDeltaMB": peakMB - memoryStartMB,
+            "memoryEndMB": endMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -434,6 +447,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         }
         let stats = probe.stop()
         let peakMB = memory.stop()
+        let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
         let elapsedMs = (CACurrentMediaTime() - startedAt) * 1000
         await PerfHarness.release(window)
 
@@ -452,7 +466,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "agents": Self.switchAgentCount,
             "turnsPerAgent": Self.switchTurns,
             "frames": stats.json,
+            "memoryStartMB": memoryStartMB,
             "memoryDeltaMB": peakMB - memoryStartMB,
+            "memoryEndMB": endMB,
             "peakMB": peakMB,
             "bodies": bodiesTotal,
         ]
@@ -577,6 +593,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
 
             let stats = probe.stop()
             let peakMB = memory.stop()
+            let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
             let bodies = PerfHarness.drainBodies()
             await PerfHarness.release(window)
 
@@ -599,7 +616,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "agents": session.agents.count,
                 "workspaces": session.workspaceDirectory.workspaces.count,
                 "frames": stats.json,
+                "memoryStartMB": memoryStartMB,
                 "memoryDeltaMB": peakMB - memoryStartMB,
+                "memoryEndMB": endMB,
                 "peakMB": peakMB,
                 "bodies": bodies,
             ]
@@ -717,6 +736,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let streamSeconds = CACurrentMediaTime() - startedAt
         let stats = probe.stop()
         let peakMB = memory.stop()
+        let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
         let bodies = PerfHarness.drainBodies()
         await PerfHarness.release(window)
 
@@ -737,7 +757,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "invalidations": invalidations,
             "streamSeconds": streamSeconds,
             "frames": stats.json,
+            "memoryStartMB": memoryStartMB,
             "memoryDeltaMB": peakMB - memoryStartMB,
+            "memoryEndMB": endMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -803,11 +825,16 @@ final class PerfBaselineHarnessTests: XCTestCase {
             surface.visibleRowsText(0..<200).joined(separator: "\n").contains("FLOOD-END")
         }
         let feedDrainMs = (CACurrentMediaTime() - drainStartedAt) * 1000
+        let memoryAfterDrainMB = PerfHarness.mb(PerfMemory.footprintBytes())
         if !endMarkerSeen {
             runtimeNotes.append("terminal run \(repetition + 1): flood end marker not visible")
         }
 
         var inputLatencies: [Double] = []
+        // The daemon's echo is scripted: the fixture sends back the typed byte as terminal output,
+        // so this journey exercises the draw path a real PTY echo takes. It is not line-discipline
+        // echo and does not cover a slow round trip.
+        var echoLatencies: [Double] = []
         for index in 0..<20 {
             let before = client.typed(for: "t1").joined().count
             let mark = CACurrentMediaTime()
@@ -817,13 +844,28 @@ final class PerfBaselineHarnessTests: XCTestCase {
             ) {
                 client.typed(for: "t1").joined().count > before
             }
-            if arrived { inputLatencies.append((CACurrentMediaTime() - mark) * 1000) }
+            if arrived {
+                inputLatencies.append((CACurrentMediaTime() - mark) * 1000)
+                let beforeEchoFrame = probe.count
+                store.handle(
+                    binaryFrame: TerminalStreamFrame(
+                        opcode: .output, slot: slot, payload: Data("x".utf8)).encoded)
+                // The output stream is an AsyncStream consumed by the coordinator on the main
+                // actor; let the hop and the terminal's feed run before waiting for the frame.
+                await PerfHarness.waitForMainQueueIdle()
+                if let latency = await probe.nextFrameLatency(
+                    after: beforeEchoFrame, since: mark)
+                {
+                    echoLatencies.append(latency * 1000)
+                }
+            }
             if index % 4 == 0 { try? await Task.sleep(for: .milliseconds(20)) }
         }
         await PerfHarness.waitForMainQueueIdle()
         let floodSeconds = CACurrentMediaTime() - startedAt
         let stats = probe.stop()
         let peakMB = memory.stop()
+        let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
         let bodies = PerfHarness.drainBodies()
         await PerfHarness.release(window)
 
@@ -832,22 +874,36 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "terminal run \(repetition + 1): only \(inputLatencies.count) keystrokes reached "
                     + "the PTY after the flood")
         }
+        if echoLatencies.count < 15 {
+            harnessFailures.append(
+                "terminal run \(repetition + 1): only \(echoLatencies.count) scripted echoes "
+                    + "produced a frame")
+        }
 
         runtimeNotes.append(
             "terminal run \(repetition + 1): \(sentBytes / 1024) KB in \(chunkIndex) frames, input "
                 + "p50 \(format(PerfHarness.median(inputLatencies))) ms, p95 "
-                + "\(format(PerfHarness.percentile(inputLatencies, 0.95))) ms, drain "
-                + "\(format(feedDrainMs)) ms")
+                + "\(format(PerfHarness.percentile(inputLatencies, 0.95))) ms, echo p95 "
+                + "\(format(PerfHarness.percentile(echoLatencies, 0.95))) ms, drain "
+                + "\(format(feedDrainMs)) ms, memory start/drain/end "
+                + "\(format(memoryStartMB, 1))/\(format(memoryAfterDrainMB, 1))/"
+                + "\(format(endMB, 1)) MB")
         return [
             "inputP95Ms": PerfHarness.percentile(inputLatencies, 0.95),
             "inputP50Ms": PerfHarness.median(inputLatencies),
             "inputMaxMs": inputLatencies.max() ?? 0,
+            "echoP95Ms": PerfHarness.percentile(echoLatencies, 0.95),
+            "echoP50Ms": PerfHarness.median(echoLatencies),
+            "echoFrames": echoLatencies.count,
             "floodSeconds": floodSeconds,
             "floodKB": Double(sentBytes / 1024),
             "chunks": chunkIndex,
             "feedDrainMs": feedDrainMs,
             "frames": stats.json,
+            "memoryStartMB": memoryStartMB,
+            "memoryAfterDrainMB": memoryAfterDrainMB,
             "memoryDeltaMB": peakMB - memoryStartMB,
+            "memoryEndMB": endMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -909,6 +965,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         await PerfHarness.waitForMainQueueIdle()
         let stats = probe.stop()
         let peakMB = memory.stop()
+        let endMB = PerfHarness.mb(PerfMemory.footprintBytes())
         let bodies = PerfHarness.drainBodies()
         let draftLengthAfter = store.draft.count
         await PerfHarness.release(window)
@@ -934,7 +991,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "draftChars": draftLengthBefore,
             "draftGrew": draftLengthAfter > draftLengthBefore,
             "frames": stats.json,
+            "memoryStartMB": memoryStartMB,
             "memoryDeltaMB": peakMB - memoryStartMB,
+            "memoryEndMB": endMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]

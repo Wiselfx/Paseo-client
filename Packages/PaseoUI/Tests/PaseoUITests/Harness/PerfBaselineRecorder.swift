@@ -25,7 +25,8 @@ final class PerfBaselineRecorder {
             "Simulator \(simulator.model), iOS \(simulator.systemVersion), window "
             + "\(Int(PerfHarness.screen.width))x\(Int(PerfHarness.screen.height)), dark trait, "
             + "Debug build (transcript-harness.yml uses -configuration Debug). Three repetitions per "
-            + "journey in one process, one journey per test method. PaseoPerf enabled: "
+            + "journey in one process, one journey per test method; hitch counts are reported against "
+            + "both the display link's budget and a fixed 16.67 ms budget. PaseoPerf enabled: "
             + "\(PaseoPerf.enabled)."
     }
 
