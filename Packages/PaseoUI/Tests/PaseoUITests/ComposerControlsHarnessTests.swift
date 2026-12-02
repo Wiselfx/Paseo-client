@@ -151,10 +151,22 @@ final class ComposerControlsHarnessTests: XCTestCase {
         field.isPlainReturnClaimed = false
 
         // Mid-composition (marked text) it is absent too.
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 120))
-        field.frame = window.bounds
-        window.addSubview(field)
+        let frame = CGRect(x: 0, y: 0, width: 360, height: 120)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first
+        {
+            window = UIWindow(windowScene: scene)
+            window.frame = frame
+        } else {
+            window = UIWindow(frame: frame)
+        }
+        let root = UIViewController()
+        root.view.addSubview(field)
+        field.frame = root.view.bounds
+        window.rootViewController = root
         window.makeKeyAndVisible()
+        window.layoutIfNeeded()
         _ = field.becomeFirstResponder()
         field.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
         let composing = field.markedTextRange != nil
