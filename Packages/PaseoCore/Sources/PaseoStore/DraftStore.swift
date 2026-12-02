@@ -280,7 +280,7 @@ public final class DraftStore {
 
     /// The draft ids the saved launch screen still references: this client's one draft slot.
     public var referencedDraftIds: Set<String> {
-        lastScreen?.draftId.map { [$0] } ?? []
+        lastScreen?.draftId.map { Set([$0]) } ?? []
     }
 
     /// Abandons every active New Agent draft the saved screen does not reference, once per
