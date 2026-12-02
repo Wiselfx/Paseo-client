@@ -73,7 +73,10 @@ struct WorkspaceFilesDirectoryList: View {
         // The page owns the canvas too: a NavigationStack's own background must never be what
         // shows in dark or pure black (E2 §5).
         .background(Palette.panel)
-        .task { await refresh() }
+        // Keyed on the connection: a page opened while the host was away retries once it returns,
+        // without the user tapping Try again. The store also waits rather than failing while the
+        // host is still connecting.
+        .task(id: checkout.connectionGeneration) { await refresh() }
         .onChange(of: listing) { _, _ in syncReveal() }
         .onChange(of: revealTarget) { _, _ in syncReveal() }
         .alert(namePromptTitle, item: $namePrompt) { prompt in
@@ -196,8 +199,8 @@ struct WorkspaceFilesDirectoryList: View {
         return WorkspaceFileFormat.lastComponent(parent)
     }
 
-    private func refresh() async {
-        let token = await files.list(relPath.isEmpty ? nil : relPath)
+    private func refresh(force: Bool = false) async {
+        let token = await files.list(relPath.isEmpty ? nil : relPath, force: force)
         // A newer listing on this store (a sibling page, or a faster pull-to-refresh) owns the
         // listing now; showing anything from it here would paint the wrong directory. The token is
         // the store's own, so another workspace's refresh never invalidates this page.
@@ -222,7 +225,7 @@ struct WorkspaceFilesDirectoryList: View {
         case .failure(let message):
             InlineBanner(
                 .failure, title: message,
-                action: ("Try again", { Task { await refresh() } })
+                action: ("Try again", { Task { await refresh(force: true) } })
             )
             .padding(.horizontal, Space.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -392,7 +395,7 @@ struct WorkspaceFilesDirectoryList: View {
                 WorkspaceFilesLocation.setTopRow(
                     row, folder: relPath, in: checkout.workspaceId)
             }
-            .refreshable { await refresh() }
+            .refreshable { await refresh(force: true) }
             .onChange(of: revealedRow) { _, target in
                 guard let target else { return }
                 if reduceMotion {
@@ -507,7 +510,7 @@ struct WorkspaceFilesDirectoryList: View {
 
     /// The page's listing and, while a search is up, its matches both answer to the same files.
     private func refreshAfterMutation() async {
-        await refresh()
+        await refresh(force: true)
         if filter.isActive {
             await filter.search(using: files, debounce: false)
         }

@@ -47,27 +47,98 @@ public final class WorkspaceFiles {
     /// The connection's streamed-read assembler, owned by `HostSession`. Nil in isolated stores
     /// (tests, scratch instances made without one): `fetchBytes` then keeps the JSON road.
     internal let binaryFileReads: BinaryFileReads?
+    /// The live connection, when this store belongs to a `HostSession`. A nil gate (tests, scratch
+    /// stores) keeps the old immediate-failure behaviour.
+    internal let connection: ConnectionGate?
 
-    internal init(cwd: String, client: any DaemonClient, binaryFileReads: BinaryFileReads? = nil) {
+    /// The connection generation the current listing/file was loaded in. A non-nil value newer
+    /// than `lastAttemptGeneration` means the host came back and the load should be retried once.
+    public var connectionGeneration: Int { connection?.connectedGeneration ?? 0 }
+
+    private enum LoadKind: Equatable {
+        case list(String?)
+        case read(String)
+    }
+
+    /// One load in flight, shared by concurrent callers (a view retry and the reconnect resync
+    /// asking for the same thing must send one request, not two).
+    private struct ListFlight {
+        let id: UUID
+        let path: String?
+        let task: Task<Int, Never>
+    }
+
+    private struct ReadFlight {
+        let id: UUID
+        let path: String
+        let task: Task<Void, Never>
+    }
+
+    private var listFlight: ListFlight?
+    private var readFlight: ReadFlight?
+    /// Bumped for every read: an older file answer never overwrites a newer opened file.
+    private var readGeneration = 0
+    /// What the last load asked for, and the connection generation it ran in. The reconnect
+    /// resync reads this to reload exactly once per connection.
+    private var lastLoad: LoadKind?
+    private var lastAttemptGeneration: Int?
+
+    internal init(
+        cwd: String, client: any DaemonClient, binaryFileReads: BinaryFileReads? = nil,
+        connection: ConnectionGate? = nil
+    ) {
         self.cwd = cwd
         self.client = client
         self.binaryFileReads = binaryFileReads
+        self.connection = connection
     }
 
     /// Lists `path` (nil or empty = the workspace root). Directories first, then name. Returns
     /// the generation this listing started with; see `listingGeneration`.
+    ///
+    /// A load started while the host is connecting waits for it instead of sending a request that
+    /// would fail with `Disconnected.`. `force: false` also reuses a listing already loaded for
+    /// this connection, so a page that reappears on reconnect does not ask twice; pull-to-refresh
+    /// and Try again pass `force: true`.
     @discardableResult
-    public func list(_ path: String? = nil) async -> Int {
+    public func list(_ path: String? = nil, force: Bool = false) async -> Int {
+        let requested = normalized(path)
+        if !force, hasAnswer(for: .list(requested)) { return listingGeneration }
+        if let flight = listFlight, flight.path == requested {
+            return await flight.task.value
+        }
+
         listingGeneration &+= 1
+        // A file read still in flight must not paint its file over this listing.
+        readGeneration &+= 1
         let generation = listingGeneration
         phase = .loading
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return generation }
+            return await self.performList(requested, token: generation)
+        }
+        listFlight = ListFlight(id: id, path: requested, task: task)
+        let result = await task.value
+        if listFlight?.id == id { listFlight = nil }
+        return result
+    }
+
+    private func performList(_ requested: String?, token: Int) async -> Int {
+        phase = .loading
         do {
+            try await waitForConnection()
+            guard token == listingGeneration else { return token }
+            lastLoad = .list(requested)
+            lastAttemptGeneration = connection?.connectedGeneration
             let response = try await client.send(
-                FileExplorerRequest(cwd: cwd, mode: .list, path: normalized(path)))
+                FileExplorerRequest(cwd: cwd, mode: .list, path: requested))
+            guard token == listingGeneration else { return token }
             guard let directory = response.directory else {
-                phase = .failed(response.error ?? "The daemon returned no directory.")
-                error = response.error ?? "The daemon returned no directory."
-                return generation
+                let message = response.error ?? "The daemon returned no directory."
+                phase = .failed(message)
+                error = message
+                return token
             }
             self.path = directory.path
             entries = directory.entries.sorted { lhs, rhs in
@@ -77,24 +148,56 @@ public final class WorkspaceFiles {
             file = nil
             error = nil
             phase = .ready
+        } catch is CancellationError {
+            if token == listingGeneration, phase == .loading { phase = .idle }
         } catch {
-            phase = .failed(paseoStoreErrorText(error))
-            self.error = paseoStoreErrorText(error)
+            if token == listingGeneration {
+                phase = .failed(paseoStoreErrorText(error))
+                self.error = paseoStoreErrorText(error)
+            }
+            lastAttemptGeneration = connection?.connectedGeneration
         }
-        return generation
+        return token
     }
 
     /// Reads one file. `maxBytes` defaults to `maxReadBytes`; the daemon truncates or classifies
-    /// larger content as binary.
-    public func read(_ path: String, maxBytes: Int? = nil) async {
+    /// larger content as binary. Same connection gate and per-connection reuse as `list`.
+    public func read(_ path: String, maxBytes: Int? = nil, force: Bool = false) async {
+        if !force, hasAnswer(for: .read(path)) { return }
+        if let flight = readFlight, flight.path == path {
+            await flight.task.value
+            return
+        }
+
+        readGeneration &+= 1
+        // A listing still in flight must not replace this file with directory rows.
+        listingGeneration &+= 1
+        let token = readGeneration
+        phase = .loading
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performRead(path, maxBytes: maxBytes, token: token)
+        }
+        readFlight = ReadFlight(id: id, path: path, task: task)
+        await task.value
+        if readFlight?.id == id { readFlight = nil }
+    }
+
+    private func performRead(_ path: String, maxBytes: Int?, token: Int) async {
         phase = .loading
         do {
+            try await waitForConnection()
+            guard token == readGeneration else { return }
+            lastLoad = .read(path)
+            lastAttemptGeneration = connection?.connectedGeneration
             let response = try await client.send(
                 FileExplorerRequest(
                     cwd: cwd,
                     mode: .file,
                     path: path,
                     maxBytes: max(maxBytes ?? maxReadBytes, 1)))
+            guard token == readGeneration else { return }
             guard let file = response.file else {
                 let message = response.error ?? "The daemon returned no file."
                 phase = .failed(message)
@@ -106,16 +209,56 @@ public final class WorkspaceFiles {
             entries = []
             error = nil
             phase = .ready
+        } catch is CancellationError {
+            if token == readGeneration, phase == .loading { phase = .idle }
         } catch {
-            phase = .failed(paseoStoreErrorText(error))
-            self.error = paseoStoreErrorText(error)
+            if token == readGeneration {
+                phase = .failed(paseoStoreErrorText(error))
+                self.error = paseoStoreErrorText(error)
+            }
+            lastAttemptGeneration = connection?.connectedGeneration
         }
+    }
+
+    /// Reloads the last listing or file when the host came back. Called once from the
+    /// `HostSession` reconnect resync: a page that failed while the host was away gets its answer
+    /// back without the user tapping Try again. Idempotent within one connection generation.
+    public func resyncIfNeeded() async {
+        guard let connection, connection.isConnected,
+            let load = lastLoad, lastAttemptGeneration != connection.connectedGeneration,
+            phase != .loading
+        else { return }
+        switch load {
+        case .list(let path):
+            _ = await list(path, force: true)
+        case .read(let path):
+            await read(path, force: true)
+        }
+    }
+
+    /// Whether the current connection generation already answered this exact load. A failure
+    /// counts as an answer too: a page showing the error does not silently re-ask on every
+    /// redraw, while Try again passes `force: true`.
+    private func hasAnswer(for load: LoadKind) -> Bool {
+        guard let connection, connection.isConnected, lastLoad == load,
+            lastAttemptGeneration == connection.connectedGeneration
+        else { return false }
+        switch phase {
+        case .ready, .failed: return true
+        case .idle, .loading: return false
+        }
+    }
+
+    private func waitForConnection() async throws {
+        guard let connection, !connection.isConnected else { return }
+        try await connection.waitUntilConnected()
     }
 
     /// Reads one file without touching this store's visible state. For inline previews: several
     /// images can load at once without overwriting `file`/`phase`, which the Files page shows.
     /// Same request as `read`; throws when the daemon answers without a file.
     public func fetch(_ path: String, maxBytes: Int? = nil) async throws -> FileExplorerFile {
+        try await waitForConnection()
         let response = try await client.send(
             FileExplorerRequest(
                 cwd: readCwd(for: path),
@@ -140,6 +283,7 @@ public final class WorkspaceFiles {
     ///
     /// Upstream: `packages/client/src/daemon-client.ts:5635` (`readFile`).
     public func fetchBytes(_ path: String, maxBytes: Int? = nil) async throws -> FileReadResult {
+        try await waitForConnection()
         let limit = max(maxBytes ?? maxReadBytes, 1)
         guard client.canReceiveBinaryFrames, !Self.isInlineImage(path),
             let binaryFileReads
@@ -235,6 +379,7 @@ public final class WorkspaceFiles {
     ) async throws -> [FileSuggestion] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
+        try await waitForConnection()
         let response = try await client.send(
             DirectorySuggestionsRequest(
                 cwd: cwd, query: trimmed, includeFiles: includeFiles,
@@ -251,6 +396,7 @@ public final class WorkspaceFiles {
     /// `file`, `entries` and `phase`, which the open panel shows). Throws when the
     /// daemon answers without a directory. The transcript uses it for lazy file sizes.
     public func entries(at path: String?) async throws -> [FileExplorerEntry] {
+        try await waitForConnection()
         let response = try await client.send(
             FileExplorerRequest(cwd: cwd, mode: .list, path: normalized(path)))
         guard let directory = response.directory else {

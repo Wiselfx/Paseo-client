@@ -34,9 +34,17 @@ public final class AgentSkillsStore {
     public private(set) var supportsSkillManagement = false
 
     private let client: any DaemonClient
+    /// The host connection, when this store belongs to a `HostSession`.
+    private let connection: ConnectionGate?
+    /// Set when someone asked for the status. A page opened while the host was still connecting
+    /// asks once; the connection hook then performs the load when the capability is known.
+    private var loadRequested = false
+    /// The connection generation of the last completed status request.
+    private var lastAttemptGeneration: Int?
 
-    public init(client: any DaemonClient) {
+    public init(client: any DaemonClient, connection: ConnectionGate? = nil) {
         self.client = client
+        self.connection = connection
     }
 
     // MARK: Derived state
@@ -108,28 +116,56 @@ public final class AgentSkillsStore {
     // MARK: HostSession handoff
 
     /// Called once per `server_info`; the capability flag is read here and nowhere else. A later
-    /// call means the daemon reconnected, and the page's pull-to-refresh re-reads the status.
+    /// call means the daemon reconnected, and the connection hook reloads a status that had been
+    /// read (or asked for) before.
     internal func serverInfoChanged(_ info: ServerInfo?) {
         supportsSkillManagement = info?.hasFeature("skillManagement") ?? false
     }
 
+    /// Reloads after a reconnect, once per connection. A page that is already open does not get
+    /// another `.task`, so the session tells this store the host returned.
+    internal func reloadAfterReconnect() async {
+        guard supportsSkillManagement, !isWorking, phase != .loading else { return }
+        guard loadRequested || phase == .ready || isFailed else { return }
+        if let connection, connection.isConnected,
+            lastAttemptGeneration == connection.connectedGeneration
+        {
+            return
+        }
+        await load()
+    }
+
+    private var isFailed: Bool {
+        if case .failed = phase { return true }
+        return false
+    }
+
     // MARK: Actions
 
-    /// Reads the status. Safe to call again (pull to refresh, or after a reconnect).
+    /// Reads the status. Safe to call again (pull to refresh, or after a reconnect). A call made
+    /// while the host is connecting waits for it instead of failing with `Disconnected.`.
     public func load() async {
+        loadRequested = true
         // A read that overlapped a mutation could store a pre-mutation status, so a mutation
         // wins and the next appearance refreshes.
         guard supportsSkillManagement, !isWorking else { return }
         phase = .loading
         do {
+            if let connection, !connection.isConnected {
+                try await connection.waitUntilConnected()
+            }
+            lastAttemptGeneration = connection?.connectedGeneration
             let response = try await client.send(AgentSkillsGetStatusRequest())
             apply(response.status)
             phase = .ready
             error = nil
+        } catch is CancellationError {
+            if phase == .loading { phase = .idle }
         } catch {
             let message = skillsErrorText(error)
             phase = .failed(message)
             self.error = message
+            lastAttemptGeneration = connection?.connectedGeneration
         }
     }
 

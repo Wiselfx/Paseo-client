@@ -81,7 +81,9 @@ struct AddProjectFolderBrowser: View {
                 .disabled(phase != .ready)
             }
         }
-        .task(id: currentPath) {
+        // The connection generation is part of the key: a listing that failed while the host was
+        // away retries when it returns, and one started while connecting waits in the store.
+        .task(id: "\(currentPath)#\(directory.connectionGeneration)") {
             await load()
         }
         .onChange(of: currentPath) { _, path in

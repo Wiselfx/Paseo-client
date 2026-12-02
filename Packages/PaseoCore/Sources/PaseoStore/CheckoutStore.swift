@@ -69,16 +69,20 @@ public final class CheckoutStore: Identifiable {
     /// subscribe afterwards; the store is dropped and recreated on the next open.
     private var isClosed = false
 
+    /// Bumped whenever the host reconnects; the Files page keys its load task on it.
+    public var connectionGeneration: Int { files.connectionGeneration }
+
     internal init(
         workspace: WorkspaceDescriptor, client: any DaemonClient,
-        binaryFileReads: BinaryFileReads? = nil
+        binaryFileReads: BinaryFileReads? = nil, connection: ConnectionGate? = nil
     ) {
         self.workspace = workspace
         self.workspaceId = workspace.id
         self.cwd = workspace.cwd
         self.client = client
         self.files = WorkspaceFiles(
-            cwd: workspace.cwd, client: client, binaryFileReads: binaryFileReads)
+            cwd: workspace.cwd, client: client, binaryFileReads: binaryFileReads,
+            connection: connection)
     }
 
     // MARK: Read state
@@ -359,10 +363,12 @@ public final class CheckoutStore: Identifiable {
         apply(update)
     }
 
-    /// After a reconnect the daemon forgot the subscription: reload and re-subscribe.
+    /// After a reconnect the daemon forgot the subscription: reload and re-subscribe. The open
+    /// Files page and viewer reload here too, since the daemon may have moved on while away.
     internal func resubscribe() async {
         subscriptionId = nil
         await loadStatus()
+        await files.resyncIfNeeded()
         guard phase == .ready, isGit else { return }
         if let lastCompare { await loadDiff(compare: lastCompare) }
     }
