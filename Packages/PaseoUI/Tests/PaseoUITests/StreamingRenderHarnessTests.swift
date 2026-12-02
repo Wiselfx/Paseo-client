@@ -118,7 +118,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
             }
             report.append("\n")
         }
-        try String(report).write(
+        try "\(report)".write(
             toFile: (outDirectory as NSString).appendingPathComponent("report-streaming.md"),
             atomically: true, encoding: .utf8)
 

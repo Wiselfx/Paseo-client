@@ -22,7 +22,9 @@ public struct StreamingMarkdownStabilizer: Sendable {
     /// The destination an incomplete link points at while streaming. `ClaudeMarkdownView`
     /// styles it as a link and drops the tap before it becomes a `MarkdownAction`.
     /// Upstream: `PENDING_MARKDOWN_LINK`.
-    public static let pendingLinkDestination = "paseo-pending-link:"
+    /// A host makes this parse as an absolute URL in every renderer, so the label keeps its
+    /// link styling; a bare `scheme:` destination is not guaranteed to.
+    public static let pendingLinkDestination = "paseo-pending-link://pending"
     /// The scheme of `pendingLinkDestination`, for dropping its tap.
     public static let pendingLinkScheme = "paseo-pending-link"
 
@@ -1407,7 +1409,7 @@ public struct StreamingMarkdownStabilizer: Sendable {
         let openHtmlPos = state.openHtmlPos
 
         if let openCode {
-            var codeContent = Array(output[openCode.contentStart...])
+            var codeContent = Array(output[min(openCode.contentStart, output.count)...])
             if let partialClose = trailingBacktickRunLength(codeContent),
                 partialClose < openCode.length
             {
@@ -1415,15 +1417,15 @@ public struct StreamingMarkdownStabilizer: Sendable {
             }
             let trimmed = String(codeContent).trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                output = Array(output[0..<openCode.pos])
+                output = Array(output[0..<min(openCode.pos, output.count)])
             } else {
-                var rebuilt = Array(output[0..<openCode.contentStart])
+                var rebuilt = Array(output[0..<min(openCode.contentStart, output.count)])
                 rebuilt.append(contentsOf: codeContent)
                 rebuilt.append(contentsOf: Array(repeating: "`", count: openCode.length))
                 output = rebuilt
             }
         } else if let openHtmlPos {
-            output = Array(output[0..<openHtmlPos])
+            output = Array(output[0..<min(openHtmlPos, output.count)])
         } else if state.trailingBackslash {
             output = Array(output.dropLast())
         }
@@ -1441,13 +1443,13 @@ public struct StreamingMarkdownStabilizer: Sendable {
                 if output.count <= entry.contentStart
                     || trimmedIsEmpty(output, from: entry.contentStart)
                 {
-                    output = Array(output[0..<entry.pos])
+                    output = Array(output[0..<min(entry.pos, output.count)])
                     hasSyntheticCloser = false
                 } else {
                     if !hasSyntheticCloser {
                         output = stripPartialEmphasisCloser(output, entry: entry, ch: ch)
                         if trimmedIsEmpty(output, from: entry.contentStart) {
-                            output = Array(output[0..<entry.pos])
+                            output = Array(output[0..<min(entry.pos, output.count)])
                             index -= 1
                             continue
                         }
@@ -1465,21 +1467,26 @@ public struct StreamingMarkdownStabilizer: Sendable {
     private func unwindLinkEntry(
         _ output: [Character], entry: InlineStackEntry, image: Bool
     ) -> (output: [Character], hasSyntheticCloser: Bool) {
-        if image { return (Array(output[0..<entry.pos]), false) }
+        if image { return (Array(output[0..<min(entry.pos, output.count)]), false) }
         if let labelEnd = entry.labelEnd {
-            let label = String(output[entry.labelStart..<labelEnd])
+            let end = min(labelEnd, output.count)
+            let start = min(entry.labelStart, end)
+            let label = String(output[start..<end])
             if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return (
-                    entry.hasTailAfterBracket ? Array(output[0..<entry.pos]) : output, false
+                    entry.hasTailAfterBracket
+                        ? Array(output[0..<min(entry.pos, output.count)]) : output,
+                    false
                 )
             }
-            var result = Array(output[0..<labelEnd])
+            var result = Array(output[0..<end])
             result.append(contentsOf: Array("](\(Self.pendingLinkDestination))"))
             return (result, true)
         }
-        let label = String(output[entry.labelStart...])
+        let start = min(entry.labelStart, output.count)
+        let label = String(output[start...])
         if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return (Array(output[0..<entry.pos]), false)
+            return (Array(output[0..<min(entry.pos, output.count)]), false)
         }
         var result = output
         result.append(contentsOf: Array("](\(Self.pendingLinkDestination))"))
