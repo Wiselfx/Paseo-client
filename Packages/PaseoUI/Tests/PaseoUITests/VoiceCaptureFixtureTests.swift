@@ -201,18 +201,19 @@ final class VoiceCaptureFixtureTests: XCTestCase {
         let expected = Self.fixtureSamples - 32_000
         XCTAssertEqual(Double(armed.samples.count), Double(expected), accuracy: 1_600,
                        "reply window removes 2.0 s")
-        // The drop is decided per input buffer, so the output boundary can differ from the
-        // exact 1.0 s/3.0 s sample bounds by the resampler's latency (a couple of samples).
-        // Check each surviving run against its own segment rather than one global lag.
+        // The drop is decided per input buffer, so the output boundary can drift from the
+        // exact 1.0 s/3.0 s sample bounds by the resampler's per-call output-count jitter
+        // (tens of samples after twenty 100 ms buffers). Check each surviving run against its
+        // own segment and allow the boundary drift in the lag search.
         let firstRun = Self.bestCorrelation(
             armed.samples.prefix(16_000).map { Double($0) },
-            fixture.prefix(16_000).map { Double($0) }, maxLag: 64)
+            fixture.prefix(16_000).map { Double($0) }, maxLag: 256)
         XCTAssertGreaterThanOrEqual(
             firstRun.value, 0.9,
             "speech before the reply window survives (lag \(firstRun.lag))")
         let secondRun = Self.bestCorrelation(
             armed.samples.dropFirst(16_000).map { Double($0) },
-            fixture.dropFirst(48_000).map { Double($0) }, maxLag: 64)
+            fixture.dropFirst(48_000).map { Double($0) }, maxLag: 256)
         XCTAssertGreaterThanOrEqual(
             secondRun.value, 0.9,
             "speech after the reply window survives (lag \(secondRun.lag))")
