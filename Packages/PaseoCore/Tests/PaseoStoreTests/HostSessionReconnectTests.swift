@@ -7,7 +7,7 @@ import Testing
 
 /// HostSession forwards a foreground nudge while the socket is still connecting, so a handshake
 /// stalled in the background is replaced instead of waiting out its timeout (839d45103b).
-@Suite @MainActor
+@Suite(.timeLimit(.minutes(2))) @MainActor
 struct HostSessionReconnectTests {
     /// A socket that accepts the hello and never answers it, like an OS that blocked the network.
     private final class SilentTransport: WebSocketTransport, @unchecked Sendable {

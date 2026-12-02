@@ -6,14 +6,14 @@ import Testing
 /// Foregrounding replaces a connect attempt that has been stalled for 3 s, and skips the backoff
 /// without inflating it. Upstream: `daemon-client-core.ts` `ensureConnected({ verify })` and
 /// `FOREGROUND_STALE_CONNECT_MS` (839d45103b).
-@Suite struct ForegroundReconnectTests {
+@Suite(.timeLimit(.minutes(2))) struct ForegroundReconnectTests {
     @Test func staleHandshakeIsReplacedOnForeground() async throws {
         var configuration = testConfiguration(helloTimeout: .seconds(30))
         configuration.foregroundStaleConnect = .milliseconds(60)
         let factory = FakeTransportFactory()
         let connection = makeConnection(factory: factory, configuration: configuration)
         let states = StateLog()
-        states.start(connection.states)
+        _ = states.start(connection.states)
 
         let first = Task { try? await connection.connect() }
         try await waitUntil {
@@ -62,7 +62,7 @@ import Testing
         let factory = FakeTransportFactory()
         let connection = makeConnection(factory: factory, configuration: configuration)
         let states = StateLog()
-        states.start(connection.states)
+        _ = states.start(connection.states)
 
         let connected = Task { try? await connection.connect() }
         try await waitUntil { factory.count == 1 }

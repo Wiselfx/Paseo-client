@@ -5,7 +5,7 @@ import Testing
 
 /// The terminal palette fields added by d9497fb1e4: `defaultColors` on create and the live
 /// `palette` input message. The create field is additive; the input is gated in the store.
-@Suite struct TerminalPaletteWireTests {
+@Suite(.timeLimit(.minutes(2))) struct TerminalPaletteWireTests {
     private let colors = TerminalDefaultColors(
         foreground: "#101010", background: "#FCFCFB", cursor: "#202020")
 

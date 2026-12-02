@@ -9,7 +9,7 @@ import Testing
 /// still connecting, and reload a failed read once when the host returns.
 /// Upstream: `file-explorer-pane.tsx`, `file-explorer/filter/internal/results.tsx`,
 /// `use-agent-skills.ts`, `add-project-flow/searches.ts` (ab5e1d6fcb).
-@Suite @MainActor
+@Suite(.timeLimit(.minutes(2))) @MainActor
 struct FilesReconnectTests {
     private final class Counter: @unchecked Sendable {
         private let lock = NSLock()

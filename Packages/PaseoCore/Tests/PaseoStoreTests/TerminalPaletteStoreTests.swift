@@ -7,7 +7,7 @@ import Testing
 
 /// The create-time palette is always sent (additive), while the live `palette` input is gated on
 /// `terminal-palette-ownership` (daemon v0.18.0, absent from 0.17.4). d9497fb1e4.
-@Suite @MainActor
+@Suite(.timeLimit(.minutes(2))) @MainActor
 struct TerminalPaletteStoreTests {
     private let colors = TerminalDefaultColors(
         foreground: "#101010", background: "#FCFCFB", cursor: "#202020")

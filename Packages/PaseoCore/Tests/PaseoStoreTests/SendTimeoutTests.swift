@@ -8,7 +8,7 @@ import Testing
 /// Sending to an agent that is slow to start (Codex) waits long enough for the host's 120 s
 /// run-start wait to answer, instead of timing out at the default 30 s. Upstream
 /// `SEND_AGENT_MESSAGE_TIMEOUT_MS` (753947a118).
-@Suite @MainActor
+@Suite(.timeLimit(.minutes(2))) @MainActor
 struct SendTimeoutTests {
     private nonisolated static func accepted(
         _ request: SendAgentMessageRequest
