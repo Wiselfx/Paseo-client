@@ -59,7 +59,10 @@ struct ScriptTunnelRowState: Equatable {
         }
 
         if isOpening {
-            return status(.connecting, label: "Connecting...", providerId: nil)
+            // The daemon has not answered yet, so there is no tunnel to stop.
+            return ScriptTunnelRowState(
+                kind: .connecting, label: "Connecting...", providerId: nil, url: nil,
+                isEphemeral: false, showsStop: false)
         }
         return ScriptTunnelRowState(
             kind: .offer, label: "Tunnel", providerId: nil, url: nil, isEphemeral: false,
