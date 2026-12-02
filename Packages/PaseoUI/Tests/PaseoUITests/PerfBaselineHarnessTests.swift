@@ -50,6 +50,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
             ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("perf-baseline")
         try FileManager.default.createDirectory(
             atPath: outDirectory, withIntermediateDirectories: true)
+        if !PaseoPerf.enabled {
+            harnessFailures.append(
+                "PASEO_PERF_FORCE did not enable PaseoPerf; body counts and spans would be empty")
+        }
         // Clear any body counts left by another harness in this process.
         _ = PerfHarness.drainBodies()
         UserDefaults.standard.removeObject(forKey: "paseo.turnHeights.v1")
