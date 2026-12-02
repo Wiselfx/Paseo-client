@@ -52,9 +52,11 @@ struct ClaudeRevealProse: View {
     /// After the turn ends the backlog keeps draining (`finishing`). The store keeps the full text.
     private func paintedSource(markdown: String, isLive: Bool, paced: TextRevealState?) -> String {
         if isLive, let paced {
-            return TextReveal.visibleText(paced, streaming: isStreaming)
+            // The turning point is `isLive`, not `isStreaming`: the backlog still draining
+            // after the turn can hold back a partly typed closing fence too.
+            return TextReveal.visibleText(paced, streaming: isLive)
         }
-        if isStreaming {
+        if isLive {
             return TextReveal.trimmedForStreaming(markdown)
         }
         return markdown
@@ -85,14 +87,14 @@ struct ClaudeRevealProse: View {
         }
     }
 
-    /// One rendered part of the message: a sealed head part, or the open tail. The key is where
-    /// the part starts in the message (or "whole" before the splitter finds a boundary), so a
-    /// part stays mounted from the first streamed frame to completion.
+    /// One rendered part of the message: a sealed head part, or the open tail. The key comes
+    /// from `StreamingProsePipeline` and is positional, so the first part, and every sealed part
+    /// before it, stays mounted from the first streamed frame through settle.
     private struct StreamPart {
         let key: String
         let refs: [PieceRef]
-        /// The open part: only its last Markdown piece may still be arriving.
-        let isTail: Bool
+        /// The part may still change: the tail, or the last head part while the turn is live.
+        let isOpen: Bool
     }
 
     private struct CachedPart {
@@ -105,26 +107,14 @@ struct ClaudeRevealProse: View {
     /// The last split, so a body that runs again for the same painted text does not split the
     /// whole message again (W1).
     private final class PieceMemo {
-        var source: String?
-        var home: String?
-        /// CH29: the split depends on whether the path pre-pass yields tokens to references.
-        var enablesReferences = false
-        var refs: [PieceRef] = []
-        /// The open piece's last parse while the turn streams (never stored in the shared cache).
-        var tailText: String?
-        var tailHome: String?
-        var tailReferences: InlineReferenceContext?
-        var tailDocument: MarkdownDocumentModel?
-        /// Streaming head/tail split (upstream `streaming.ts`): sealed parts keep their split.
-        var splitter = StreamingMarkdownSplitter()
-        /// The last split, so a body pass at the same painted text does not split again.
-        var splitSource: String?
-        var splitResult: StreamingMarkdownSplitter.Split?
-        /// Stabilizes only the open tail, never a sealed head part.
-        var tailStabilizer = StreamingMarkdownStabilizer()
-        var tailStabilizeSource: String?
-        var tailStabilizeResult: String?
-        /// Rich pieces per part, keyed by the part's start offset. A sealed part's text never
+        /// Splits and stabilizes the message exactly as the harness does.
+        var pipeline = StreamingProsePipeline()
+        /// The open piece's parses while the turn streams (never stored in the shared cache).
+        /// Keyed by text: the last head part and the tail are both open at once.
+        var openDocuments: [String: MarkdownDocumentModel] = [:]
+        var openHome: String?
+        var openReferences: InlineReferenceContext?
+        /// Rich pieces per part, keyed by the part's position. A sealed part's text never
         /// changes, so its split is reused for the rest of the message.
         var partCache: [String: CachedPart] = [:]
         var partHome: String?
@@ -132,31 +122,9 @@ struct ClaudeRevealProse: View {
     }
     @State private var memo = PieceMemo()
 
-    private func pieceRefs(_ source: String) -> [PieceRef] {
-        let home = richActions?.homeDirectory
-        let references = richActions?.inlineReferences
-        let enablesReferences = references?.enablesForgeReferences == true
-        if memo.source == source, memo.home == home,
-            memo.enablesReferences == enablesReferences
-        {
-            return memo.refs
-        }
-        let refs = computePieceRefs(
-            source, home: home, references: references, baseOffset: 0, openTail: isLive,
-            transient: isLive)
-        memo.source = source
-        memo.home = home
-        memo.enablesReferences = enablesReferences
-        memo.refs = refs
-        return refs
-    }
-
     /// Split the streaming message, stabilize only its tail, and reuse each sealed part's rich
-    /// split. Without a boundary (or when the turn is over) the whole message is one part.
+    /// split. A message that never streamed is one part, exactly as it was before.
     private func renderParts(_ source: String) -> [StreamPart] {
-        guard isStreaming else {
-            return [StreamPart(key: "whole", refs: pieceRefs(source), isTail: isLive)]
-        }
         let home = richActions?.homeDirectory
         let references = richActions?.inlineReferences
         if memo.partHome != home || memo.partReferences != references {
@@ -165,40 +133,14 @@ struct ClaudeRevealProse: View {
             memo.partCache.removeAll()
         }
 
-        let split: StreamingMarkdownSplitter.Split
-        if memo.splitSource == source, let cached = memo.splitResult {
-            split = cached
-        } else {
-            split = memo.splitter.split(source)
-            memo.splitSource = source
-            memo.splitResult = split
-        }
-        var parts: [StreamPart] = []
-        var start = 0
-        for text in split.head {
-            let key = "part:\(start)"
+        return memo.pipeline.parts(source, live: isLive).map { part in
+            // An open part's intermediate text is split but never stored in a shared cache; a
+            // sealed part is parsed once and kept.
             let refs = partRefs(
-                text, key: key, baseOffset: start, openTail: false, transient: false,
-                home: home, references: references)
-            parts.append(StreamPart(key: key, refs: refs, isTail: false))
-            start += text.count
+                part.text, key: part.key, baseOffset: part.baseOffset, openTail: part.isOpen,
+                transient: part.isOpen, home: home, references: references)
+            return StreamPart(key: part.key, refs: refs, isOpen: part.isOpen)
         }
-
-        let tail: String
-        if memo.tailStabilizeSource == split.tail, let cached = memo.tailStabilizeResult {
-            tail = cached
-        } else {
-            tail = memo.tailStabilizer.stabilize(split.tail)
-            memo.tailStabilizeSource = split.tail
-            memo.tailStabilizeResult = tail
-        }
-        if !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parts.isEmpty {
-            let refs = partRefs(
-                tail, key: "tail", baseOffset: start, openTail: true, transient: true,
-                home: home, references: references)
-            parts.append(StreamPart(key: "tail", refs: refs, isTail: true))
-        }
-        return parts
     }
 
     private func partRefs(
@@ -218,25 +160,28 @@ struct ClaudeRevealProse: View {
         return refs
     }
 
-    /// A settled piece is parsed once into the shared cache; the open piece of a running turn is
-    /// parsed for this view only, so its partial copies never evict settled messages.
+    /// A settled piece is parsed once into the shared cache; an open piece of a running turn is
+    /// parsed for this view only, so its partial copies never evict settled messages. Both the
+    /// last head part and the tail can be open at once, hence a text-keyed memo rather than one
+    /// slot that they would evict from each other.
     private func document(_ text: String, open: Bool) -> MarkdownDocumentModel {
         let home = richActions?.homeDirectory
         // CH29: forge shorthand and `/command` links resolve from the conversation's workspace
         // and command list. Read in the leaf body, like `home` (R-1).
         let references = richActions?.inlineReferences
         guard open else { return .cached(text, home: home, references: references) }
-        if memo.tailText == text, memo.tailHome == home,
-            memo.tailReferences == references, let document = memo.tailDocument
-        {
-            return document
+        if memo.openHome != home || memo.openReferences != references {
+            memo.openHome = home
+            memo.openReferences = references
+            memo.openDocuments.removeAll()
         }
+        if let cached = memo.openDocuments[text] { return cached }
+        // Only the open parts live here (two or three); the cap bounds an ever-growing tail's
+        // one-off documents without ever touching the shared cache.
+        if memo.openDocuments.count >= 8 { memo.openDocuments.removeAll() }
         let document = MarkdownDocumentModel.transient(
             text, home: home, references: references)
-        memo.tailText = text
-        memo.tailHome = home
-        memo.tailReferences = references
-        memo.tailDocument = document
+        memo.openDocuments[text] = document
         return document
     }
 
@@ -291,14 +236,14 @@ struct ClaudeRevealProse: View {
                     case .markdown:
                         ClaudeMarkdownView(
                             document: document(
-                                ref.text, open: part.isTail && ref.isTailMarkdown),
+                                ref.text, open: part.isOpen && ref.isTailMarkdown),
                             theme: theme,
-                            // Only the open piece can be still arriving. A sealed piece sees
+                            // Only an open piece can be still arriving. A sealed piece sees
                             // `false` while the turn runs, so its code highlights as soon as its
                             // fence is closed and the turn ending changes one piece, not all of
                             // them (W1: `isStreaming` flipping made every piece unequal at once).
                             imageContent: imageContent,
-                            isStreaming: part.isTail && ref.isTailMarkdown,
+                            isStreaming: part.isOpen && ref.isTailMarkdown,
                             onAction: onAction)
                             .equatable()
                             .frame(maxWidth: .infinity, alignment: .leading)

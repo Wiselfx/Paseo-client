@@ -83,6 +83,42 @@ import Testing
         #expect(maximum <= oneStep + 1e-9)
     }
 
+    @Test func sweepScheduleWakesInEveryActiveStepAfterAHold() throws {
+        let zero = Date(timeIntervalSinceReferenceDate: 0)
+        let frame = 1.0 / 60.0
+        var clock = IndicatorHoldClock()
+        clock.setRunning(true, at: zero)
+        // Run for half a second, hold for the drawer's slide (the phase freezes), then resume.
+        clock.setRunning(false, at: zero.addingTimeInterval(30 * frame))
+        clock.setRunning(true, at: zero.addingTimeInterval(60 * frame))
+
+        let now = zero.addingTimeInterval(60 * frame)
+        let schedule = ClaudeSweepSchedule(now: now, elapsed: clock.elapsed(at: now), paused: false)
+        let active = ClaudeMotion.statusPeriod * (2.0 / 3.0)
+        let oneStep = active / Double(ClaudeMotion.sweepSteps)
+
+        // The held clock is mid-sweep; a wake-up must land in the current step, not after the
+        // wall-clock rest the old schedule would still have been sitting in.
+        var iterator = schedule.entries(from: now, mode: .normal).makeIterator()
+        _ = iterator.next()
+        let next = try #require(iterator.next())
+        #expect(next.timeIntervalSince(now) <= oneStep + 1e-9)
+
+        // A full period after the hold draws every active step, with the phase read from the
+        // same held clock the label uses.
+        var steps: Set<Int> = []
+        let horizon = now.addingTimeInterval(ClaudeMotion.statusPeriod + active)
+        var entries = schedule.entries(from: now, mode: .normal).makeIterator()
+        var last = now
+        while let entry = entries.next(), entry <= horizon {
+            last = entry
+            guard let phase = ClaudeSweep.phase(elapsed: clock.elapsed(at: entry)) else { continue }
+            steps.insert(Int(phase * Double(ClaudeMotion.sweepSteps)))
+        }
+        #expect(last.timeIntervalSince(now) >= ClaudeMotion.statusPeriod)
+        #expect(steps == Set(0..<ClaudeMotion.sweepSteps))
+    }
+
     @Test func loaderPhaseUsesTheHeldClock() {
         var clock = IndicatorHoldClock(held: 2)
         clock.setRunning(true, at: Self.zero)

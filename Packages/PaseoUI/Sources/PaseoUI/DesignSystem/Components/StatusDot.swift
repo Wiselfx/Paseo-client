@@ -34,23 +34,39 @@ struct StatusDot: View {
         self.state = state
     }
 
+    /// A 2.4 s cosine needs far less than display rate; 30 Hz also keeps many sidebar dots from
+    /// re-evaluating their body on every display frame.
+    private static let pulseFrameInterval = 1.0 / 30.0
+
     var body: some View {
         let paused = !pulses || isSurfaceObscured || reduceMotion
-        TimelineView(.animation(paused: paused)) { context in
-            Circle()
-                .fill(fill)
-                .frame(width: 8, height: 8)
-                .overlay {
-                    if case .idle = state {
-                        Circle().strokeBorder(Palette.captionInk, lineWidth: 1)
-                    }
+        Group {
+            if pulses, !paused {
+                TimelineView(.animation(minimumInterval: Self.pulseFrameInterval)) { context in
+                    mark.opacity(Self.pulseOpacity(elapsed: clock.elapsed(at: context.date)))
                 }
-                .opacity(opacity(at: context.date))
-                .accessibilityHidden(true)
+            } else {
+                // Anything that does not pulse — a static dot, Reduce Motion, a covered surface —
+                // draws a plain circle with no TimelineView behind it.
+                mark.opacity(opacity(at: .now))
+            }
         }
         .onChange(of: paused, initial: true) { _, paused in
             clock.setRunning(!paused, at: .now)
         }
+    }
+
+    /// The 8 pt mark. Kept as one small helper shared by the ticking and static branches.
+    private var mark: some View {
+        Circle()
+            .fill(fill)
+            .frame(width: 8, height: 8)
+            .overlay {
+                if case .idle = state {
+                    Circle().strokeBorder(Palette.captionInk, lineWidth: 1)
+                }
+            }
+            .accessibilityHidden(true)
     }
 
     /// The continuous loop the pulse needs: not under Reduce Motion, not while the surface is

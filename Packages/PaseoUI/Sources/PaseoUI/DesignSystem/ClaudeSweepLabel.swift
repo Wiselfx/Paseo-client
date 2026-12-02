@@ -33,9 +33,14 @@ struct ClaudeSweepLabel<Label: View>: View {
 
     var body: some View {
         let paused = isSurfaceObscured || scenePhase != .active
+        // The schedule and the phase read the same held clock: build the origin from the active
+        // run time, so a resume after a hold continues both from where they stopped.
+        let now = Date.now
+        let schedule = ClaudeSweepSchedule(
+            now: now, elapsed: clock.elapsed(at: now), paused: paused)
         label(rest).overlay(alignment: .leading) {
             if !reduceMotion {
-                TimelineView(ClaudeSweepSchedule(start: startedAt, paused: paused)) { context in
+                TimelineView(schedule) { context in
                     // A hair past the entry, so a step boundary never rounds back into the last step.
                     if let phase = ClaudeSweep.phase(
                         elapsed: clock.elapsed(at: context.date) + 0.001)

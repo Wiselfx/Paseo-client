@@ -43,7 +43,9 @@ struct ClaudeCrabView: View {
                 TimelineView(
                     .animation(minimumInterval: CrabAnimation.frameSeconds, paused: paused)
                 ) { context in
-                    CrabFrame(animation: current, index: frameIndex(at: clock.elapsed(at: context.date)))
+                    CrabFrame(
+                        animation: current,
+                        index: frameIndex(at: clock.elapsed(at: context.date)))
                 }
             }
         }
@@ -69,6 +71,8 @@ struct ClaudeCrabView: View {
         }
         .onChange(of: animation) { _, newValue in
             current = newValue
+            // A new animation starts at its first frame. The sweep and dot deliberately never
+            // reset their clocks; the crab's frames are a finite loop tied to one animation.
             clock = IndicatorHoldClock()
             clock.setRunning(!paused, at: .now)
         }

@@ -8,6 +8,8 @@ import Markdown
 /// render the same whatever arrives later, which means each new line only parses the source after
 /// the boundary. Sealing parts at `headPartLength` keeps the work of re-rendering a part bounded
 /// as the reply grows, so a long reply has a few views instead of one that re-parses every token.
+/// The frame keeps one character array and one cached string per sealed part, so its own work is
+/// bounded by the open part plus the new line, not by the whole message.
 ///
 /// HTML needs its complete enclosing source, so an HTML block and everything after it stay in the
 /// tail. A link definition can turn `[label]` into a link anywhere in the message, so a message
@@ -68,10 +70,18 @@ public struct StreamingMarkdownSplitter: Sendable {
     }
 
     private let parser: Parser
-    /// Exact prefix of completed lines already scanned.
-    private var completeLines = ""
+    /// The text last handed to `split`. A growing prefix appends only its new characters, so a
+    /// frame never converts the whole message to `[Character]` again.
+    private var input = ""
+    /// Every character of `input`, in one array, so offsets stay cheap to slice.
+    private var characters: [Character] = []
+    /// Characters of `characters` that end at a completed line.
+    private var completeCount = 0
     private var boundary = 0
     private var partStarts = [0]
+    /// One cached string per part before `partStarts.last`. A sealed part never changes, so it is
+    /// built once instead of on every frame for the rest of the message.
+    private var sealedParts: [String] = []
     private var hasDefinitions = false
 
     public init(parser: @escaping Parser = StreamingMarkdownSplitter.parseBlocks) {
@@ -80,86 +90,96 @@ public struct StreamingMarkdownSplitter: Sendable {
 
     /// Split `text`, a prefix of a message that may still grow.
     public mutating func split(_ text: String) -> Split {
-        let chars = Array(text)
+        if text != input {
+            if text.hasPrefix(input) {
+                characters.append(contentsOf: text.dropFirst(input.count))
+            } else {
+                characters = Array(text)
+                completeCount = 0
+                boundary = 0
+                partStarts = [0]
+                sealedParts = []
+                hasDefinitions = false
+            }
+            input = text
+        }
+
         var completeEnd = 0
-        var cursor = chars.count - 1
+        var cursor = characters.count - 1
         while cursor >= 0 {
-            if Self.isLineBreak(chars[cursor]) {
+            if Self.isLineBreak(characters[cursor]) {
                 completeEnd = cursor + 1
                 break
             }
             cursor -= 1
         }
-        advance(String(chars[0..<completeEnd]))
-        guard boundary > 0, boundary <= chars.count else {
+        advance(to: completeEnd)
+        guard boundary > 0, boundary <= characters.count else {
             return Split(head: [], tail: text)
         }
 
-        var head: [String] = []
-        var ends = Array(partStarts.dropFirst())
-        ends.append(boundary)
-        for (index, start) in partStarts.enumerated() {
-            let end = ends[index]
-            guard start <= end, end <= chars.count else { break }
-            head.append(String(chars[start..<end]))
+        var head = sealedParts
+        let lastStart = partStarts.last ?? 0
+        if boundary > lastStart {
+            head.append(String(characters[lastStart..<boundary]))
         }
-        return Split(head: head, tail: String(chars[boundary...]))
+        return Split(head: head, tail: String(characters[boundary...]))
     }
 
     // MARK: - Advance
 
-    private mutating func advance(_ lines: String) {
-        if lines == completeLines { return }
-        if !lines.hasPrefix(completeLines) {
-            // Not an append: nothing settled so far is known to hold.
+    private mutating func advance(to completeEnd: Int) {
+        if completeEnd == completeCount { return }
+        if completeEnd < completeCount {
+            // Not a growth of what was scanned: nothing settled so far is known to hold.
             boundary = 0
             partStarts = [0]
+            sealedParts = []
             hasDefinitions = false
         }
-        completeLines = lines
+        completeCount = completeEnd
         if hasDefinitions { return }
 
-        let open = String(Array(lines)[boundary...])
+        let open = String(characters[boundary..<completeEnd])
         let tree = parser(open)
         if tree.contains(where: { $0.isDefinition }) {
             hasDefinitions = true
             boundary = 0
             partStarts = [0]
+            sealedParts = []
             return
         }
 
         var settled = 0
         if tree.count > 1 {
+            let lineStarts = Self.lineStartOffsets(open)
             for index in 0..<(tree.count - 1) {
                 if tree[index].needsDocumentContext { break }
                 // mdast starts some nodes after their indentation; the next parser needs it too.
-                guard let offset = Self.lineStart(tree[index + 1].startLine, in: open) else {
-                    break
-                }
-                settled = offset
+                let line = tree[index + 1].startLine
+                guard line >= 1, line - 1 < lineStarts.count else { break }
+                settled = lineStarts[line - 1]
             }
         }
         if settled == 0 { return }
         if boundary - (partStarts.last ?? 0) >= Self.headPartLength {
+            let lastStart = partStarts.last ?? 0
+            sealedParts.append(String(characters[lastStart..<boundary]))
             partStarts.append(boundary)
         }
         boundary += settled
     }
 
-    /// Character offset where 1-based `line` starts, or nil when it does not exist.
-    private static func lineStart(_ line: Int, in text: String) -> Int? {
-        guard line >= 1 else { return nil }
-        if line == 1 { return 0 }
-        var remaining = line - 1
+    /// Character offsets where each 1-based line starts, for the opened source. One pass, so
+    /// settling every block does not rescan the source per block.
+    private static func lineStartOffsets(_ text: String) -> [Int] {
+        var offsets = [0]
         var offset = 0
         for character in text {
-            if isLineBreak(character) {
-                remaining -= 1
-                if remaining == 0 { return offset + 1 }
-            }
             offset += 1
+            if isLineBreak(character) { offsets.append(offset) }
         }
-        return nil
+        return offsets
     }
 
     /// A line break as Swift sees it: LF, CRLF (one grapheme) or a lone CR.
