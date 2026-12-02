@@ -52,7 +52,7 @@
         }
         /// Whether a rendered interaction reaches the host. A link whose destination is still
         /// streaming is styled but inert until its destination closes.
-        static func forwards(_ action: MarkdownAction) -> Bool {
+        nonisolated static func forwards(_ action: MarkdownAction) -> Bool {
             if case .openLink(let url) = action,
                 url.scheme?.lowercased() == StreamingMarkdownStabilizer.pendingLinkScheme
             {

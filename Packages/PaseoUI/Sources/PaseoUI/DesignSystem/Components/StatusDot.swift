@@ -62,7 +62,7 @@ struct StatusDot: View {
 
     /// Upstream's `easeInOut` loop: 1.2 s from full to 35% and 1.2 s back, derived from the held
     /// clock rather than from an animation that restarts when visibility changes.
-    static func pulseOpacity(elapsed: TimeInterval) -> Double {
+    nonisolated static func pulseOpacity(elapsed: TimeInterval) -> Double {
         0.675 + 0.325 * cos(2 * .pi * elapsed / 2.4)
     }
 
