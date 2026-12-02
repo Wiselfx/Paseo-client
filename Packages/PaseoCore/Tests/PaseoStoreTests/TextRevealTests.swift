@@ -233,4 +233,140 @@ import Testing
         #expect(TextReveal.visibleText(state, streaming: false) == partial)
         #expect(TextReveal.visibleText(state, streaming: true) == "a")
     }
+
+    // MARK: - A closing fence still being typed
+
+    private static let code = "Intro\n\n```ts\nconst a = 1;\n"
+
+    @Test func holdsBackOneOrTwoBackticksThatCanOnlyBecomeTheClosingFence() {
+        let code = Self.code
+        #expect(TextReveal.withholdPartialClosingFence("\(code)`") == code)
+        #expect(TextReveal.withholdPartialClosingFence("\(code)``") == code)
+        #expect(TextReveal.withholdPartialClosingFence("\(code)  ``") == code)
+    }
+
+    @Test(arguments: [
+        (Character("`"), 3, " "), (Character("`"), 3, "\t"),
+        (Character("`"), 4, " "), (Character("`"), 4, "\t"),
+        (Character("~"), 3, " "), (Character("~"), 3, "\t"),
+        (Character("~"), 5, " "), (Character("~"), 5, "\t"),
+    ])
+    func paintsRealCodeAfterWhitespaceEndsTheRun(
+        marker: Character, length: Int, whitespace: String
+    ) {
+        let prefix = String(repeating: String(marker), count: length) + "\ncode\n"
+        let run = String(repeating: String(marker), count: length - 1)
+        #expect(TextReveal.withholdPartialClosingFence(prefix + run) == prefix)
+        let text = prefix + run + whitespace
+        #expect(TextReveal.withholdPartialClosingFence(text) == text)
+        #expect(TextReveal.visibleText(TextReveal.begin(text), streaming: true) == text)
+    }
+
+    @Test func paintsTheFenceOnceItClosesTheBlock() {
+        let code = Self.code
+        #expect(TextReveal.withholdPartialClosingFence("\(code)```") == "\(code)```")
+        #expect(
+            TextReveal.withholdPartialClosingFence("\(code)```\n\nAfter")
+                == "\(code)```\n\nAfter")
+    }
+
+    @Test func needsARunAsLongAsTheOpenerAndTheSameCharacter() {
+        let long = "````md\nInside\n"
+        #expect(TextReveal.withholdPartialClosingFence("\(long)```") == long)
+        #expect(TextReveal.withholdPartialClosingFence("\(long)````") == "\(long)````")
+        let tilde = "~~~\ncode\n"
+        #expect(TextReveal.withholdPartialClosingFence("\(tilde)~~") == tilde)
+        #expect(TextReveal.withholdPartialClosingFence("\(tilde)`") == "\(tilde)`")
+    }
+
+    @Test(arguments: [
+        ("LF", "\n", "```"), ("CRLF", "\r\n", "```"),
+        ("LF", "\n", "``` \t"), ("CRLF", "\r\n", "``` \t"),
+    ])
+    func recognizesCompletedClosersBeforeATildeBlock(
+        lineEnding: String, newline: String, closer: String
+    ) {
+        _ = lineEnding
+        let backtickBlock = ["Intro", "```ts", "const a = 1;", closer, ""]
+            .joined(separator: newline)
+        let tildeBlock = backtickBlock + ["~~~md", "code", ""].joined(separator: newline)
+        #expect(TextReveal.withholdPartialClosingFence(tildeBlock + "~~") == tildeBlock)
+        #expect(TextReveal.withholdPartialClosingFence(tildeBlock + "~~~") == tildeBlock + "~~~")
+        #expect(
+            TextReveal.withholdPartialClosingFence(tildeBlock + "~~ not a closer")
+                == tildeBlock + "~~ not a closer")
+        let closedTildeBlock = tildeBlock + "~~~" + newline
+        #expect(
+            TextReveal.withholdPartialClosingFence(closedTildeBlock + "`")
+                == closedTildeBlock + "`")
+    }
+
+    @Test(arguments: [
+        ("-", "```", "\n"), ("1.", "~~~", "\n"),
+        ("-", "~~~", "\r\n"), ("1.", "```", "\r\n"),
+    ])
+    func keepsProseAfterAClosedListFence(
+        marker: String, fence: String, newline: String
+    ) {
+        let indent = String(repeating: " ", count: marker.count + 1)
+        let closed = [
+            "\(marker) \(fence)", "\(indent)code", "\(indent)\(fence)", "", "",
+        ].joined(separator: newline)
+        let prose = closed + String(fence.prefix(1))
+        #expect(TextReveal.withholdPartialClosingFence(prose) == prose)
+        #expect(TextReveal.visibleText(TextReveal.begin(prose), streaming: true) == prose)
+        let open = ["\(marker) \(fence)", "\(indent)code", ""].joined(separator: newline)
+        #expect(
+            TextReveal.withholdPartialClosingFence(open + indent + String(fence.prefix(1)))
+                == open)
+    }
+
+    @Test func doesNotTakeAnIndentedCodeBlocksFenceForATopLevelOpener() {
+        let text = "    code\n    ```\n\n`"
+        #expect(TextReveal.withholdPartialClosingFence(text) == text)
+    }
+
+    @Test func leavesBackticksAloneOutsideACodeBlock() {
+        #expect(TextReveal.withholdPartialClosingFence("Prose\n`") == "Prose\n`")
+        let closed = "```\na\n```\n"
+        #expect(TextReveal.withholdPartialClosingFence("\(closed)`") == "\(closed)`")
+        #expect(TextReveal.withholdPartialClosingFence("`` inline ``\n`") == "`` inline ``\n`")
+    }
+
+    @Test func leavesACodeLineThatOnlyStartsWithBackticksAlone() {
+        #expect(TextReveal.withholdPartialClosingFence("\(Self.code)`x") == "\(Self.code)`x")
+    }
+
+    @Test func textWithoutANewlineIsUnchanged() {
+        #expect(TextReveal.withholdPartialClosingFence("```") == "```")
+        #expect(TextReveal.withholdPartialClosingFence("") == "")
+        #expect(TextReveal.withholdPartialClosingFence("hello") == "hello")
+    }
+
+    @Test func neverPaintsALoneFenceLineWhileAPacedRevealCrossesTheClosingFence() {
+        let code = Self.code
+        let full = "\(code)```\n\nAfter the block."
+        var state = TextReveal.retarget(TextReveal.begin(code), full)
+        var painted: [String] = []
+        for _ in 0..<120 where !TextReveal.isSettled(state) {
+            state = TextReveal.advance(state, elapsedMs: 16)
+            painted.append(TextReveal.visibleText(state, streaming: true))
+        }
+        #expect(painted.last == full)
+        for text in painted {
+            #expect(full.hasPrefix(text))
+            #expect(!(text.hasSuffix("\n`") || text.hasSuffix("\n``")))
+        }
+    }
+
+    @Test func holdsTheFenceBackAtAnArrivalBoundaryAndPaintsItWhenTheTurnEnds() {
+        let state = TextReveal.begin("\(Self.code)`")
+        #expect(TextReveal.visibleText(state, streaming: true) == Self.code)
+        #expect(TextReveal.visibleText(state, streaming: false) == "\(Self.code)`")
+    }
+
+    @Test func streamingTrimAlsoHoldsThePartialClosingFence() {
+        #expect(TextReveal.trimmedForStreaming("\(Self.code)`") == Self.code)
+        #expect(TextReveal.trimmedForStreaming("\(Self.code)```") == "\(Self.code)```")
+    }
 }
