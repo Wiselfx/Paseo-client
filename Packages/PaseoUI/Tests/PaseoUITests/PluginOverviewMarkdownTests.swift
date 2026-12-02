@@ -53,6 +53,7 @@ struct PluginOverviewMarkdownTests {
         var opened: [URL] = []
         var copied: [String] = []
 
+        @MainActor
         func send(_ action: MarkdownAction) {
             PluginOverviewMarkdown.handle(
                 action, open: { opened.append($0) }, copy: { copied.append($0) })
