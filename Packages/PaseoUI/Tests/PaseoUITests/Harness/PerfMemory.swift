@@ -44,9 +44,9 @@ final class PerfMemoryProbe: @unchecked Sendable {
             guard let self else { return }
             while !Task.isCancelled {
                 let value = PerfMemory.footprintBytes()
-                self.lock.lock()
-                if value > self.peakStorage { self.peakStorage = value }
-                self.lock.unlock()
+                self.lock.withLock {
+                    if value > self.peakStorage { self.peakStorage = value }
+                }
                 try? await Task.sleep(for: self.interval)
             }
         }

@@ -141,7 +141,11 @@ enum PerfHarness {
     }
 
     static func topBodies(_ bodies: [String: Int], limit: Int = 12) -> [String: Int] {
-        Dictionary(uniqueKeysWithValues: bodies.sorted { $0.value > $1.value }.prefix(limit))
+        var out: [String: Int] = [:]
+        for (key, value) in bodies.sorted(by: { $0.value > $1.value }).prefix(limit) {
+            out[key] = value
+        }
+        return out
     }
 
     // MARK: Statistics
