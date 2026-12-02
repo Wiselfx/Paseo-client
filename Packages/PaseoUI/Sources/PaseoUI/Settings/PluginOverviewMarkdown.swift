@@ -30,8 +30,8 @@ struct PluginOverviewMarkdown: View {
     @MainActor
     static func handle(
         _ action: MarkdownAction,
-        open: (URL) -> Void,
-        copy: (String) -> Void
+        open: @MainActor (URL) -> Void,
+        copy: @MainActor (String) -> Void
     ) {
         switch action {
         case .openLink(let url):
