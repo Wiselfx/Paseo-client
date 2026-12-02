@@ -17,23 +17,25 @@ struct HistoryHost: Identifiable, Sendable {
     let session: HostSession
     /// This device's icon and colour for the host. A host saved before appearance existed, or one
     /// the app has no saved row for, resolves the default icon (b6220fd9c6).
-    var appearance: HostAppearance = HostAppearance()
+    var appearance: HostAppearance
+    /// The host's connection state when the picker was built, read from its session.
+    var connectionStatus: HostConnectionStatus
+    /// The daemon's detected machine kind, when the handshake reported one.
+    var detectedMachineKind: String?
 
     init(
         id: String, label: String, session: HostSession,
-        appearance: HostAppearance = HostAppearance()
+        appearance: HostAppearance = HostAppearance(),
+        connectionStatus: HostConnectionStatus = .offline,
+        detectedMachineKind: String? = nil
     ) {
         self.id = id
         self.label = label
         self.session = session
         self.appearance = appearance
+        self.connectionStatus = connectionStatus
+        self.detectedMachineKind = detectedMachineKind
     }
-
-    /// The daemon's detected machine kind, when the handshake reported one.
-    @MainActor var detectedMachineKind: String? { session.serverInfo?.machineKind }
-
-    /// The host's live connection state, read from its session.
-    @MainActor var connectionStatus: HostConnectionStatus { HostConnectionStatus(session.connection) }
 
     /// The one-host case. The label never appears on screen (the filter and row labels are
     /// hidden below two hosts), but it is ready if a fleet later passes a saved-host label.
@@ -42,7 +44,9 @@ struct HistoryHost: Identifiable, Sendable {
         self.init(
             id: session.serverInfo?.serverId ?? "current",
             label: session.serverInfo?.hostname ?? "This host",
-            session: session)
+            session: session,
+            connectionStatus: HostConnectionStatus(session.connection),
+            detectedMachineKind: session.serverInfo?.machineKind)
     }
 }
 #endif

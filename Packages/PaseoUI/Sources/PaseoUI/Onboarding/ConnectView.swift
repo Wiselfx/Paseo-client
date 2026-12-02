@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Where is your daemon, and what's its password. The app does the connecting; this view only
 /// collects the details and shows the outcome. Saved hosts come first (tap to connect, swipe to
-/// forget, rename), then the direct form (host / port / password / TLS / Advanced URI).
+/// forget, rename), then the direct form in Form or URI mode.
 public struct ConnectView: View {
     public enum Status: Equatable {
         case idle
