@@ -16,17 +16,53 @@ struct UsageReportCard: View {
     let pinnable: Bool
     /// Called with the window id of the row the user tapped.
     let onTogglePin: (String) -> Void
+    /// A manual source's Refresh, from the card's menu (upstream cfa4536358).
+    var onRefresh: (() -> Void)? = nil
 
     var body: some View {
-        // One clock and one read per card: the header, the rows and their balances all come from
-        // the same values, so nothing is recomputed a second later in the same body.
-        let now = Date()
+        // A minute clock, so a rate limit's "Retrying in 14m" counts down while the card is on
+        // screen (upstream `useRelativeTimeTick`, 5adfd4961c). Reading the clock inside the
+        // timeline means the header, rows and balances all use the same value.
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            UsageReportCardBody(
+                report: report,
+                displayAs: displayAs,
+                pinnedWindowIds: pinnedWindowIds,
+                pinnable: pinnable,
+                onTogglePin: onTogglePin,
+                onRefresh: onRefresh,
+                now: context.date)
+        }
+    }
+}
+
+/// The card's content for one reading of the clock.
+private struct UsageReportCardBody: View {
+    let report: UsageReportEntry
+    let displayAs: UsageDisplayAs
+    let pinnedWindowIds: Set<String>
+    let pinnable: Bool
+    let onTogglePin: (String) -> Void
+    let onRefresh: (() -> Void)?
+    let now: Date
+
+    var body: some View {
         let content = UsageModel.resolve(report, now: now)
         let balances = content.balances.map {
             UsageModel.display($0, retained: content.retained, now: now)
         }
         VStack(alignment: .leading, spacing: 12) {
-            UsageReportCardHeader(report: report, content: content, now: now)
+            UsageReportCardHeader(
+                report: report, content: content, now: now, onRefresh: onRefresh)
+            if let notice = content.notice {
+                // A neutral instruction, not a failure: "Not checked yet. Antigravity usage
+                // updates only when you refresh it." (upstream cfa4536358).
+                Text(notice)
+                    .font(.paseo(.footnote))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("usage.notice")
+            }
             if !content.messages.isEmpty {
                 // Upstream's problem sentences, verbatim (copy.ts:8-19).
                 Text(content.messages.joined(separator: "\n"))
@@ -62,11 +98,13 @@ struct UsageReportCard: View {
 
 /// The card's title row: source, account, plan, then the last successful fetch. Upstream
 /// `timing.updated` / `lastUpdated` / `noSuccessfulUpdate` (en.ts:2282-2284, card.tsx:255-280):
-/// the last successful fetch, never a failed one.
+/// the last successful fetch, never a failed one. A manual report that was never checked has no
+/// freshness line at all (cfa4536358).
 private struct UsageReportCardHeader: View {
     let report: UsageReportEntry
     let content: UsageReportContent
     let now: Date
+    let onRefresh: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -89,10 +127,26 @@ private struct UsageReportCardHeader: View {
                         .padding(.vertical, 4)
                         .background(Palette.chip, in: .capsule)
                 }
+                if let onRefresh {
+                    Menu {
+                        Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .labelStyle(.iconOnly)
+                    .accessibilityLabel("Usage options")
+                    .accessibilityHint("Refresh this account's usage")
+                    .accessibilityIdentifier("usage.refresh.\(report.id)")
+                }
             }
-            Text(UsageFormat.freshness(content.successfulAt, retained: content.retained, now: now))
+            if content.notice == nil {
+                Text(
+                    UsageFormat.freshness(
+                        content.successfulAt, retained: content.retained, now: now)
+                )
                 .font(.paseo(.caption2))
                 .foregroundStyle(Palette.captionInk)
+            }
         }
     }
 }

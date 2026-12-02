@@ -114,7 +114,7 @@ import Testing
             ("error", """
             {"status":"error","error":"boom"}
             """, {
-                if case .failure(let message) = $0 { return message == "boom" }
+                if case .failure(let message, _) = $0 { return message == "boom" }
                 return false
             }),
         ]
@@ -124,6 +124,107 @@ import Testing
                 SessionPayloadEnvelope<UsageListReportsUpdate>.self, from: data).payload
             #expect(testCase.expect(update.report.report), "case \(testCase.name)")
         }
+    }
+
+    @Test func errorReportCarriesAnOptionalRetryTime() throws {
+        let decoder = JSONDecoder()
+        // 0.17.4 shape: no retryAt.
+        let plain = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineUpdate(report: #"{"status":"error","error":"boom"}"#)).payload
+        guard case .failure(let message, let retryAt) = plain.report.report else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(message == "boom")
+        #expect(retryAt == nil)
+
+        let rateLimited = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineUpdate(
+                report:
+                    #"{"status":"error","error":"Rate limited by Claude.","retryAt":"2026-12-01T01:00:00.000Z"}"#
+            )).payload
+        guard case .failure(_, let retry) = rateLimited.report.report else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(retry == "2026-12-01T01:00:00.000Z")
+
+        // A malformed date is ignored rather than failing the report.
+        let malformed = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineUpdate(
+                report: #"{"status":"error","error":"boom","retryAt":"yesterday"}"#)).payload
+        guard case .failure(_, let badRetry) = malformed.report.report else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(badRetry == nil)
+    }
+
+    @Test func notFetchedReportDecodesToItsOwnCase() throws {
+        let update = try JSONDecoder().decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineUpdate(report: #"{"status":"not_fetched"}"#)).payload
+        guard case .notFetched = update.report.report else {
+            Issue.record("expected .notFetched")
+            return
+        }
+
+        // An unknown future status is still a failure, not a crash.
+        let unknown = try JSONDecoder().decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineUpdate(report: #"{"status":"hibernating"}"#)).payload
+        guard case .failure = unknown.report.report else {
+            Issue.record("expected a failure")
+            return
+        }
+    }
+
+    @Test func entryRefreshDecodesAndUnknownValuesAreAutomatic() throws {
+        let decoder = JSONDecoder()
+        let manual = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineEntry(report: #"{"status":"not_fetched"}"#, refresh: #""manual""#)
+        ).payload
+        #expect(manual.report.refresh == .manual)
+
+        let automatic = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineEntry(report: #"{"status":"not_fetched"}"#, refresh: #""automatic""#)
+        ).payload
+        #expect(automatic.report.refresh == .automatic)
+
+        // Absent (0.17.4) and unknown values both mean automatic.
+        let absent = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineEntry(report: #"{"status":"not_fetched"}"#, refresh: nil)
+        ).payload
+        #expect(absent.report.refresh == nil)
+
+        let unknown = try decoder.decode(
+            SessionPayloadEnvelope<UsageListReportsUpdate>.self,
+            from: inlineEntry(report: #"{"status":"not_fetched"}"#, refresh: #""sometimes""#)
+        ).payload
+        #expect(unknown.report.refresh == nil)
+    }
+
+    @Test func usageReportChangedStatusPayloadDecodes() throws {
+        let envelope = """
+        {"type":"session","message":{"type":"status","payload":{"status":"usage_report_changed","report":{"id":"claude:1","account":{},"fetchedAt":"2026-12-01T00:00:00.000Z","sourceId":"claude","sourceLabel":"Claude","report":{"status":"error","error":"Rate limited.","retryAt":"2026-12-01T01:00:00.000Z"}}}}}
+        """
+        let payload = try JSONDecoder().decode(
+            SessionPayloadEnvelope<UsageReportChangedStatusPayload>.self,
+            from: Data(envelope.utf8)).payload
+        #expect(payload.status == "usage_report_changed")
+        #expect(payload.report.id == "claude:1")
+        guard case .failure(let error, let retryAt) = payload.report.report else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(error == "Rate limited.")
+        #expect(retryAt == "2026-12-01T01:00:00.000Z")
     }
 
     @Test func unknownProblemKindsAndTonesDoNotThrow() throws {
@@ -164,6 +265,14 @@ import Testing
 private func inlineUpdate(report: String) -> Data {
     let envelope = """
     {"type":"session","message":{"type":"usage.list_reports.update","payload":{"requestId":"r","report":{"id":"x","account":{},"fetchedAt":"2026-11-09T00:00:00.000Z","sourceId":"s","sourceLabel":"S","report":\(report)}}}}
+    """
+    return Data(envelope.utf8)
+}
+
+private func inlineEntry(report: String, refresh: String?) -> Data {
+    let refreshField = refresh.map { ",\"refresh\":\($0)" } ?? ""
+    let envelope = """
+    {"type":"session","message":{"type":"usage.list_reports.update","payload":{"requestId":"r","report":{"id":"x","account":{},"fetchedAt":"2026-11-09T00:00:00.000Z","sourceId":"s","sourceLabel":"S"\(refreshField),"report":\(report)}}}}
     """
     return Data(envelope.utf8)
 }

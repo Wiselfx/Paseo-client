@@ -32,7 +32,17 @@ struct SidebarUsageDriver: View {
         guard showUsage, session.hostUsage.isSupported, !isSurfaceObscured, scenePhase == .active
         else { return }
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(HostUsageStore.automaticPollInterval))
+            // Count from when the reports themselves last moved, not from mount, so hiding and
+            // showing the footer keeps the five-minute schedule (upstream
+            // `nextUsagePollDelayMs`, 82415b7c15). A failed report, or one waiting on a retry,
+            // is asked for sooner.
+            let delay = UsageModel.nextPollDelay(
+                reports: session.hostUsage.reports,
+                updatedAt: session.hostUsage.lastPollUpdatedAt,
+                now: Date(),
+                interval: HostUsageStore.automaticPollInterval,
+                errorInterval: HostUsageStore.failedReportPollInterval)
+            try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             _ = await session.hostUsage.load(forceRefresh: false)
         }

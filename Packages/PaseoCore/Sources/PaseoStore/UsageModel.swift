@@ -59,6 +59,9 @@ public struct UsageReportContent: Sendable, Hashable {
     public var retained: Bool
     /// The problem sentences to print instead of, or above, the content.
     public var messages: [String]
+    /// Guidance that is not a failure, such as asking for the first Refresh of a manual report
+    /// (upstream cfa4536358). nil when there is nothing to say.
+    public var notice: String?
 }
 
 /// The pure logic behind the usage surfaces: the share a window shows, its tone, its accessible
@@ -201,9 +204,12 @@ public enum UsageModel {
         -> UsageReportContent
     {
         let available = isAvailable(entry.report)
+        var notFetched = false
+        if case .notFetched = entry.report { notFetched = true }
         // COMPAT(usageLastSuccessful): an older daemon cannot provide history; a failed attempt is
-        // never a successful update (model.ts:211-214).
-        let snapshot = available ? nil : entry.lastSuccessful
+        // never a successful update (model.ts:211-214). A manual report not fetched yet has no
+        // history either.
+        let snapshot = (available || notFetched) ? nil : entry.lastSuccessful
         let content: AvailableUsageReport?
         if case .available(let report) = entry.report {
             content = report
@@ -211,7 +217,7 @@ public enum UsageModel {
             content = snapshot?.report
         }
         var messages: [String] = []
-        if !available {
+        if !available && !notFetched {
             if let loginErrors = entry.loginErrors, !loginErrors.isEmpty {
                 // COMPAT(usageLoginErrors): one sentence per harness that could not sign in
                 // (model.ts:214-225).
@@ -231,7 +237,11 @@ public enum UsageModel {
             // a failure (model.ts:231-235).
             successfulAt: available ? (entry.successfulAt ?? entry.fetchedAt) : snapshot?.fetchedAt,
             retained: snapshot != nil,
-            messages: messages)
+            messages: messages,
+            // Upstream `providerUsage.notFetched` (en.ts:2519, cfa4536358).
+            notice: notFetched
+                ? "Not checked yet. \(entry.sourceLabel) usage updates only when you refresh it."
+                : nil)
     }
 
     private static func isAvailable(_ report: UsageReport) -> Bool {
@@ -239,15 +249,70 @@ public enum UsageModel {
         return false
     }
 
-    private static func problemText(_ report: UsageReport, now: Date) -> String {
+    /// Why one attempt failed, in upstream's words. A failure that says when to retry appends
+    /// the countdown ("Rate limited by Claude. Retrying in 14m", 5adfd4961c). Empty for an
+    /// available or not-fetched report.
+    public static func problemText(_ report: UsageReport, now: Date = .now) -> String {
         switch report {
-        case .failure(let error): return error
+        case .failure(let error, let retryAt):
+            guard let retry = UsageFormat.retryLabel(retryAt, now: now) else { return error }
+            return "\(error) \(retry)"
         case .unavailable(let problem): return UsageFormat.problem(problem, now: now)
-        case .available: return ""
+        case .available, .notFetched: return ""
         }
     }
 
     // MARK: - Merging a report list (model.ts:35-99)
+
+    /// A report list with a report the host pushed in place of its copy (model.ts:91-108,
+    /// upstream 82415b7c15). A list without that report stays as it is: the push names an
+    /// account, not the lists that show it. The push carries usage only, so the listed copy's
+    /// `defaultEnabled` hint stays, and a copy fetched after the pushed one is kept.
+    public static func applyPushedReport(
+        _ reports: [UsageReportEntry]?, _ pushed: UsageReportEntry
+    ) -> [UsageReportEntry]? {
+        guard let reports, let shown = reports.first(where: { $0.id == pushed.id }) else {
+            return reports
+        }
+        var next = pushed
+        if let hint = shown.defaultEnabled { next.defaultEnabled = hint }
+        guard laterFetched(shown, next) != shown else { return reports }
+        return replaceReport(reports, reportId: pushed.id, refreshed: next)
+    }
+
+    /// How long until the next poll, counted from the last time the reports were updated rather
+    /// than from when the poller mounted, so hiding and showing the summary keeps the schedule
+    /// (upstream `nextUsagePollDelayMs`, 82415b7c15 then 5adfd4961c). A failed report is polled
+    /// again sooner; a failure that says when to retry is polled at that time and no sooner. A
+    /// manual report changes only on the user's Refresh, so its failure never shortens the poll.
+    public static func nextPollDelay(
+        reports: [UsageReportEntry]?,
+        updatedAt: Date?,
+        now: Date = .now,
+        interval: TimeInterval,
+        errorInterval: TimeInterval
+    ) -> TimeInterval {
+        var failed = false
+        // Time remaining until the earliest retry the host asked us to wait for.
+        var retryIn: TimeInterval = .infinity
+        for entry in reports ?? [] where entry.refresh != .manual {
+            guard case .failure(_, let retryAt) = entry.report else { continue }
+            if let retryAt, let date = PaseoDate.parse(retryAt), date > now {
+                retryIn = min(retryIn, date.timeIntervalSince(now))
+            } else {
+                // A past or unreadable retry time is a plain failed report.
+                failed = true
+            }
+        }
+        let intervalValue = failed ? errorInterval : interval
+        let scheduled: TimeInterval
+        if let updatedAt {
+            scheduled = intervalValue - now.timeIntervalSince(updatedAt)
+        } else {
+            scheduled = intervalValue
+        }
+        return max(1, min(scheduled, retryIn))
+    }
 
     /// A report list with one report swapped for its refreshed copy, in place. nil means the
     /// daemon no longer knows the id, so the report leaves the list (model.ts:47-58).

@@ -25,26 +25,32 @@ private final class Locked<Value>: @unchecked Sendable {
 /// (`packages/app/src/usage/queries.ts:73-93`, `model.ts:51-99`); these tests hold the store to it.
 @Suite @MainActor
 struct HostUsageStreamingTests {
-    private static func makeServerInfo() throws -> ServerInfo {
+    private static func makeServerInfo(
+        features extra: [String: Bool] = [:]
+    ) throws -> ServerInfo {
+        var features = ["usageSources": true]
+        features.merge(extra) { _, new in new }
         let object: [String: Any] = [
             "serverId": "srv_STREAM_FIXTURE",
             "hostname": "fixture-host",
             "version": "0.16.0",
             "protocolVersion": 1,
-            "features": ["usageSources": true],
+            "features": features,
         ]
         return try JSONDecoder().decode(
             ServerInfo.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
-    private func makeStore() throws -> (HostUsageStore, FakeDaemonClient) {
+    private func makeStore(
+        features extra: [String: Bool] = [:]
+    ) throws -> (HostUsageStore, FakeDaemonClient) {
         let client = FakeDaemonClient()
         client.onFetchAgents { _ in try Load.agents() }
         client.onFetchTimeline { _ in try Load.page() }
         client.onSetSubscription { _ in try Load.subscription() }
         client.on(GetDaemonConfigRequest.self) { _ in try Load.daemonConfig(enabled: true) }
         let store = HostUsageStore(client: client)
-        store.update(serverInfo: try Self.makeServerInfo())
+        store.update(serverInfo: try Self.makeServerInfo(features: extra))
         return (store, client)
     }
 
@@ -167,5 +173,90 @@ struct HostUsageStreamingTests {
 
     @Test func pollingRunsEveryFiveMinutesAsUpstreamDoes() {
         #expect(HostUsageStore.automaticPollInterval == 300)
+    }
+
+    // MARK: Live pushed reports (82415b7c15)
+
+    private nonisolated static func statusFrame(report: UsageReportEntry) throws -> Data {
+        let object: [String: Any] = [
+            "type": "session",
+            "message": [
+                "type": "status",
+                "payload": [
+                    "status": "usage_report_changed",
+                    "report": try JSONSerialization.jsonObject(
+                        with: JSONEncoder().encode(report)),
+                ],
+            ],
+        ]
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    private func entry(
+        id: String, fetchedAt: String, defaultEnabled: Bool? = nil,
+        report: UsageReport = .available(AvailableUsageReport(windows: []))
+    ) -> UsageReportEntry {
+        UsageReportEntry(
+            id: id, fetchedAt: fetchedAt, sourceId: "claude", sourceLabel: "Claude",
+            report: report, defaultEnabled: defaultEnabled)
+    }
+
+    @Test func aHostThatAdvertisesUsageReportUpdatesSubscribesToTheEvent() throws {
+        let (store, client) = try makeStore(features: ["usageReportUpdates": true])
+        #expect(store.supportsReportPush)
+        // The event name only joins the subscription when the host advertises it.
+        let owned = OwnedEventSubscription(client: client)
+        owned.update(serverInfo: try Self.makeServerInfo(features: ["usageReportUpdates": true]))
+        #expect(owned.events.contains("status.usage_report_changed"))
+    }
+
+    @Test func aZeroSeventeenHostNeverSubscribesToTheEvent() throws {
+        let features = ["usageReportUpdates": false]
+        let (store, client) = try makeStore(features: features)
+        #expect(!store.supportsReportPush)
+        let owned = OwnedEventSubscription(client: client)
+        owned.update(serverInfo: try Self.makeServerInfo(features: features))
+        #expect(!owned.events.contains("status.usage_report_changed"))
+        // The whole subscription request therefore names no unknown event.
+        await owned.connected()
+        let request = try #require(client.requests(SessionEventsSetSubscriptionRequest.self).first)
+        #expect(!request.events.contains("status.usage_report_changed"))
+    }
+
+    @Test func aPushedReportReplacesItsCopyAndKeepsThePollSchedule() async throws {
+        let (store, _) = try makeStore(features: ["usageReportUpdates": true])
+        let shown = entry(
+            id: "a", fetchedAt: "2026-12-01T00:00:00.000Z", defaultEnabled: false)
+        store.handle(messageType: "status", raw: try Self.statusFrame(report: shown))
+        #expect(store.reports.count == 1)
+
+        let pushed = entry(
+            id: "a", fetchedAt: "2026-12-01T00:05:00.000Z",
+            report: .available(AvailableUsageReport(planLabel: "Streamed", windows: [])))
+        store.handle(messageType: "status", raw: try Self.statusFrame(report: pushed))
+        #expect(store.reports.count == 1)
+        #expect(store.reports[0].fetchedAt == pushed.fetchedAt)
+        // The push carries usage only: the listed hint stays.
+        #expect(store.reports[0].defaultEnabled == false)
+        // A push never moves the poll schedule.
+        #expect(store.reportsUpdatedAt == nil)
+    }
+
+    @Test func anOlderPushedReportIsIgnored() throws {
+        let (store, _) = try makeStore(features: ["usageReportUpdates": true])
+        let shown = entry(id: "a", fetchedAt: "2026-12-01T08:00:00.000Z")
+        store.handle(messageType: "status", raw: try Self.statusFrame(report: shown))
+        let older = entry(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z")
+        store.handle(messageType: "status", raw: try Self.statusFrame(report: older))
+        #expect(store.reports.first?.fetchedAt == shown.fetchedAt)
+    }
+
+    @Test func aPushedReportForAnUnknownAccountChangesNothing() throws {
+        let (store, _) = try makeStore(features: ["usageReportUpdates": true])
+        let shown = entry(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z")
+        store.handle(messageType: "status", raw: try Self.statusFrame(report: shown))
+        let pushed = entry(id: "b", fetchedAt: "2026-12-01T08:00:00.000Z")
+        store.handle(messageType: "status", raw: try Self.statusFrame(report: pushed))
+        #expect(store.reports.map(\.id) == ["a"])
     }
 }

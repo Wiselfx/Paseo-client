@@ -42,19 +42,22 @@ struct UsageModelTests {
         id: String, sourceId: String = "claude", fetchedAt: String = "2026-11-09T07:38:13.429Z",
         report: UsageReport? = nil, successfulAt: String? = nil,
         lastSuccessful: UsageReportEntry.LastSuccessful? = nil,
-        loginErrors: [UsageReportEntry.LoginError]? = nil
+        loginErrors: [UsageReportEntry.LoginError]? = nil,
+        refresh: UsageRefresh? = nil, defaultEnabled: Bool? = nil
     ) -> UsageReportEntry {
         UsageReportEntry(
             id: id,
             fetchedAt: fetchedAt,
             sourceId: sourceId,
             sourceLabel: sourceId.capitalized,
+            refresh: refresh,
             report: report
                 ?? .available(
                     AvailableUsageReport(windows: [], balances: nil, details: nil)),
             successfulAt: successfulAt,
             lastSuccessful: lastSuccessful,
-            loginErrors: loginErrors)
+            loginErrors: loginErrors,
+            defaultEnabled: defaultEnabled)
     }
 
     // MARK: The share shown (model.ts:7-19)
@@ -221,7 +224,7 @@ struct UsageModelTests {
 
     @Test func aFailedReportWithoutHistoryShowsOnlyTheReason() throws {
         let report = entry(
-            id: "copilot:one", report: .failure(error: "HTTP 500"))
+            id: "copilot:one", report: .failure(error: "HTTP 500", retryAt: nil))
         let content = UsageModel.resolve(report, now: Self.now)
         #expect(content.windows.isEmpty)
         #expect(content.successfulAt == nil)
@@ -239,7 +242,7 @@ struct UsageModelTests {
                     report: .unavailable(
                         problem: .expired(
                             expiresAt: "2026-11-09T07:00:00Z", refreshedBy: nil))),
-                .init(harness: "codex", report: .failure(error: "No credentials")),
+                .init(harness: "codex", report: .failure(error: "No credentials", retryAt: nil)),
             ])
         let content = UsageModel.resolve(report, now: Self.now)
         #expect(
@@ -291,5 +294,133 @@ struct UsageModelTests {
         #expect(UsageModel.replaceReport([a, b], reportId: "a", refreshed: refreshed)
             .map(\.id) == ["a", "b"])
         #expect(UsageModel.replaceReport([a, b], reportId: "a", refreshed: nil).map(\.id) == ["b"])
+    }
+
+    // MARK: Pushed reports (model.ts:91-108, 82415b7c15)
+
+    @Test func aPushedReportReplacesItsListedCopy() {
+        let shown = entry(id: "a", fetchedAt: "2026-11-09T07:00:00Z", defaultEnabled: false)
+        let pushed = entry(
+            id: "a", fetchedAt: "2026-11-09T07:05:00Z",
+            report: .available(AvailableUsageReport(planLabel: "Streamed", windows: [])))
+        let next = UsageModel.applyPushedReport([shown], pushed)
+        #expect(next?.count == 1)
+        #expect(next?.first?.fetchedAt == pushed.fetchedAt)
+        // The push carries usage only: the listed copy's hint stays.
+        #expect(next?.first?.defaultEnabled == false)
+    }
+
+    @Test func aPushedReportOlderThanTheShownCopyIsIgnored() {
+        let shown = entry(id: "a", fetchedAt: "2026-11-09T08:00:00Z")
+        let pushed = entry(id: "a", fetchedAt: "2026-11-09T07:00:00Z")
+        #expect(UsageModel.applyPushedReport([shown], pushed) == [shown])
+    }
+
+    @Test func aPushedReportForAnUnknownAccountChangesNothing() {
+        let shown = entry(id: "a")
+        let pushed = entry(id: "b")
+        #expect(UsageModel.applyPushedReport([shown], pushed) == [shown])
+        #expect(UsageModel.applyPushedReport(nil, pushed) == nil)
+    }
+
+    // MARK: Poll schedule (model.ts:110-135, 82415b7c15 / 5adfd4961c)
+
+    private func schedule(
+        _ reports: [UsageReportEntry]?, updatedAt: Date?, now: Date
+    ) -> TimeInterval {
+        UsageModel.nextPollDelay(
+            reports: reports, updatedAt: updatedAt, now: now,
+            interval: 300, errorInterval: 60)
+    }
+
+    @Test func theNextPollCountsFromTheLastUpdate() {
+        let shown = entry(id: "a")
+        let updatedAt = Date(timeIntervalSince1970: 1_000)
+        // Four minutes after the last update, a minute is left of the five-minute interval.
+        #expect(schedule([shown], updatedAt: updatedAt, now: updatedAt.addingTimeInterval(240))
+            == 60)
+        // Showing the summary again two minutes later finds three minutes left, not five.
+        #expect(schedule([shown], updatedAt: updatedAt, now: updatedAt.addingTimeInterval(120))
+            == 180)
+        // Already past the interval: ask soon, never immediately tighter than a second.
+        #expect(schedule([shown], updatedAt: updatedAt, now: updatedAt.addingTimeInterval(900))
+            == 1)
+        // No update yet: a full interval.
+        #expect(schedule([shown], updatedAt: nil, now: Date(timeIntervalSince1970: 5)) == 300)
+    }
+
+    @Test func aFailedReportIsPolledAgainAfterAMinute() {
+        let failed = entry(id: "a", report: .failure(error: "HTTP 500", retryAt: nil))
+        #expect(schedule([failed], updatedAt: nil, now: Date(timeIntervalSince1970: 0)) == 60)
+        let tenSecondsIn = Date(timeIntervalSince1970: 10)
+        #expect(schedule([failed], updatedAt: tenSecondsIn,
+            now: tenSecondsIn.addingTimeInterval(30)) == 30)
+    }
+
+    @Test func aManualReportsFailureNeverShortensThePoll() {
+        let manual = entry(
+            id: "a", report: .failure(error: "HTTP 500", retryAt: nil), refresh: .manual)
+        #expect(schedule([manual], updatedAt: nil, now: Date(timeIntervalSince1970: 0)) == 300)
+    }
+
+    @Test func aRateLimitedReportIsPolledAtItsRetryTime() {
+        let retry = Self.now.addingTimeInterval(3_600)
+        let rateLimited = entry(
+            id: "a",
+            report: .failure(error: "Rate limited by Claude.", retryAt: iso(3_600)))
+        // A new report still polls on the normal five-minute schedule, capped by retryAt.
+        #expect(
+            schedule([rateLimited], updatedAt: nil, now: Self.now.addingTimeInterval(5)) == 300)
+        // Shortly before the retry, the poll waits for it.
+        #expect(
+            schedule(
+                [rateLimited], updatedAt: retry.addingTimeInterval(-100),
+                now: retry.addingTimeInterval(-100)) == 100)
+        // Once retryAt has passed it is a plain failed report: a minute.
+        #expect(schedule([rateLimited], updatedAt: retry, now: retry) == 60)
+    }
+
+    // MARK: Retry countdown (5adfd4961c)
+
+    @Test func aFailureThatNamesARetryTimeCountsDown() {
+        let limited = entry(
+            id: "a",
+            report: .failure(error: "Rate limited by Claude.", retryAt: iso(14 * 60)))
+        #expect(UsageModel.resolve(limited, now: Self.now).messages
+            == ["Rate limited by Claude. Retrying in 14m"])
+
+        // Once the time passes the suffix is gone and the plain reason stays.
+        let past = entry(
+            id: "a",
+            report: .failure(error: "Rate limited by Claude.", retryAt: iso(-60)))
+        #expect(UsageModel.resolve(past, now: Self.now).messages
+            == ["Rate limited by Claude."])
+    }
+
+    @Test func loginErrorsKeepTheHarnessPrefixAndTheCountdown() {
+        let report = entry(
+            id: "claude:one",
+            report: .unavailable(problem: .noQuota(detail: "")),
+            loginErrors: [
+                .init(harness: "claude",
+                    report: .failure(error: "Rate limited.", retryAt: iso(3600)))
+            ])
+        #expect(UsageModel.resolve(report, now: Self.now).messages
+            == ["claude: Rate limited. Retrying in 1h"])
+    }
+
+    // MARK: Manual reports (model.ts:298-345, cfa4536358)
+
+    @Test func aManualReportNotFetchedYetShowsANoticeNotAnError() {
+        let notFetched = entry(
+            id: "antigravity:a", sourceId: "antigravity", report: .notFetched,
+            refresh: .manual)
+        let content = UsageModel.resolve(notFetched, now: Self.now)
+        #expect(content.windows.isEmpty)
+        #expect(content.messages.isEmpty)
+        #expect(content.successfulAt == nil)
+        #expect(content.retained == false)
+        #expect(content.notice
+            == "Not checked yet. Antigravity usage updates only when you refresh it.")
     }
 }

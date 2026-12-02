@@ -155,4 +155,31 @@ struct HostUsageTests {
             raw: try JSONSerialization.data(withJSONObject: object))
         #expect(store.reports.isEmpty)
     }
+
+    @Test func thePollScheduleCountsFromTheLastUpdateAndRetriesFailuresSooner() {
+        let report = UsageReportEntry(
+            id: "a", fetchedAt: "2026-12-01T00:00:00.000Z", sourceId: "claude",
+            sourceLabel: "Claude", report: .available(AvailableUsageReport(windows: [])))
+        let failed = UsageReportEntry(
+            id: "b", fetchedAt: "2026-12-01T00:00:00.000Z", sourceId: "codex",
+            sourceLabel: "Codex",
+            report: .failure(error: "HTTP 500", retryAt: nil))
+        let interval = HostUsageStore.automaticPollInterval
+        let errorInterval = HostUsageStore.failedReportPollInterval
+        let updatedAt = Date(timeIntervalSince1970: 1_000)
+
+        func delay(_ reports: [UsageReportEntry]?, now: Date) -> TimeInterval {
+            UsageModel.nextPollDelay(
+                reports: reports, updatedAt: updatedAt, now: now,
+                interval: interval, errorInterval: errorInterval)
+        }
+
+        #expect(delay([report], now: updatedAt.addingTimeInterval(240)) == 60)
+        #expect(delay([report], now: updatedAt.addingTimeInterval(900)) == 1)
+        #expect(delay([failed], now: updatedAt) == 60)
+        #expect(
+            UsageModel.nextPollDelay(
+                reports: [report], updatedAt: nil, now: updatedAt,
+                interval: interval, errorInterval: errorInterval) == 300)
+    }
 }

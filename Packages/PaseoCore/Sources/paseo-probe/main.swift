@@ -1700,8 +1700,10 @@ func runUsage(_ connection: DaemonConnection) async throws {
                 case .noQuota(let detail): return "unavailable no_quota detail=\(detail)"
                 case .unknown: return "unavailable unknown"
                 }
-            case .failure(let message):
-                return "error \(message)"
+            case .failure(let message, let retryAt):
+                return retryAt.map { "error \(message) retryAt=\($0)" } ?? "error \(message)"
+            case .notFetched:
+                return "not_fetched (manual source; refresh to fetch)"
             }
         }()
         print("  \(report.sourceId) (\(report.sourceLabel)): \(kind)")

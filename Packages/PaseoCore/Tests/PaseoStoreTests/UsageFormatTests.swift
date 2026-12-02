@@ -149,6 +149,21 @@ struct UsageFormatTests {
         #expect(UsageFormat.providerUsageLabel(id: "mystery", label: "Mystery") == "Mystery")
     }
 
+    // MARK: Retry countdown (format.ts, 5adfd4961c)
+
+    @Test func retryLabelCountsDownAndDisappearsOncePassed() {
+        // 14m 30s floors to "14m".
+        #expect(UsageFormat.retryLabel(Self.at(14 * 60 + 30), now: Self.now) == "Retrying in 14m")
+        // A whole hour drops the zero minutes.
+        #expect(UsageFormat.retryLabel(Self.at(3600), now: Self.now) == "Retrying in 1h")
+        // Two units keep moving.
+        #expect(UsageFormat.retryLabel(Self.at(3600 + 12 * 60), now: Self.now)
+            == "Retrying in 1h 12m")
+        #expect(UsageFormat.retryLabel(Self.at(-60), now: Self.now) == nil)
+        #expect(UsageFormat.retryLabel(nil, now: Self.now) == nil)
+        #expect(UsageFormat.retryLabel("not-a-date", now: Self.now) == nil)
+    }
+
     // MARK: Problem sentences (copy.ts:8-19)
 
     private func problem(_ json: String) throws -> UsageProblem {
