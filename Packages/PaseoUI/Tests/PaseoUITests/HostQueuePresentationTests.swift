@@ -62,13 +62,13 @@ import Testing
     @Test func aChangeRequestUpdateNamesMergeVersusPull() {
         let pull = row(message(
             text: "body", sender: .changeRequestUpdate(url: "https://example.com/pull/1")))
-        #expect(pull.label == "Change request update")
+        #expect(pull.label == "PR update")
         #expect(pull.icon == .changeRequest)
         #expect(pull.preview == "https://example.com/pull/1")
 
         let merge = row(message(
             sender: .changeRequestUpdate(url: "https://example.com/merge_requests/1")))
-        #expect(merge.label == "Merge request update")
+        #expect(merge.label == "MR update")
     }
 
     @Test func attachmentsAndAProviderSwitchAreNamed() {
@@ -89,7 +89,7 @@ import Testing
     }
 
     @Test func heldNoticeOnlyShowsWithRows() {
-        #expect(HostQueuePresentation.notice(held: true, itemCount: 2)?.contains("Paused") == true)
+        #expect(HostQueuePresentation.notice(held: true, itemCount: 2)?.contains("paused") == true)
         #expect(HostQueuePresentation.notice(held: false, itemCount: 2) == nil)
         #expect(HostQueuePresentation.notice(held: true, itemCount: 0) == nil)
     }

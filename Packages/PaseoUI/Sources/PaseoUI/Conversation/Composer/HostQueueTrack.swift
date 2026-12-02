@@ -56,11 +56,11 @@ struct HostQueueTrack: View {
     private func row(for message: QueuedAgentMessage, busy: Bool) -> HostQueuePresentation.Row {
         HostQueuePresentation.row(
             for: message,
-            agentTitle: { [weak controller] agentId in
-                controller?.session.agents.first { $0.id == agentId }?.title
+            agentTitle: { agentId in
+                controller.session.agents.first { $0.id == agentId }?.title
             },
-            providerLabel: { [weak controller] provider in
-                controller?.session.agentControl.provider(provider)?.label
+            providerLabel: { provider in
+                controller.session.agentControl.provider(provider)?.label
             },
             busy: busy)
     }

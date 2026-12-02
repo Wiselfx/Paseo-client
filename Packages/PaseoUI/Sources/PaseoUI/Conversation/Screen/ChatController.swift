@@ -1204,7 +1204,7 @@ extension EnvironmentValues {
             agentId: store.agentId, messageId: message.id,
             activeTurnBehavior: behavior == "steer" ? "steer" : "interrupt")
         guard let result else {
-            showToast("This message is already being sent")
+            showToast("Message is already sending")
             return
         }
         switch result {
@@ -1212,7 +1212,7 @@ extension EnvironmentValues {
             stickToEndForSend()
             Haptics.send()
         case .notPromoted(let reason):
-            if reason == nil { showToast("This message is already being sent") }
+            if reason == nil { showToast("Message is already sending") }
         case .failed(let error):
             showToast(error)
         }
@@ -1223,14 +1223,14 @@ extension EnvironmentValues {
         let outcome = await session.agentQueue.withdraw(
             agentId: store.agentId, messageId: message.id)
         guard let outcome else {
-            showToast("This message is already being sent")
+            showToast("Message is already sending")
             return
         }
         switch outcome {
         case .withdrawn:
             Haptics.light()
         case .notWithdrawn(let reason):
-            if reason != "not_found" { showToast("This message is already being sent") }
+            if reason != "not_found" { showToast("Message is already sending") }
         case .failed(let error):
             showToast(error)
         }

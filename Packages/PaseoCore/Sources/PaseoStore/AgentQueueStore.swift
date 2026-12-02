@@ -85,8 +85,6 @@ public final class AgentQueueStore {
         queues[agentId] ?? QueueState()
     }
 
-    public var activeAgentIds: [String] { Array(activeAgents) }
-
     // MARK: Connection
 
     /// Called once per `server_info`. Turning the feature off drops the cursor so a later

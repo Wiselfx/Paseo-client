@@ -91,7 +91,7 @@ struct HostQueueRow: View {
                 }
             }
             actionButton("Send queued message now", symbol: "arrow.up", action: onSendNow)
-            actionButton("Remove queued message", symbol: "xmark", action: onRemove)
+            actionButton("Cancel queued message", symbol: "xmark", action: onRemove)
         }
         .disabled(row.disabled)
     }

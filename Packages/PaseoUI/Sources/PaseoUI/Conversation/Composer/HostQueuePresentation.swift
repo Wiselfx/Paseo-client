@@ -53,7 +53,7 @@ struct HostQueuePresentation {
     /// The held banner. Nil when nothing is paused or there is nothing to pause.
     static func notice(held: Bool, itemCount: Int) -> String? {
         guard held, itemCount > 0 else { return nil }
-        return "Paused — queued messages send with Send now or your next message"
+        return "Queue paused until you send a message"
     }
 
     private static func senderParts(
@@ -63,10 +63,8 @@ struct HostQueuePresentation {
         case .user:
             return (nil, nil)
         case .changeRequestUpdate(let url):
-            return (
-                .changeRequest,
-                url.contains("/merge_requests/") ? "Merge request update" : "Change request update"
-            )
+            let merge = url.contains("/merge_requests/")
+            return (.changeRequest, merge ? "MR update" : "PR update")
         case .agentMessage(let agentId, _, let title):
             let name = agentTitle(agentId) ?? title ?? agentId
             return (.agent, "Sent by \(name)")
