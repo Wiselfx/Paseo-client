@@ -308,9 +308,29 @@ struct ProviderSwitchStoreTests {
             thinkingOptionId: "low", providerOptions: ["fast_mode": .bool(false)])
         let bundle = try #require(ProviderSwitchStore.editedSettings(sent: sent, edited: edited))
         #expect(bundle.modelId == nil, "an unchanged model is not sent")
+        #expect(!bundle.clearsModel)
         #expect(bundle.modeId == "plan")
         #expect(bundle.thinkingOptionId == "low")
         #expect(bundle.options?["fast_mode"] == JSONValue.bool(false))
+
+        // Nothing changed: no empty bundle is sent.
+        #expect(ProviderSwitchStore.editedSettings(sent: sent, edited: sent) == nil)
+    }
+
+    /// Picking the default model while a switch is in flight must clear the override on the wire:
+    /// the model key is nullable and an omitted key would leave the old model in place.
+    @Test func aModelClearedWhileSwitchingIsSentAsExplicitNull() throws {
+        let sent = StagedProviderSwitch(provider: "codex", model: "gpt-5")
+        let edited = StagedProviderSwitch(provider: "codex", model: nil)
+        let bundle = try #require(ProviderSwitchStore.editedSettings(sent: sent, edited: edited))
+        #expect(bundle.modelId == nil)
+        #expect(bundle.clearsModel)
+
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(bundle))
+                as? [String: Any])
+        #expect(object["modelId"] is NSNull, "the nullable model key must be present as null")
+        #expect(object.keys.sorted() == ["modelId"])
     }
 
     @Test func withoutTheFeatureASendStaysAPlainMessage() async throws {

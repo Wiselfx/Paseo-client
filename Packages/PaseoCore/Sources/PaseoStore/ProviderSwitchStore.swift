@@ -14,9 +14,6 @@ import PaseoProtocol
 public final class ProviderSwitchStore {
     /// Staged drafts by agent id. One entry per agent at most.
     public private(set) var stagedByAgent: [String: StagedProviderSwitch] = [:]
-    /// Outstanding switch requests by agent id. A nested count, like upstream's `inFlightByKey`,
-    /// so two overlapping switches settle independently.
-    private var inFlightByAgent: [String: Int] = [:]
 
     /// `features.providerSwitching` on the connected daemon.
     public private(set) var isSupported = false
@@ -89,6 +86,9 @@ public final class ProviderSwitchStore {
         var hasChanges = false
         if edited.model != sent.model {
             config.modelId = edited.model
+            // A changed-to-nil model must reach the wire as an explicit null; omitting the key
+            // would leave the old model in place (upstream `modelId: null`).
+            config.clearsModel = edited.model == nil
             hasChanges = true
         }
         if edited.modeId != sent.modeId, let modeId = edited.modeId {
@@ -140,22 +140,5 @@ public final class ProviderSwitchStore {
     public func expectedProvider(liveProvider: String?) -> String? {
         guard isSupported else { return nil }
         return liveProvider
-    }
-
-    public func beginSwitch(for agentId: String) {
-        inFlightByAgent[agentId, default: 0] += 1
-    }
-
-    public func endSwitch(for agentId: String) {
-        guard let count = inFlightByAgent[agentId], count > 0 else { return }
-        if count == 1 {
-            inFlightByAgent[agentId] = nil
-        } else {
-            inFlightByAgent[agentId] = count - 1
-        }
-    }
-
-    public func isInFlight(for agentId: String) -> Bool {
-        (inFlightByAgent[agentId] ?? 0) > 0
     }
 }

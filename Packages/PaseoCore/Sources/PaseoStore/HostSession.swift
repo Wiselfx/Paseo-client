@@ -1250,8 +1250,6 @@ public final class ConversationStore: Identifiable {
             thinkingOptionId: staged.thinkingOptionId, providerOptions: staged.providerOptions,
             images: images.isEmpty ? nil : images, attachments: attachments,
             activeTurnBehavior: isRunning ? "queue" : nil)
-        providerSwitch.beginSwitch(for: agentId)
-        defer { providerSwitch.endSwitch(for: agentId) }
 
         do {
             let initiated = try await client.initiate(request, timeout: .seconds(30))

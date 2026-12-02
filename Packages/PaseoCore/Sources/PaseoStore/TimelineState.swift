@@ -136,13 +136,18 @@ public struct TimelineState: Sendable, Equatable {
                     continue
                 }
                 // The same switch can reach us as a page before its live event: confirm the
-                // optimistic marker in place instead of showing it twice.
+                // optimistic marker in place instead of showing it twice. The committed marker
+                // is followed by the user message carrying the pending send's client id, so
+                // match on that pair: matching only the provider pair let an older page or an
+                // earlier identical switch steal the optimistic row.
                 if case .providerSwitch(let pageMarker) = pageRows[index].item,
-                    let pendingIndex = pending.firstIndex(where: { row in
-                        guard case .providerSwitch(let optimistic) = row.item else { return false }
-                        return optimistic.fromProvider == pageMarker.fromProvider
-                            && optimistic.toProvider == pageMarker.toProvider
-                    })
+                    index + 1 < pageRows.count,
+                    case .userMessage(let pageMessage) = pageRows[index + 1].item,
+                    let clientId = pageMessage.clientMessageId,
+                    let pendingIndex = pending.firstIndex(where: { $0.id == "switch:\(clientId)" }),
+                    case .providerSwitch(let optimistic) = pending[pendingIndex].item,
+                    optimistic.fromProvider == pageMarker.fromProvider,
+                    optimistic.toProvider == pageMarker.toProvider
                 {
                     pageRows[index].id = pending[pendingIndex].id
                     pending.remove(at: pendingIndex)

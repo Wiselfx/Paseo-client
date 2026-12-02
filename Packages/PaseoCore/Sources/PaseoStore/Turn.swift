@@ -92,12 +92,15 @@ public enum TurnBuilder {
 
         for row in rows {
             // Grouping key: the daemon's turn id; rows without one join the current turn.
-            // A user message without one (just sent, not confirmed) always starts a new turn.
-            let startsPendingTurn = row.turnId == nil && { if case .userMessage = row.item { true } else { false } }()
+            // A row that opens a turn without one always starts a new turn: a user message just
+            // sent (not confirmed), or the daemon's provider_switch marker, which the wire
+            // carries with no turn id. Folding the marker into the previous turn would set that
+            // turn's `endedAt` to the switch time and stretch "Worked for" across the idle gap.
+            let startsOwnTurn = row.turnId == nil && Self.opensUntrackedTurn(row.item)
             let key: String
             if let turnId = row.turnId {
                 key = turnId
-            } else if let current = draft, !startsPendingTurn {
+            } else if let current = draft, !startsOwnTurn {
                 key = current.key
             } else {
                 key = "untracked:\(row.id)"
@@ -111,6 +114,15 @@ public enum TurnBuilder {
         }
         closeDraft()
         return turns
+    }
+
+    /// Items that open their own turn when the daemon sends no turn id. A provider switch is a
+    /// turn trigger upstream (`protocol/src/timeline-turn.ts:25-37`), like a user message.
+    private static func opensUntrackedTurn(_ item: TimelineItem) -> Bool {
+        switch item {
+        case .userMessage, .providerSwitch: true
+        default: false
+        }
     }
 }
 

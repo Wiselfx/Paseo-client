@@ -121,6 +121,9 @@ struct ProviderSwitchMarker: View {
             + endpoint(provider: item.toProvider, model: item.toModel)
     }
 
+    /// Upstream resolves the model label from the host's provider catalogue; a timeline row has
+    /// no catalogue here, so the endpoint line prints the raw model id. Recorded in
+    /// `docs/parity/UPSTREAM.md` under the lane's known gaps.
     nonisolated static func endpoint(provider: String, model: String?) -> String {
         guard let model, !model.isEmpty else { return displayName(provider) }
         return "\(displayName(provider)) (\(model))"

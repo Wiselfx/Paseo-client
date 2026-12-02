@@ -34,7 +34,8 @@ struct DraftProviderPage: View {
                     }
                     .padding(.horizontal, 16)
                     .opacity(isEnabled ? 1 : 0.5)
-                    .accessibilityHint(isEnabled ? "" : "The provider can change once this turn finishes.")
+                    // Inert rows are static text, so a hint on this container is never spoken;
+                    // the caller shows "The provider can change once this turn finishes." below.
                 }
             }
         }

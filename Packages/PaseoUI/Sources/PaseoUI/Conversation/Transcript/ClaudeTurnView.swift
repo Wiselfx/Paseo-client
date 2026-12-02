@@ -113,9 +113,15 @@ struct ClaudeTurnView: View {
     }
 
     /// Whether the turn has anything besides the answer for the header to stand for.
+    /// A switch marker is a divider, not work: a marker-only turn shows no fold header (and so
+    /// no "Worked for 0s" line); the marker itself stays visible through `shownSegments`.
     var hasWork: Bool {
         let answerId = answerProse?.id
-        return turn.segments.contains { $0.id != answerId }
+        return turn.segments.contains { segment in
+            guard segment.id != answerId else { return false }
+            if case .notice(let row) = segment, case .providerSwitch = row.item { return false }
+            return true
+        }
     }
 
     var showsHeader: Bool { isRunning || hasWork }

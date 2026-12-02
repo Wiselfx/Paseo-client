@@ -63,6 +63,11 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
   lists the *live* agent's features, not the provider being switched to. The switch request and
   the post-commit `agent.config.apply.request` already carry options as soon as a surface sets
   them.
+- 5f453a2f74 marker copy (accepted divergence): the expandable marker's endpoint line prints the
+  raw model id (`Claude (claude-opus-4) -> Codex (gpt-5)`), where upstream resolves catalogue
+  labels from the providers snapshot and joins with `→`. A timeline row has no host catalogue in
+  its environment, so there is nothing to resolve there; provider names use the shared fallback
+  spelling (`ProviderDisplayName`). The `->` join is the lane's acceptance text.
 
 ## Archive
 

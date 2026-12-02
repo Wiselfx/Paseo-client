@@ -187,8 +187,8 @@ public struct CreateAgentModernRequest: PaseoRequest {
 // Source: messages.ts `SetAgentModeRequestMessageSchema`
 
 /// One bundle of live-agent settings (`AgentConfigApplySchema`). An omitted field is left alone;
-/// `null` on model/thinking clears it. Defined for protocol completeness; this client applies
-/// profiles through the single-field setters (see `ConversationStore.applyProfile`).
+/// `null` on model/thinking clears it. Used by the in-chat provider switch to forward settings
+/// edited while a switch was in flight (`ProviderSwitchStore.editedSettings`).
 public struct AgentConfigApply: Encodable, Sendable {
     public var modelId: String?
     public var modeId: String?
@@ -196,15 +196,37 @@ public struct AgentConfigApply: Encodable, Sendable {
     /// `featureValues` (legacy profile field) mapped to an options patch by the daemon; this
     /// client sends `options` directly.
     public var options: [String: JSONValue]?
+    /// When true and `modelId` is nil, `modelId` is encoded as an explicit null (clear the
+    /// override). A nil `modelId` with this false is omitted, leaving the live model alone.
+    public var clearsModel: Bool
 
     public init(
         modelId: String? = nil, modeId: String? = nil, thinkingOptionId: String? = nil,
-        options: [String: JSONValue]? = nil
+        options: [String: JSONValue]? = nil, clearsModel: Bool = false
     ) {
         self.modelId = modelId
         self.modeId = modeId
         self.thinkingOptionId = thinkingOptionId
         self.options = options
+        self.clearsModel = clearsModel
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case modelId, modeId, thinkingOptionId, options
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        // The schema is `z.string().nullable()`: an explicit null clears, an omitted key leaves
+        // the current model. Synthesized encoding cannot express that difference.
+        if let modelId {
+            try c.encode(modelId, forKey: .modelId)
+        } else if clearsModel {
+            try c.encodeNil(forKey: .modelId)
+        }
+        try c.encodeIfPresent(modeId, forKey: .modeId)
+        try c.encodeIfPresent(thinkingOptionId, forKey: .thinkingOptionId)
+        try c.encodeIfPresent(options, forKey: .options)
     }
 }
 

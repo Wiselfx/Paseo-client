@@ -1,4 +1,5 @@
 import PaseoProtocol
+import PaseoStore
 import Testing
 
 @testable import PaseoUI
@@ -6,7 +7,8 @@ import Testing
 /// The provider switch marker and staging copy (upstream 5f453a2f74 `en.ts`
 /// `message.providerSwitch.*` and `composer.providerSwitch.*`). These are the exact strings the
 /// transcript and composer render.
-@Suite struct ProviderSwitchViewTests {
+@Suite @MainActor
+struct ProviderSwitchViewTests {
     private func context(
         truncated: Bool = false, reasons: [String]? = nil
     ) -> TimelineItem.ProviderSwitch.Context {
@@ -60,5 +62,25 @@ import Testing
         #expect(
             ProviderSwitchStaging.label(providerLabel: "Codex", isRunning: true)
                 == "Will switch to Codex after this turn")
+    }
+
+    /// The daemon sends the marker with no turn id, so it opens a turn of its own. That turn must
+    /// draw the marker (it stays visible through the fold filter) without a "Worked for 0s" header.
+    @Test func aMarkerOnlyTurnDrawsNoWorkHeader() {
+        let row = TimelineRow(
+            id: "seq:3", turnId: nil,
+            item: .providerSwitch(
+                TimelineItem.ProviderSwitch(
+                    fromProvider: "claude", toProvider: "codex",
+                    fromModel: "claude-opus-4", toModel: "gpt-5", context: nil)),
+            timestamp: "2026-12-01T00:00:10.000Z", seqStart: 3, seqEnd: 3)
+        let turns = TurnBuilder.turns(from: [row], activeTurnId: nil)
+        let turn = turns[0]
+        let view = ClaudeTurnView(turn: turn, onMarkdown: { _ in })
+
+        #expect(turn.userMessage == nil)
+        #expect(!view.hasWork)
+        #expect(!view.showsHeader)
+        #expect(view.shownSegments.count == 1, "the marker stays visible in a collapsed turn")
     }
 }

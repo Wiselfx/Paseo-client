@@ -24,6 +24,9 @@ struct ProviderSwitchStaging: View {
                 .labelStyle(.iconOnly)
                 .font(.glyph(.small, weight: .semibold))
                 .foregroundStyle(Palette.secondaryInk)
+                // The glyph alone is a tiny target; give the button the full 44 pt hit area.
+                .frame(minWidth: Metrics.hitSize, minHeight: Metrics.hitSize)
+                .contentShape(.rect)
         }
         .foregroundStyle(Palette.secondaryInk)
         .padding(.vertical, Space.xs)
