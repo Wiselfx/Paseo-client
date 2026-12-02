@@ -30,6 +30,14 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
         return recorded
     }
 
+    /// Recording happens through a synchronous helper: `NSLock` is unavailable directly in the
+    /// async `send`.
+    private func record(_ request: any PaseoRequest) {
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(request)
+    }
+
     func requests<R: PaseoRequest>(_ type: R.Type) -> [R] {
         requests.compactMap { $0 as? R }
     }
@@ -47,9 +55,7 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     }
 
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
-        lock.lock()
-        recorded.append(request)
-        lock.unlock()
+        record(request)
         if request is AgentQueueSyncRequest, let queue = agentQueue as? R.Response {
             return queue
         }
