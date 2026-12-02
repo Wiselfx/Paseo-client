@@ -56,7 +56,7 @@ struct WorkspaceScriptTunnelRow: View {
                     .font(.glyph(.small, weight: .regular))
                     .foregroundStyle(Palette.tertiaryInk)
             }
-            .frame(minHeight: 30)
+            .frame(minHeight: Metrics.hitSize)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

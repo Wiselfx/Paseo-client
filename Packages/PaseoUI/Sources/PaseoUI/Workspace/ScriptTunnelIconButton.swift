@@ -16,6 +16,7 @@ struct ScriptTunnelIconButton: View {
                 .font(.glyph(.small, weight: .regular))
                 .foregroundStyle(tint)
                 .frame(width: 30, height: 30)
+                .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
