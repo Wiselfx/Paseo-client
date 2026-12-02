@@ -51,6 +51,8 @@ struct WorkspaceFilesDirectoryList: View {
     @State private var revealedRow: String?
     @State private var revealHandled: String?
     @State private var listMemo = FileListMemo()
+    /// The filter field's focus. Opening a match gives the keyboard up over the file preview.
+    @FocusState private var filterFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.toast) private var toast
 
@@ -60,7 +62,7 @@ struct WorkspaceFilesDirectoryList: View {
         VStack(spacing: 0) {
             header
             ClaudeDivider()
-            WorkspaceFileFilterField(text: $filter.query)
+            WorkspaceFileFilterField(text: $filter.query, isFocused: $filterFocused)
             if filter.isActive {
                 filterResults
             } else {
@@ -307,6 +309,9 @@ struct WorkspaceFilesDirectoryList: View {
     /// A match opens like a tree row: a file in the viewer, a folder in the tree (leaving the
     /// search), exactly upstream's `handleMatchPress`.
     private func open(_ match: WorkspaceFileFilter.Match) {
+        // The preview opens over this page without taking input, so the filter must give up the
+        // keyboard or it covers the bottom of the file.
+        filterFocused = false
         filter.clear()
         if match.isDirectory {
             onOpenDirectory(match.path)
