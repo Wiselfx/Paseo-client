@@ -95,8 +95,9 @@ struct WorkspaceScriptRow: View {
                     providerLabel: state.providerId.map {
                         tunnelStore.providerLabel(for: $0)
                     },
-                    openError: state.kind == .offer
-                        ? tunnelStore.error(for: script.scriptName, in: workspaceId) : nil,
+                    errorMessage: tunnelStore.error(
+                        for: script.scriptName, in: workspaceId),
+                    isClosing: tunnelStore.isClosing(script.scriptName, in: workspaceId),
                     onPickProvider: { showsTunnelPicker = true },
                     onOpenURL: { openURL($0) },
                     onCopyURL: { copy($0.absoluteString) },

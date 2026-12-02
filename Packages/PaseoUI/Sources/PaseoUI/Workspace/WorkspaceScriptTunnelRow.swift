@@ -9,7 +9,10 @@ struct WorkspaceScriptTunnelRow: View {
     let state: ScriptTunnelRowState
     let scriptName: String
     let providerLabel: String?
-    let openError: String?
+    /// The host's text for a failed open or stop, kept until the tunnel recovers or stops.
+    let errorMessage: String?
+    /// A stop request is in flight; the row shows progress instead of offering Stop again.
+    let isClosing: Bool
     let onPickProvider: () -> Void
     let onOpenURL: (URL) -> Void
     let onCopyURL: (URL) -> Void
@@ -34,8 +37,8 @@ struct WorkspaceScriptTunnelRow: View {
                     .font(.paseo(.caption2))
                     .foregroundStyle(Palette.tertiaryInk)
             }
-            if state.kind == .offer, let openError {
-                Text(openError)
+            if let errorMessage, errorMessage != state.label {
+                Text(errorMessage)
                     .font(.paseo(.caption))
                     .foregroundStyle(Palette.failureInk)
                     .lineLimit(3)
@@ -82,9 +85,8 @@ struct WorkspaceScriptTunnelRow: View {
                 label: "Copy tunnel URL for \(scriptName)",
                 action: { onCopyURL(url) })
         }
-        ScriptTunnelIconButton(
-            systemName: "stop.fill", label: "Stop tunnel for \(scriptName)",
-            tint: Palette.failureInk, role: .destructive, action: onStop)
+        ScriptTunnelStopControl(
+            scriptName: scriptName, isClosing: isClosing, action: onStop)
     }
 
     @ViewBuilder private var statusContent: some View {
@@ -98,9 +100,8 @@ struct WorkspaceScriptTunnelRow: View {
             .accessibilityLabel(statusAccessibilityLabel)
         Spacer(minLength: Space.sm)
         if state.showsStop {
-            ScriptTunnelIconButton(
-                systemName: "stop.fill", label: "Stop tunnel for \(scriptName)",
-                tint: Palette.failureInk, role: .destructive, action: onStop)
+            ScriptTunnelStopControl(
+                scriptName: scriptName, isClosing: isClosing, action: onStop)
         }
     }
 
@@ -116,9 +117,8 @@ struct WorkspaceScriptTunnelRow: View {
             .lineLimit(3)
             .accessibilityLabel("Tunnel failed for \(scriptName): \(state.label)")
         Spacer(minLength: Space.sm)
-        ScriptTunnelIconButton(
-            systemName: "stop.fill", label: "Stop tunnel for \(scriptName)",
-            tint: Palette.failureInk, role: .destructive, action: onStop)
+        ScriptTunnelStopControl(
+            scriptName: scriptName, isClosing: isClosing, action: onStop)
     }
 }
 #endif
