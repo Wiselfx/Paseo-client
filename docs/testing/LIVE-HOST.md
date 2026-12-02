@@ -23,6 +23,23 @@ Dictation uses the local `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` model; the
 the model directory and disables the dictation test (`PASEO_LIVE_TEST_DICTATION=0`) if the
 download is unavailable.
 
+## What it has caught
+
+- The first live run against 0.17.4 caught a stale-timeout race in `DictationStreamSender`: a
+  cancelled drain-timeout task woke immediately and could resolve the *next* waiter as timed out.
+  A burst of chunk acks therefore made `finish()` throw `deliveryTimedOut` without ever sending
+  `dictation_stream_finish`. The waiter is now generation-guarded (and the same guard covers the
+  finish waiter).
+
+### Dictation fixture
+
+`Packages/PaseoCore/Tests/PaseoLiveTests/Fixtures/dictation.pcm` is 3.84 s of 16 kHz mono
+PCM16 (31 chunks of 4096 bytes) with the known transcript "Testing paceo dictation, the quick
+brown fox jumps over the lazy dog." It is the voice-rescue rig's `fixture.pcm`, copied as a
+test resource. To replace it, generate 16 kHz mono PCM16 and pick a phrase the local
+`parakeet-tdt-0.6b-v2-int8` model transcribes reliably; assert on a few words, not exact
+punctuation.
+
 ## Running locally
 
 There is no local Swift toolchain in the main checkout; use CI:
