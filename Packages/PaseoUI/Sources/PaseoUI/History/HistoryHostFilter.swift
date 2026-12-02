@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 
 /// The History screen's host filter: "All hosts" plus every connected daemon. Upstream hides it
@@ -8,32 +9,49 @@ struct HistoryHostFilter: View {
     let hosts: [HistoryHost]
     @Binding var selection: String?
 
-    private var selectedLabel: String {
-        guard let selection, let host = hosts.first(where: { $0.id == selection }) else {
-            return "All hosts"
-        }
-        return host.label
+    private var selectedHost: HistoryHost? {
+        guard let selection else { return nil }
+        return hosts.first { $0.id == selection }
     }
 
-    private var isAllHosts: Bool {
-        guard let selection else { return true }
-        return !hosts.contains { $0.id == selection }
-    }
+    private var selectedLabel: String { selectedHost?.label ?? "All hosts" }
 
     var body: some View {
+        let host = selectedHost
+        let glyph = HostSelectorGlyph(
+            selection: host?.id, status: host?.connectionStatus ?? .offline)
         Menu {
             Picker("Filter by host", selection: $selection) {
-                Text("All hosts").tag(Optional<String>.none)
-                ForEach(hosts) { host in
-                    Text(host.label).tag(Optional<String>.some(host.id))
+                Label { Text("All hosts") } icon: { Image(systemName: "server.rack") }
+                    .tag(Optional<String>.none)
+                ForEach(hosts) { entry in
+                    Label {
+                        Text(entry.label)
+                    } icon: {
+                        HostStatusIcon(
+                            appearance: entry.appearance,
+                            detectedMachineKind: entry.detectedMachineKind,
+                            status: entry.connectionStatus, knockout: Palette.chip)
+                    }
+                    .tag(Optional<String>.some(entry.id))
                 }
             }
         } label: {
             HStack(spacing: Space.xs) {
-                Image(systemName: isAllHosts ? "server.rack" : "circle.fill")
-                    .font(.glyph(.small))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .accessibilityHidden(true)
+                switch glyph {
+                case .allHostsRack:
+                    Image(systemName: "server.rack")
+                        .font(.glyph(.small))
+                        .foregroundStyle(Palette.secondaryInk)
+                        .accessibilityHidden(true)
+                case .host:
+                    if let host {
+                        HostStatusIcon(
+                            appearance: host.appearance,
+                            detectedMachineKind: host.detectedMachineKind,
+                            status: host.connectionStatus, knockout: Palette.chip)
+                    }
+                }
                 Text(selectedLabel)
                     .font(.paseo(.footnote, weight: .medium))
                     .foregroundStyle(Palette.ink)
@@ -48,7 +66,9 @@ struct HistoryHostFilter: View {
             .background(Palette.chip, in: .capsule)
             .contentShape(.capsule)
         }
-        .accessibilityLabel("Filter: \(selectedLabel)")
+        .accessibilityLabel(
+            host.map { "Filter: \($0.label), \($0.connectionStatus.label)" }
+                ?? "Filter: All hosts")
         .accessibilityIdentifier("history.hostFilter")
     }
 }

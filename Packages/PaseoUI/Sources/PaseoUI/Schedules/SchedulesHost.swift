@@ -14,12 +14,24 @@ struct SchedulesHost: Identifiable {
     /// Shown in the host filter and, when several hosts are listed, on every row.
     let label: String
     let session: HostSession
+    /// This device's icon and colour for the host; the default resolves when none is saved.
+    var appearance: HostAppearance = HostAppearance()
 
-    init(id: String, label: String, session: HostSession) {
+    init(
+        id: String, label: String, session: HostSession,
+        appearance: HostAppearance = HostAppearance()
+    ) {
         self.id = id
         self.label = label
         self.session = session
+        self.appearance = appearance
     }
+
+    /// The daemon's detected machine kind, when the handshake reported one.
+    @MainActor var detectedMachineKind: String? { session.serverInfo?.machineKind }
+
+    /// The host's live connection state, read from its session.
+    @MainActor var connectionStatus: HostConnectionStatus { HostConnectionStatus(session.connection) }
 
     /// The one-host case. The label never appears on screen while a single host is listed, but
     /// it is ready if a fleet later passes a saved-host label.
