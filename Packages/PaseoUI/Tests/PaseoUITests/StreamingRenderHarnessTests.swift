@@ -4,11 +4,14 @@ import XCTest
 
 @testable import PaseoUI
 
-/// Measures what one reveal step costs while a long text-only reply streams. Each step appends
-/// one line and runs the production render pipeline over the current text — the same splitter,
-/// tail stabilizer, `RichPiecesCache` split and `MarkdownDocumentModel` parses that
-/// `ClaudeRevealProse` runs for that frame — then reads the `md.parse` / `rich.pieces` spans
-/// from `PaseoPerf` for the step.
+/// Baseline: what one reveal step cost before the streaming split. Each step appends one line
+/// and runs `origin/main`'s render path over the whole current text — one `RichPiecesCache` split
+/// and a transient parse of its open (last) Markdown piece every frame — then reads the
+/// `md.parse` / `rich.pieces` spans from `PaseoPerf` for the step.
+///
+/// Same scenarios, fixture, cache namespacing and measurement as
+/// `feature/p2-streaming-render`'s harness; only the pipeline differs, because that is the
+/// before/after comparison the lane requires.
 ///
 /// The pipeline is driven directly rather than through a hosted window: a package test host has
 /// no active scene, so the pacing clock would never release the text. A measurement, not a
@@ -155,12 +158,15 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
     private func measure(targetBytes: Int, name: String) -> Scenario {
         let reply = Self.makeReply(bytes: targetBytes)
+        // A distinct namespace per scenario keeps the shared caches cold: both replies share the
+        // same seeded prefix, so the 2 KB run would otherwise warm the 20 KB run.
+        let home = "streaming-harness-baseline/\(name)"
         var text = ""
         var steps: [StepSample] = []
 
         for line in Self.lines(of: reply) {
             text += line
-            Self.renderWhole(text)
+            Self.renderWhole(text, home: home)
 
             let drained = PaseoPerf.drain()
             let parse = drained.spans["md.parse"]
@@ -181,8 +187,10 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
     /// The old `ClaudeRevealProse` path: one rich split of the whole streamed text, and a
     /// transient parse of its open (last) Markdown piece every frame.
-    private static func renderWhole(_ text: String) {
-        let pieces = RichPiecesCache.pieces(text, home: nil, references: nil, transient: true)
+    private static func renderWhole(_ text: String, home: String) {
+        let pieces = PaseoPerf.measure("rich.pieces") {
+            RichPiecesCache.pieces(text, home: home, references: nil, transient: true)
+        }
         var chunks: [String] = []
         for piece in pieces {
             guard case .markdown(let chunk) = piece else { continue }
@@ -191,9 +199,9 @@ final class StreamingRenderHarnessTests: XCTestCase {
         }
         for (index, source) in chunks.enumerated() {
             if index == chunks.count - 1 {
-                _ = MarkdownDocumentModel.transient(source)
+                _ = MarkdownDocumentModel.transient(source, home: home)
             } else {
-                _ = MarkdownDocumentModel.cached(source)
+                _ = MarkdownDocumentModel.cached(source, home: home)
             }
         }
     }
