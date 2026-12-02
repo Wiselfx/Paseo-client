@@ -66,14 +66,14 @@ final class PerfBaselineHarnessTests: XCTestCase {
 
         /// Write whatever has been measured so far, so a later journey crashing the process still
         /// leaves the earlier numbers in the artifact.
-        func checkpoint() {
+        @MainActor func checkpoint() {
             let note =
                 "Simulator \(simulator.model), iOS \(simulator.systemVersion), partial report. "
                 + "PaseoPerf enabled: \(PaseoPerf.enabled)."
             try? PerfReportWriter.write(journeys, device: note, directory: outDirectory)
         }
 
-        func run(
+        @MainActor func run(
             _ name: String, latencyLabel: String, notes: [String],
             _ body: (Int) async throws -> [String: Any]
         ) async {
