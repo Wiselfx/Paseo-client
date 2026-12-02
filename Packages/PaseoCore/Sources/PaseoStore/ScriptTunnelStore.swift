@@ -107,9 +107,12 @@ public final class ScriptTunnelStore {
         errors[key] = nil
         defer { opening.remove(key) }
         do {
+            // Upstream gives the daemon 35 s to probe the loopback address and bring the
+            // provider up (`daemon-client-core.ts`, `timeout: 35_000`).
             let response = try await client.send(
                 OpenWorkspaceScriptTunnelRequest(
-                    workspaceId: workspaceId, scriptName: scriptName, providerId: providerId))
+                    workspaceId: workspaceId, scriptName: scriptName, providerId: providerId),
+                timeout: .seconds(35))
             if let message = response.error {
                 errors[key] = message
                 return false

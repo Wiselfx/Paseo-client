@@ -108,7 +108,7 @@ struct WorkspaceScriptRow: View {
         .contextMenu {
             Button("Restart", systemImage: "arrow.clockwise", action: onRestart)
             let urlTargets = ScriptURLTarget.targets(for: script)
-            if !urlTargets.isEmpty {
+            if urlTargets.count > 1 {
                 Menu("Choose URL", systemImage: "link") {
                     ForEach(urlTargets) { target in
                         Button {
