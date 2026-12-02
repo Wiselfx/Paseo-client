@@ -163,10 +163,19 @@ struct ScriptTunnelStoreTests {
         await store.loadProviders()
         #expect(store.providersStatus == .ready)
 
+        // A failed forced refresh leaves the old list populated under a failure.
+        client.on(TunnelProvidersListRequest.self) { _ in
+            throw FakeDaemonClient.FakeError.noHandler("boom")
+        }
+        await store.loadProviders(force: true)
+        #expect(store.providersStatus == .failed)
+        #expect(store.providers.count == 1)
+
+        // The retry must show work instead of keeping the failure view on screen.
         let gate = Gate()
         client.on(TunnelProvidersListRequest.self) { _ in
             await gate.wait()
-            throw FakeDaemonClient.FakeError.noHandler("boom")
+            return Self.providers()
         }
         let retry = Task { await store.loadProviders(force: true) }
         #expect(await eventually { store.providersStatus == .loading })
@@ -175,8 +184,7 @@ struct ScriptTunnelStoreTests {
 
         await gate.open()
         await retry.value
-        #expect(store.providersStatus == .failed)
-        #expect(store.providersError != nil)
+        #expect(store.providersStatus == .ready)
     }
 
     @Test func aCancelledProviderLoadIsNotRecordedAsAFailure() async throws {
