@@ -28,22 +28,22 @@ import Testing
     }
 
     @Test func theReadersOwnMessageHasNoLabelAndCanBeEdited() {
-        let row = row(message())
-        #expect(row.label == nil)
-        #expect(row.icon == nil)
-        #expect(row.preview == "hello")
-        #expect(row.canEdit)
-        #expect(!row.disabled)
+        let presented = row(message())
+        #expect(presented.label == nil)
+        #expect(presented.icon == nil)
+        #expect(presented.preview == "hello")
+        #expect(presented.canEdit)
+        #expect(!presented.disabled)
     }
 
     @Test func anAgentMessageNamesItsKnownAgent() {
         let sender = QueuedMessageSender.agentMessage(
             agentId: "agent-1", serverId: "host", title: "Old title")
-        let row = row(message(text: "  worker  finished\n", sender: sender))
-        #expect(row.label == "Sent by Worker")
-        #expect(row.icon == .agent)
-        #expect(row.preview == "worker finished")
-        #expect(!row.canEdit)
+        let presented = row(message(text: "  worker  finished\n", sender: sender))
+        #expect(presented.label == "Sent by Worker")
+        #expect(presented.icon == .agent)
+        #expect(presented.preview == "worker finished")
+        #expect(!presented.canEdit)
     }
 
     @Test func aNotificationUsesItsEvent() {
@@ -76,11 +76,11 @@ import Testing
             .init(
                 id: "f1", fileName: "notes.pdf", mimeType: "application/pdf", size: 42,
                 path: "/daemon/uploads/f1"))
-        let row = row(message(
+        let presented = row(message(
             attachments: [file],
             providerSwitch: QueuedProviderSwitch(provider: "codex", model: "gpt-5")))
-        #expect(row.attachmentLabel == "1 attachment")
-        #expect(row.switchLabel == "Switches to Codex")
+        #expect(presented.attachmentLabel == "1 attachment")
+        #expect(presented.switchLabel == "Switches to Codex")
     }
 
     @Test func aDispatchingOrBusyRowTakesNoCommand() {
