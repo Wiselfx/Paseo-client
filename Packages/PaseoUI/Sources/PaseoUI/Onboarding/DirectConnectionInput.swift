@@ -255,11 +255,36 @@ public enum DirectConnectionInput: Equatable, Sendable {
     private static func uriHostLabel(_ uri: String) -> String? {
         let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
         if looksLikePairingLink(trimmed) {
-            return (try? ConnectionOffer(link: trimmed))?.serverID
+            return pairingServerID(trimmed)
         }
         let address = splitURI(trimmed)
         guard !address.host.isEmpty, let port = address.port else { return nil }
         return address.isIPv6 ? "[\(address.host)]:\(port)" : "\(address.host):\(port)"
+    }
+
+    /// The server id a pairing link names, parsed leniently: the prompt only needs the label,
+    /// so an offer whose key this client would reject still names its host.
+    private static func pairingServerID(_ text: String) -> String? {
+        if let range = text.range(of: ConnectionOffer.connectFragmentPrefix) {
+            let encoded = String(text[range.upperBound...])
+            guard let decoded = encoded.removingPercentEncoding else { return nil }
+            return pairingServerID(decoded)
+        }
+        if text.lowercased().hasPrefix("relay://") {
+            guard let components = URLComponents(string: text) else { return nil }
+            let id = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            return id.isEmpty ? nil : id
+        }
+        guard let range = text.range(of: ConnectionOffer.offerFragmentPrefix) else { return nil }
+        var encoded = String(text[range.upperBound...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        encoded = encoded.replacing("-", with: "+").replacing("_", with: "/")
+        while encoded.count % 4 != 0 { encoded += "=" }
+        guard let data = Data(base64Encoded: encoded),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let serverID = object["serverId"] as? String, !serverID.isEmpty
+        else { return nil }
+        return serverID
     }
 
     private static func queryItems(_ query: String) -> [(name: String, value: String?)] {
