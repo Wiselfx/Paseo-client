@@ -46,8 +46,8 @@ struct StatusDot: View {
                     mark.opacity(Self.pulseOpacity(elapsed: clock.elapsed(at: context.date)))
                 }
             } else {
-                // Anything that does not pulse — a static dot, Reduce Motion, a covered surface —
-                // draws a plain circle with no TimelineView behind it.
+                // Anything that does not pulse — a static dot, Reduce Motion, or a covered
+                // surface — draws a plain circle with no TimelineView behind it.
                 mark.opacity(opacity(at: .now))
             }
         }
