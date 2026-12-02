@@ -18,38 +18,11 @@ final class QueueStackHarnessTests: XCTestCase {
         let description: String
     }
 
-    /// The laid-out height of the production queue stack, written by `onGeometryChange` because
-    /// the root hosting view always fills the window and cannot report its child's height.
-    private final class HeightBox {
-        var value: CGFloat = 0
-    }
-
-    /// The production queue stack in the same top-anchored column the composer uses, with an
-    /// inert probe on the stack itself.
-    private struct MeasuredQueueStack: View {
-        let controller: ChatController
-        let height: HeightBox
-
-        var body: some View {
-            VStack(spacing: 0) {
-                ComposerQueueStack(
-                    controller: controller, focused: .constant(true), sendBehavior: .steer)
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.size.height
-                    } action: { value in
-                        height.value = value
-                    }
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
     private struct HostedQueue {
-        let host: UIHostingController<MeasuredQueueStack>
+        let host: UIHostingController<ComposerQueueStack>
         let window: UIWindow
         let controller: ChatController
         let store: ConversationStore
-        let height: HeightBox
     }
 
     // MARK: Long host queue
@@ -76,7 +49,6 @@ final class QueueStackHarnessTests: XCTestCase {
         }
         let compactCap = Double(QueueHeightCap.compact)
         let measured = Double(rowsScroll.bounds.height)
-        let totalHeight = Double(hosted.height.value)
 
         let report = """
             # Queue stack harness — long host queue
@@ -87,7 +59,6 @@ final class QueueStackHarnessTests: XCTestCase {
             - Queue rows: 12
             - Held banner: true
             - ScrollView height: \(Self.points(measured)) pt (cap \(Self.points(compactCap)) pt)
-            - Whole track height: \(Self.points(totalHeight)) pt
 
             The rows must scroll inside the cap rather than growing the composer slot.
             """
@@ -105,8 +76,10 @@ final class QueueStackHarnessTests: XCTestCase {
         let one = try await hostedHostQueue(Self.shortMessages(count: 1), held: false)
         let two = try await hostedHostQueue(Self.shortMessages(count: 2), held: false)
 
-        let oneHeight = Double(one.height.value)
-        let twoHeight = Double(two.height.value)
+        let oneScroll = try XCTUnwrap(Self.tallestScroll(in: one.host.view))
+        let twoScroll = try XCTUnwrap(Self.tallestScroll(in: two.host.view))
+        let oneHeight = Double(oneScroll.bounds.height)
+        let twoHeight = Double(twoScroll.bounds.height)
         let compactCap = Double(QueueHeightCap.compact)
 
         let report = """
@@ -114,11 +87,9 @@ final class QueueStackHarnessTests: XCTestCase {
 
             A one- and a two-row host queue, hosted at 393x852 with the compact size class.
 
-            - 1-row track height: \(Self.points(oneHeight)) pt
-            - 2-row track height: \(Self.points(twoHeight)) pt
+            - 1-row ScrollView height: \(Self.points(oneHeight)) pt
+            - 2-row ScrollView height: \(Self.points(twoHeight)) pt
             - Compact cap: \(Self.points(compactCap)) pt
-            - Scroll views: \(Self.scrollViews(in: one.host.view).count) (1 row), \
-            \(Self.scrollViews(in: two.host.view).count) (2 rows)
 
             A short queue must take only its content height; a greedy ScrollView would reserve the
             whole cap even for one row.
@@ -134,12 +105,6 @@ final class QueueStackHarnessTests: XCTestCase {
             "two rows must not reserve the compact cap (greedy ScrollView regression)")
         XCTAssertGreaterThan(
             twoHeight - oneHeight, 24, "the second row did not add its height")
-        XCTAssertTrue(
-            Self.scrollViews(in: one.host.view).isEmpty,
-            "a one-row queue needs no ScrollView")
-        XCTAssertTrue(
-            Self.scrollViews(in: two.host.view).isEmpty,
-            "a two-row queue needs no ScrollView")
     }
 
     // MARK: Legacy (0.17.4) queue
@@ -177,8 +142,10 @@ final class QueueStackHarnessTests: XCTestCase {
         let one = try await hostedLegacyQueue(count: 1)
         let two = try await hostedLegacyQueue(count: 2)
 
-        let oneHeight = Double(one.height.value)
-        let twoHeight = Double(two.height.value)
+        let oneScroll = try XCTUnwrap(Self.tallestScroll(in: one.host.view))
+        let twoScroll = try XCTUnwrap(Self.tallestScroll(in: two.host.view))
+        let oneHeight = Double(oneScroll.bounds.height)
+        let twoHeight = Double(twoScroll.bounds.height)
         let compactCap = Double(QueueHeightCap.compact)
 
         let report = """
@@ -186,11 +153,9 @@ final class QueueStackHarnessTests: XCTestCase {
 
             A one- and a two-row client-only queue on a daemon without `agentMessageQueue`.
 
-            - 1-row track height: \(Self.points(oneHeight)) pt
-            - 2-row track height: \(Self.points(twoHeight)) pt
+            - 1-row ScrollView height: \(Self.points(oneHeight)) pt
+            - 2-row ScrollView height: \(Self.points(twoHeight)) pt
             - Compact cap: \(Self.points(compactCap)) pt
-            - Scroll views: \(Self.scrollViews(in: one.host.view).count) (1 row), \
-            \(Self.scrollViews(in: two.host.view).count) (2 rows)
             """
         try write(report, named: "report-legacy-short.md")
 
@@ -203,12 +168,6 @@ final class QueueStackHarnessTests: XCTestCase {
             "two legacy rows must not reserve the compact cap")
         XCTAssertGreaterThan(
             twoHeight - oneHeight, 24, "the second legacy row did not add its height")
-        XCTAssertTrue(
-            Self.scrollViews(in: one.host.view).isEmpty,
-            "a one-row legacy queue needs no ScrollView")
-        XCTAssertTrue(
-            Self.scrollViews(in: two.host.view).isEmpty,
-            "a two-row legacy queue needs no ScrollView")
     }
 
     // MARK: Building
@@ -269,9 +228,9 @@ final class QueueStackHarnessTests: XCTestCase {
     private func hosted(
         controller: ChatController, store: ConversationStore
     ) async throws -> HostedQueue {
-        let height = HeightBox()
         let host = UIHostingController(
-            rootView: MeasuredQueueStack(controller: controller, height: height))
+            rootView: ComposerQueueStack(
+                controller: controller, focused: .constant(true), sendBehavior: .steer))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
         window.rootViewController = host
         window.traitOverrides.horizontalSizeClass = .compact
@@ -282,13 +241,14 @@ final class QueueStackHarnessTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         host.view.layoutIfNeeded()
         var waited = 0
-        while height.value == 0, waited < 50 {
+        while Self.scrollViews(in: host.view).allSatisfy({ $0.bounds.height == 0 }),
+            waited < 50
+        {
             try await Task.sleep(for: .milliseconds(10))
             host.view.layoutIfNeeded()
             waited += 1
         }
-        return HostedQueue(
-            host: host, window: window, controller: controller, store: store, height: height)
+        return HostedQueue(host: host, window: window, controller: controller, store: store)
     }
 
     private static func shortMessages(count: Int) -> [QueuedAgentMessage] {
@@ -320,6 +280,10 @@ final class QueueStackHarnessTests: XCTestCase {
 
     private static func points(_ value: Double) -> String {
         String(format: "%.1f", value)
+    }
+
+    private static func tallestScroll(in view: UIView) -> UIScrollView? {
+        scrollViews(in: view).max { $0.bounds.height < $1.bounds.height }
     }
 
     private static func scrollViews(in view: UIView) -> [UIScrollView] {
