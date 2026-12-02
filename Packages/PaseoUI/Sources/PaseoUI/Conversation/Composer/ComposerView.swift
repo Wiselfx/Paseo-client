@@ -485,7 +485,9 @@ struct ComposerView: View {
                 if composerExpanded { composerControlRow }
             }
         }
-        .composerCardChrome(expanded: composerExpanded)
+        // One card for the live conversation and the draft. It never renders read-only or
+        // disabled, so the focus binding is the whole rule: focused shows the neutral step.
+        .composerCardChrome(expanded: composerExpanded, focused: focused)
         // Zero-size: it only observes the text, remote and tray and drives the auto-attach pass.
         .background(alignment: .topLeading) {
             ForgeAutoAttachHost(

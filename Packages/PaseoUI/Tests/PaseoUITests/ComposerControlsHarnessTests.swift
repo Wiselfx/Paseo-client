@@ -29,6 +29,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
     func testComposerControlsLane() async throws {
         await imageClampChecks()
         hardwareReturnChecks()
+        focusBorderChecks()
         writeReport()
 
         XCTAssertTrue(
@@ -163,11 +164,92 @@ final class ComposerControlsHarnessTests: XCTestCase {
         window.isHidden = true
     }
 
+    // MARK: Row 3: neutral focus border
+
+    private func focusBorderChecks() {
+        let themes: [(name: String, style: UIUserInterfaceStyle, pureBlack: Bool)] = [
+            ("light", .light, false), ("dark", .dark, false), ("pureBlack", .dark, true),
+        ]
+        for theme in themes {
+            let traits = Self.traits(style: theme.style, pureBlack: theme.pureBlack)
+            let fill = Palette.composerColor.resolvedColor(with: traits)
+            let resting = Self.composite(
+                Palette.composerBorderColor.resolvedColor(with: traits), over: fill)
+            let focused = Palette.composerBorderFocusedColor.resolvedColor(with: traits)
+            let accent = Palette.accentColor.resolvedColor(with: traits)
+            let ink = Palette.inkColor.resolvedColor(with: traits)
+            let delta = abs(Self.luminance(focused) - Self.luminance(resting))
+            let differs = delta >= 0.08
+            let notAccent = !Self.close(focused, accent)
+            let notInk = !Self.close(focused, ink)
+            record(
+                "focus.\(theme.name)",
+                "delta=\(delta) notAccent=\(notAccent) notInk=\(notInk)",
+                differs && notAccent && notInk)
+        }
+    }
+
     // MARK: Helpers
 
     private func record(_ name: String, _ detail: String, _ passed: Bool) {
         checks.append(Check(name: name, detail: detail, passed: passed))
         if !passed { failures.append("\(name): \(detail)") }
+    }
+
+    static func traits(style: UIUserInterfaceStyle, pureBlack: Bool) -> UITraitCollection {
+        UITraitCollection { mutable in
+            mutable.userInterfaceStyle = style
+            mutable[PureBlackTrait.self] = pureBlack
+        }
+    }
+
+    /// Relative luminance of an opaque sRGB colour (WCAG's formula, without the contrast ratio).
+    static func luminance(_ color: UIColor) -> Double {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func linear(_ component: CGFloat) -> Double {
+            let value = Double(component)
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    /// A translucent border resolved over the card's opaque fill, so its luminance is what the
+    /// eye sees rather than the white it stores.
+    static func composite(_ top: UIColor, over bottom: UIColor) -> UIColor {
+        var topRed: CGFloat = 0
+        var topGreen: CGFloat = 0
+        var topBlue: CGFloat = 0
+        var topAlpha: CGFloat = 0
+        top.getRed(&topRed, green: &topGreen, blue: &topBlue, alpha: &topAlpha)
+        var bottomRed: CGFloat = 0
+        var bottomGreen: CGFloat = 0
+        var bottomBlue: CGFloat = 0
+        var bottomAlpha: CGFloat = 0
+        bottom.getRed(
+            &bottomRed, green: &bottomGreen, blue: &bottomBlue, alpha: &bottomAlpha)
+        return UIColor(
+            red: topRed * topAlpha + bottomRed * (1 - topAlpha),
+            green: topGreen * topAlpha + bottomGreen * (1 - topAlpha),
+            blue: topBlue * topAlpha + bottomBlue * (1 - topAlpha),
+            alpha: 1)
+    }
+
+    static func close(_ lhs: UIColor, _ rhs: UIColor) -> Bool {
+        var lr: CGFloat = 0
+        var lg: CGFloat = 0
+        var lb: CGFloat = 0
+        var la: CGFloat = 0
+        lhs.getRed(&lr, green: &lg, blue: &lb, alpha: &la)
+        var rr: CGFloat = 0
+        var rg: CGFloat = 0
+        var rb: CGFloat = 0
+        var ra: CGFloat = 0
+        rhs.getRed(&rr, green: &rg, blue: &rb, alpha: &ra)
+        return abs(lr - rr) < 0.02 && abs(lg - rg) < 0.02 && abs(lb - rb) < 0.02
     }
 
     private static func pixelSize(_ image: UIImage) -> CGSize {
