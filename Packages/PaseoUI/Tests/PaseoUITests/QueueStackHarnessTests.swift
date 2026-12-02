@@ -240,10 +240,9 @@ final class QueueStackHarnessTests: XCTestCase {
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
         host.view.layoutIfNeeded()
+        // The scroll view starts at the one-point sentinel until the row height is measured.
         var waited = 0
-        while Self.scrollViews(in: host.view).allSatisfy({ $0.bounds.height == 0 }),
-            waited < 50
-        {
+        while (Self.tallestScroll(in: host.view)?.bounds.height ?? 0) <= 1, waited < 50 {
             try await Task.sleep(for: .milliseconds(10))
             host.view.layoutIfNeeded()
             waited += 1
