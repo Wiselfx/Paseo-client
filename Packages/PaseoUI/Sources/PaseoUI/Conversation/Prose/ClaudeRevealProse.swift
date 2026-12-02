@@ -51,30 +51,13 @@ struct ClaudeRevealProse: View {
     /// frame, so a burst catches up faster instead of jumping (upstream `text-reveal.ts`).
     /// After the turn ends the backlog keeps draining (`finishing`). The store keeps the full text.
     private func paintedSource(markdown: String, isLive: Bool, paced: TextRevealState?) -> String {
-        let painted: String
         if isLive, let paced {
-            painted = TextReveal.visibleText(paced, streaming: isStreaming)
-        } else if isStreaming {
-            painted = TextReveal.trimmedForStreaming(markdown)
-        } else {
-            return markdown
+            return TextReveal.visibleText(paced, streaming: isStreaming)
         }
-        // Only the streaming text is stabilized: a finished reply renders exactly as history
-        // does, even while a drained backlog is still being painted.
-        return isStreaming ? stabilized(painted) : painted
-    }
-
-    /// Stabilize the streaming frame (upstream `streaming-stabilize.ts`): close half-written
-    /// inline syntax and withhold incomplete block prefixes so nothing flashes as raw text.
-    /// Memoized because a body pass can run again for the same painted frame.
-    private func stabilized(_ text: String) -> String {
-        if memo.stabilizedSource == text, let stabilized = memo.stabilizedText {
-            return stabilized
+        if isStreaming {
+            return TextReveal.trimmedForStreaming(markdown)
         }
-        let stabilized = memo.stabilizer.stabilize(text)
-        memo.stabilizedSource = text
-        memo.stabilizedText = stabilized
-        return stabilized
+        return markdown
     }
 
     private struct PieceRef {
@@ -102,6 +85,23 @@ struct ClaudeRevealProse: View {
         }
     }
 
+    /// One rendered part of the message: a sealed head part, or the open tail. The key is where
+    /// the part starts in the message (or "whole" before the splitter finds a boundary), so a
+    /// part stays mounted from the first streamed frame to completion.
+    private struct StreamPart {
+        let key: String
+        let refs: [PieceRef]
+        /// The open part: only its last Markdown piece may still be arriving.
+        let isTail: Bool
+    }
+
+    private struct CachedPart {
+        let text: String
+        let baseOffset: Int
+        let openTail: Bool
+        let refs: [PieceRef]
+    }
+
     /// The last split, so a body that runs again for the same painted text does not split the
     /// whole message again (W1).
     private final class PieceMemo {
@@ -115,12 +115,15 @@ struct ClaudeRevealProse: View {
         var tailHome: String?
         var tailReferences: InlineReferenceContext?
         var tailDocument: MarkdownDocumentModel?
-        /// Completed-line fence state, so a streaming frame only stabilizes the active tail.
-        var stabilizer = StreamingMarkdownStabilizer()
-        /// The last stabilized text, so a body that runs again at the same frame does not
-        /// stabilize the same prefix twice.
-        var stabilizedSource: String?
-        var stabilizedText: String?
+        /// Streaming head/tail split (upstream `streaming.ts`): sealed parts keep their split.
+        var splitter = StreamingMarkdownSplitter()
+        /// Stabilizes only the open tail, never a sealed head part.
+        var tailStabilizer = StreamingMarkdownStabilizer()
+        /// Rich pieces per part, keyed by the part's start offset. A sealed part's text never
+        /// changes, so its split is reused for the rest of the message.
+        var partCache: [String: CachedPart] = [:]
+        var partHome: String?
+        var partReferences: InlineReferenceContext?
     }
     @State private var memo = PieceMemo()
 
@@ -133,11 +136,66 @@ struct ClaudeRevealProse: View {
         {
             return memo.refs
         }
-        let refs = computePieceRefs(source, home: home, references: references)
+        let refs = computePieceRefs(
+            source, home: home, references: references, baseOffset: 0, openTail: isLive,
+            transient: isLive)
         memo.source = source
         memo.home = home
         memo.enablesReferences = enablesReferences
         memo.refs = refs
+        return refs
+    }
+
+    /// Split the streaming message, stabilize only its tail, and reuse each sealed part's rich
+    /// split. Without a boundary (or when the turn is over) the whole message is one part.
+    private func renderParts(_ source: String) -> [StreamPart] {
+        guard isStreaming else {
+            return [StreamPart(key: "whole", refs: pieceRefs(source), isTail: isLive)]
+        }
+        let home = richActions?.homeDirectory
+        let references = richActions?.inlineReferences
+        if memo.partHome != home || memo.partReferences != references {
+            memo.partHome = home
+            memo.partReferences = references
+            memo.partCache.removeAll()
+        }
+
+        let split = memo.splitter.split(source)
+        var parts: [StreamPart] = []
+        var start = 0
+        for text in split.head {
+            let key = "part:\(start)"
+            let refs = partRefs(
+                text, key: key, baseOffset: start, openTail: false, transient: false,
+                home: home, references: references)
+            parts.append(StreamPart(key: key, refs: refs, isTail: false))
+            start += text.count
+        }
+
+        let tail = memo.tailStabilizer.stabilize(split.tail)
+        if !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parts.isEmpty {
+            let refs = partRefs(
+                tail, key: "tail", baseOffset: start, openTail: true, transient: true,
+                home: home, references: references)
+            parts.append(StreamPart(key: "tail", refs: refs, isTail: true))
+        }
+        return parts
+    }
+
+    private func partRefs(
+        _ text: String, key: String, baseOffset: Int, openTail: Bool, transient: Bool,
+        home: String?, references: InlineReferenceContext?
+    ) -> [PieceRef] {
+        if let cached = memo.partCache[key], cached.text == text,
+            cached.baseOffset == baseOffset, cached.openTail == openTail
+        {
+            return cached.refs
+        }
+        let refs = computePieceRefs(
+            text, home: home, references: references, baseOffset: baseOffset, openTail: openTail,
+            transient: transient)
+        memo.partCache[key] = CachedPart(
+            text: text, baseOffset: baseOffset, openTail: openTail, refs: refs)
         return refs
     }
 
@@ -164,14 +222,15 @@ struct ClaudeRevealProse: View {
     }
 
     private func computePieceRefs(
-        _ source: String, home: String?, references: InlineReferenceContext?
+        _ source: String, home: String?, references: InlineReferenceContext?,
+        baseOffset: Int, openTail: Bool, transient: Bool
     ) -> [PieceRef] {
         let raw = PaseoPerf.measure("rich.pieces") {
             RichPiecesCache.pieces(
-                source, home: home, references: references, transient: isLive)
+                source, home: home, references: references, transient: transient)
         }
         var refs: [PieceRef] = []
-        var offset = 0
+        var offset = baseOffset
         for (index, piece) in raw.enumerated() {
             let length: Int
             switch piece {
@@ -193,7 +252,7 @@ struct ClaudeRevealProse: View {
                     id: index, piece: piece, start: offset, length: length, isTailMarkdown: false,
                     text: text))
         }
-        if let last = refs.lastIndex(where: {
+        if openTail, let last = refs.lastIndex(where: {
             if case .markdown = $0.piece { true } else { false }
         }) {
             refs[last].isTailMarkdown = true
@@ -205,26 +264,30 @@ struct ClaudeRevealProse: View {
         let _ = PaseoPerf.body("RevealProse")
         let _ = PaseoPerf.why(Self.self)
         let source = paintedSource(markdown: markdown, isLive: isLive, paced: paced)
-        let refs = pieceRefs(source)
+        let parts = renderParts(source)
         VStack(alignment: .leading, spacing: theme.blockSpacing) {
-            ForEach(refs, id: \.stableIdentity) { ref in
-                switch ref.piece {
-                case .markdown:
-                    ClaudeMarkdownView(
-                        document: document(ref.text, open: isLive && ref.isTailMarkdown),
-                        theme: theme,
-                        // Only the open piece can be still arriving. A settled piece sees
-                        // `false` while the turn runs, so its code highlights as soon as its
-                        // fence is closed and the turn ending changes one piece, not all of
-                        // them (W1: `isStreaming` flipping made every piece unequal at once).
-                        imageContent: imageContent, isStreaming: isLive && ref.isTailMarkdown,
-                        onAction: onAction)
-                        .equatable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                case .block(let block, _):
-                    ClaudeRichBlockView(block: block)
-                case .file(let path, _):
-                    RichFileCard(path: path)
+            ForEach(parts, id: \.key) { part in
+                ForEach(part.refs, id: \.stableIdentity) { ref in
+                    switch ref.piece {
+                    case .markdown:
+                        ClaudeMarkdownView(
+                            document: document(
+                                ref.text, open: part.isTail && ref.isTailMarkdown),
+                            theme: theme,
+                            // Only the open piece can be still arriving. A sealed piece sees
+                            // `false` while the turn runs, so its code highlights as soon as its
+                            // fence is closed and the turn ending changes one piece, not all of
+                            // them (W1: `isStreaming` flipping made every piece unequal at once).
+                            imageContent: imageContent,
+                            isStreaming: part.isTail && ref.isTailMarkdown,
+                            onAction: onAction)
+                            .equatable()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .block(let block, _):
+                        ClaudeRichBlockView(block: block)
+                    case .file(let path, _):
+                        RichFileCard(path: path)
+                    }
                 }
             }
         }
