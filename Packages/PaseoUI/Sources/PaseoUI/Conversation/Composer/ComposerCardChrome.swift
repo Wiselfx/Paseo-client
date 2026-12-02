@@ -38,6 +38,7 @@ struct ComposerCardChrome: ViewModifier {
             .composerControlProbe("composer.card")
     }
 }
+
 extension View {
     /// The focused variant (upstream 0d215ecf29): a neutral border step while the field edits, never
     /// the accent, and the same stroke width so the card never shifts. The resting overload stays
