@@ -65,16 +65,20 @@ public final class WorkspaceFiles {
     private struct ListFlight {
         let id: UUID
         let path: String?
-        /// The connection generation the request was started in. A flight from an older
-        /// generation is not shared: the newer page starts a fresh request.
-        let generation: Int?
+        /// The connection generation the request went out in. A flight that has sent its request
+        /// is not shared across a generation change: the newer page starts a fresh request. While
+        /// the flight is still waiting for the connection, it is shared across generations, so a
+        /// page re-keyed by the reconnect does not send a second request.
+        var generation: Int?
+        var didStartRequest = false
         let task: Task<Int, Never>
     }
 
     private struct ReadFlight {
         let id: UUID
         let path: String
-        let generation: Int?
+        var generation: Int?
+        var didStartRequest = false
         let task: Task<Void, Never>
     }
 
@@ -109,7 +113,7 @@ public final class WorkspaceFiles {
         let requested = normalized(path)
         if !force, hasAnswer(for: .list(requested)) { return listingGeneration }
         if let flight = listFlight, flight.path == requested,
-            flight.generation == connection?.connectedGeneration
+            (flight.generation == connection?.connectedGeneration || !flight.didStartRequest)
         {
             return await flight.task.value
         }
@@ -120,7 +124,7 @@ public final class WorkspaceFiles {
         let id = UUID()
         let task = Task { [weak self] in
             guard let self else { return generation }
-            return await self.performList(requested, token: generation)
+            return await self.performList(requested, token: generation, flightID: id)
         }
         listFlight = ListFlight(
             id: id, path: requested, generation: connection?.connectedGeneration, task: task)
@@ -129,7 +133,7 @@ public final class WorkspaceFiles {
         return result
     }
 
-    private func performList(_ requested: String?, token: Int) async -> Int {
+    private func performList(_ requested: String?, token: Int, flightID: UUID) async -> Int {
         phase = .loading
         // Recorded before the wait so a load the host gave up on is retried after the next
         // connect; the wait itself sends nothing.
@@ -140,6 +144,7 @@ public final class WorkspaceFiles {
             guard token == listingGeneration else { return token }
             lastAttemptGeneration = connection?.connectedGeneration
             didStartRequest = true
+            markListFlightStarted(flightID)
             let response = try await client.send(
                 FileExplorerRequest(cwd: cwd, mode: .list, path: requested))
             guard token == listingGeneration else { return token }
@@ -177,7 +182,7 @@ public final class WorkspaceFiles {
     public func read(_ path: String, maxBytes: Int? = nil, force: Bool = false) async {
         if !force, hasAnswer(for: .read(path)) { return }
         if let flight = readFlight, flight.path == path,
-            flight.generation == connection?.connectedGeneration
+            (flight.generation == connection?.connectedGeneration || !flight.didStartRequest)
         {
             await flight.task.value
             return
@@ -189,7 +194,7 @@ public final class WorkspaceFiles {
         let id = UUID()
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performRead(path, maxBytes: maxBytes, token: token)
+            await self.performRead(path, maxBytes: maxBytes, token: token, flightID: id)
         }
         readFlight = ReadFlight(
             id: id, path: path, generation: connection?.connectedGeneration, task: task)
@@ -197,7 +202,7 @@ public final class WorkspaceFiles {
         if readFlight?.id == id { readFlight = nil }
     }
 
-    private func performRead(_ path: String, maxBytes: Int?, token: Int) async {
+    private func performRead(_ path: String, maxBytes: Int?, token: Int, flightID: UUID) async {
         phase = .loading
         lastLoad = .read(path)
         var didStartRequest = false
@@ -206,6 +211,7 @@ public final class WorkspaceFiles {
             guard token == readGeneration else { return }
             lastAttemptGeneration = connection?.connectedGeneration
             didStartRequest = true
+            markReadFlightStarted(flightID)
             let response = try await client.send(
                 FileExplorerRequest(
                     cwd: cwd,
@@ -233,6 +239,22 @@ public final class WorkspaceFiles {
             }
             if !didStartRequest { lastAttemptGeneration = connection?.connectedGeneration }
         }
+    }
+
+    /// Marks a flight as sent, stamping the generation the request actually ran in. Guarded by
+    /// id so a superseded flight cannot mark the one that replaced it.
+    private func markListFlightStarted(_ id: UUID) {
+        guard var flight = listFlight, flight.id == id else { return }
+        flight.generation = connection?.connectedGeneration
+        flight.didStartRequest = true
+        listFlight = flight
+    }
+
+    private func markReadFlightStarted(_ id: UUID) {
+        guard var flight = readFlight, flight.id == id else { return }
+        flight.generation = connection?.connectedGeneration
+        flight.didStartRequest = true
+        readFlight = flight
     }
 
     /// Reloads the last listing or file when the host came back. Called once from the

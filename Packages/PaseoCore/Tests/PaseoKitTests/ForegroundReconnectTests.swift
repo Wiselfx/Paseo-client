@@ -43,6 +43,7 @@ import Testing
                 if case .failed = state { return true }
                 return false
             })
+        connection.disconnect()
     }
 
     @Test func foregroundWithoutAnAttemptDoesNothing() async throws {
@@ -51,6 +52,40 @@ import Testing
         connection.reconnectNow()
         try await Task.sleep(for: .milliseconds(30))
         #expect(factory.count == 0)
+    }
+
+    /// A replacement handshake that fails for a retryable reason goes back to the reconnect
+    /// loop instead of parking the connection in `.failed`.
+    @Test func aFailedForegroundReplacementKeepsReconnecting() async throws {
+        var configuration = testConfiguration(
+            helloTimeout: .seconds(30), reconnectBaseDelay: .milliseconds(400),
+            reconnectMaxDelay: .milliseconds(400))
+        configuration.foregroundStaleConnect = .milliseconds(50)
+        let factory = FakeTransportFactory()
+        let connection = makeConnection(factory: factory, configuration: configuration)
+        let states = StateLog()
+        _ = states.start(connection.states)
+
+        let first = Task { try? await connection.connect() }
+        try await waitUntil {
+            factory.count == 1
+                && factory.transports[0].outbound.contains { $0.contains("hello") }
+        }
+        try await Task.sleep(for: .milliseconds(80))
+
+        connection.reconnectNow()
+        try await waitUntil { factory.count == 2 }
+
+        // The replacement is refused like a dropped socket, not a terminal auth failure.
+        factory.transports[1].serverClose(code: 1006, reason: "still gone")
+        try await waitUntil { reconnectingAttempts(states).count >= 2 }
+        #expect(
+            !states.states.contains { state in
+                if case .failed = state { return true }
+                return false
+            })
+        _ = await first.value
+        connection.disconnect()
     }
 
     /// A foreground nudge during the backoff retries at once, and the next failure starts from
@@ -82,6 +117,7 @@ import Testing
         factory.transports[1].serverClose(code: 1006, reason: "still gone")
         try await waitUntil { reconnectingAttempts(states).count == 2 }
         #expect(reconnectingAttempts(states) == [1, 1])
+        connection.disconnect()
     }
 
     private func reconnectingAttempts(_ log: StateLog) -> [Int] {

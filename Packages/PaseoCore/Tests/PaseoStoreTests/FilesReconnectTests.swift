@@ -88,14 +88,17 @@ struct FilesReconnectTests {
     // MARK: Files
 
     /// A listing started while the host is reconnecting sends nothing and waits; the connect
-    /// resumes it, and one request lands.
+    /// resumes it, and the page's re-keyed task shares that flight instead of sending a second
+    /// request. Exactly one request lands.
     @Test func listWaitsForTheHostInsteadOfFailing() async throws {
         let gate = ConnectionGate()
         gate.update(.reconnecting(attempt: 1, lastError: .transport("offline")))
         let client = FakeDaemonClient()
         let calls = Counter()
+        let release = Gate()
         client.on(FileExplorerRequest.self) { request in
             calls.increment()
+            await release.wait()
             return try Self.response(request)
         }
         let files = WorkspaceFiles(cwd: "/w", client: client, connection: gate)
@@ -106,7 +109,17 @@ struct FilesReconnectTests {
         #expect(files.phase == .loading)
 
         gate.update(.connected(try Self.serverInfo()))
+        try await waitUntil("the first request") { calls.value == 1 }
+
+        // The page's `.task(id: connectionGeneration)` starts again before the waiting load has
+        // answered. It must join the in-flight load rather than send a second request.
+        let rekeyed = Task { await files.list() }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(calls.value == 1)
+
+        await release.open()
         _ = await task.value
+        _ = await rekeyed.value
         #expect(calls.value == 1)
         #expect(files.phase == .ready)
         #expect(files.entries.map(\.name) == ["a.txt"])
@@ -188,14 +201,17 @@ struct FilesReconnectTests {
         #expect(files.entries.map(\.name) == ["after.txt"])
     }
 
-    /// The viewer's read path has the same gate.
+    /// The viewer's read path has the same gate, and a read re-keyed by the reconnect shares the
+    /// waiting flight: exactly one request.
     @Test func viewerReadWaitsForTheHost() async throws {
         let gate = ConnectionGate()
         gate.update(.connecting)
         let client = FakeDaemonClient()
         let calls = Counter()
+        let release = Gate()
         client.on(FileExplorerRequest.self) { request in
             calls.increment()
+            await release.wait()
             return FileExplorerRequest.Response(
                 requestId: request.requestId, cwd: request.cwd, path: request.path ?? "a.txt",
                 mode: request.mode, directory: nil,
@@ -213,7 +229,15 @@ struct FilesReconnectTests {
         #expect(calls.value == 0)
 
         gate.update(.connected(try Self.serverInfo()))
+        try await waitUntil("the first read") { calls.value == 1 }
+
+        let rekeyed = Task { await files.read("a.txt") }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(calls.value == 1)
+
+        await release.open()
         await task.value
+        await rekeyed.value
         #expect(calls.value == 1)
         #expect(files.phase == .ready)
         #expect(files.file?.path == "a.txt")

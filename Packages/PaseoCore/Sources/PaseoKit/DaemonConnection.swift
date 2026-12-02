@@ -883,10 +883,14 @@ public final class DaemonConnection: DaemonClient, Sendable {
         }
     }
 
-    private func startReconnect(generation: Int, lastError: ConnectionError) {
+    private func startReconnect(
+        generation: Int, lastError: ConnectionError, retryImmediately: Bool = false
+    ) {
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.runReconnect(generation: generation, initialError: lastError)
+            await self.runReconnect(
+                generation: generation, initialError: lastError,
+                retryImmediately: retryImmediately)
         }
         let accepted = mutex.withLock { core -> Bool in
             guard core.generation == generation else { return false }
@@ -896,9 +900,12 @@ public final class DaemonConnection: DaemonClient, Sendable {
         if !accepted { task.cancel() }
     }
 
-    private func runReconnect(generation: Int, initialError: ConnectionError) async {
+    private func runReconnect(
+        generation: Int, initialError: ConnectionError, retryImmediately: Bool = false
+    ) async {
         var lastError = initialError
         var attempt = 0
+        var skipFirstDelay = retryImmediately
 
         while !Task.isCancelled {
             let alive = mutex.withLock { core in core.generation == generation }
@@ -909,10 +916,14 @@ public final class DaemonConnection: DaemonClient, Sendable {
             guard transition(generation: generation, to: .reconnecting(attempt: attempt, lastError: lastError))
             else { return }
 
-            do {
-                if try await backoff(delay) { attempt = 0 }
-            } catch {
-                return
+            if skipFirstDelay {
+                skipFirstDelay = false
+            } else {
+                do {
+                    if try await backoff(delay) { attempt = 0 }
+                } catch {
+                    return
+                }
             }
 
             let stillAlive = mutex.withLock { core in core.generation == generation }
@@ -972,29 +983,47 @@ public final class DaemonConnection: DaemonClient, Sendable {
     /// (`FOREGROUND_STALE_CONNECT_MS`).
     public func reconnectNow() {
         let now = ContinuousClock.now
-        let restart = mutex.withLock { core -> Bool in
+        enum Action {
+            case none
+            case restart(ConnectionError)
+        }
+        let action = mutex.withLock { core -> Action in
             switch core.state {
-            case .reconnecting:
+            case .reconnecting(_, let lastError):
                 if let startedAt = core.handshakeStartedAt,
                     now - startedAt >= configuration.foregroundStaleConnect
                 {
-                    return true
+                    return .restart(lastError)
                 }
                 core.backoffKicked = true
-                return false
+                return .none
             case .connecting:
                 guard let startedAt = core.handshakeStartedAt,
                     now - startedAt >= configuration.foregroundStaleConnect
-                else { return false }
-                return true
+                else { return .none }
+                return .restart(.transport("foreground replaced a stalled handshake"))
             case .idle, .connected, .failed:
-                return false
+                return .none
             }
         }
-        guard restart else { return }
-        // A fresh `connect()` bumps the generation, which closes the stalled transport and makes
-        // the old attempt's failure a no-op.
-        Task { _ = try? await connect() }
+        switch action {
+        case .none:
+            break
+        case .restart(let lastError):
+            // The replacement runs inside the reconnect machinery, so a handshake that fails for
+            // a retryable reason goes back to the backoff loop instead of parking in `.failed`.
+            restartReconnect(lastError: lastError)
+        }
+    }
+
+    /// Retires the current attempt and supervises a fresh one from the reconnect loop.
+    ///
+    /// `beginFreshLifecycle` bumps the generation, closes the stalled transport and resolves the
+    /// old hello, so the old attempt's failure becomes a no-op. The new loop starts at once: the
+    /// foreground is the reason to retry now.
+    private func restartReconnect(lastError: ConnectionError) {
+        let generation = beginFreshLifecycle()
+        startReconnect(generation: generation, lastError: lastError, retryImmediately: true)
     }
 
     private func reconnectDelay(attempt: Int) -> Duration {
