@@ -24,6 +24,25 @@ struct PluginOverviewMarkdown: View {
         return url
     }
 
+    /// The action policy the view runs: an https link opens, a code block copies, and every other
+    /// action (a local image, an unsupported block) is inert. Split out so the policy is tested
+    /// through the same calls the view makes, not only through `httpsURL`.
+    static func handle(
+        _ action: MarkdownAction,
+        open: (URL) -> Void,
+        copy: (String) -> Void
+    ) {
+        switch action {
+        case .openLink(let url):
+            guard httpsURL(url.absoluteString) != nil else { return }
+            open(url)
+        case .copyCode(let content):
+            copy(content)
+        default:
+            break
+        }
+    }
+
     var body: some View {
         ClaudeMarkdownView(
             document: .cached(source), theme: theme,
@@ -38,15 +57,10 @@ struct PluginOverviewMarkdown: View {
                         .foregroundStyle(Palette.secondaryInk))
             },
             onAction: { action in
-                switch action {
-                case .openLink(let url):
-                    guard Self.httpsURL(url.absoluteString) != nil else { return }
-                    openURL(url)
-                case .copyCode(let content):
-                    Clipboard.copy(content, toast: toast)
-                default:
-                    break
-                }
+                Self.handle(
+                    action,
+                    open: { openURL($0) },
+                    copy: { Clipboard.copy($0, toast: toast) })
             })
     }
 }

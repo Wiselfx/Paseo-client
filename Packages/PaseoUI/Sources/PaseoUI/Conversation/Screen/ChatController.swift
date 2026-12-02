@@ -1514,7 +1514,8 @@ extension EnvironmentValues {
             return
         }
         // UNC hosts, Win32 device namespaces and remote `file:` URIs are not readable files:
-        // reject them before the daemon read (f4a6d7841c).
+        // reject them before the daemon read (f4a6d7841c). The rejected shapes are pinned in
+        // `RichLocalSourceTests`, so no `files.fetch` can be sent for them.
         guard let path = RichLocalSource.validate(image.source) else {
             showToast("Couldn't read that image.")
             return

@@ -56,6 +56,18 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
 
+## Lane deviations
+
+- `f4a6d7841c` (tighten local image path checks): `RichLocalSource.validate` is applied before
+  every daemon read (`ChatController.presentInlineImage`, `ProseMarkdownImage`,
+  `RichImageGrouping`), and the PaseoStore tests cover each rejected shape. The acceptance's
+  `FakeDaemonClient` "no request sent" assertion is not written: a controller-level image test
+  needs a workspace descriptor seeded into `WorkspaceDirectory`, which the package test host does
+  not provide. The validating guard itself is unit-tested; a request-counting test is deferred.
+- `cb5bcb5a60` (act on files from chat links): Reveal opens the Files page on the parent folder
+  without highlighting the row. The highlight is deferred to the Files view (lane 2,
+  `WorkspaceFilesView`); the acceptance did not include it.
+
 ## Archive
 
 The full parity audit is archived in `docs/parity/PARITY.md` and `docs/parity/INTEGRATION.md`; both stay unchanged.

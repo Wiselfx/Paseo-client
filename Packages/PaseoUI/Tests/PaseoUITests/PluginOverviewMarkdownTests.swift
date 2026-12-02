@@ -43,5 +43,27 @@ struct PluginOverviewMarkdownTests {
         #expect(PluginOverviewMarkdown.httpsURL("file:///abs/shot.png") == nil)
         #expect(PluginOverviewMarkdown.httpsURL("\\\\host\\share\\shot.png") == nil)
     }
+
+    @Test("the action policy opens only https links and copies code")
+    func actionPolicy() throws {
+        let https = try #require(URL(string: "https://example.com/guide"))
+        let http = try #require(URL(string: "http://example.com/guide"))
+        let script = try #require(URL(string: "javascript:alert(1)"))
+        var opened: [URL] = []
+        var copied: [String] = []
+
+        func send(_ action: MarkdownAction) {
+            PluginOverviewMarkdown.handle(
+                action, open: { opened.append($0) }, copy: { copied.append($0) })
+        }
+        send(.openLink(https))
+        send(.openLink(http))
+        send(.openLink(script))
+        send(.copyCode("let value = 1"))
+        send(.image(MarkdownImage(source: "https://example.com/shot.png", alt: "shot")))
+
+        #expect(opened == [https])
+        #expect(copied == ["let value = 1"])
+    }
 }
 #endif
