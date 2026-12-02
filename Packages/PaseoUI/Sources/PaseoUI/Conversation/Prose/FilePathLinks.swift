@@ -64,14 +64,18 @@ enum FilePathLinks {
     private static func startsAfterVariable(_ text: String, at location: Int) -> Bool {
         guard location > 0, let variablePrefix else { return false }
         let ns = text as NSString
-        let before = ns.substring(to: location)
-        let tokenPrefix =
-            before.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
-        guard !tokenPrefix.isEmpty else { return false }
-        let tokenNS = tokenPrefix as NSString
+        // The token is everything from the previous whitespace to the match. One backward scan,
+        // not a split of the whole prefix, because this runs per candidate in a long reply.
+        let leading = ns.rangeOfCharacter(
+            from: .whitespacesAndNewlines, options: .backwards,
+            range: NSRange(location: 0, length: location))
+        let start = leading.location == NSNotFound ? 0 : leading.location + leading.length
+        guard start < location else { return false }
+        let tokenPrefix = ns.substring(
+            with: NSRange(location: start, length: location - start))
         guard
             let match = variablePrefix.firstMatch(
-                in: tokenPrefix, range: NSRange(location: 0, length: tokenNS.length))
+                in: tokenPrefix, range: NSRange(location: 0, length: (tokenPrefix as NSString).length))
         else { return false }
         return match.range.location == 0
     }
