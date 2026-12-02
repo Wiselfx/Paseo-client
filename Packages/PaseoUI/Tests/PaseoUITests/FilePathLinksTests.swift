@@ -140,12 +140,14 @@ final class FilePathLinksTests: XCTestCase {
         XCTAssertEqual(FilePathLinks.matches(in: "/abs/%TEMP%/notes.md").map(\.path), ["/notes.md"])
     }
 
-    /// An authored markdown link is untouched: a literal `%TEMP%` directory is a path.
+    /// An authored markdown link is untouched: a literal `%TEMP%` directory is a path. Authored
+    /// paths stay as written (like `src/app.ts`), so the viewer resolves them against the agent's
+    /// home; the variable check only rejects bare-text candidates.
     func testAuthoredLinkWithLiteralPercentDirectoryIsUnchanged() throws {
         let context = MarkdownInlineContext(home: "/home/agent")
         let urlString = context.destination("%TEMP%/notes.md")
         let url = try XCTUnwrap(URL(string: urlString))
-        XCTAssertEqual(FilePathLinks.target(from: url)?.path, "/home/agent/%TEMP%/notes.md")
+        XCTAssertEqual(FilePathLinks.target(from: url)?.path, "%TEMP%/notes.md")
     }
 }
 #endif
