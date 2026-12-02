@@ -101,8 +101,7 @@ struct DraftControlsSheet: View {
                     VStack(spacing: 12) {
                         if AgentProfilesCard.presentation(
                             isDraft: true, hasProfiles: !profiles.isEmpty,
-                            featureOn: canManageProfiles).visible
-                        {
+                            featureOn: canManageProfiles).visible {
                             AgentProfilesCard(
                                 profiles: profiles, catalog: catalog,
                                 expanded: $profilesExpanded,

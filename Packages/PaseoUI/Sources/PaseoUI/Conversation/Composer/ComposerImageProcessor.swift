@@ -18,7 +18,7 @@ enum ComposerImageProcessor {
     /// it at 0.85, so the encoder steps the quality down rather than poison the session.
     static let maxEncodedBytes = 4_718_592
     /// Quality steps tried in order until the encoded JPEG fits `maxEncodedBytes`.
-    static let fallbackQualities: [CGFloat] = [0.85, 0.7, 0.55]
+    static let fallbackQualities: [CGFloat] = [jpegQuality, 0.7, 0.55]
 
     /// Decodes, scales to fit `maxPixel` on the long edge (never upscaling), re-encodes as JPEG
     /// within `maxEncodedBytes`. Returns nil when the data doesn't decode or no quality fits.
