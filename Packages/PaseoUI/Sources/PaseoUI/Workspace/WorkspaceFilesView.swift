@@ -61,7 +61,9 @@ struct WorkspaceFilesView: View {
         .onAppear { syncDrawerBack() }
         // The connection generation is part of the key: a search started while the host was away
         // waits in the store, and a failed one is retried when the host returns.
-        .task(id: "\(filter.query)#\(checkout.connectionGeneration)") {
+        .task(id: ConnectionGenerationKey(
+            value: filter.query, generation: checkout.connectionGeneration)
+        ) {
             // One search for the whole page: the per-folder pages only display the answer.
             // 100 ms debounce, matching upstream's file filter.
             await filter.search(using: files)
