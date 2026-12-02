@@ -12,8 +12,9 @@ import PaseoStore
 /// are also written beside the draft (`DraftStore.editAttachments`), so a relaunch brings the
 /// pills back from their daemon references.
 ///
-/// Images are downscaled to max 2048 px JPEG at 0.85 before upload (HEIC included). Sends go
-/// through `sendWithAttachments` with `.uploadedFile` references.
+/// Images are downscaled to max 2000 px JPEG at 0.85 before upload (HEIC included), stepping the
+/// quality down to 0.7 then 0.55 if the encoded bytes exceed 4.5 MiB. Sends go through
+/// `sendWithAttachments` with `.uploadedFile` references.
 
 // MARK: - Model
 
