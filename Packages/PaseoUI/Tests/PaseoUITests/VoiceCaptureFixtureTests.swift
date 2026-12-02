@@ -201,16 +201,26 @@ final class VoiceCaptureFixtureTests: XCTestCase {
         let expected = Self.fixtureSamples - 32_000
         XCTAssertEqual(Double(armed.samples.count), Double(expected), accuracy: 1_600,
                        "reply window removes 2.0 s")
-        let residual = Array(fixture.enumerated())
-            .filter { $0.offset < 16_000 || $0.offset >= 48_000 }
-            .map(\.element)
-        let correlation = Self.bestCorrelation(
-            armed.samples.map { Double($0) }, residual.map { Double($0) }, maxLag: 64)
+        // The drop is decided per input buffer, so the output boundary can differ from the
+        // exact 1.0 s/3.0 s sample bounds by the resampler's latency (a couple of samples).
+        // Check each surviving run against its own segment rather than one global lag.
+        let firstRun = Self.bestCorrelation(
+            armed.samples.prefix(16_000).map { Double($0) },
+            fixture.prefix(16_000).map { Double($0) }, maxLag: 64)
         XCTAssertGreaterThanOrEqual(
-            correlation.value, 0.9,
-            "everything outside [1.0, 3.0) survives (lag \(correlation.lag))")
+            firstRun.value, 0.9,
+            "speech before the reply window survives (lag \(firstRun.lag))")
+        let secondRun = Self.bestCorrelation(
+            armed.samples.dropFirst(16_000).map { Double($0) },
+            fixture.dropFirst(48_000).map { Double($0) }, maxLag: 64)
+        XCTAssertGreaterThanOrEqual(
+            secondRun.value, 0.9,
+            "speech after the reply window survives (lag \(secondRun.lag))")
         XCTAssertGreaterThan(armed.stats.discardedSeconds, 1.9)
         XCTAssertLessThan(armed.stats.discardedSeconds, 2.1)
+        print("reply-window correlations: before=\(firstRun) after=\(secondRun) "
+            + "samples=\(armed.samples.count)")
+        writeDebugPCM(armed.pcm, name: "capture-reply-window.pcm")
 
         // Dictation never arms a discard: nothing is missing (covered by `live` above).
     }
@@ -444,6 +454,15 @@ final class VoiceCaptureFixtureTests: XCTestCase {
     }
 
     // MARK: Report
+
+    /// The armed run's delivered bytes, for diagnosing a boundary failure from the artifact.
+    private func writeDebugPCM(_ pcm: Data, name: String) {
+        let directory = ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
+            ?? ProcessInfo.processInfo.environment["HARNESS_OUT"]
+        guard let directory else { return }
+        try? pcm.write(
+            to: URL(fileURLWithPath: (directory as NSString).appendingPathComponent(name)))
+    }
 
     private func writeArtifacts(pcm: Data, measurements: [Measurement]) throws {
         let directory = ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
