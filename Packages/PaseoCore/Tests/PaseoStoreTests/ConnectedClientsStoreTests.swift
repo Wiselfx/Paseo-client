@@ -87,6 +87,27 @@ struct ConnectedClientsStoreTests {
         #expect(client.requests(DaemonClientsListRequest.self).first?.observe == true)
     }
 
+    @Test func leavingTheCardReleasesTheObservation() async throws {
+        let client = FakeDaemonClient()
+        let listed = try response(sessions: [sessionJSON("a")])
+        client.on(DaemonClientsListRequest.self) { _ in listed }
+        client.on(SubscriptionReleaseRequest.self) { request in
+            SubscriptionReleaseRequest.Response(
+                requestId: "r", subscriptionId: request.subscriptionId)
+        }
+        let store = ConnectedClientsStore(client: client)
+        store.update(serverInfo: try serverInfo(features: ["connectedClients": true]))
+
+        await store.load()
+        #expect(store.phase == .ready)
+
+        await store.stopObserving()
+        #expect(store.phase == .idle)
+        let released = try #require(
+            client.requests(SubscriptionReleaseRequest.self).first)
+        #expect(released.subscriptionId == "sub_1")
+    }
+
     @Test func aPushedSnapshotReplacesTheList() async throws {
         let client = FakeDaemonClient()
         let store = ConnectedClientsStore(client: client)

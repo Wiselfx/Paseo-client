@@ -86,6 +86,13 @@ public final class ConnectedClientsStore {
         do {
             let response = try await client.send(
                 DaemonClientsListRequest(observe: true))
+            guard !Task.isCancelled else {
+                // The card left while the daemon was answering. Release the observation it
+                // could not have known about, so pushes stop with the page.
+                await client.releaseOwnedSubscription(response.subscriptionId)
+                phase = .idle
+                return
+            }
             subscriptionId = response.subscriptionId
             apply(response.sessions)
             phase = .ready
@@ -116,6 +123,15 @@ public final class ConnectedClientsStore {
         if subscriptionId == nil { subscriptionId = changed.subscriptionId }
         apply(changed.sessions)
         phase = .ready
+    }
+
+    /// Releases the observe subscription when the card leaves the screen. Without this the daemon
+    /// keeps pushing snapshots until the socket closes. The next load asks again.
+    public func stopObserving() async {
+        let released = subscriptionId
+        subscriptionId = nil
+        await client.releaseOwnedSubscription(released)
+        if isSupported, canViewClients, phase != .loading { phase = .idle }
     }
 
     /// A reconnect drops every subscription; the next load asks again.

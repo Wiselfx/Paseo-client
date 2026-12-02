@@ -76,6 +76,10 @@ struct ConnectedClientsCard: View {
             guard phase == .idle, scenePhase == .active, isOnline else { return }
             Task { await store.loadIfNeeded() }
         }
+        .onDisappear {
+            // Stop the daemon's pushed snapshots once there is no card to read them.
+            Task { await store.stopObserving() }
+        }
         .accessibilityIdentifier("settings.devices.connectedClients")
     }
 }

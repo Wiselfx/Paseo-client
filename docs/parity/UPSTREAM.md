@@ -68,11 +68,6 @@ upstream sha and the check that covers the behaviour.
   The minute countdown is pinned by the PaseoUI check
   `UsageReportClockTests.testTheRetryCountdownFollowsTheInjectedClock`, which draws the real card
   body at two fixed dates.
-- **Connected-clients observe subscription (914143e8b0).** The daemon's `daemon.clients.*`
-  protocol has no unsubscribe message: an observe subscription ends only when the socket closes.
-  The card still loads only while it is online and can manage access, and a reconnect resets it,
-  but pushes continue after the page leaves until disconnect. Upstream's client runtime has the
-  same limit on the wire; its extra `release()` call is a client-runtime API we do not have.
 - **Unknown permission scopes (914143e8b0).** Upstream's `summarizePermissions` counts unique
   values, so eight known permissions plus one unknown read as "Full access". We compare against
   the nine known permissions explicitly; an unknown scope counts in the numeric pill but never
