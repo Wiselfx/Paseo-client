@@ -152,7 +152,9 @@ public final class HostUsageStore {
         }
 
         if isUsageSourcesModern {
-            await streamReports(forceRefresh: forceRefresh, reportIds: reportIds)
+            await streamReports(
+                forceRefresh: forceRefresh, reportIds: reportIds,
+                loadGeneration: loadGeneration)
         } else {
             await legacyReports()
         }
@@ -230,7 +232,9 @@ public final class HostUsageStore {
 
     // MARK: Modern path
 
-    private func streamReports(forceRefresh: Bool, reportIds: [String]?) async {
+    private func streamReports(
+        forceRefresh: Bool, reportIds: [String]?, loadGeneration: Int
+    ) async {
         var request = UsageListReportsRequest()
         request.requestId = UUID().uuidString
         request.forceRefresh = forceRefresh
