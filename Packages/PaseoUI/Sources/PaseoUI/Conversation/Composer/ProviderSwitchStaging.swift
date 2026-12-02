@@ -33,7 +33,7 @@ struct ProviderSwitchStaging: View {
     }
 
     /// The exact user-visible copy, verbatim from upstream's English resources.
-    static func label(providerLabel: String, isRunning: Bool) -> String {
+    nonisolated static func label(providerLabel: String, isRunning: Bool) -> String {
         if isRunning {
             return "Will switch to \(providerLabel) after this turn"
         }

@@ -88,21 +88,21 @@ struct ProviderSwitchMarker: View {
 
     // MARK: Strings (upstream `en.ts` `message.providerSwitch.*`)
 
-    static func title(from: String, to: String) -> String {
+    nonisolated static func title(from: String, to: String) -> String {
         "Switched from \(displayName(from)) to \(displayName(to))"
     }
 
-    static func endpointLine(_ item: TimelineItem.ProviderSwitch) -> String {
+    nonisolated static func endpointLine(_ item: TimelineItem.ProviderSwitch) -> String {
         "\(endpoint(provider: item.fromProvider, model: item.fromModel)) -> "
             + endpoint(provider: item.toProvider, model: item.toModel)
     }
 
-    static func endpoint(provider: String, model: String?) -> String {
+    nonisolated static func endpoint(provider: String, model: String?) -> String {
         guard let model, !model.isEmpty else { return displayName(provider) }
         return "\(displayName(provider)) (\(model))"
     }
 
-    static func contextLine(_ context: TimelineItem.ProviderSwitch.Context) -> String {
+    nonisolated static func contextLine(_ context: TimelineItem.ProviderSwitch.Context) -> String {
         "\(PaseoFormat.integer(context.includedItems)) items transferred "
             + "(\(PaseoFormat.integer(context.charCount)) / "
             + "\(PaseoFormat.integer(context.budgetChars)) chars)"
@@ -110,7 +110,7 @@ struct ProviderSwitchMarker: View {
 
     /// "Trimmed: older history beyond window, character budget" when the daemon says what it
     /// dropped; nil when it did not truncate or named no reason.
-    static func trimmedLine(_ context: TimelineItem.ProviderSwitch.Context) -> String? {
+    nonisolated static func trimmedLine(_ context: TimelineItem.ProviderSwitch.Context) -> String? {
         guard context.truncated, let reasons = context.omittedReasons, !reasons.isEmpty else {
             return nil
         }
@@ -118,7 +118,7 @@ struct ProviderSwitchMarker: View {
         return "Trimmed: \(words)"
     }
 
-    static func reasonLabel(_ reason: String) -> String {
+    nonisolated static func reasonLabel(_ reason: String) -> String {
         switch reason {
         case "tail_window_limit": "older history beyond window"
         case "char_budget": "character budget"
@@ -128,7 +128,7 @@ struct ProviderSwitchMarker: View {
 
     /// Provider ids are open strings. The catalogue's label is not available inside a timeline
     /// row, so known ids get their product spelling and anything newer is capitalised.
-    static func displayName(_ provider: String) -> String {
+    nonisolated static func displayName(_ provider: String) -> String {
         switch provider {
         case "claude": "Claude"
         case "codex": "Codex"
