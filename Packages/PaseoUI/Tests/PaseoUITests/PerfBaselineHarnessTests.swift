@@ -140,9 +140,10 @@ final class PerfBaselineHarnessTests: XCTestCase {
             latencyLabel: "firstFrameMs",
             notes: [
                 "The real PaseoSidebar over a 300-agent directory across \(Self.sidebarWorkspaceCount) "
-                    + "workspaces and 20 projects. The sidebar lists workspace rows, so the 300 agents "
-                    + "are folded into per-row status on every body pass; live agent updates arrive at "
-                    + "~13 Hz while the list scrolls, which is the worst realistic invalidation load.",
+                    + "workspaces and 20 projects. A second empty host turns on the All-hosts section, "
+                    + "so all 300 agents are real scrollable rows over the 20-workspace directory; live "
+                    + "agent updates arrive at ~13 Hz while the list scrolls, the worst realistic "
+                    + "invalidation load.",
                 "firstFrameMs is the first frame after hosting; the frame table covers the scroll.",
             ]
         ) { try await self.sidebarRun($0) }
