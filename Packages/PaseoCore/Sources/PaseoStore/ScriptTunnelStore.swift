@@ -73,6 +73,7 @@ public final class ScriptTunnelStore {
         {
             return
         }
+        let previousStatus = providersStatus
         isLoadingProviders = true
         if providers.isEmpty { providersStatus = .loading }
         defer { isLoadingProviders = false }
@@ -83,6 +84,12 @@ public final class ScriptTunnelStore {
             providersError = nil
             lastLoadedAt = now()
         } catch {
+            // The picker's `.task` cancels this load when the sheet closes; a cancellation is
+            // not a failure, so keep the state the list had before the request.
+            if error is CancellationError || Task.isCancelled {
+                providersStatus = previousStatus
+                return
+            }
             providersStatus = .failed
             providersError = errorText(error, fallback: "Failed to load tunnel providers.")
         }

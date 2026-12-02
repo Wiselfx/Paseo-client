@@ -157,6 +157,34 @@ struct ScriptTunnelStoreTests {
         #expect(store.providersError == nil)
     }
 
+    @Test func aCancelledProviderLoadIsNotRecordedAsAFailure() async throws {
+        let (store, client) = try Self.makeStore()
+        client.on(TunnelProvidersListRequest.self) { _ in throw CancellationError() }
+
+        // Dismissing the picker mid-request cancels the load; the next open reloads.
+        await store.loadProviders()
+        #expect(store.providersStatus == .idle)
+        #expect(store.providersError == nil)
+
+        client.on(TunnelProvidersListRequest.self) { _ in Self.providers() }
+        await store.loadProviders()
+        #expect(store.providersStatus == .ready)
+        #expect(store.providers.count == 1)
+    }
+
+    @Test func aCancelledRefreshKeepsAPopulatedListReady() async throws {
+        let (store, client) = try Self.makeStore()
+        client.on(TunnelProvidersListRequest.self) { _ in Self.providers() }
+        await store.loadProviders()
+        #expect(store.providersStatus == .ready)
+
+        client.on(TunnelProvidersListRequest.self) { _ in throw CancellationError() }
+        await store.loadProviders(force: true)
+        #expect(store.providersStatus == .ready)
+        #expect(store.providers.count == 1)
+        #expect(store.providersError == nil)
+    }
+
     @Test func concurrentLoadsSendOneRequest() async throws {
         let (store, client) = try Self.makeStore()
         let gate = Gate()
