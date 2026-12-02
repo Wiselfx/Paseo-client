@@ -73,6 +73,44 @@ struct ImportSessionStoreTests {
         _ = response
     }
 
+    /// bbdc3e326d: a retry while the first listing runs sends nothing, and the prior error
+    /// rows stay until the running listing replaces them.
+    @Test func aRetryWhileLoadingIsANoOpAndKeepsProviderErrors() async throws {
+        let client = FakeDaemonClient()
+        let store = ImportSessionStore(client: client)
+        // No handler: every provider fails, so both become error rows.
+        await store.load(providers: ["pi", "claude"], cwd: nil)
+        let priorErrors = store.providerErrors
+        #expect(priorErrors.count == 2)
+
+        let response = try listResponse()
+        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        client.onSend(FetchRecentProviderSessionsRequest.self) { _ in
+            for await _ in gate { break }
+            return response
+        }
+        let retry = Task { await store.load(providers: ["pi"], cwd: nil) }
+        // Wait until the retry's single request is on the wire and the store is loading.
+        for _ in 0..<200
+        where client.requests(FetchRecentProviderSessionsRequest.self).count < 3 {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(store.phase == .loading)
+        #expect(store.isLoading)
+        #expect(store.providerErrors == priorErrors, "the error rows stay during the retry")
+
+        // A second press while the retry runs starts no second load.
+        await store.load(providers: ["pi"], cwd: nil)
+
+        gateContinuation.yield()
+        await retry.value
+
+        #expect(client.requests(FetchRecentProviderSessionsRequest.self).count == 3)
+        #expect(store.providerErrors.isEmpty, "the settled retry replaces the old result")
+        #expect(store.entries.count == 2)
+        #expect(!store.isLoading)
+    }
+
     @Test func fullPageMeansHasMoreUntilTheCeiling() async throws {
         let client = FakeDaemonClient()
         let store = ImportSessionStore(client: client)

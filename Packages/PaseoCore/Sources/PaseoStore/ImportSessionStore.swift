@@ -38,6 +38,10 @@ public final class ImportSessionStore {
     public private(set) var actionError: String?
     /// The entry being imported, by descriptor id; nil when idle.
     public private(set) var importingId: String?
+    /// A listing is in flight. Single flight: Refresh while this is true starts no second
+    /// request, and the previous `providerErrors` stay on screen until the retry settles
+    /// (upstream bbdc3e326d).
+    public private(set) var isLoading = false
 
     /// `features.importSessionSearch`: only then is `query` sent.
     public private(set) var supportsSearch = false
@@ -65,6 +69,11 @@ public final class ImportSessionStore {
     /// `cwd` scopes to one directory ("This workspace"); nil lists the whole host.
     /// `query` is sent only when `supportsSearch`.
     public func load(providers: [String], cwd: String?, query: String = "", limit: Int = 15) async {
+        // A retry while the first listing runs is a no-op: one request set, and the prior
+        // error rows stay up until the running load replaces them (bbdc3e326d).
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
         phase = .loading
         let trimmedQuery = supportsSearch ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         var collected: [String: RecentProviderSessionDescriptor] = [:]
