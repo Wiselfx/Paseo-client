@@ -7,9 +7,8 @@ import Foundation
 /// pipeline the view renders instead of a copy. Pure: no SwiftUI, and nothing is stored in the
 /// shared prose caches here — the caller owns that.
 struct StreamingProsePipeline {
-    /// One rendered part. The tail is always the last element, so a moving boundary or a newly
-    /// sealed part appends rather than reorders: the first part keeps its key from the first
-    /// streamed frame through settle, and so does every part already sealed behind it.
+    /// One rendered part. Sealed head parts are keyed by where they start, and the open part by
+    /// `tail`, so a part keeps its key from the frame it appears through settle.
     struct Part: Equatable, Sendable {
         let key: String
         let text: String
@@ -69,13 +68,11 @@ struct StreamingProsePipeline {
             let open = live && index == split.head.count - 1
             parts.append(
                 Part(
-                    key: "part:\(index)", text: text, baseOffset: start, isOpen: open))
+                    key: "part:\(start)", text: text, baseOffset: start, isOpen: open))
             start += text.utf16.count
         }
         if !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parts.isEmpty {
-            parts.append(
-                Part(
-                    key: "part:\(parts.count)", text: tail, baseOffset: start, isOpen: live))
+            parts.append(Part(key: "tail", text: tail, baseOffset: start, isOpen: live))
         }
         return parts
     }

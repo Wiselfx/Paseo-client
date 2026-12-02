@@ -87,9 +87,9 @@ struct ClaudeRevealProse: View {
         }
     }
 
-    /// One rendered part of the message: a sealed head part, or the open tail. The key comes
-    /// from `StreamingProsePipeline` and is positional, so the first part, and every sealed part
-    /// before it, stays mounted from the first streamed frame through settle.
+    /// One rendered part of the message: a sealed head part, or the open tail. The key is where
+    /// the part starts (or `tail`), so settling keeps every part mounted: the head keys stay and
+    /// the tail is re-rendered as the final part instead of collapsing to one `whole` part.
     private struct StreamPart {
         let key: String
         let refs: [PieceRef]
