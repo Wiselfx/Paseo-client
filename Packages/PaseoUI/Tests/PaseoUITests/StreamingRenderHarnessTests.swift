@@ -168,7 +168,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
         let reply = Self.makeReply(bytes: targetBytes)
         // Each scenario gets its own cache namespace. Both replies share the same seeded prefix,
         // so a shared key would let the 2 KB run warm the 20 KB run and report zero parse calls.
-        let home = "streaming-harness/\(name)"
+        let home = "streaming-harness-\(targetBytes)"
         var pipeline = StreamingProsePipeline()
         // What the view's per-part cache holds: a part is rendered again only when its text moves.
         var partTextByKey: [String: String] = [:]
