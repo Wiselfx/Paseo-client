@@ -21,6 +21,9 @@ extension LiveHostSuite {
         var readyHost: LiveHostConnection?
         for _ in 0..<6 {
             let candidate = try await LiveHostConnection.open()
+            try await liveHostWait(for: "the session to connect", timeout: .seconds(15)) {
+                candidate.session.serverInfo != nil
+            }
             if candidate.session.canStartDictation {
                 readyHost = candidate
                 break

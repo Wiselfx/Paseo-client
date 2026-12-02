@@ -7,18 +7,21 @@ in the tests.
 
 ## What it covers
 
-| Suite | Proves |
+All tests are members of the single serialized `LiveHostSuite` (declared in
+`LiveHostSupport.swift`, tests in extensions beside it).
+
+| File | Proves |
 | --- | --- |
-| `LiveHostConnectionTests` | WebSocket hello with the local credential, `server_info` decoding (version, protocol, features), project/workspace directory subscription, project add + local workspace create. |
-| `LiveHostWorkspaceTests` | `file_explorer_request` directory listing in a temp git repo; terminal create/attach/input/echo/kill through `TerminalsStore`. |
-| `LiveHostAgentTests` | Provider catalogue, agent create with the keyless `mock` provider, `ConversationStore.send`, a live assistant reply, archive. |
-| `LiveHostDictationTests` | 16 kHz PCM fixture → `DictationStreamSender` → daemon local speech model → final transcript. Runs only when the model is available. |
+| `LiveHostConnectionTests.swift` | WebSocket hello with the local credential, `server_info` decoding (version, protocol, features), project/workspace directory subscription, project add + local workspace create. |
+| `LiveHostWorkspaceTests.swift` | `file_explorer_request` directory listing in a temp git repo; terminal create/attach/input/echo/kill through `TerminalsStore`. |
+| `LiveHostAgentTests.swift` | Provider catalogue, agent create with the keyless `mock` provider, `ConversationStore.send`, a live assistant reply, archive. |
+| `LiveHostDictationTests.swift` | 16 kHz PCM fixture → `DictationStreamSender` → daemon local speech model → final transcript. Runs only when the model is available. |
 
 The keyless agent provider is the daemon's development-only `mock` provider. The workflow sets
 `PASEO_NODE_ENV=development` to register it, so no API key or provider binary is needed.
 Dictation uses the local `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` model; the workflow caches
-the model directory and skips the dictation suite (`PASEO_LIVE_TEST_DICTATION=0`) if the download
-is unavailable.
+the model directory and disables the dictation test (`PASEO_LIVE_TEST_DICTATION=0`) if the
+download is unavailable.
 
 ## Running locally
 
@@ -44,8 +47,8 @@ PASEO_LIVE_TEST_DICTATION=1 \
 swift test --package-path Packages/PaseoCore --filter LiveHost
 ```
 
-Without `PASEO_LIVE_TEST_URL` / `PASEO_LIVE_TEST_CREDENTIAL` the suites are disabled, so
-`core-tests.yml` and a plain `swift test` skip them.
+Without `PASEO_LIVE_TEST_URL` / `PASEO_LIVE_TEST_CREDENTIAL` the suite is disabled, so
+`core-tests.yml` and a plain `swift test` skip it.
 
 ## Adding a test
 
