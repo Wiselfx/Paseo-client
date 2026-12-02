@@ -8,6 +8,13 @@ name: Live host
 # Manual run: gh workflow run live-host.yml --ref <branch>
 on:
   workflow_dispatch:
+    inputs:
+      allow_missing_dictation:
+        description: >-
+          Pass even if the local speech model is unavailable (skips dictation coverage).
+          Use only when a model-download outage is already understood.
+        type: boolean
+        default: false
   push:
     branches: ['feature/**', 'ci/**']
 
@@ -70,6 +77,10 @@ jobs:
       # One step: a background process started in an earlier step is not reliably alive in the
       # next one on hosted runners.
       - name: Run the live tests against a real daemon
+        env:
+          # Dictation is part of the regression net, so a missing model fails the job. Only an
+          # explicit workflow_dispatch opt-out lets the run pass without it.
+          ALLOW_MISSING_DICTATION: ${{ inputs.allow_missing_dictation || false }}
         run: |
           set -euo pipefail
           NPM_PREFIX="$RUNNER_TEMP/live-host-npm"
@@ -124,29 +135,43 @@ jobs:
           CREDENTIAL=$(tr -d '\n' < "$PASEO_LIVE_HOME/local-credential")
           test -n "$CREDENTIAL"
 
-          # Dictation is optional: gate the suite on the local model actually being usable so a
-          # transient download failure does not fail the whole live-host job.
+          # Dictation is optional infrastructure, not an optional check: when the model is not
+          # ready the job fails unless the run explicitly opted out. A cached model is already
+          # extracted before the daemon starts, and the daemon returns early without logging a
+          # download for an installed model, so poll the files themselves (extraction renames
+          # into place, so presence is reliable) instead of waiting for "Model download completed".
+          MODEL_DIR="$PASEO_LIVE_MODELS/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+          model_ready() {
+            [ -f "$MODEL_DIR/encoder.int8.onnx" ] \
+              && [ -f "$MODEL_DIR/decoder.int8.onnx" ] \
+              && [ -f "$MODEL_DIR/joiner.int8.onnx" ] \
+              && [ -f "$MODEL_DIR/tokens.txt" ]
+          }
           DICTATION=0
+          DICTATION_REASON="the local speech model did not become ready within 240 s"
           for _ in $(seq 1 240); do
-            if grep -q '"msg":"Model download completed"' "$PASEO_LIVE_LOG"; then
+            if model_ready; then
               DICTATION=1
               break
             fi
-            if grep -q '"msg":"Model download failed"' "$PASEO_LIVE_LOG"; then break; fi
+            if grep -q '"msg":"Model download failed"' "$PASEO_LIVE_LOG"; then
+              DICTATION_REASON="the daemon failed to download the local speech model"
+              break
+            fi
             sleep 1
           done
-          MODEL_DIR="$PASEO_LIVE_MODELS/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
-          if [ -f "$MODEL_DIR/encoder.int8.onnx" ] \
-            && [ -f "$MODEL_DIR/decoder.int8.onnx" ] \
-            && [ -f "$MODEL_DIR/joiner.int8.onnx" ] \
-            && [ -f "$MODEL_DIR/tokens.txt" ]; then
-            DICTATION=1
-          fi
           if [ "$DICTATION" = 1 ]; then
-            # Give reconciliation a moment to mark the capability ready before clients connect.
-            sleep 3
+            echo "dictation=1"
+          else
+            echo "dictation=0 ($DICTATION_REASON)"
+            echo "::warning title=Dictation coverage skipped::$DICTATION_REASON"
+            if [ "$ALLOW_MISSING_DICTATION" = "true" ]; then
+              echo "Continuing without dictation coverage (allow_missing_dictation=true)."
+            else
+              echo "::error title=Dictation coverage skipped::$DICTATION_REASON. The run failed so the voice regression net cannot silently disappear; re-run with allow_missing_dictation=true only if the outage is understood."
+              exit 1
+            fi
           fi
-          echo "dictation=$DICTATION"
 
           export PASEO_LIVE_TEST_URL="ws://$LISTEN/ws"
           export PASEO_LIVE_TEST_CREDENTIAL="$CREDENTIAL"

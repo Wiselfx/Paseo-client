@@ -20,8 +20,11 @@ All tests are members of the single serialized `LiveHostSuite` (declared in
 The keyless agent provider is the daemon's development-only `mock` provider. The workflow sets
 `PASEO_NODE_ENV=development` to register it, so no API key or provider binary is needed.
 Dictation uses the local `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` model; the workflow caches
-the model directory and disables the dictation test (`PASEO_LIVE_TEST_DICTATION=0`) if the
-download is unavailable.
+the model directory and waits for the extracted model files (which works for both a fresh
+download and a cache hit). If the model cannot be fetched, the job **fails** with a warning
+annotation rather than silently dropping dictation coverage. To let a `workflow_dispatch` run pass
+without dictation during a known model-download outage, pass `allow_missing_dictation=true`; that
+opt-out does not exist for push runs.
 
 ## What it has caught
 
@@ -40,12 +43,21 @@ test resource. To replace it, generate 16 kHz mono PCM16 and pick a phrase the l
 `parakeet-tdt-0.6b-v2-int8` model transcribes reliably; assert on a few words, not exact
 punctuation.
 
+## Known gaps
+
+- A daemon that finishes reconciling the speech model after a client's hello leaves that
+  client's `canStartDictation` false until it reconnects. The dictation test works around this by
+  retrying the handshake; the client should refresh the capability instead. This is a follow-up
+  for the voice lane, not a test-side workaround to keep indefinitely.
+
 ## Running locally
 
 There is no local Swift toolchain in the main checkout; use CI:
 
 ```
 gh workflow run live-host.yml --ref <branch>
+# Only during a known model-download outage; skips dictation coverage:
+gh workflow run live-host.yml --ref <branch> -f allow_missing_dictation=true
 gh run watch <id> --exit-status
 ```
 
