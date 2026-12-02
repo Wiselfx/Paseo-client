@@ -26,7 +26,7 @@ import Testing
     }
 
     @Test func aFocusedVisibleTerminalClaims() {
-        let step = resolve(.empty, readiness: readiness())
+        let step = resolve(TerminalPaletteSync.empty, readiness: readiness())
         #expect(step.shouldSend)
         #expect(step.intent == .claim)
         #expect(step.state.claimed)
@@ -34,14 +34,14 @@ import Testing
     }
 
     @Test func anAlreadyClaimedPaletteIsNotSentAgain() {
-        let first = resolve(.empty, readiness: readiness())
+        let first = resolve(TerminalPaletteSync.empty, readiness: readiness())
         let second = resolve(first.state, readiness: readiness())
         #expect(!second.shouldSend)
         #expect(second.intent == .claim)
     }
 
     @Test func aThemeChangeClaimsTheNewPalette() {
-        let first = resolve(.empty, readiness: readiness())
+        let first = resolve(TerminalPaletteSync.empty, readiness: readiness())
         let changed = resolve(first.state, palette: "fg2|bg2|cur2", readiness: readiness())
         #expect(changed.shouldSend)
         #expect(changed.intent == .claim)
@@ -49,14 +49,14 @@ import Testing
     }
 
     @Test func aForceClaimSendsTheSamePaletteAgain() {
-        let first = resolve(.empty, readiness: readiness())
+        let first = resolve(TerminalPaletteSync.empty, readiness: readiness())
         let forced = resolve(first.state, force: true, readiness: readiness())
         #expect(forced.shouldSend)
         #expect(forced.intent == .claim)
     }
 
     @Test func anotherVisibleViewerUpdatesTheTheme() {
-        let first = resolve(.empty, readiness: readiness())
+        let first = resolve(TerminalPaletteSync.empty, readiness: readiness())
         let background = resolve(
             first.state, palette: "fg2|bg2|cur2",
             readiness: readiness(visible: false, focused: false))
@@ -67,25 +67,25 @@ import Testing
 
     @Test func anUnclaimedViewerDoesNotUpdate() {
         let step = resolve(
-            .empty, readiness: readiness(visible: false, focused: false))
+            TerminalPaletteSync.empty, readiness: readiness(visible: false, focused: false))
         #expect(!step.shouldSend)
         #expect(step.intent == .update)
     }
 
     @Test func anOldHostNeverReceivesTheMessage() {
-        let step = resolve(.empty, supported: false, readiness: readiness())
+        let step = resolve(TerminalPaletteSync.empty, supported: false, readiness: readiness())
         #expect(!step.shouldSend)
         #expect(step.state == TerminalPaletteSync.empty)
     }
 
     @Test func aDisconnectedViewerNeverReceivesTheMessage() {
-        let step = resolve(.empty, readiness: readiness(connected: false))
+        let step = resolve(TerminalPaletteSync.empty, readiness: readiness(connected: false))
         #expect(!step.shouldSend)
         #expect(step.state == TerminalPaletteSync.empty)
     }
 
     @Test func switchingTerminalsClaimsForTheNewOne() {
-        let first = resolve(.empty, terminal: "t1", readiness: readiness())
+        let first = resolve(TerminalPaletteSync.empty, terminal: "t1", readiness: readiness())
         let switched = resolve(first.state, terminal: "t2", readiness: readiness())
         #expect(switched.shouldSend)
         #expect(switched.intent == .claim)
