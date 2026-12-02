@@ -50,12 +50,29 @@
                 document: .init(source: source), theme: theme, isStreaming: isStreaming,
                 onAction: onAction)
         }
+        /// Whether a rendered interaction reaches the host. A link whose destination is still
+        /// streaming is styled but inert until its destination closes.
+        static func forwards(_ action: MarkdownAction) -> Bool {
+            if case .openLink(let url) = action,
+                url.scheme?.lowercased() == StreamingMarkdownStabilizer.pendingLinkScheme
+            {
+                return false
+            }
+            return true
+        }
+
         public var body: some View {
             let _ = PaseoPerf.body("Markdown")
+            // A link whose destination is still streaming is styled by the stabilizer but must
+            // not open anything until its destination closes (upstream `PENDING_MARKDOWN_LINK`).
+            let forward: (MarkdownAction) -> Void = { action in
+                guard Self.forwards(action) else { return }
+                onAction(action)
+            }
             MarkdownBlockList(
                 blocks: document.blocks, path: "",
                 context: MarkdownRenderContext(
-                    theme: theme, isStreaming: isStreaming, onAction: onAction,
+                    theme: theme, isStreaming: isStreaming, onAction: forward,
                     imageContent: imageContent, codeContent: codeContent,
                     unsupportedContent: unsupportedContent, tableVersions: document.tableVersions)
             )
@@ -64,9 +81,9 @@
                 \.openURL,
                 OpenURLAction { url in
                     if let local = MarkdownAction.decodePresentationURL(url) {
-                        onAction(local)
+                        forward(local)
                     } else {
-                        onAction(.openLink(url))
+                        forward(.openLink(url))
                     }
                     return .handled
                 })

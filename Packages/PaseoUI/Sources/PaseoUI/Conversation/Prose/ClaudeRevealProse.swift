@@ -51,13 +51,30 @@ struct ClaudeRevealProse: View {
     /// frame, so a burst catches up faster instead of jumping (upstream `text-reveal.ts`).
     /// After the turn ends the backlog keeps draining (`finishing`). The store keeps the full text.
     private func paintedSource(markdown: String, isLive: Bool, paced: TextRevealState?) -> String {
+        let painted: String
         if isLive, let paced {
-            return TextReveal.visibleText(paced, streaming: isStreaming)
+            painted = TextReveal.visibleText(paced, streaming: isStreaming)
+        } else if isStreaming {
+            painted = TextReveal.trimmedForStreaming(markdown)
+        } else {
+            return markdown
         }
-        if isStreaming {
-            return TextReveal.trimmedForStreaming(markdown)
+        // Only the streaming text is stabilized: a finished reply renders exactly as history
+        // does, even while a drained backlog is still being painted.
+        return isStreaming ? stabilized(painted) : painted
+    }
+
+    /// Stabilize the streaming frame (upstream `streaming-stabilize.ts`): close half-written
+    /// inline syntax and withhold incomplete block prefixes so nothing flashes as raw text.
+    /// Memoized because a body pass can run again for the same painted frame.
+    private func stabilized(_ text: String) -> String {
+        if memo.stabilizedSource == text, let stabilized = memo.stabilizedText {
+            return stabilized
         }
-        return markdown
+        let stabilized = memo.stabilizer.stabilize(text)
+        memo.stabilizedSource = text
+        memo.stabilizedText = stabilized
+        return stabilized
     }
 
     private struct PieceRef {
@@ -98,6 +115,12 @@ struct ClaudeRevealProse: View {
         var tailHome: String?
         var tailReferences: InlineReferenceContext?
         var tailDocument: MarkdownDocumentModel?
+        /// Completed-line fence state, so a streaming frame only stabilizes the active tail.
+        var stabilizer = StreamingMarkdownStabilizer()
+        /// The last stabilized text, so a body that runs again at the same frame does not
+        /// stabilize the same prefix twice.
+        var stabilizedSource: String?
+        var stabilizedText: String?
     }
     @State private var memo = PieceMemo()
 
