@@ -16,23 +16,21 @@ struct SchedulesHost: Identifiable {
     let session: HostSession
     /// This device's icon and colour for the host; the default resolves when none is saved.
     var appearance: HostAppearance
-    /// The host's connection state when the picker was built, read from its session.
-    var connectionStatus: HostConnectionStatus
-    /// The daemon's detected machine kind, when the handshake reported one.
-    var detectedMachineKind: String?
+    /// The host's live connection state, read from the session so the dot follows a reconnect.
+    @MainActor var connectionStatus: HostConnectionStatus {
+        HostConnectionStatus(session.connection)
+    }
+    /// The daemon's detected machine kind, read live from the handshake.
+    @MainActor var detectedMachineKind: String? { session.serverInfo?.machineKind }
 
     init(
         id: String, label: String, session: HostSession,
-        appearance: HostAppearance = HostAppearance(),
-        connectionStatus: HostConnectionStatus = .offline,
-        detectedMachineKind: String? = nil
+        appearance: HostAppearance = HostAppearance()
     ) {
         self.id = id
         self.label = label
         self.session = session
         self.appearance = appearance
-        self.connectionStatus = connectionStatus
-        self.detectedMachineKind = detectedMachineKind
     }
 
     /// The one-host case. The label never appears on screen while a single host is listed, but
@@ -42,9 +40,7 @@ struct SchedulesHost: Identifiable {
         self.init(
             id: session.serverInfo?.serverId ?? "current",
             label: session.serverInfo?.hostname ?? "This host",
-            session: session,
-            connectionStatus: HostConnectionStatus(session.connection),
-            detectedMachineKind: session.serverInfo?.machineKind)
+            session: session)
     }
 }
 #endif

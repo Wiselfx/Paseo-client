@@ -9,11 +9,17 @@ public struct FleetHost: Identifiable, Hashable, Sendable {
     public let id: UUID
     public var label: String
     public var serverID: String?
+    /// This device's icon, colour and badge for the host (upstream keeps it on the profile).
+    public var appearance: HostAppearance
 
-    public init(id: UUID, label: String, serverID: String? = nil) {
+    public init(
+        id: UUID, label: String, serverID: String? = nil,
+        appearance: HostAppearance = HostAppearance()
+    ) {
         self.id = id
         self.label = label
         self.serverID = serverID
+        self.appearance = appearance
     }
 }
 
@@ -167,7 +173,7 @@ public final class HostFleet {
     /// so it wins and any other host for that daemon is detached first.
     public func attach(
         _ session: HostSession, id: UUID, label: String, serverID: String?,
-        asPrimary: Bool
+        asPrimary: Bool, appearance: HostAppearance = HostAppearance()
     ) {
         if let serverID {
             for other in hosts
@@ -181,8 +187,10 @@ public final class HostFleet {
         if let index = hosts.firstIndex(where: { $0.id == id }) {
             hosts[index].label = label
             if let serverID { hosts[index].serverID = serverID }
+            hosts[index].appearance = appearance
         } else {
-            hosts.append(FleetHost(id: id, label: label, serverID: serverID))
+            hosts.append(
+                FleetHost(id: id, label: label, serverID: serverID, appearance: appearance))
         }
         sessions[id] = session
         connectionErrors[id] = nil
@@ -191,10 +199,14 @@ public final class HostFleet {
         }
     }
 
-    public func updateHost(id: UUID, label: String? = nil, serverID: String? = nil) {
+    public func updateHost(
+        id: UUID, label: String? = nil, serverID: String? = nil,
+        appearance: HostAppearance? = nil
+    ) {
         guard let index = hosts.firstIndex(where: { $0.id == id }) else { return }
         if let label { hosts[index].label = label }
         if let serverID { hosts[index].serverID = serverID }
+        if let appearance { hosts[index].appearance = appearance }
     }
 
     /// Removes a host. When it was primary, the next host in display order becomes primary.
