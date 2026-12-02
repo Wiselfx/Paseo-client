@@ -347,13 +347,13 @@ private struct PluginFeaturedCard: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: Radius.md))
         }
-        .buttonStyle(.plain)
-        .simultaneousGesture(TapGesture().onEnded { warmDetail() })
+        .buttonStyle(PressInWarmStyle(warm: warmDetail))
         .accessibilityElement(children: .combine)
         .accessibilityLabel([text.name, text.description, meta].joined(separator: ". "))
     }
 
-    /// Warm the overview on press so the listing page opens with it ready (d131b54230).
+    /// Warm the overview on press-in (d131b54230), so the request starts before the listing page
+    /// pushes and its own `onAppear` load can join the in-flight one instead of starting late.
     private func warmDetail() {
         Task { await session.pluginCatalog.loadDetail(id: listing.id) }
     }
@@ -586,18 +586,17 @@ private struct PluginListingRow: View {
                 .frame(minHeight: Metrics.hitSize)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressInWarmStyle(warm: warmDetail))
             .accessibilityIdentifier("settings.plugins.open.\(listing.id)")
             trailingControl
                 .padding(.trailing, Space.lg)
         }
-        .simultaneousGesture(TapGesture().onEnded { warmDetail() })
         .panelRow()
     }
 
-    /// Warm the overview on press so the listing page opens with it ready (d131b54230). The
-    /// catalog de-duplicates, so a press followed by the page's own `loadDetail` sends one
-    /// `plugin.registry.get`.
+    /// Warm the overview on press-in (d131b54230), so the request starts before the listing page
+    /// pushes. The catalog de-duplicates, so a press followed by the page's own `loadDetail`
+    /// sends one `plugin.registry.get`.
     private func warmDetail() {
         Task { await session.pluginCatalog.loadDetail(id: listing.id) }
     }

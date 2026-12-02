@@ -1,10 +1,11 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// The overview's place while a listing's README loads (d131b54230). Document-proportioned line
-/// bars reserve roughly the height of a typical README, so the Details section below does not
-/// jump when the text arrives. The loaded overview keeps the same minimum height, so a short
-/// README fills the slot instead of pulling Details up.
+/// The overview's place while a listing's README loads (d131b54230). The overview is the page's
+/// last section, below Details, because a README can be many screens tall and no fixed placeholder
+/// can match it; nothing below it can move when it arrives. The document-proportioned bars make
+/// the wait legible, and `minimumHeight` keeps a short README from shrinking the page's bottom
+/// (which would move a reader who is already scrolled to the end).
 struct PluginOverviewSkeleton: View {
     static let minimumHeight: CGFloat = 200
 
