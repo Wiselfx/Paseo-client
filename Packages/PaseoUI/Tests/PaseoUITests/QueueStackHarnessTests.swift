@@ -18,11 +18,38 @@ final class QueueStackHarnessTests: XCTestCase {
         let description: String
     }
 
+    /// The laid-out height of the production queue stack, written by `onGeometryChange` because
+    /// the root hosting view always fills the window and cannot report its child's height.
+    private final class HeightBox {
+        var value: CGFloat = 0
+    }
+
+    /// The production queue stack in the same top-anchored column the composer uses, with an
+    /// inert probe on the stack itself.
+    private struct MeasuredQueueStack: View {
+        let controller: ChatController
+        let height: HeightBox
+
+        var body: some View {
+            VStack(spacing: 0) {
+                ComposerQueueStack(
+                    controller: controller, focused: .constant(true), sendBehavior: .steer)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { value in
+                        height.value = value
+                    }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
     private struct HostedQueue {
-        let host: UIHostingController<ComposerQueueStack>
+        let host: UIHostingController<MeasuredQueueStack>
         let window: UIWindow
         let controller: ChatController
         let store: ConversationStore
+        let height: HeightBox
     }
 
     // MARK: Long host queue
@@ -49,8 +76,7 @@ final class QueueStackHarnessTests: XCTestCase {
         }
         let compactCap = Double(QueueHeightCap.compact)
         let measured = Double(rowsScroll.bounds.height)
-        let totalHeight = Double(hosted.host.sizeThatFits(
-            in: CGSize(width: 393, height: 2000)).height)
+        let totalHeight = Double(hosted.height.value)
 
         let report = """
             # Queue stack harness — long host queue
@@ -79,10 +105,8 @@ final class QueueStackHarnessTests: XCTestCase {
         let one = try await hostedHostQueue(Self.shortMessages(count: 1), held: false)
         let two = try await hostedHostQueue(Self.shortMessages(count: 2), held: false)
 
-        let oneHeight = Double(one.host.sizeThatFits(
-            in: CGSize(width: 393, height: 2000)).height)
-        let twoHeight = Double(two.host.sizeThatFits(
-            in: CGSize(width: 393, height: 2000)).height)
+        let oneHeight = Double(one.height.value)
+        let twoHeight = Double(two.height.value)
         let compactCap = Double(QueueHeightCap.compact)
 
         let report = """
@@ -153,10 +177,8 @@ final class QueueStackHarnessTests: XCTestCase {
         let one = try await hostedLegacyQueue(count: 1)
         let two = try await hostedLegacyQueue(count: 2)
 
-        let oneHeight = Double(one.host.sizeThatFits(
-            in: CGSize(width: 393, height: 2000)).height)
-        let twoHeight = Double(two.host.sizeThatFits(
-            in: CGSize(width: 393, height: 2000)).height)
+        let oneHeight = Double(one.height.value)
+        let twoHeight = Double(two.height.value)
         let compactCap = Double(QueueHeightCap.compact)
 
         let report = """
@@ -247,9 +269,9 @@ final class QueueStackHarnessTests: XCTestCase {
     private func hosted(
         controller: ChatController, store: ConversationStore
     ) async throws -> HostedQueue {
+        let height = HeightBox()
         let host = UIHostingController(
-            rootView: ComposerQueueStack(
-                controller: controller, focused: .constant(true), sendBehavior: .steer))
+            rootView: MeasuredQueueStack(controller: controller, height: height))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
         window.rootViewController = host
         window.traitOverrides.horizontalSizeClass = .compact
@@ -259,7 +281,14 @@ final class QueueStackHarnessTests: XCTestCase {
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
         host.view.layoutIfNeeded()
-        return HostedQueue(host: host, window: window, controller: controller, store: store)
+        var waited = 0
+        while height.value == 0, waited < 50 {
+            try await Task.sleep(for: .milliseconds(10))
+            host.view.layoutIfNeeded()
+            waited += 1
+        }
+        return HostedQueue(
+            host: host, window: window, controller: controller, store: store, height: height)
     }
 
     private static func shortMessages(count: Int) -> [QueuedAgentMessage] {
