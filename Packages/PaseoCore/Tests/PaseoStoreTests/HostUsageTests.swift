@@ -24,6 +24,19 @@ struct HostUsageTests {
             ServerInfo.self, from: JSONSerialization.data(withJSONObject: object))
     }
 
+    /// A modern response that streams no reports; the store still finishes `.ready`.
+    private nonisolated static func emptyResponse() throws -> UsageListReportsResponse {
+        let raw = try JSONSerialization.data(withJSONObject: [
+            "type": "session",
+            "message": [
+                "type": "usage.list_reports.response",
+                "payload": ["requestId": "r", "error": NSNull()],
+            ],
+        ])
+        return try JSONDecoder().decode(
+            SessionPayloadEnvelope<UsageListReportsResponse>.self, from: raw).payload
+    }
+
     private func makeStore(
         features: [String: Bool] = ["usageSources": true, "providerUsageList": true],
         configEnabled: Bool = true
@@ -156,6 +169,47 @@ struct HostUsageTests {
         #expect(store.reports.isEmpty)
     }
 
+    @Test func aPolicyRefusalMovesThePollClockForward() async throws {
+        let (store, client) = try makeStore()
+        // A successful load with no reports leaves `reportsUpdatedAt` nil, so only the attempt
+        // clock can move the schedule.
+        client.on(UsageListReportsRequest.self) { _ in try Self.emptyResponse() }
+        let firstLoad = await store.load()
+        #expect(firstLoad)
+        let first = try #require(store.lastPollUpdatedAt)
+
+        client.on(GetDaemonConfigRequest.self) { _ in try Load.daemonConfig(enabled: false) }
+        let secondLoad = await store.load()
+        #expect(!secondLoad)
+
+        let second = try #require(store.lastPollUpdatedAt)
+        // The host answered, so the next poll waits the full interval instead of falling back to
+        // `nextPollDelay`'s one-second floor (the bug this pins).
+        #expect(second > first)
+        #expect(
+            UsageModel.nextPollDelay(
+                reports: store.reports, updatedAt: second, now: second,
+                interval: HostUsageStore.automaticPollInterval,
+                errorInterval: HostUsageStore.failedReportPollInterval)
+                == HostUsageStore.automaticPollInterval)
+    }
+
+    @Test func aTargetedRefreshDoesNotPostponeTheHostPoll() async throws {
+        let (store, client) = try makeStore()
+        client.on(UsageListReportsRequest.self) { _ in try Self.emptyResponse() }
+        let firstLoad = await store.load()
+        #expect(firstLoad)
+        let attempt = try #require(store.lastAttemptAt)
+        let loaded = try #require(store.lastLoadedAt)
+
+        // A card's own Refresh asks only for its account; the host-wide schedule keeps counting
+        // from the last full load.
+        let refresh = await store.load(forceRefresh: true, reportIds: ["claude"])
+        #expect(refresh)
+        #expect(store.lastAttemptAt == attempt)
+        #expect(store.lastLoadedAt == loaded)
+    }
+
     @Test func thePollScheduleCountsFromTheLastUpdateAndRetriesFailuresSooner() {
         let report = UsageReportEntry(
             id: "a", fetchedAt: "2026-12-01T00:00:00.000Z", sourceId: "claude",
@@ -181,5 +235,26 @@ struct HostUsageTests {
             UsageModel.nextPollDelay(
                 reports: [report], updatedAt: nil, now: updatedAt,
                 interval: interval, errorInterval: errorInterval) == 300)
+    }
+
+    @Test func hidingAndShowingTheFooterKeepsThePollSchedule() {
+        let updatedAt = Date(timeIntervalSince1970: 1_000)
+        let interval = HostUsageStore.automaticPollInterval
+        let errorInterval = HostUsageStore.failedReportPollInterval
+
+        func delay(at seconds: TimeInterval) -> TimeInterval {
+            UsageModel.nextPollDelay(
+                reports: [], updatedAt: updatedAt,
+                now: updatedAt.addingTimeInterval(seconds),
+                interval: interval, errorInterval: errorInterval)
+        }
+
+        // The footer is shown 120 s after the last update: 180 s remain.
+        #expect(delay(at: 120) == 180)
+        // It is hidden for 80 s and shown again: the wait continues from the update, not the
+        // moment the footer came back, so only 100 s remain.
+        #expect(delay(at: 200) == 100)
+        // The schedule never goes negative; it floors at one second.
+        #expect(delay(at: 300) == 1)
     }
 }

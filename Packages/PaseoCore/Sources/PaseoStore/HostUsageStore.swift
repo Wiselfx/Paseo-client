@@ -38,9 +38,10 @@ public final class HostUsageStore {
     /// (H4 §2). A failed load (transport, correlation, timeout) never moves it, so a failure is
     /// retried the next time the drawer opens.
     public private(set) var lastLoadedAt: Date?
-    /// When a load last finished, successful or not. The poll schedule counts from here as well,
-    /// so a failed request cannot produce a tight retry loop; upstream's
-    /// `max(dataUpdatedAt, errorUpdatedAt)` (queries.ts `pollDelay`).
+    /// When a host-wide load last finished, successful or not. The poll schedule counts from here
+    /// as well, so a failed request cannot produce a tight retry loop; upstream's
+    /// `max(dataUpdatedAt, errorUpdatedAt)` (queries.ts `pollDelay`). A targeted card refresh does
+    /// not move it: it must not postpone the poll that covers the other accounts.
     public private(set) var lastAttemptAt: Date?
     /// When the reports themselves last changed, or nil if none arrived. Pushed updates never
     /// move it: a push for one source must not postpone the poll of the others.
@@ -90,10 +91,15 @@ public final class HostUsageStore {
     }
 
     private let client: any DaemonClient
-    private var pendingReports: PendingLoad?
+    /// In-flight loads keyed by their `requestId`. A card's targeted refresh can overlap the
+    /// host-wide poll, and each load must settle against the reports it asked for; one shared
+    /// slot would drop the other load's streamed updates.
+    private var pendingReports: [String: PendingLoad] = [:]
+    /// Counts every load that starts. A load that saw another one start before it finished merges
+    /// instead of settling, so it never drops the other load's accounts.
+    private var loadCount = 0
 
     private struct PendingLoad {
-        let requestId: String
         var reports: [UsageReportEntry] = []
     }
 
@@ -108,6 +114,16 @@ public final class HostUsageStore {
     /// on success.
     @discardableResult
     public func load(forceRefresh: Bool = false, reportIds: [String]? = nil) async -> Bool {
+        // A card's targeted refresh is not a host-wide question: it must not postpone the poll
+        // that covers the other accounts. Every full load, including the host's policy saying
+        // "usage is off" and the unsupported guard, is a finished attempt, so the poll schedule
+        // always counts from here (upstream `max(dataUpdatedAt, errorUpdatedAt)`).
+        let movesHostSchedule = reportIds == nil
+        loadCount += 1
+        let loadGeneration = loadCount
+        defer {
+            if movesHostSchedule { lastAttemptAt = Date() }
+        }
         guard isSupported else {
             phase = .failed(Self.unsupportedMessage)
             return false
@@ -127,7 +143,7 @@ public final class HostUsageStore {
                 phase = .failed("Usage is off on this host. Ask the daemon to turn it on.")
                 // The host answered the question. The throttle applies, so opening the drawer does
                 // not re-ask a policy that changes on the host's own schedule.
-                lastLoadedAt = Date()
+                if movesHostSchedule { lastLoadedAt = Date() }
                 return false
             }
         } else {
@@ -140,8 +156,7 @@ public final class HostUsageStore {
         } else {
             await legacyReports()
         }
-        lastAttemptAt = Date()
-        if phase == .ready { lastLoadedAt = Date() }
+        if phase == .ready, movesHostSchedule { lastLoadedAt = Date() }
         return phase == .ready
     }
 
@@ -183,14 +198,16 @@ public final class HostUsageStore {
     }
 
     private func handleStreamedUpdate(_ raw: Data) {
-        guard let pending = pendingReports,
+        guard
             let update = try? JSONDecoder().decode(
                 SessionPayloadEnvelope<UsageListReportsUpdate>.self, from: raw).payload,
-            update.requestId == pending.requestId
+            var pending = pendingReports[update.requestId]
         else { return }
         // The streamed list is what the response settles against; the display is updated as it
-        // arrives so a slow source never holds back the others.
-        pendingReports?.reports.append(update.report)
+        // arrives so a slow source never holds back the others. Each load accumulates under its
+        // own request id, so a card refresh cannot steal a concurrently polling load's updates.
+        pending.reports.append(update.report)
+        pendingReports[update.requestId] = pending
         setReports(UsageModel.upsertReport(reports, update.report))
         // Upstream's view is ready as soon as it has data, while the request keeps streaming
         // (model.ts:131-133).
@@ -218,19 +235,23 @@ public final class HostUsageStore {
         request.requestId = UUID().uuidString
         request.forceRefresh = forceRefresh
         request.reportIds = reportIds
-        pendingReports = PendingLoad(requestId: request.requestId)
-        defer { pendingReports = nil }
+        let requestId = request.requestId
+        pendingReports[requestId] = PendingLoad()
+        defer { pendingReports[requestId] = nil }
 
         do {
             let response = try await client.send(request)
-            let finished = pendingReports?.reports ?? []
+            let finished = pendingReports[requestId]?.reports ?? []
             // The finished list is in fetch-completion order, which can change on every refresh;
             // settle keeps what is on screen in place, drops what the host no longer has, and
             // keeps whichever copy of a report was fetched later (model.ts:80-99).
             // A targeted Refresh streams only the reports it asked for, so it must merge into the
             // list rather than settle against it: settling would drop every other account. A
             // host-wide list is in fetch-completion order and settles as before.
-            if reportIds != nil {
+            let overlappedAnotherLoad = loadCount != loadGeneration
+            if reportIds != nil || overlappedAnotherLoad {
+                // A targeted refresher (or a poll overlapping one) owns only the reports it
+                // asked for; settling would drop the other load's accounts.
                 var next = reports
                 for report in finished { next = UsageModel.upsertReport(next, report) }
                 setReports(next)

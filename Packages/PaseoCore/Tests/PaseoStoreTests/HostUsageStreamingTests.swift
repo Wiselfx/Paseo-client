@@ -6,6 +6,22 @@ import Testing
 
 @testable import PaseoStore
 
+/// Lets two concurrent loads meet inside their request handlers before either answers.
+private actor Gate {
+    private var opened: Set<String> = []
+    private var waiters: [String: CheckedContinuation<Void, Never>] = [:]
+
+    func open(_ name: String) {
+        opened.insert(name)
+        waiters.removeValue(forKey: name)?.resume()
+    }
+
+    func wait(_ name: String) async {
+        if opened.contains(name) { return }
+        await withCheckedContinuation { waiters[name] = $0 }
+    }
+}
+
 /// A test-local box, so a handler that runs off the main actor can leave a value behind.
 private final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -78,6 +94,56 @@ struct HostUsageStreamingTests {
         return try JSONDecoder().decode(
             SessionPayloadEnvelope<UsageListReportsResponse>.self,
             from: try JSONSerialization.data(withJSONObject: object)).payload
+    }
+
+    private nonisolated static func emptyResponse() throws -> UsageListReportsResponse {
+        let raw = try JSONSerialization.data(withJSONObject: [
+            "type": "session",
+            "message": [
+                "type": "usage.list_reports.response",
+                "payload": ["requestId": "r", "error": NSNull()],
+            ],
+        ])
+        return try JSONDecoder().decode(
+            SessionPayloadEnvelope<UsageListReportsResponse>.self, from: raw).payload
+    }
+
+    /// A card refresh and the host-wide poll can overlap. Each load keeps its own streamed
+    /// reports, so neither load's response may drop the other load's account.
+    @Test func overlappingLoadsKeepEachOthersStreamedReports() async throws {
+        let (store, client) = try makeStore()
+        let claude = try Fixture.usageReportAvailable()
+        let copilot = try Fixture.usageReportSecond()
+        let gate = Gate()
+
+        client.on(UsageListReportsRequest.self) { request in
+            if request.reportIds == ["a"] {
+                await gate.open("a")
+                await gate.wait("b")
+                await MainActor.run {
+                    store.handle(
+                        messageType: "usage.list_reports.update",
+                        raw: try! Self.update(claude, requestId: request.requestId))
+                }
+            } else {
+                await gate.open("b")
+                await gate.wait("a")
+                await MainActor.run {
+                    store.handle(
+                        messageType: "usage.list_reports.update",
+                        raw: try! Self.update(copilot, requestId: request.requestId))
+                }
+            }
+            return try Self.emptyResponse()
+        }
+
+        async let first = store.load(forceRefresh: true, reportIds: ["a"])
+        async let second = store.load(forceRefresh: true, reportIds: ["b"])
+        let (firstOK, secondOK) = await (first, second)
+        #expect(firstOK)
+        #expect(secondOK)
+        #expect(store.reports.count == 2)
+        #expect(Set(store.reports.map(\.sourceId)) == ["claude", "copilot"])
     }
 
     @Test func aStreamedReportIsOnScreenBeforeTheResponseArrives() async throws {
