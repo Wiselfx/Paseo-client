@@ -98,7 +98,7 @@ final class StreamingPCMConverter {
             return nil
         }
         let capacity = AVAudioFrameCount(
-            max(1, (outputFormat.sampleRate * 0.25).rounded(.up)))
+            max(1.0, (outputFormat.sampleRate * 0.25).rounded(.up)))
         guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity)
         else { return nil }
         let status = converter.convert(

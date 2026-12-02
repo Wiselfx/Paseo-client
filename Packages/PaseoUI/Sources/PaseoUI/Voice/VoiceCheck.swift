@@ -160,7 +160,12 @@ final class VoiceCheck {
         if hadHost {
             lines.append("Chunks sent: \(sender?.sentChunkCount ?? 0)")
             lines.append("Last ack seq: \(sender?.lastAckSeq ?? -1)")
-            let timeout = sender?.lastFinishAcceptedTimeoutMs.map { String($0) } ?? "none"
+            let timeout: String
+            if let milliseconds = sender?.lastFinishAcceptedTimeoutMs {
+                timeout = String(milliseconds)
+            } else {
+                timeout = "none"
+            }
             lines.append("finish_accepted timeout: \(timeout) ms")
             if let wireError { lines.append("Wire error: \(wireError)") }
             lines.append("Transcript: "

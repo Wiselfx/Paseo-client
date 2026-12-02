@@ -26,7 +26,7 @@ public enum Fixture {
     }
 
     /// A non-JSON fixture (raw PCM, etc.) inside one area directory.
-    public static func rawData(_ name: String, extension ext: String, in area: String) throws -> Data {
+    public static func rawData(_ name: String, fileExtension ext: String, in area: String) throws -> Data {
         guard
             let url = Bundle.module.url(
                 forResource: name, withExtension: ext, subdirectory: "Fixtures/" + area)
@@ -40,7 +40,7 @@ public enum Fixture {
     /// 61,486 samples (the sentence "Testing paceo dictation, the quick brown fox jumps over
     /// the lazy dog.").
     public static func voicePCM() throws -> Data {
-        try rawData("fixture", extension: "pcm", in: "voice")
+        try rawData("fixture", fileExtension: "pcm", in: "voice")
     }
 
     /// Every `agent_stream` frame of one turn, in arrival order.

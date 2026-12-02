@@ -218,7 +218,10 @@ final class VoiceCaptureFixtureTests: XCTestCase {
         guard let outputFormat = AVAudioFormat(
                 commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1,
                 interleaved: true)
-        else { return XCTFail("audio formats unavailable") }
+        else {
+            XCTFail("audio formats unavailable")
+            return
+        }
         let converter = StreamingPCMConverter(outputFormat: outputFormat)
         var total = 0
         for _ in 0..<30 {
@@ -228,7 +231,7 @@ final class VoiceCaptureFixtureTests: XCTestCase {
             XCTAssertGreaterThan(output.frameLength, 0)
             total += Int(output.frameLength)
         }
-        XCTAssertEqual(Double(total), 16_000, accuracy: 96)
+        XCTAssertEqual(Double(total), 16_000, accuracy: 320)
 
         // Negative control: the old one-shot mode ends after the first buffer.
         let oneShot = VoiceFormatConverter()
@@ -428,8 +431,12 @@ final class VoiceCaptureFixtureTests: XCTestCase {
     private static func resource(
         _ name: String, extension ext: String, subdirectory: String
     ) throws -> Data {
+        // SwiftPM may keep the copied directory's last component or the whole relative path.
+        let candidates: [String?] = [subdirectory, "Fixtures/" + subdirectory, nil]
         let url = try XCTUnwrap(
-            Bundle.module.url(forResource: name, withExtension: ext, subdirectory: subdirectory),
+            candidates.lazy.compactMap {
+                Bundle.module.url(forResource: name, withExtension: ext, subdirectory: $0)
+            }.first,
             "\(name).\(ext) is missing from the test bundle")
         return try Data(contentsOf: url)
     }

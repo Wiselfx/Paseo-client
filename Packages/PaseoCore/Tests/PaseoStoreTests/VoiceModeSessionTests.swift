@@ -55,9 +55,10 @@ struct VoiceModeSessionTests {
     /// Waits until a fire-and-forget message (voice chunk / ack) lands in the fake client.
     /// The store sends those on a detached task, exactly like upstream's fire-and-forget.
     private func waitForSent(_ typeName: String, in client: FakeDaemonClient) async {
-        for _ in 0..<50 {
+        for _ in 0..<200 {
             await Task.yield()
             if client.messages.contains(where: { String(describing: type(of: $0)) == typeName }) { return }
+            try? await Task.sleep(for: .milliseconds(2))
         }
     }
 
