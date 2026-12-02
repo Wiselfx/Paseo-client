@@ -3,6 +3,7 @@ import Foundation
 import PaseoKit
 import PaseoProtocol
 import QuartzCore
+import SwiftTerm
 import SwiftUI
 import UIKit
 import XCTest
