@@ -22,7 +22,9 @@ struct ScriptURLTarget: Identifiable {
         var targets: [ScriptURLTarget] = []
         func add(_ kind: String, title: String, url: String?) {
             guard let url, !url.isEmpty, !targets.contains(where: { $0.url == url }) else { return }
-            let host = URLComponents(string: url)?.host ?? url
+            let host = kind == "direct"
+                ? url.replacing("http://", with: "")
+                : (URLComponents(string: url)?.host ?? url)
             targets.append(ScriptURLTarget(kind: kind, title: title, url: url, hostLabel: host))
         }
         let local = script.localProxyUrl
@@ -37,6 +39,12 @@ struct ScriptURLTarget: Identifiable {
             add("direct", title: "Direct", url: "http://localhost:\(port)")
         }
         return targets
+    }
+
+    /// The address a running service is reachable at from this phone: `localhost:<port>` on the
+    /// host's loopback, as new daemons require. Nil while stopped or without a port.
+    static func local(for script: WorkspaceScript) -> ScriptURLTarget? {
+        targets(for: script).first { $0.kind == "direct" }
     }
 }
 #endif

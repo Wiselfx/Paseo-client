@@ -64,6 +64,9 @@ public struct WorkspaceScript: Sendable, Hashable, Decodable, Identifiable {
     public var publicProxyUrl: String?
     /// Public URL when configured, otherwise local.
     public var proxyUrl: String?
+    /// The service's tunnel, when this daemon exposes one (`features.workspaceScriptTunnels`).
+    /// Absent on 0.17.4 and while no tunnel is open.
+    public var tunnel: WorkspaceScriptTunnel?
     public var lifecycle: WorkspaceScriptLifecycle
     /// Plain scripts report `nil`; services are probed by the daemon.
     public var health: WorkspaceScriptHealth?
@@ -76,7 +79,8 @@ public struct WorkspaceScript: Sendable, Hashable, Decodable, Identifiable {
     public init(
         scriptName: String, type: WorkspaceScriptType = .service, hostname: String,
         port: Int? = nil, localProxyUrl: String? = nil, publicProxyUrl: String? = nil,
-        proxyUrl: String? = nil, lifecycle: WorkspaceScriptLifecycle,
+        proxyUrl: String? = nil, tunnel: WorkspaceScriptTunnel? = nil,
+        lifecycle: WorkspaceScriptLifecycle,
         health: WorkspaceScriptHealth? = nil, exitCode: Int? = nil, terminalId: String? = nil
     ) {
         self.scriptName = scriptName
@@ -86,6 +90,7 @@ public struct WorkspaceScript: Sendable, Hashable, Decodable, Identifiable {
         self.localProxyUrl = localProxyUrl
         self.publicProxyUrl = publicProxyUrl
         self.proxyUrl = proxyUrl
+        self.tunnel = tunnel
         self.lifecycle = lifecycle
         self.health = health
         self.exitCode = exitCode
@@ -93,7 +98,7 @@ public struct WorkspaceScript: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum K: String, CodingKey {
-        case scriptName, type, hostname, port, localProxyUrl, publicProxyUrl, proxyUrl
+        case scriptName, type, hostname, port, localProxyUrl, publicProxyUrl, proxyUrl, tunnel
         case lifecycle, health, exitCode, terminalId
     }
 
@@ -107,6 +112,7 @@ public struct WorkspaceScript: Sendable, Hashable, Decodable, Identifiable {
         localProxyUrl = try c.decodeIfPresent(String.self, forKey: .localProxyUrl)
         publicProxyUrl = try c.decodeIfPresent(String.self, forKey: .publicProxyUrl)
         proxyUrl = try c.decodeIfPresent(String.self, forKey: .proxyUrl)
+        tunnel = try c.decodeIfPresent(WorkspaceScriptTunnel.self, forKey: .tunnel)
         lifecycle = try c.decode(WorkspaceScriptLifecycle.self, forKey: .lifecycle)
         health = try c.decodeIfPresent(WorkspaceScriptHealth.self, forKey: .health)
         exitCode = try c.decodeIfPresent(Int.self, forKey: .exitCode)
