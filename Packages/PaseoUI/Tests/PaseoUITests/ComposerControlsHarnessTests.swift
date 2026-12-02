@@ -30,6 +30,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
         await imageClampChecks()
         hardwareReturnChecks()
         focusBorderChecks()
+        profilesCardChecks()
         writeReport()
 
         XCTAssertTrue(
@@ -187,6 +188,56 @@ final class ComposerControlsHarnessTests: XCTestCase {
                 "delta=\(delta) notAccent=\(notAccent) notInk=\(notInk)",
                 differs && notAccent && notInk)
         }
+    }
+
+    // MARK: Row 5: Profiles card on Agent settings Home
+
+    private func profilesCardChecks() {
+        // The full truth table: hidden without the host feature or profiles; open only for a
+        // new chat; collapsed for a running agent.
+        let cases: [(isDraft: Bool, hasProfiles: Bool, featureOn: Bool, visible: Bool, open: Bool)] =
+            [
+                (false, false, false, false, false),
+                (false, false, true, false, false),
+                (false, true, false, false, false),
+                (false, true, true, true, false),
+                (true, false, false, false, false),
+                (true, false, true, false, false),
+                (true, true, false, false, false),
+                (true, true, true, true, true),
+            ]
+        for item in cases {
+            let presentation = AgentProfilesCard.presentation(
+                isDraft: item.isDraft, hasProfiles: item.hasProfiles, featureOn: item.featureOn)
+            record(
+                "profiles.presentation.draft=\(item.isDraft).profiles=\(item.hasProfiles).feature=\(item.featureOn)",
+                "visible=\(presentation.visible) open=\(presentation.initiallyExpanded)",
+                presentation.visible == item.visible
+                    && presentation.initiallyExpanded == item.open)
+        }
+
+        // The 430 pt detent still holds Home with the card collapsed.
+        let profiles = [
+            AgentProfile(
+                id: "alpha", name: "Alpha", provider: "claude", model: "claude-sonnet"),
+            AgentProfile(id: "beta", name: "Beta", provider: "claude"),
+        ]
+        let root = AgentControlsRootPage(
+            providerDetail: "Provider · Claude", modelValue: "Claude Sonnet",
+            thinkingValue: "High", modeValue: "Standard", featuresSummary: nil,
+            onSelect: { _ in }, profiles: profiles, catalog: nil, profilesFeatureOn: true,
+            profilesExpanded: .constant(false), onApplyProfile: { _ in },
+            onEditProfiles: {})
+        let host = UIHostingController(rootView: root)
+        host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 430)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let fitting = host.view.systemLayoutSizeFitting(
+            CGSize(width: 393, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        record(
+            "profiles.detent", "collapsedHomeHeight=\(fitting.height) detent=430",
+            fitting.height <= 430.5)
     }
 
     // MARK: Helpers

@@ -16,6 +16,9 @@ struct ClaudeAgentControlsSheet: View {
     @State private var pickPulse = 0
     /// The profile roster or editor presented over the picker.
     @State private var profileSheet: ProfilePickerSheet?
+    /// Home's Profiles card. A running agent's sheet starts collapsed; the sheet owns the state so
+    /// switching pages and coming back does not fold it, and reopening starts collapsed again.
+    @State private var profilesExpanded = false
 
     enum Page: Equatable { case root, models, thinking, modes, features, feature(String) }
 
@@ -166,7 +169,12 @@ struct ClaudeAgentControlsSheet: View {
                         thinkingValue: thinkingLabel,
                         modeValue: modeLabel,
                         featuresSummary: hasFeatures ? featuresSummary : nil,
-                        onSelect: { page = $0 })
+                        onSelect: { page = $0 },
+                        profiles: profiles, catalog: session.agentControl,
+                        profilesFeatureOn: canManageProfiles,
+                        profilesExpanded: $profilesExpanded,
+                        onApplyProfile: { applyProfile($0) },
+                        onEditProfiles: editProfilesAction)
                 }
             case .models:
                 AgentModelPage(

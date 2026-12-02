@@ -22,6 +22,9 @@ struct DraftControlsSheet: View {
     @State private var selectionCount = 0
     /// The profile roster or editor presented over the picker.
     @State private var profileSheet: ProfilePickerSheet?
+    /// Home's Profiles card. A new chat starts open; the draft sheet owns the state so switching
+    /// pages and coming back does not fold it.
+    @State private var profilesExpanded = true
 
     enum Page: Equatable { case root, providers, models, thinking, modes }
 
@@ -95,20 +98,32 @@ struct DraftControlsSheet: View {
             case .root:
                 // Scrolls so the last rows stay reachable at large text sizes.
                 ScrollView {
-                    RowGroup {
-                        ListRow(title: "Provider", accessory: .value(providerLabel)) {
-                            page = .providers
+                    VStack(spacing: 12) {
+                        if AgentProfilesCard.presentation(
+                            isDraft: true, hasProfiles: !profiles.isEmpty,
+                            featureOn: canManageProfiles).visible
+                        {
+                            AgentProfilesCard(
+                                profiles: profiles, catalog: catalog,
+                                expanded: $profilesExpanded,
+                                onApply: { applyProfile($0) },
+                                onEditProfiles: editProfilesAction)
                         }
-                        RowDivider()
-                        ListRow(title: "Model", accessory: .value(modelLabel)) { page = .models }
-                        RowDivider()
-                        ListRow(title: "Thinking", accessory: .value(thinkingLabel)) {
-                            page = .thinking
+                        RowGroup {
+                            ListRow(title: "Provider", accessory: .value(providerLabel)) {
+                                page = .providers
+                            }
+                            RowDivider()
+                            ListRow(title: "Model", accessory: .value(modelLabel)) { page = .models }
+                            RowDivider()
+                            ListRow(title: "Thinking", accessory: .value(thinkingLabel)) {
+                                page = .thinking
+                            }
+                            RowDivider()
+                            ListRow(title: "Mode", accessory: .value(modeLabel)) { page = .modes }
                         }
-                        RowDivider()
-                        ListRow(title: "Mode", accessory: .value(modeLabel)) { page = .modes }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
                 }
             case .providers:
                 DraftProviderPage(
