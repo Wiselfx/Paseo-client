@@ -8,18 +8,18 @@ import SwiftUI
 struct PluginOverviewSkeleton: View {
     static let minimumHeight: CGFloat = 200
 
-    private let lineHeight: CGFloat = 14
-
     var body: some View {
         GeometryReader { proxy in
             let width = max(proxy.size.width - Space.lg * 2, 0)
-            VStack(alignment: .leading, spacing: Space.md) {
-                bar(width * 0.42, 22)
-                lines(width, [1, 1, 0.74])
-                bar(width * 0.30, 16)
-                lines(width, [1, 0.88, 0.56])
-                bar(width * 0.30, 16)
+            // Heading, two paragraphs and two subheadings: a README's usual shape, sized to
+            // fit the reserved slot without drawing past it.
+            VStack(alignment: .leading, spacing: Space.sm) {
+                bar(width * 0.42, Space.xl)
                 lines(width, [1, 0.74])
+                bar(width * 0.30, Space.lg)
+                lines(width, [1, 0.88])
+                bar(width * 0.30, Space.lg)
+                lines(width, [1, 0.56])
             }
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)
@@ -31,9 +31,9 @@ struct PluginOverviewSkeleton: View {
     }
 
     private func lines(_ width: CGFloat, _ fractions: [CGFloat]) -> some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             ForEach(fractions.indices, id: \.self) { index in
-                bar(width * fractions[index], lineHeight)
+                bar(width * fractions[index], Space.md)
             }
         }
     }

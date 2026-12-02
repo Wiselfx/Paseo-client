@@ -33,7 +33,7 @@ struct PluginOverviewMarkdown: View {
                 }
                 // No local or host image is read; its alt text stands in.
                 return AnyView(
-                    Text(image.alt)
+                    Text(verbatim: image.alt)
                         .font(.paseo(.footnote))
                         .foregroundStyle(Palette.secondaryInk))
             },
