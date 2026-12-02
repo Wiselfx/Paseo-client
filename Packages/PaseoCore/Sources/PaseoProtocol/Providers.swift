@@ -34,6 +34,17 @@ public struct ProviderThinkingOption: Sendable, Hashable, Decodable, Identifiabl
     public var description: String?
     public var isDefault: Bool?
     public var metadata: JSONValue?
+
+    public init(
+        id: String, label: String, description: String? = nil, isDefault: Bool? = nil,
+        metadata: JSONValue? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.description = description
+        self.isDefault = isDefault
+        self.metadata = metadata
+    }
 }
 
 // Source: messages.ts `AgentModelDefinitionSchema`

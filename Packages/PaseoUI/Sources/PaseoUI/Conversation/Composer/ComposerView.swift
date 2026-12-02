@@ -373,12 +373,14 @@ struct ComposerView: View {
                 .first(where: { $0.id == thinkingId })?.label
         }
         guard let store, let agent = store.agent,
-            let model = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId,
-            let modelId = agent.model
+            let resolvedId = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId,
+            let modelId = agent.model, let catalog = controller?.session.agentControl
         else { return nil }
-        return controller?.session.agentControl
-            .thinkingOptions(forProvider: agent.provider, modelId: modelId)
-            .first(where: { $0.id == model })?.label
+        // The agent runs on its level even when the model's list leaves it out (upstream
+        // 08298dcc10). Appending it makes the composer name it instead of showing nothing.
+        let options = catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId)
+        return ThinkingOptionResolution.thinkingOptions(options, including: resolvedId)
+            .first(where: { $0.id == resolvedId })?.label
     }
 
     /// The provider's fast-mode toggle, matched by the upstream id `"fast_mode"`
@@ -1399,7 +1401,12 @@ struct ComposerView: View {
             let catalog = controller?.session.agentControl, let modelId = agent.model
         else { return }
         let current = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
-        let ids = catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId).map(\.id)
+        // Include the resolved level even when the model's list omits it, so the chord cycles
+        // from where the agent actually is (upstream 08298dcc10).
+        let options = ThinkingOptionResolution.thinkingOptions(
+            catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId),
+            including: current)
+        let ids = options.map(\.id)
         guard let next = Self.nextChoice(ids, current: current) else { return }
         Task { await store.setThinking(next) }
     }

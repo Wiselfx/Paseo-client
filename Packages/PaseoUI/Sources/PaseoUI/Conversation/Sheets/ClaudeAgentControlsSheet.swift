@@ -64,7 +64,11 @@ struct ClaudeAgentControlsSheet: View {
 
     private var thinkingOptions: [ProviderThinkingOption] {
         guard let providerId, let modelId = store.agent?.model else { return [] }
-        return session.agentControl.thinkingOptions(forProvider: providerId, modelId: modelId)
+        // The resolved level joins the list when the model does not report it, so the page shows
+        // and checks it instead of falling back to the first option (upstream 08298dcc10).
+        return ThinkingOptionResolution.thinkingOptions(
+            session.agentControl.thinkingOptions(forProvider: providerId, modelId: modelId),
+            including: effectiveThinkingId)
     }
 
     private var modes: [AgentMode] {
