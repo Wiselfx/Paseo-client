@@ -479,8 +479,8 @@ final class PerfBaselineHarnessTests: XCTestCase {
             onRecoverWorkspace: { _ in }, onNewSession: { _ in }, onNewAgent: { _ in },
             onOpenWorkspaceTerminal: { _, _ in }, currentWorkspaceId: nil, onDisconnect: {},
             addProjectRequest: .constant(false))
-            .environment(\.hostFleet, fleet)
-            .environment(\.hostSwitch, HostSwitchContext())
+            .environment(\.hostFleet, Optional(fleet))
+            .environment(\.hostSwitch, Optional(HostSwitchContext()))
         let probe = PerfFrameProbe()
         let memory = PerfMemoryProbe()
         probe.start()
