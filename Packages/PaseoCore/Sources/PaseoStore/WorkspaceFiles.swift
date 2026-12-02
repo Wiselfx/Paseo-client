@@ -71,6 +71,9 @@ public final class WorkspaceFiles {
         /// page re-keyed by the reconnect does not send a second request.
         var generation: Int?
         var didStartRequest = false
+        /// How many callers are awaiting this flight. The last one leaving cancels the request,
+        /// so a view that disappears or re-keys its `.task` does not leave it waiting on the gate.
+        var waiters = 0
         let task: Task<Int, Never>
     }
 
@@ -79,6 +82,7 @@ public final class WorkspaceFiles {
         let path: String
         var generation: Int?
         var didStartRequest = false
+        var waiters = 0
         let task: Task<Void, Never>
     }
 
@@ -115,7 +119,7 @@ public final class WorkspaceFiles {
         if let flight = listFlight, flight.path == requested,
             (flight.generation == connection?.connectedGeneration || !flight.didStartRequest)
         {
-            return await flight.task.value
+            return await awaitListFlight(flight.id, fallback: listingGeneration)
         }
 
         listingGeneration &+= 1
@@ -128,9 +132,39 @@ public final class WorkspaceFiles {
         }
         listFlight = ListFlight(
             id: id, path: requested, generation: connection?.connectedGeneration, task: task)
-        let result = await task.value
+        let result = await awaitListFlight(id, fallback: generation)
         if listFlight?.id == id { listFlight = nil }
         return result
+    }
+
+    /// Waits for a shared listing flight. Joining counts this caller as a waiter, and cancelling
+    /// it drops that count; when the last waiter leaves, the request is cancelled instead of
+    /// lingering on the connection gate.
+    private func awaitListFlight(_ id: UUID, fallback: Int) async -> Int {
+        guard var flight = listFlight, flight.id == id else { return fallback }
+        flight.waiters += 1
+        listFlight = flight
+        let task = flight.task
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.leaveListFlight(id) }
+        }
+        if listFlight?.id == id { listFlight = nil }
+        return result
+    }
+
+    /// Removes one waiter from a listing flight. A flight another caller still waits on keeps
+    /// going; the last one leaving cancels the request.
+    private func leaveListFlight(_ id: UUID) {
+        guard var flight = listFlight, flight.id == id else { return }
+        flight.waiters -= 1
+        if flight.waiters > 0 {
+            listFlight = flight
+        } else {
+            listFlight = nil
+            flight.task.cancel()
+        }
     }
 
     private func performList(_ requested: String?, token: Int, flightID: UUID) async -> Int {
@@ -184,7 +218,7 @@ public final class WorkspaceFiles {
         if let flight = readFlight, flight.path == path,
             (flight.generation == connection?.connectedGeneration || !flight.didStartRequest)
         {
-            await flight.task.value
+            await awaitReadFlight(flight.id)
             return
         }
 
@@ -198,8 +232,34 @@ public final class WorkspaceFiles {
         }
         readFlight = ReadFlight(
             id: id, path: path, generation: connection?.connectedGeneration, task: task)
-        await task.value
+        await awaitReadFlight(id)
         if readFlight?.id == id { readFlight = nil }
+    }
+
+    /// Waits for a shared read flight, with the same last-waiter cancellation as `list`.
+    private func awaitReadFlight(_ id: UUID) async {
+        guard var flight = readFlight, flight.id == id else { return }
+        flight.waiters += 1
+        readFlight = flight
+        let task = flight.task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.leaveReadFlight(id) }
+        }
+        if readFlight?.id == id { readFlight = nil }
+    }
+
+    /// Removes one waiter from a read flight; the last one leaving cancels the request.
+    private func leaveReadFlight(_ id: UUID) {
+        guard var flight = readFlight, flight.id == id else { return }
+        flight.waiters -= 1
+        if flight.waiters > 0 {
+            readFlight = flight
+        } else {
+            readFlight = nil
+            flight.task.cancel()
+        }
     }
 
     private func performRead(_ path: String, maxBytes: Int?, token: Int, flightID: UUID) async {
@@ -263,8 +323,10 @@ public final class WorkspaceFiles {
     public func resyncIfNeeded() async {
         // A load left in flight by the dropped connection decides its own outcome first; if it
         // fails in the old generation, the retry below is the one that runs in the new one.
-        if let flight = listFlight { _ = await flight.task.value }
-        if let flight = readFlight { await flight.task.value }
+        if let flight = listFlight {
+            _ = await awaitListFlight(flight.id, fallback: listingGeneration)
+        }
+        if let flight = readFlight { await awaitReadFlight(flight.id) }
         guard let connection, connection.isConnected,
             let load = lastLoad, lastAttemptGeneration != connection.connectedGeneration,
             phase == .ready || isFailed

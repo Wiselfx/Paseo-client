@@ -125,6 +125,72 @@ struct FilesReconnectTests {
         #expect(files.entries.map(\.name) == ["a.txt"])
     }
 
+    /// A Files page that goes away while its listing waits for the host cancels the flight
+    /// instead of leaving it parked on the connection gate.
+    @Test func cancellingTheLastWaiterCancelsAWaitingList() async throws {
+        let gate = ConnectionGate()
+        gate.update(.reconnecting(attempt: 1, lastError: .transport("offline")))
+        let client = FakeDaemonClient()
+        let files = WorkspaceFiles(cwd: "/w", client: client, connection: gate)
+
+        let task = Task { await files.list() }
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(files.phase == .loading)
+
+        task.cancel()
+        _ = await task.value
+        try await waitUntil("the cancelled listing to settle") { files.phase == .idle }
+        #expect(client.requests(FileExplorerRequest.self).isEmpty)
+    }
+
+    /// Two callers share a waiting flight; one leaving keeps it alive for the other, and exactly
+    /// one request still lands.
+    @Test func cancellingOneWaiterKeepsASharedListFlight() async throws {
+        let gate = ConnectionGate()
+        gate.update(.reconnecting(attempt: 1, lastError: .transport("offline")))
+        let client = FakeDaemonClient()
+        let calls = Counter()
+        client.on(FileExplorerRequest.self) { request in
+            calls.increment()
+            return try Self.response(request)
+        }
+        let files = WorkspaceFiles(cwd: "/w", client: client, connection: gate)
+
+        let first = Task { await files.list() }
+        try await Task.sleep(for: .milliseconds(40))
+        let second = Task { await files.list() }
+        try await Task.sleep(for: .milliseconds(20))
+
+        first.cancel()
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(files.phase == .loading)
+        #expect(calls.value == 0)
+
+        gate.update(.connected(try Self.serverInfo()))
+        _ = await second.value
+        _ = await first.value
+        #expect(calls.value == 1)
+        #expect(files.phase == .ready)
+        #expect(files.entries.map(\.name) == ["a.txt"])
+    }
+
+    /// A viewer that goes away while its read waits for the host cancels the flight too.
+    @Test func cancellingAWaitingReadCancelsTheFlight() async throws {
+        let gate = ConnectionGate()
+        gate.update(.connecting)
+        let client = FakeDaemonClient()
+        let files = WorkspaceFiles(cwd: "/w", client: client, connection: gate)
+
+        let task = Task { await files.read("a.txt") }
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(files.phase == .loading)
+
+        task.cancel()
+        await task.value
+        try await waitUntil("the cancelled read to settle") { files.phase == .idle }
+        #expect(client.requests(FileExplorerRequest.self).isEmpty)
+    }
+
     /// A read that failed with `.disconnected` reloads exactly once when the connection comes
     /// back, and unrelated states do not make it ask again.
     @Test func failedListingReloadsOncePerConnection() async throws {
@@ -310,6 +376,40 @@ struct FilesReconnectTests {
 
         await store.reloadAfterReconnect()
         #expect(client.requests(AgentSkillsGetStatusRequest.self).count == 1)
+    }
+
+    /// A reload asked for while the previous connection's load is still in flight starts the new
+    /// request instead of being skipped; the superseded answer never overwrites the fresh status.
+    @Test func reconnectReloadSupersedesAnInFlightSkillsLoad() async throws {
+        let info = try Self.serverInfo()
+        let gate = ConnectionGate()
+        gate.update(.connected(info))
+        let client = FakeDaemonClient()
+        let calls = Counter()
+        let release = Gate()
+        client.on(AgentSkillsGetStatusRequest.self) { _ in
+            if calls.increment() == 1 { await release.wait() }
+            return try JSONDecoder().decode(
+                AgentSkillsStatusResponse.self,
+                from: Data(#"{"requestId":"1","state":"up-to-date","ops":[]}"#.utf8))
+        }
+        let store = AgentSkillsStore(client: client, connection: gate)
+        store.serverInfoChanged(try Self.serverInfo(skillManagement: true))
+
+        let first = Task { await store.load() }
+        try await waitUntil("the first skills request") { calls.value == 1 }
+
+        gate.update(.reconnecting(attempt: 1, lastError: .transport("drop")))
+        gate.update(.connected(info))
+        await store.reloadAfterReconnect()
+        #expect(calls.value == 2)
+        #expect(store.phase == .ready)
+
+        // Let the superseded request answer: it must not overwrite the fresh status.
+        await release.open()
+        await first.value
+        #expect(calls.value == 2)
+        #expect(store.phase == .ready)
     }
 
     @Test func failedSkillsReloadOncePerConnection() async throws {
