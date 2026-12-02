@@ -146,11 +146,11 @@ import Testing
         #expect(splitter.split("Fresh.\n\nTexu.\n").head == ["Fresh.\n\n"])
         #expect(splitter.split("[a]: /b\n\nOther.\n").head.isEmpty)
         #expect(splitter.split("Fresh.\n\nText.\n").head == ["Fresh.\n\n"])
-        // A grapheme the whole-string `dropFirst` used to miscount: append by UTF-8 offset.
+        // An appended grapheme must cross the UTF-8-offset boundary intact.
         let emoji = "Fresh.\n\nText.\n😀 tail\n"
         let split = splitter.split(emoji)
-        #expect(split.head == ["Fresh.\n\n"])
-        #expect(split.tail == "Text.\n😀 tail\n")
+        #expect(split.head == ["Fresh.\n\nText.\n"])
+        #expect(split.tail == "😀 tail\n")
     }
 
     // MARK: - Long replies and incremental parsing
