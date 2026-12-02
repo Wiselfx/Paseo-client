@@ -1186,7 +1186,8 @@ public final class ConversationStore: Identifiable {
         do {
             // `initiate` returns once the frame is on the socket; `value()` waits for the answer.
             // Split so a written frame whose answer was lost is not mistaken for nothing sent.
-            let initiated = try await client.initiate(request, timeout: .seconds(30))
+            let initiated = try await client.initiate(
+                request, timeout: SendAgentMessageRequest.timeout)
             do {
                 let response = try await initiated.value()
                 if response.accepted {

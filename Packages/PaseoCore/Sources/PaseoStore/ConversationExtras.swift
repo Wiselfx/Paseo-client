@@ -43,7 +43,8 @@ extension ConversationStore {
                     messageId: clientId,
                     activeTurnBehavior: behavior ?? (isRunning ? "steer" : nil),
                     images: images.isEmpty ? nil : images,
-                    attachments: attachments.isEmpty ? nil : attachments))
+                    attachments: attachments.isEmpty ? nil : attachments),
+                timeout: SendAgentMessageRequest.timeout)
             if response.accepted {
                 markSendAccepted()
                 return clientId
