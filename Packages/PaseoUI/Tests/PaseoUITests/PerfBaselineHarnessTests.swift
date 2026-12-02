@@ -153,7 +153,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "Stream a long Markdown reply",
             latencyLabel: "applyP95Ms",
             notes: [
-                "A running turn receives 24-character assistant deltas at a 16 ms cadence (~50 "
+                "A running turn receives 4-character assistant deltas at a 16 ms cadence (~60 "
                     + "tokens/s), merged by the production TimelineState. applyP95Ms is the main-thread "
                     + "time of `applyTimelineDeltas` per delta; the frame table covers the whole stream.",
                 "drawnMoves counts existing cells whose content-space Y moved more than 0.5 pt while "
@@ -600,7 +600,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
 
         let reply = streamReply()
         let characters = Array(reply)
-        let chunkSize = 24
+        let chunkSize = 4
         let probe = PerfFrameProbe()
         let memory = PerfMemoryProbe()
         probe.start()
