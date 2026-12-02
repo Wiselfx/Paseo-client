@@ -36,6 +36,9 @@ struct ModelPickerList: View {
     /// The "Older models" fold. Collapsed by default; it opens when the current selection lives
     /// inside it, and stays as the user left it.
     @State private var olderExpanded = false
+    /// Set when the user folds the disclosure themselves, so a catalogue refresh does not reopen
+    /// it under them.
+    @State private var userCollapsedOlderModels = false
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,7 +103,8 @@ struct ModelPickerList: View {
                                     count: partition.folded.count, expanded: $olderExpanded)
                                 if olderExpanded {
                                     modelList(
-                                        partition.folded, profilesByModel: profilesByModel)
+                                        partition.folded, profilesByModel: profilesByModel,
+                                        folded: true)
                                 }
                             }
                             if let note {
@@ -121,20 +125,28 @@ struct ModelPickerList: View {
         .onAppear { expandFoldIfSelected() }
         .onChange(of: selectedId) { _, _ in expandFoldIfSelected() }
         .onChange(of: models) { _, _ in expandFoldIfSelected() }
+        .onChange(of: olderExpanded) { _, expanded in
+            userCollapsedOlderModels = !expanded
+        }
     }
 
     /// Open the fold when the current model is a previous release, so the checkmark is on screen
-    /// when the picker appears. Never closes a fold the user opened.
+    /// when the picker appears. Never closes a fold the user opened, and never reopens one the
+    /// user closed after a catalogue refresh.
     private func expandFoldIfSelected() {
-        guard ModelPickerFold.selectedIsFolded(models, selectedId: selectedId) else { return }
+        guard !userCollapsedOlderModels,
+            ModelPickerFold.selectedIsFolded(models, selectedId: selectedId)
+        else { return }
         olderExpanded = true
     }
 
     private func modelList(
-        _ rows: [AgentModelDefinition], profilesByModel: [String: [AgentProfile]]
+        _ rows: [AgentModelDefinition], profilesByModel: [String: [AgentProfile]],
+        folded: Bool = false
     ) -> some View {
         ModelPickerModelList(
-            models: rows, selectedId: selectedId, profilesByModel: profilesByModel, catalog: catalog,
+            models: rows, selectedId: selectedId, folded: folded,
+            profilesByModel: profilesByModel, catalog: catalog,
             onPick: onPick, onCreateProfile: onCreateProfileFromModel,
             onEditProfile: onEditProfileFromModel, onEditProfiles: onEditProfiles)
     }

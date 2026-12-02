@@ -9,6 +9,9 @@ import SwiftUI
 struct ModelPickerModelRow: View {
     let model: AgentModelDefinition
     let selected: Bool
+    /// Whether this row sits inside the "Older models" fold. A legacy model in a flat list (an
+    /// all-previous-release catalogue) has nothing to be older than, so it carries no tag.
+    let folded: Bool
     /// Profiles that already name this model, in stored order.
     let profiled: [AgentProfile]
     let catalog: AgentControlStore?
@@ -26,16 +29,16 @@ struct ModelPickerModelRow: View {
         }
     }
 
-    /// A folded previous release: the host marks it `legacy`, but the default model is never
-    /// treated as older. The rule lives here so the tag and its test share one definition.
-    static func isOlder(_ model: AgentModelDefinition) -> Bool {
-        model.legacy == true && model.isDefault != true
+    /// A row inside the fold carries the "Older" tag. The fold membership, not the model's flag
+    /// alone, decides: the tag and its test share this one definition.
+    static func isOlder(_ model: AgentModelDefinition, folded: Bool) -> Bool {
+        folded && model.legacy == true && model.isDefault != true
     }
 
     private var accessory: ListRow.Accessory {
         // A folded previous release carries the "Older" tag; the check wins a slot beside it when
         // it is the current model.
-        if Self.isOlder(model) {
+        if Self.isOlder(model, folded: folded) {
             return .checkmarkAndBadge(selected, "Older")
         }
         if selected { return .checkmark(true) }

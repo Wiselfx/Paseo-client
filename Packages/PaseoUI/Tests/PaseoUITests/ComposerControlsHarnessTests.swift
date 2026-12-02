@@ -310,11 +310,13 @@ final class ComposerControlsHarnessTests: XCTestCase {
             "primary=\(partition.primary.map(\.id)) folded=\(partition.folded.map(\.id))",
             partition.primary.map(\.id) == ["sonnet", "opus", "default-old"]
                 && partition.folded.map(\.id) == ["opus-3"])
-        // Every folded row carries the "Older" tag; the current/default rows do not.
-        let tagged = partition.folded.allSatisfy(ModelPickerModelRow.isOlder)
-        let currentUntagged = partition.primary
-            .filter { $0.id != "default-old" }
-            .allSatisfy { !ModelPickerModelRow.isOlder($0) }
+        // Only rows inside the fold carry the "Older" tag; the flat list never does.
+        let tagged = partition.folded.allSatisfy {
+            ModelPickerModelRow.isOlder($0, folded: true)
+        }
+        let currentUntagged = partition.primary.allSatisfy {
+            !ModelPickerModelRow.isOlder($0, folded: false)
+        }
         record(
             "fold.olderTag", "foldedTagged=\(tagged) currentUntagged=\(currentUntagged)",
             tagged && currentUntagged)
@@ -330,11 +332,15 @@ final class ComposerControlsHarnessTests: XCTestCase {
             "fold.noLegacy",
             "primary=\(noFold.primary.map(\.id)) folded=\(noFold.folded.count)",
             noFold.primary.map(\.id) == currentOnly.map(\.id) && noFold.folded.isEmpty)
-        // A catalogue of only previous releases stays flat.
+        // A catalogue of only previous releases stays flat, and its rows carry no "Older" tag.
         let flat = ModelPickerFold.partition(onlyOld)
+        let flatUntagged = flat.primary.allSatisfy {
+            !ModelPickerModelRow.isOlder($0, folded: false)
+        }
         record(
-            "fold.allLegacy", "primary=\(flat.primary.count) folded=\(flat.folded.count)",
-            flat.primary.count == onlyOld.count && flat.folded.isEmpty)
+            "fold.allLegacy",
+            "primary=\(flat.primary.count) folded=\(flat.folded.count) untagged=\(flatUntagged)",
+            flat.primary.count == onlyOld.count && flat.folded.isEmpty && flatUntagged)
         // Collapsed by default; it opens when the selected model is folded.
         record(
             "fold.defaultCollapsed",
