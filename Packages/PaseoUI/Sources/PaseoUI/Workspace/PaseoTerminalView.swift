@@ -33,6 +33,7 @@ struct PaseoTerminalView: View {
 
     @State private var find = TerminalFindModel()
     @State private var scroll = TerminalScrollState()
+    @Environment(\.scenePhase) private var scenePhase
 
     // Explicit because the private `@State` above would otherwise make the synthesized memberwise
     // initializer private, and `TerminalStageEntry` lives in another file.
@@ -65,6 +66,7 @@ struct PaseoTerminalView: View {
             isVisible: isVisible,
             find: find,
             scroll: scroll,
+            isAppActive: scenePhase == .active,
             onExit: onExit,
             onOutput: onOutput,
             onOpenLink: onOpenLink,
@@ -127,6 +129,8 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
     let find: TerminalFindModel
     /// Where the viewport sits, for the jump-to-latest pill.
     let scroll: TerminalScrollState
+    /// Whether the app is in the foreground. Coming back re-claims the terminal palette.
+    let isAppActive: Bool
     /// Called when the daemon detaches the stream. A non-nil error means observation failed and
     /// the process may still be running; nil means it ended cleanly.
     var onExit: (String?) -> Void = { _ in }
@@ -204,6 +208,7 @@ struct PaseoTerminalEmulatorView: UIViewRepresentable {
                 onAttach: onAttach, onCancelUpload: onCancelUpload)
             context.coordinator.setVisible(isVisible)
             context.coordinator.select(terminalId: terminalId)
+            context.coordinator.setAppActive(isAppActive)
             context.coordinator.setUpload(upload)
             // `makeUIView` builds the view before it inherits the hosting traits; this resolves the
             // panel fill once it is in the hierarchy. Trait changes after that go through the

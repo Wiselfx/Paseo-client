@@ -28,6 +28,8 @@ public final class TerminalsStore {
         public var restoreModes = false
         /// `terminal-size-ownership`: claim/update resize intent.
         public var sizeOwnership = false
+        /// `terminal-palette-ownership`: live `palette` input messages (daemon v0.18.0).
+        public var paletteOwnership = false
         /// `terminal-input-mode-replay`: replay preambles carry Kitty/Win32 input modes.
         public var inputModeReplay = false
         /// `terminal-grapheme-widths`: pick the renderer's grapheme width table from this.
@@ -43,6 +45,7 @@ public final class TerminalsStore {
             guard let serverInfo else { return }
             restoreModes = serverInfo.hasFeature("terminal-restore-modes")
             sizeOwnership = serverInfo.hasFeature("terminal-size-ownership")
+            paletteOwnership = serverInfo.hasFeature("terminal-palette-ownership")
             inputModeReplay = serverInfo.hasFeature("terminal-input-mode-replay")
             graphemeWidths = serverInfo.hasFeature("terminal-grapheme-widths")
             workspaceTerminals = serverInfo.hasFeature("workspaceTerminals")
@@ -62,6 +65,15 @@ public final class TerminalsStore {
 
     /// `terminal-restore-modes` is mandatory for attaching; otherwise show the host-update UI.
     public var isSupported: Bool { capabilities.restoreModes }
+
+    /// The active palette a created terminal gets. Set by the terminal UI from the live theme;
+    /// nil on hosts that never showed a terminal (the daemon keeps its dark defaults).
+    public var defaultColors: TerminalDefaultColors?
+
+    public var isConnected: Bool {
+        if case .connected = connectionState { return true }
+        return false
+    }
 
     /// Internal (not private) so the M3g `TerminalRename` extension can send the rename RPC.
     internal let client: any DaemonClient
@@ -176,7 +188,8 @@ public final class TerminalsStore {
     /// Creates a PTY in `workspaceId`. Returns nil and sets `error` on failure.
     public func createTerminal(
         in workspaceId: String, cwd: String? = nil, name: String? = nil, command: String? = nil,
-        args: [String]? = nil, size: TerminalSize? = nil
+        args: [String]? = nil, size: TerminalSize? = nil,
+        defaultColors: TerminalDefaultColors? = nil
     ) async -> TerminalInfo? {
         guard let directory = cwd ?? watched[workspaceId]?.cwd else {
             error = "A working directory is required to create a terminal."
@@ -186,7 +199,8 @@ public final class TerminalsStore {
             let response = try await client.send(
                 CreateTerminalRequest(
                     cwd: directory, workspaceId: workspaceId, name: name, command: command,
-                    args: args, size: size))
+                    args: args, size: size,
+                    defaultColors: defaultColors ?? self.defaultColors))
             if let message = response.error {
                 error = message
                 return nil
@@ -358,6 +372,17 @@ public final class TerminalsStore {
         send(
             TerminalInput.resize(
                 rows: size.rows, cols: size.cols, intent: intent, terminalId: terminalId))
+    }
+
+    /// Reports the palette the focused viewer paints. `.claim` transfers palette ownership,
+    /// `.update` follows the theme from another viewer. Only a host that advertises
+    /// `terminal-palette-ownership` receives the message (daemon v0.18.0); older hosts keep their
+    /// dark defaults and must not see an input they do not know.
+    public func sendPalette(
+        _ colors: TerminalDefaultColors, intent: TerminalPaletteIntent, to terminalId: String
+    ) {
+        guard capabilities.paletteOwnership else { return }
+        send(TerminalInput.palette(colors, intent: intent, terminalId: terminalId))
     }
 
     // MARK: Capture

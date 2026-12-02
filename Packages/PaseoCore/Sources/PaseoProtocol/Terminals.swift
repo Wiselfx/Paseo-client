@@ -407,6 +407,70 @@ public struct UnsubscribeTerminalsRequest: PaseoOutboundMessage {
     }
 }
 
+/// The active terminal palette. Source: messages.ts `TerminalDefaultColorsSchema` (d9497fb1e4).
+///
+/// The daemon uses it to answer OSC 10/11/12 colour queries, DSR 996/997 reports and COLORFGBG,
+/// so a terminal program sees the app's light or dark palette from its first byte.
+public struct TerminalDefaultColors: Sendable, Hashable, Codable {
+    public var foreground: String
+    public var background: String
+    public var cursor: String?
+
+    public init(foreground: String, background: String, cursor: String? = nil) {
+        self.foreground = foreground
+        self.background = background
+        self.cursor = cursor
+    }
+
+    /// `#RGB`, `#RRGGBB` or `#RRGGBBAA`, matching the wire schema.
+    public static func isValidHex(_ value: String) -> Bool {
+        guard value.count == 4 || value.count == 7 || value.count == 9, value.hasPrefix("#")
+        else { return false }
+        return value.dropFirst().allSatisfy(\.isHexDigit)
+    }
+
+    /// Stable identity for dedupe: `foreground|background|cursor`.
+    public var key: String { "\(foreground)|\(background)|\(cursor ?? "")" }
+
+    private enum K: String, CodingKey { case foreground, background, cursor }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        let foreground = try c.decode(String.self, forKey: .foreground)
+        let background = try c.decode(String.self, forKey: .background)
+        let cursor = try c.decodeIfPresent(String.self, forKey: .cursor)
+        try TerminalPaletteError.validate(
+            foreground: foreground, background: background, cursor: cursor)
+        self.init(foreground: foreground, background: background, cursor: cursor)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try TerminalPaletteError.validate(
+            foreground: foreground, background: background, cursor: cursor)
+        var c = encoder.container(keyedBy: K.self)
+        try c.encode(foreground, forKey: .foreground)
+        try c.encode(background, forKey: .background)
+        try c.encodeIfPresent(cursor, forKey: .cursor)
+    }
+}
+
+public enum TerminalPaletteError: Error, Equatable, Sendable {
+    case invalidHexColor(String)
+
+    static func validate(foreground: String, background: String, cursor: String?) throws {
+        for value in [foreground, background] + (cursor.map { [$0] } ?? [])
+        where !TerminalDefaultColors.isValidHex(value) {
+            throw invalidHexColor(value)
+        }
+    }
+}
+
+/// `claim` when the focused viewer owns the palette, `update` from any other viewer.
+public enum TerminalPaletteIntent: String, Sendable, Hashable, Encodable {
+    case claim
+    case update
+}
+
 // Source: messages.ts `CreateTerminalRequestSchema`, `CreateTerminalResponseSchema`.
 public struct CreateTerminalRequest: PaseoRequest {
     public static let type = "create_terminal_request"
@@ -419,10 +483,13 @@ public struct CreateTerminalRequest: PaseoRequest {
     public var command: String?
     public var args: [String]?
     public var size: TerminalSize?
+    /// Additive: an older host strips the unknown key and keeps its dark defaults.
+    public var defaultColors: TerminalDefaultColors?
 
     public init(
         cwd: String, workspaceId: String? = nil, name: String? = nil, agentId: String? = nil,
-        command: String? = nil, args: [String]? = nil, size: TerminalSize? = nil
+        command: String? = nil, args: [String]? = nil, size: TerminalSize? = nil,
+        defaultColors: TerminalDefaultColors? = nil
     ) {
         self.cwd = cwd
         self.workspaceId = workspaceId
@@ -431,6 +498,7 @@ public struct CreateTerminalRequest: PaseoRequest {
         self.command = command
         self.args = args
         self.size = size
+        self.defaultColors = defaultColors
     }
 
     public struct Response: Decodable, Sendable {
@@ -548,14 +616,26 @@ public struct TerminalInput: PaseoOutboundMessage {
             message: .mouse(row: row, col: col, button: button, action: action))
     }
 
+    /// Reports the active palette. Only sent when the host advertises
+    /// `terminal-palette-ownership`; older hosts never see it.
+    public static func palette(
+        _ colors: TerminalDefaultColors, intent: TerminalPaletteIntent, terminalId: String
+    ) -> TerminalInput {
+        TerminalInput(
+            terminalId: terminalId, message: .palette(defaultColors: colors, intent: intent))
+    }
+
     public enum Message: Sendable, Hashable {
         case input(data: String)
         case resize(rows: Int, cols: Int, intent: TerminalResizeIntent?)
         case mouse(row: Int, col: Int, button: Int, action: TerminalMouseAction)
+        case palette(defaultColors: TerminalDefaultColors, intent: TerminalPaletteIntent?)
     }
 
     private enum K: String, CodingKey { case terminalId, message }
-    private enum M: String, CodingKey { case type, data, rows, cols, intent, row, col, button, action }
+    private enum M: String, CodingKey {
+        case type, data, rows, cols, intent, row, col, button, action, defaultColors
+    }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
@@ -576,6 +656,10 @@ public struct TerminalInput: PaseoOutboundMessage {
             try m.encode(col, forKey: .col)
             try m.encode(button, forKey: .button)
             try m.encode(action, forKey: .action)
+        case .palette(let defaultColors, let intent):
+            try m.encode("palette", forKey: .type)
+            try m.encode(defaultColors, forKey: .defaultColors)
+            try m.encodeIfPresent(intent, forKey: .intent)
         }
     }
 }
