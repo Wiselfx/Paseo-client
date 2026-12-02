@@ -84,6 +84,21 @@ import Testing
         #expect(images.first?["mimeType"] as? String == "image/png")
         let attachments = try #require(message["attachments"] as? [[String: Any]])
         #expect(attachments.count == 1)
+        // An ordinary switch never asks the daemon to queue it.
+        #expect(message["activeTurnBehavior"] == nil)
+    }
+
+    @Test func switchRequestQueuesOnlyWhenAsked() throws {
+        let queued = AgentProviderSwitchRequest(
+            agentId: "agent-1", provider: "codex", text: "after this turn",
+            messageId: "msg-9", activeTurnBehavior: "queue")
+        let queuedMessage = try messageJSON(queued)
+        #expect(queuedMessage["activeTurnBehavior"] as? String == "queue")
+
+        let immediate = AgentProviderSwitchRequest(
+            agentId: "agent-1", provider: "codex", text: "now", messageId: "msg-10")
+        let immediateMessage = try messageJSON(immediate)
+        #expect(immediateMessage["activeTurnBehavior"] == nil)
     }
 
     @Test func switchResponseDecodesAcceptanceAndError() throws {
@@ -95,6 +110,15 @@ import Testing
         #expect(!response.accepted)
         #expect(response.error == "provider unavailable")
         #expect(response.agent == nil)
+
+        let queued = """
+        {"requestId":"r","agentId":"agent-1","accepted":true,
+         "deliveryStatus":"queued","error":null}
+        """
+        let queuedResponse = try JSONDecoder().decode(
+            AgentProviderSwitchRequest.Response.self, from: Data(queued.utf8))
+        #expect(queuedResponse.accepted)
+        #expect(queuedResponse.deliveryStatus == "queued")
     }
 
     // MARK: Capability

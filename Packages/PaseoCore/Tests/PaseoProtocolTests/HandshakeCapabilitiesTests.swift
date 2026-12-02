@@ -87,4 +87,26 @@ import Testing
         }
         #expect(Set(object.keys) == Self.advertisedNames)
     }
+
+    /// Acceptance item 6: a 0.17.4 daemon must ignore the capability it has never heard of. Its
+    /// hello schema (upstream `messages.ts` at the parent of 5f453a2f74) declares `capabilities`
+    /// as `z.object({ …known keys… }).passthrough().optional()`, so unknown keys are ignored.
+    /// zod cannot run from Swift; this pins the properties that keep the addition safe: the new
+    /// value is still a boolean inside `capabilities` (a non-boolean under a known key would fail
+    /// `z.boolean()`), and hello itself gained no top-level field.
+    @Test func theProviderSwitchCapabilityIsAdditiveForA017Daemon() throws {
+        let hello = Hello(clientId: "client-1", appVersion: "0.1.0", credential: nil)
+        let data = try JSONEncoder().encode(hello)
+        let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let root = try #require(decoded)
+        let capabilities = try #require(root["capabilities"] as? [String: Any])
+        #expect(capabilities["timeline_provider_switches"] as? Bool == true)
+        #expect(capabilities.values.allSatisfy { $0 is Bool })
+        #expect(
+            Set(root.keys) == [
+                "type", "clientId", "clientType", "protocolVersion", "appVersion",
+                "capabilities",
+            ],
+            "advertising a capability must not add a new hello field")
+    }
 }

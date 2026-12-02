@@ -37,12 +37,16 @@ public struct AgentProviderSwitchRequest: PaseoRequest {
     public var images: [ImageAttachment]?
     /// Structured attachments; the schema requires the key, so an empty send carries `[]`.
     public var attachments: [AgentAttachment]
+    /// `"queue"` when the switch must wait for the running turn to end; omitted otherwise. Only
+    /// send it when the daemon advertises `features.agentMessageQueue`: an older daemon ignores
+    /// the field and refuses a switch while the agent runs (`messages.ts:2510`).
+    public var activeTurnBehavior: String?
 
     public init(
         agentId: String, provider: String, text: String, messageId: String,
         model: String? = nil, modeId: String? = nil, thinkingOptionId: String? = nil,
         providerOptions: [String: JSONValue]? = nil, images: [ImageAttachment]? = nil,
-        attachments: [AgentAttachment] = []
+        attachments: [AgentAttachment] = [], activeTurnBehavior: String? = nil
     ) {
         self.agentId = agentId
         self.provider = provider
@@ -54,6 +58,7 @@ public struct AgentProviderSwitchRequest: PaseoRequest {
         self.providerOptions = providerOptions
         self.images = images
         self.attachments = attachments
+        self.activeTurnBehavior = activeTurnBehavior
     }
 
     /// `agent` is the updated snapshot (new provider/model/mode) on success; `error` says why a
@@ -64,16 +69,20 @@ public struct AgentProviderSwitchRequest: PaseoRequest {
         public var accepted: Bool
         public var agent: AgentSnapshot?
         public var error: String?
+        /// `"queued"` when the daemon holds the switch until the running turn ends. The switch
+        /// has not committed yet, so `agent` is still the pre-switch snapshot.
+        public var deliveryStatus: String?
 
         public init(
             requestId: String, agentId: String, accepted: Bool,
-            agent: AgentSnapshot? = nil, error: String? = nil
+            agent: AgentSnapshot? = nil, error: String? = nil, deliveryStatus: String? = nil
         ) {
             self.requestId = requestId
             self.agentId = agentId
             self.accepted = accepted
             self.agent = agent
             self.error = error
+            self.deliveryStatus = deliveryStatus
         }
     }
 }

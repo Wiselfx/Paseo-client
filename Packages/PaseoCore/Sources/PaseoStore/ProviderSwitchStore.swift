@@ -63,6 +63,63 @@ public final class ProviderSwitchStore {
         stagedByAgent[agentId] = nil
     }
 
+    /// Settles a committed switch the way upstream's `settleCommittedProviderSwitch` does: the
+    /// sent draft is cleared, and a newer draft that edits the provider which just became live is
+    /// turned into the settings bundle to apply to it (then cleared). A newer draft naming another
+    /// provider survives for the next send. Returns nil when there is nothing to apply.
+    public func settleCommitted(
+        _ sentDraft: StagedProviderSwitch, for agentId: String, liveProvider: String?
+    ) -> AgentConfigApply? {
+        settle(sentDraft, for: agentId)
+        guard let remaining = stagedByAgent[agentId],
+            let liveProvider, remaining.provider == liveProvider
+        else { return nil }
+        let bundle = Self.editedSettings(sent: sentDraft, edited: remaining)
+        stagedByAgent[agentId] = nil
+        return bundle
+    }
+
+    /// Only the fields a newer draft changed. A null mode or thinking option does not clear the
+    /// live setting (upstream `buildEditedSettingsBundle` requires a non-null value); a changed
+    /// model does, because the request's model key is nullable.
+    nonisolated static func editedSettings(
+        sent: StagedProviderSwitch, edited: StagedProviderSwitch
+    ) -> AgentConfigApply? {
+        var config = AgentConfigApply()
+        var hasChanges = false
+        if edited.model != sent.model {
+            config.modelId = edited.model
+            hasChanges = true
+        }
+        if edited.modeId != sent.modeId, let modeId = edited.modeId {
+            config.modeId = modeId
+            hasChanges = true
+        }
+        if edited.thinkingOptionId != sent.thinkingOptionId, let thinking = edited.thinkingOptionId {
+            config.thinkingOptionId = thinking
+            hasChanges = true
+        }
+        if let patch = optionsPatch(sent: sent.providerOptions, edited: edited.providerOptions) {
+            config.options = patch
+            hasChanges = true
+        }
+        return hasChanges ? config : nil
+    }
+
+    /// Provider-option keys whose value differs from what was sent, like upstream's
+    /// `diffProviderOptions`. Nil when nothing changed.
+    nonisolated static func optionsPatch(
+        sent: [String: JSONValue]?, edited: [String: JSONValue]?
+    ) -> [String: JSONValue]? {
+        guard let edited else { return nil }
+        let previous = sent ?? [:]
+        var patch: [String: JSONValue] = [:]
+        for (key, value) in edited where previous[key] != value {
+            patch[key] = value
+        }
+        return patch.isEmpty ? nil : patch
+    }
+
     /// The draft that changes the next send, or nil when it names the provider already running.
     /// Gated on the feature so a 0.17.4 host can never stage or send one.
     public func effective(for agentId: String, liveProvider: String?) -> StagedProviderSwitch? {

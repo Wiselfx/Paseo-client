@@ -56,6 +56,14 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
 
+## Known gaps in ported lanes
+
+- 5f453a2f74 (in-chat provider switch, `feature/p2-provider-switch`): a staged switch's
+  `providerOptions` are never populated. The Features page is hidden while staging because it
+  lists the *live* agent's features, not the provider being switched to. The switch request and
+  the post-commit `agent.config.apply.request` already carry options as soon as a surface sets
+  them.
+
 ## Archive
 
 The full parity audit is archived in `docs/parity/PARITY.md` and `docs/parity/INTEGRATION.md`; both stay unchanged.

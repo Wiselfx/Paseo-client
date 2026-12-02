@@ -145,6 +145,8 @@ struct ProviderSwitchStoreTests {
         #expect(request.attachments.count == 1)
         #expect(client.requests(SendAgentMessageRequest.self).isEmpty,
                 "a staged switch never falls back to send_agent_message")
+        // An idle switch commits now; only a running turn takes the queued behavior.
+        #expect(request.activeTurnBehavior == nil)
 
         #expect(store.agent?.provider == "codex")
         #expect(store.providerSwitch.staged(for: "agent-1") == nil)
@@ -209,12 +211,106 @@ struct ProviderSwitchStoreTests {
         queuedClient.on(AgentProviderSwitchRequest.self) { request in
             AgentProviderSwitchRequest.Response(
                 requestId: request.requestId, agentId: request.agentId,
-                accepted: true, agent: nil, error: nil)
+                accepted: true, agent: nil, error: nil, deliveryStatus: "queued")
         }
 
         await queued.send("continue here")
-        #expect(queuedClient.requests(AgentProviderSwitchRequest.self).count == 1)
+        let queuedRequest = try #require(
+            queuedClient.requests(AgentProviderSwitchRequest.self).last)
+        #expect(queuedRequest.activeTurnBehavior == "queue",
+                "the daemon refuses an immediate switch while the agent runs")
         #expect(queued.providerSwitch.staged(for: "agent-1") == nil)
+    }
+
+    /// A switch can commit and still fail to start its first turn: the daemon then answers
+    /// `accepted: false` with the committed snapshot. The local agent must take it, so the stale
+    /// draft stops being effective.
+    @Test func aRejectedSwitchAppliesTheCommittedAgentSnapshot() async throws {
+        let (store, client) = makeStore(
+            try snapshot(provider: "claude"),
+            try serverInfo(providerSwitching: true))
+        store.providerSwitch.stage(
+            StagedProviderSwitch(provider: "codex", model: "gpt-5"), for: "agent-1")
+
+        let codex = try snapshot(
+            provider: "codex", model: "gpt-5", updatedAt: "2026-12-01T01:00:00.000Z")
+        client.on(AgentProviderSwitchRequest.self) { request in
+            AgentProviderSwitchRequest.Response(
+                requestId: request.requestId, agentId: request.agentId,
+                accepted: false, agent: codex, error: "Failed to start turn after provider switch")
+        }
+
+        await store.send("continue here")
+
+        #expect(store.agent?.provider == "codex", "the daemon committed the switch anyway")
+        #expect(store.actionError == "Failed to start turn after provider switch")
+        // The draft survives, but it names the live provider, so it no longer changes a send.
+        #expect(store.providerSwitch.staged(for: "agent-1")?.provider == "codex")
+        #expect(store.providerSwitch.effective(for: "agent-1", liveProvider: "codex") == nil)
+        #expect(!store.timeline.rows.contains(where: { $0.isPending }))
+    }
+
+    /// Settings changed while the switch request is in flight are forwarded to the provider that
+    /// just became live, guarded by `expectedProvider`, instead of being dropped.
+    @Test func settingsEditedInFlightApplyToTheCommittedProvider() async throws {
+        let (store, client) = makeStore(
+            try snapshot(provider: "claude"),
+            try serverInfo(providerSwitching: true))
+        let sent = StagedProviderSwitch(provider: "codex", model: "gpt-5", modeId: "build")
+        store.providerSwitch.stage(sent, for: "agent-1")
+
+        let gate = Gate()
+        let codex = try snapshot(
+            provider: "codex", model: "gpt-5", updatedAt: "2026-12-01T01:00:00.000Z")
+        client.on(AgentProviderSwitchRequest.self) { request in
+            await gate.wait()
+            return AgentProviderSwitchRequest.Response(
+                requestId: request.requestId, agentId: request.agentId,
+                accepted: true, agent: codex, error: nil)
+        }
+        client.on(AgentConfigApplyRequest.self) { _ in try Self.actionResponse() }
+
+        let send = Task { await store.send("continue here") }
+        let requested = await eventually {
+            !client.requests(AgentProviderSwitchRequest.self).isEmpty
+        }
+        #expect(requested)
+        // The user reopens the picker while the switch is in flight and picks another model.
+        store.providerSwitch.patch(for: "agent-1") { $0.model = "gpt-5-mini" }
+        await gate.open()
+        _ = await awaitValue(send)
+
+        let apply = try #require(client.requests(AgentConfigApplyRequest.self).last)
+        #expect(apply.config.modelId == "gpt-5-mini")
+        #expect(apply.expectedProvider == "codex", "the edit must not hit another provider")
+        #expect(store.providerSwitch.staged(for: "agent-1") == nil,
+                "the applied edit is settled with the committed switch")
+    }
+
+    @Test func aNewerDraftForAnotherProviderSurvivesACommittedSwitch() async throws {
+        let store = ProviderSwitchStore()
+        store.update(serverInfo: try serverInfo(providerSwitching: true))
+        let sent = StagedProviderSwitch(provider: "codex", model: "gpt-5")
+        store.stage(sent, for: "agent-1")
+        store.stage(StagedProviderSwitch(provider: "pi"), for: "agent-1")
+
+        #expect(store.settleCommitted(sent, for: "agent-1", liveProvider: "codex") == nil)
+        #expect(store.staged(for: "agent-1")?.provider == "pi",
+                "a draft for the next switch is kept")
+    }
+
+    @Test func bumpingModeAndOptionsAfterACommittedSwitchBuildsOneBundle() throws {
+        let sent = StagedProviderSwitch(
+            provider: "codex", model: "gpt-5", modeId: "build",
+            thinkingOptionId: "high", providerOptions: ["fast_mode": .bool(true)])
+        let edited = StagedProviderSwitch(
+            provider: "codex", model: "gpt-5", modeId: "plan",
+            thinkingOptionId: "low", providerOptions: ["fast_mode": .bool(false)])
+        let bundle = try #require(ProviderSwitchStore.editedSettings(sent: sent, edited: edited))
+        #expect(bundle.modelId == nil, "an unchanged model is not sent")
+        #expect(bundle.modeId == "plan")
+        #expect(bundle.thinkingOptionId == "low")
+        #expect(bundle.options?["fast_mode"] == JSONValue.bool(false))
     }
 
     @Test func withoutTheFeatureASendStaysAPlainMessage() async throws {

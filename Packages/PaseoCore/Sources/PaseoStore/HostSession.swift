@@ -1241,11 +1241,15 @@ public final class ConversationStore: Identifiable {
             draft = ""
         }
 
+        // A running turn takes the switch only when it is queued; without the field the daemon
+        // refuses it (`Cannot switch provider while agent is running`). The guard above keeps this
+        // nil unless `features.agentMessageQueue` is present.
         let request = AgentProviderSwitchRequest(
             agentId: agentId, provider: staged.provider, text: trimmed, messageId: clientId,
             model: staged.model, modeId: staged.modeId,
             thinkingOptionId: staged.thinkingOptionId, providerOptions: staged.providerOptions,
-            images: images.isEmpty ? nil : images, attachments: attachments)
+            images: images.isEmpty ? nil : images, attachments: attachments,
+            activeTurnBehavior: isRunning ? "queue" : nil)
         providerSwitch.beginSwitch(for: agentId)
         defer { providerSwitch.endSwitch(for: agentId) }
 
@@ -1254,11 +1258,26 @@ public final class ConversationStore: Identifiable {
             do {
                 let response = try await initiated.value()
                 if response.accepted {
-                    if let snapshot = response.agent { applyAgent(snapshot) }
-                    providerSwitch.settle(staged, for: agentId)
                     actionError = nil
+                    if response.deliveryStatus == "queued" {
+                        // The daemon holds the switch until the running turn ends: nothing has
+                        // committed, so settle only the sent draft (a newer choice stays staged)
+                        // and forward no settings to the provider that is still live.
+                        providerSwitch.settle(staged, for: agentId)
+                        return true
+                    }
+                    if let snapshot = response.agent { applyAgent(snapshot) }
+                    // Settle the sent draft and forward any settings the user edited while the
+                    // switch was in flight to the provider that just became live.
+                    await applyEditedProviderSettings(
+                        sent: staged, liveProvider: response.agent?.provider ?? staged.provider)
                     return true
                 }
+                // The switch can commit and still fail to start its first turn; the daemon then
+                // answers `accepted: false` WITH the committed agent snapshot (upstream applies
+                // `error.agent`). Apply it, so the local agent names the live provider and the
+                // stale draft stops being effective, then roll the optimistic rows back.
+                if let snapshot = response.agent { applyAgent(snapshot) }
                 // The draft stays staged so the next send retries the same switch.
                 rollBackSend(
                     clientId: clientId, text: trimmed,
@@ -1281,6 +1300,29 @@ public final class ConversationStore: Identifiable {
                 restoringDraft: restoringDraftOnFailure)
         }
         return false
+    }
+
+    /// Applies settings the user edited after the switch was sent to the provider that just
+    /// became live, using `expectedProvider` so an edit cannot land on a different provider.
+    /// Upstream `settleCommittedProviderSwitch`; best effort, because the switch already
+    /// committed. Settles the remaining draft whether or not an apply was needed.
+    private func applyEditedProviderSettings(
+        sent: StagedProviderSwitch, liveProvider: String
+    ) async {
+        guard let bundle = providerSwitch.settleCommitted(
+                sent, for: agentId, liveProvider: liveProvider),
+            let client
+        else { return }
+        do {
+            let response = try await client.send(
+                AgentConfigApplyRequest(
+                    agentId: agentId, config: bundle, expectedProvider: liveProvider))
+            if let error = response.error ?? (response.accepted ? nil : "The daemon rejected the change.") {
+                actionError = error
+            }
+        } catch {
+            actionError = errorText(error)
+        }
     }
 
     /// Stops the running turn (`CancelAgentRequest`).
