@@ -22,6 +22,12 @@ public struct ConnectView: View {
     var status: Status
     /// Every saved daemon, most recent first. Provided by the app.
     var hosts: [HostSwitchEntry]
+    /// URI mode has no password field, so a host that rejects the connection asks here. Nil
+    /// until then (upstream 96fee23fbd); the app owns the prompt so Connect can use it.
+    var uriPromptHost: String?
+    @Binding var uriPromptPassword: String
+    /// Mode edits (and a switch back to Form) replace or clear the app's prompt.
+    var onSetURIPrompt: (DirectConnectionInput.PasswordPrompt?) -> Void
     var onConnect: () -> Void
     /// The Advanced field holds a pairing link (`relay://…`, or a URL carrying `#connect=` /
     /// `#offer=`): hand it to the pairing flow, which owns confirmation and the password prompt.
@@ -31,8 +37,6 @@ public struct ConnectView: View {
     var onRenameSaved: (UUID, String) -> Void
 
     @State private var showAddForm: Bool
-    /// The password a host asked for after Connect, tied to the URI's current target.
-    @State private var uriPrompt: DirectConnectionInput.PasswordPrompt?
     @State private var renameTarget: HostSwitchEntry?
     @State private var renameText = ""
     /// Bumped when a rename is saved; drives the confirmation haptic.
@@ -44,7 +48,10 @@ public struct ConnectView: View {
         host: Binding<String>, port: Binding<String>, password: Binding<String>,
         useTLS: Binding<Bool>, connectionURI: Binding<String>,
         directConnectionMode: Binding<DirectConnectionInput.Mode>, status: Status,
-        hosts: [HostSwitchEntry], onConnect: @escaping () -> Void,
+        hosts: [HostSwitchEntry], uriPromptHost: String? = nil,
+        uriPromptPassword: Binding<String> = .constant(""),
+        onSetURIPrompt: @escaping (DirectConnectionInput.PasswordPrompt?) -> Void = { _ in },
+        onConnect: @escaping () -> Void,
         onRelayLink: @escaping (String) -> Void,
         onConnectSaved: @escaping (UUID) -> Void,
         onForgetSaved: @escaping (UUID) -> Void,
@@ -61,6 +68,9 @@ public struct ConnectView: View {
         _directConnectionMode = directConnectionMode
         self.status = status
         self.hosts = hosts
+        self.uriPromptHost = uriPromptHost
+        _uriPromptPassword = uriPromptPassword
+        self.onSetURIPrompt = onSetURIPrompt
         self.onConnect = onConnect
         self.onRelayLink = onRelayLink
         self.onConnectSaved = onConnectSaved
@@ -97,7 +107,12 @@ public struct ConnectView: View {
             .form(
                 .init(host: host, port: port, useTLS: useTLS, password: password))
         case .uri:
-            .uri(.init(uri: connectionURI, prompt: uriPrompt))
+            .uri(
+                .init(
+                    uri: connectionURI,
+                    prompt: uriPromptHost.map {
+                        .init(host: $0, password: uriPromptPassword)
+                    }))
         }
     }
     private var canConnect: Bool {
@@ -133,6 +148,8 @@ public struct ConnectView: View {
                                     host: hostFieldBinding, port: $port, password: $password,
                                     useTLS: $useTLS, connectionURI: uriFieldBinding,
                                     mode: modeBinding,
+                                    promptHost: uriPromptHost,
+                                    promptPassword: $uriPromptPassword,
                                     showsBackButton: !hosts.isEmpty,
                                     portError: portError, hostError: hostError, uriError: uriError,
                                     canConnect: canConnect,
@@ -258,11 +275,13 @@ public struct ConnectView: View {
             useTLS = form.useTLS
             password = form.password
             connectionURI = ""
-            uriPrompt = nil
+            onSetURIPrompt(nil)
         case .uri(let uri):
             directConnectionMode = .uri
             connectionURI = uri.uri
-            uriPrompt = uri.prompt
+            // A host change drops the previous target's prompt; an edit to the same address
+            // keeps it (and its typed password) for the retry.
+            onSetURIPrompt(uri.prompt)
         }
     }
 

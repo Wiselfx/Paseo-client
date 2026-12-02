@@ -90,6 +90,8 @@ struct RootView: View {
             useTLS: $model.useTLS, connectionURI: $model.connectionURI,
             directConnectionMode: $model.directConnectionMode,
             status: status, hosts: model.savedHostsSnapshot,
+            uriPromptHost: model.uriPromptHost, uriPromptPassword: $model.uriPromptPassword,
+            onSetURIPrompt: { model.uriPrompt = $0 },
             onConnect: { Task { await model.connect() } },
             onRelayLink: { payload in stagePairing(payload) },
             onConnectSaved: { id in Task { await model.connectToSaved(id) } },
@@ -211,13 +213,19 @@ struct RootView: View {
         // failure never replaces the shell.
         .sheet(
             isPresented: $model.addHostDirectRequested,
-            onDismiss: { model.addHostStatus = .idle }
+            onDismiss: {
+                model.addHostStatus = .idle
+                // A prompt belongs to the sheet's attempt, not the next one.
+                model.uriPrompt = nil
+            }
         ) {
             ConnectView(
                 host: $model.host, port: $model.port, password: $model.password,
                 useTLS: $model.useTLS, connectionURI: $model.connectionURI,
                 directConnectionMode: $model.directConnectionMode,
                 status: model.addHostStatus, hosts: model.savedHostsSnapshot,
+                uriPromptHost: model.uriPromptHost, uriPromptPassword: $model.uriPromptPassword,
+                onSetURIPrompt: { model.uriPrompt = $0 },
                 onConnect: { Task { await model.connectAddedHost() } },
                 onRelayLink: { payload in
                     model.addHostDirectRequested = false
@@ -419,12 +427,6 @@ struct RootView: View {
     /// completion; a newer attempt supersedes an older one (upstream cancels the older
     /// question, host-confirmation.ts ask()).
     private func attemptPairing(_ pending: PendingPairing, password: String?, fromPassword: Bool) {
-        // A changed key is approved with "Replace host identity": replace the pin and clear
-        // the old key's password before `connectRelay` builds the endpoint, so the old
-        // password is never sent to the daemon holding the new key (0b5b9b5111).
-        if case .keyChanged = pending.kind {
-            model.replaceRelayIdentity(for: pending.offer)
-        }
         let attempt = UUID()
         pairingAttempt = attempt
         Task {

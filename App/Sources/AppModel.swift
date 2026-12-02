@@ -28,6 +28,17 @@ final class AppModel {
     var directConnectionMode: DirectConnectionInput.Mode {
         didSet { defaults.set(directConnectionMode.rawValue, forKey: Keys.directConnectionMode) }
     }
+    /// URI mode has no password field, so a password rejection opens an inline "Password for
+    /// {host}" prompt (upstream 96fee23fbd). Nil until a host asks; never persisted.
+    var uriPrompt: DirectConnectionInput.PasswordPrompt?
+    /// The prompt's secure-field text. A writable computed property so the field binds without a
+    /// closure binding; the prompt's host comes from `uriPromptHost` below.
+    var uriPromptPassword: String {
+        get { uriPrompt?.password ?? "" }
+        set { uriPrompt?.password = newValue }
+    }
+    /// Non-nil while the inline prompt is up; shows in URI mode only.
+    var uriPromptHost: String? { uriPrompt?.host }
     private(set) var phase: Phase = .setup(.idle)
 
     /// Saved daemons (labels, URLs; passwords live per-host in the Keychain).
@@ -223,13 +234,44 @@ final class AppModel {
             case .invalid(let message):
                 return .failure(message)
             case .valid(let parsed):
-                // A password in the URI is the only credential URI mode carries.
-                let credential = parsed.password.map { Credential.password($0) }
+                // The URI carries a password in `?password=`; a host that rejected it opens the
+                // inline prompt, and the password typed there overrides it on the next Connect.
+                let promptPassword = uriPrompt?.password
+                let override = (promptPassword?.isEmpty == false) ? promptPassword : nil
+                let resolvedPassword = override ?? parsed.password
+                let credential = resolvedPassword.map { Credential.password($0) }
+                // URI mode has no form password: "" records explicitly that there is none, so a
+                // stale Form-mode password is never saved for this host.
                 return .endpoint(
                     DaemonEndpoint(url: parsed.url, credential: credential),
-                    label: parsed.displayHost, passwordToSave: parsed.password)
+                    label: parsed.displayHost, passwordToSave: resolvedPassword ?? "")
             }
         }
+    }
+
+    /// A URI-mode rejection for a password opens the inline prompt, keeping any password the
+    /// user already typed there so they can correct it (upstream `promptForPassword` is
+    /// idempotent). Other failures are left to the ordinary inline error.
+    private func promptForURIPasswordIfRejected(_ failure: ConnectionError?) {
+        guard directConnectionMode == .uri, uriPrompt == nil, let failure,
+            case .rejected(let reason) = failure,
+            reason == "password_required" || reason == "incorrect_password"
+        else { return }
+        if let prompt = DirectConnectionInput.uri(.init(uri: connectionURI)).promptingForPassword()
+            .passwordPrompt
+        {
+            uriPrompt = prompt
+        }
+    }
+
+    /// A successful direct connect has no prompt left to show. The URI text is only cleared
+    /// when it itself carried the secret; a prompt-typed password leaves the address in place.
+    private func clearURIPromptAfterConnect(passwordToSave: String?) {
+        uriPrompt = nil
+        guard passwordToSave != nil, case .valid(let parsed) = ConnectionURI.parse(connectionURI),
+            parsed.password != nil
+        else { return }
+        connectionURI = ""
     }
 
     /// Direct form: host/port/TLS, or the Advanced URI when filled.
@@ -245,8 +287,11 @@ final class AppModel {
             let failure = await performConnect(
                 endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
                 passwordToSave: passwordToSave)
-            // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
-            if failure == nil, passwordToSave != nil { connectionURI = "" }
+            if failure == nil {
+                clearURIPromptAfterConnect(passwordToSave: passwordToSave)
+            } else {
+                promptForURIPasswordIfRejected(failure)
+            }
         }
     }
 
@@ -268,8 +313,9 @@ final class AppModel {
                 passwordToSave: passwordToSave, additive: true)
             if let failure {
                 addHostStatus = .failed(Self.describe(failure))
+                promptForURIPasswordIfRejected(failure)
             } else {
-                if passwordToSave != nil { connectionURI = "" }
+                clearURIPromptAfterConnect(passwordToSave: passwordToSave)
                 addHostStatus = .idle
                 addHostDirectRequested = false
             }
@@ -342,14 +388,11 @@ final class AppModel {
         case failed(String)
     }
 
-    /// Approving a changed daemon key replaces the host's identity before the endpoint is
-    /// built: the pin follows the new key and the password saved for the old key is cleared,
-    /// so `connectRelay` cannot offer it to the daemon holding the new key
-    /// (upstream 0b5b9b5111 `identityReplaced`).
-    func replaceRelayIdentity(for offer: ConnectionOffer) {
-        pins.replaceIdentity(offer, secrets: relaySecrets)
-    }
-
+    /// Approving a changed daemon key is recorded only by a successful connect: `performConnect`
+    /// calls `pins.record`, and on `.daemonKeyChanged` clears the password saved for the old key
+    /// (upstream 0b5b9b5111 `identityReplaced`). Nothing is replaced before the attempt, so a
+    /// failed connect or a cancelled password prompt leaves the saved host unchanged.
+    ///
     /// Pairs a scanned/pasted link: connects the relay endpoint for `offer`, optionally
     /// with a password the user just typed. On success the host is saved (keyed on daemon
     /// identity), the password kept in the Keychain, and the pin recorded. On a password
@@ -357,7 +400,13 @@ final class AppModel {
     func connectRelay(offer: ConnectionOffer, password: String?) async -> RelayConnectOutcome {
         let endpoint: DaemonEndpoint
         do {
-            endpoint = try offer.makeEndpoint(secrets: relaySecrets, pins: pins, password: password)
+            // A changed key is approved with "Replace host identity": the old key's saved
+            // password must not be offered to the daemon holding the new key. The pin and the
+            // saved password are replaced only after a successful connect (performConnect's
+            // `record`), so a failure or a cancelled password prompt leaves them untouched.
+            endpoint = try offer.makeEndpoint(
+                secrets: relaySecrets, pins: pins, password: password,
+                useSavedPassword: !pins.wouldChangeKey(for: offer))
         } catch {
             return .failed(Self.describeRelayFailure(error))
         }
@@ -453,7 +502,8 @@ final class AppModel {
             let session = HostSession(client: connection)
             fleet.attach(
                 session, id: savedID, label: savedHosts.host(savedID)?.label ?? defaultLabel,
-                serverID: serverInfo.serverId, asPrimary: true)
+                serverID: serverInfo.serverId, asPrimary: true,
+                appearance: savedHosts.host(savedID)?.appearance ?? .init())
             currentHostID = savedID
             reconcileFleet()
             refreshHostContext()
@@ -915,6 +965,11 @@ final class AppModel {
         let entries = savedHosts.entries(current: currentHostID, activeRouteID: liveRouteID)
         hostContext.update(hosts: entries)
         savedHostsSnapshot = entries
+        // Keep the fleet's host facts in step with Settings: a new label or appearance shows on
+        // the History and Schedules host pickers without reconnecting.
+        for saved in savedHosts.allHosts {
+            fleet.updateHost(id: saved.id, label: saved.label, appearance: saved.appearance)
+        }
     }
 
     /// The route the live socket uses (ST11). A direct connect to a daemon already paired
@@ -1008,7 +1063,7 @@ final class AppModel {
             savedHosts.learnServerID(saved.id, serverID: serverInfo.serverId)
             fleet.attach(
                 session, id: saved.id, label: saved.label, serverID: serverInfo.serverId,
-                asPrimary: false)
+                asPrimary: false, appearance: saved.appearance)
             reconcileFleet()
             await session.start()
             // This host is not the rendered shell: give it its own attention drain and presence.

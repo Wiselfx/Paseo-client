@@ -11,6 +11,9 @@ struct ConnectDirectForm: View {
     @Binding var connectionURI: String
     /// Form shows host/port/password/TLS; URI shows only the address (upstream 96fee23fbd).
     @Binding var mode: DirectConnectionInput.Mode
+    /// The URI's inline "Password for {host}" prompt, shown only after a rejected connect.
+    let promptHost: String?
+    @Binding var promptPassword: String
     /// True when saved hosts exist, so the form offers a way back to them.
     let showsBackButton: Bool
     let portError: String?
@@ -51,7 +54,9 @@ struct ConnectDirectForm: View {
                         portError: portError, hostError: hostError, canConnect: canConnect,
                         onConnect: onConnect)
                 case .uri:
-                    ConnectDirectFormURI(uri: $connectionURI, error: uriError)
+                    ConnectDirectFormURI(
+                        uri: $connectionURI, error: uriError,
+                        promptHost: promptHost, promptPassword: $promptPassword)
                 }
             }
         }

@@ -120,6 +120,12 @@ public enum DirectConnectionInput: Equatable, Sendable {
         return .uri(input)
     }
 
+    /// The URI mode's password prompt, if a host asked for one.
+    public var passwordPrompt: PasswordPrompt? {
+        if case .uri(let input) = self { return input.prompt }
+        return nil
+    }
+
     public func editingPromptPassword(_ password: String) -> DirectConnectionInput {
         guard case .uri(var input) = self, input.prompt != nil else { return self }
         input.prompt?.password = password
