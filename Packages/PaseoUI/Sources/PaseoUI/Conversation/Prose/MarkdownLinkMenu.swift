@@ -11,6 +11,23 @@ struct MarkdownLinkTarget: Identifiable, Equatable {
     var url: URL? { URL(string: destination) }
 }
 
+extension MarkdownInline {
+    /// A link whose pressed target the text-view menu can serve: an http(s) link or a
+    /// `paseo-file:` file link. Presentation links (`claude-markdown://…`) and images do not.
+    fileprivate var isMenuLink: Bool {
+        switch self {
+        case .link(let destination, _):
+            guard let url = URL(string: destination) else { return false }
+            if url.scheme == FilePathLinks.scheme { return true }
+            return url.scheme == "http" || url.scheme == "https"
+        case .emphasis(let children), .strong(let children), .strikethrough(let children):
+            return children.contains(where: \.isMenuLink)
+        default:
+            return false
+        }
+    }
+}
+
 extension Array where Element == MarkdownInline {
     /// The run's one web link, but only when the whole run is that link (surrounding whitespace
     /// aside); nil for prose that mixes a link with text or holds several links.
@@ -43,21 +60,12 @@ extension Array where Element == MarkdownInline {
         return found
     }
 
-    /// Whether the run holds a web link anywhere (nested marks included), mixed with text or not.
+    /// Whether the run holds a link the text-view menu can act on anywhere (nested marks
+    /// included), mixed with text or not: a web link or a `paseo-file:` file link (cb5bcb5a60).
     /// The paragraph renderer uses this to pick the `UITextView` path for the runs
     /// `soleLinkTarget` cannot serve (CH30).
     var containsWebLink: Bool {
-        contains { inline in
-            switch inline {
-            case .link(let destination, _):
-                guard let url = URL(string: destination) else { return false }
-                return url.scheme == "http" || url.scheme == "https"
-            case .emphasis(let children), .strong(let children), .strikethrough(let children):
-                return children.containsWebLink
-            default:
-                return false
-            }
-        }
+        contains(where: \.isMenuLink)
     }
 }
 

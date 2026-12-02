@@ -261,6 +261,23 @@ public struct ShellView: View {
         drawer.open(.panel)
     }
 
+    /// Reveal in Files from a chat file link (cb5bcb5a60): the Files page opens on the folder
+    /// that holds the path. The page reads the saved location on its next mount, so write the
+    /// folder stack before asking the panel for the Files page.
+    private func revealWorkspaceFile(_ path: String) {
+        guard let workspaceId = currentWorkspaceId else { return }
+        let folder = WorkspaceFileFormat.containingDirectory(path)
+        var parts: [String] = []
+        var stack: [String] = []
+        for part in folder.split(separator: "/") where part != "." && part != ".." {
+            parts.append(String(part))
+            stack.append(parts.joined(separator: "/"))
+        }
+        WorkspaceFilesLocation.setStack(stack, openFile: nil, in: workspaceId)
+        panelPageRequest = .files
+        drawer.open(.panel)
+    }
+
     private var sidebar: AnyView {
         root(
             PaseoSidebar(
@@ -296,6 +313,7 @@ public struct ShellView: View {
                             // another window showing the same workspace keeps its own tab.
                             showWorkspaceChanges()
                         },
+                        onRevealInFiles: { path in revealWorkspaceFile(path) },
                         onNewAgent: { prompt in openNewAgent(prompt: prompt) },
                         onForkAgent: { agentId in select(agentId) },
                         onOpenAgent: { agentId in select(agentId) },

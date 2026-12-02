@@ -27,6 +27,8 @@ extension EnvironmentValues {
     var onOpenPanel: (() -> Void)?
     /// Opens the workspace panel on its Changes page (the diff-stat track).
     var onOpenChanges: (() -> Void)?
+    /// Reveals a workspace-relative path in the panel's Files page (the file-link menu).
+    var onRevealInFiles: ((String) -> Void)?
     var onBack: (() -> Void)?
     var onNewAgent: ((String) -> Void)?
     var onForkAgent: ((String) -> Void)?
@@ -50,6 +52,8 @@ extension EnvironmentValues {
     /// The line or line range the link that opened `openFilePath` named (RC22); nil for a
     /// plain file link.
     var openFileLine: FileLineTarget?
+    /// A file prepared for the share sheet from a chat file link's menu (cb5bcb5a60).
+    var shareFileItem: FileLinkShareItem?
     /// `openFilePath` as the file-viewer sheet's presentation flag: dismissing clears the path.
     var isFileViewerOpen: Bool {
         get { openFilePath != nil }
@@ -174,6 +178,7 @@ extension EnvironmentValues {
     init(
         session: HostSession, store: ConversationStore, onOpenSidebar: (() -> Void)? = nil,
         onOpenPanel: (() -> Void)? = nil, onOpenChanges: (() -> Void)? = nil,
+        onRevealInFiles: ((String) -> Void)? = nil,
         onBack: (() -> Void)? = nil,
         onNewAgent: ((String) -> Void)? = nil, onForkAgent: ((String) -> Void)? = nil,
         onOpenAgent: ((String) -> Void)? = nil,
@@ -184,6 +189,7 @@ extension EnvironmentValues {
         self.onOpenSidebar = onOpenSidebar
         self.onOpenPanel = onOpenPanel
         self.onOpenChanges = onOpenChanges
+        self.onRevealInFiles = onRevealInFiles
         self.onBack = onBack
         self.onNewAgent = onNewAgent
         self.onForkAgent = onForkAgent
@@ -225,6 +231,15 @@ extension EnvironmentValues {
         startInlineReferencesMirror()
         richActions.openFile = { [weak self] path in
             self?.openFileViewer(at: path)
+        }
+        richActions.fileLinkDisplayPath = { [weak self] path in
+            self?.fileLinkDisplayPath(path) ?? path
+        }
+        richActions.revealFileInFiles = { [weak self] path in
+            self?.revealFileInFiles(path)
+        }
+        richActions.shareFile = { [weak self] path in
+            self?.shareFile(path)
         }
         richActions.openDiff = { [weak self] turnID, path in
             self?.openDiff(turnID: turnID, path: path)
@@ -748,6 +763,57 @@ extension EnvironmentValues {
     func openFileViewer(at path: String, line: FileLineTarget? = nil) {
         openFileLine = line
         openFilePath = path
+    }
+
+    /// Reveal in Files (cb5bcb5a60): resolves the link first, so a file the host no longer has
+    /// says "No file found" instead of opening the panel on nothing.
+    func revealFileInFiles(_ path: String) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard await self.fileLinkExists(path) else {
+                self.showToast("No file found")
+                return
+            }
+            self.onRevealInFiles?(path)
+        }
+    }
+
+    /// Share a chat file link through the same socket read and share sheet the file viewer uses.
+    func shareFile(_ path: String) {
+        Task { @MainActor [weak self] in
+            guard let self, let descriptor = self.fileLinkWorkspace() else { return }
+            guard await self.fileLinkExists(path) else {
+                self.showToast("No file found")
+                return
+            }
+            let checkout = self.session.checkout(for: descriptor)
+            let name = WorkspaceFileFormat.lastComponent(path)
+            do {
+                let url = try await WorkspaceShare.prepare(checkout, path: path, name: name)
+                self.shareFileItem = FileLinkShareItem(url: url, name: name)
+            } catch {
+                self.showToast("Couldn't share that file.")
+            }
+        }
+    }
+
+    /// The workspace a file link resolves in: the open agent's checkout.
+    private func fileLinkWorkspace() -> WorkspaceDescriptor? {
+        guard let workspaceId = store.agent?.workspaceId else { return nil }
+        return session.workspaceDirectory.workspace(id: workspaceId)
+    }
+
+    /// Whether the daemon lists the path in its parent directory. One listing, never a read of
+    /// the file itself, so a huge file still resolves instantly.
+    private func fileLinkExists(_ path: String) async -> Bool {
+        guard let descriptor = fileLinkWorkspace() else { return false }
+        let files = session.checkout(for: descriptor).files
+        let name = WorkspaceFileFormat.lastComponent(path)
+        guard !name.isEmpty else { return true }
+        let parent = WorkspaceFileFormat.containingDirectory(path)
+        guard let entries = try? await files.entries(at: parent.isEmpty ? nil : parent)
+        else { return false }
+        return entries.contains { $0.name == name }
     }
 
     /// This turn's edit/write calls for `path`, in order, for the turn changes card
