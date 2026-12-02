@@ -227,7 +227,16 @@ public final class HostUsageStore {
             // The finished list is in fetch-completion order, which can change on every refresh;
             // settle keeps what is on screen in place, drops what the host no longer has, and
             // keeps whichever copy of a report was fetched later (model.ts:80-99).
-            setReports(UsageModel.settleReports(shown: reports, finished: finished))
+            // A targeted Refresh streams only the reports it asked for, so it must merge into the
+            // list rather than settle against it: settling would drop every other account. A
+            // host-wide list is in fetch-completion order and settles as before.
+            if reportIds != nil {
+                var next = reports
+                for report in finished { next = UsageModel.upsertReport(next, report) }
+                setReports(next)
+            } else {
+                setReports(UsageModel.settleReports(shown: reports, finished: finished))
+            }
             if let error = response.error {
                 self.error = error
                 // Data on screen wins over a failed request (model.ts:131-140).
