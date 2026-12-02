@@ -1266,12 +1266,14 @@ public final class ConversationStore: Identifiable {
                     restoringDraft: restoringDraftOnFailure)
             } catch {
                 if (error as? ConnectionError)?.outcomeUnknown == true {
+                    // The daemon may have taken the switch: keep the marker and bubble pending
+                    // and report success to the composer so its sent images are not discarded.
                     markSendOutcomeUnknown(error: error)
-                } else {
-                    rollBackSend(
-                        clientId: clientId, text: trimmed, error: errorText(error),
-                        restoringDraft: restoringDraftOnFailure)
+                    return true
                 }
+                rollBackSend(
+                    clientId: clientId, text: trimmed, error: errorText(error),
+                    restoringDraft: restoringDraftOnFailure)
             }
         } catch {
             rollBackSend(

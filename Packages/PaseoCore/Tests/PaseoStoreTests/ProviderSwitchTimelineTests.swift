@@ -137,6 +137,33 @@ import Testing
         }
     }
 
+    @Test func aHistoryPageConfirmsThePendingMarkerInPlace() throws {
+        var state = TimelineState()
+        state.applyPage(try page(entries: "", nextSeq: 1))
+        state.addPendingProviderSwitch(
+            fromProvider: "claude", toProvider: "codex", fromModel: nil, toModel: nil,
+            clientMessageId: "msg-3", timestamp: "2026-12-01T00:00:00.000Z")
+        state.addPendingUserMessage(
+            text: "continue", clientMessageId: "msg-3",
+            timestamp: "2026-12-01T00:00:00.000Z")
+
+        let entries = """
+        {"provider":"codex","item":\(switchItem),"turnId":"t2",
+         "timestamp":"2026-12-01T00:00:01.000Z","seqStart":1,"seqEnd":1},
+        {"provider":"codex","item":{"type":"user_message","text":"continue","clientMessageId":"msg-3"},
+         "turnId":"t2","timestamp":"2026-12-01T00:00:02.000Z","seqStart":2,"seqEnd":2}
+        """
+        state.applyPage(try page(entries: entries, nextSeq: 3))
+
+        #expect(state.rows.count == 2, "the page rows replace both optimistic rows")
+        #expect(state.rows[0].id == "switch:msg-3", "the marker keeps its mounted identity")
+        #expect(!state.rows.contains(where: \.isPending))
+        guard case .providerSwitch? = state.rows.first?.item else {
+            Issue.record("expected the committed marker")
+            return
+        }
+    }
+
     @Test func findNeverResolvesToTheMarker() throws {
         let entries = """
         {"provider":"claude","item":{"type":"user_message","text":"hi"},"turnId":"t1",

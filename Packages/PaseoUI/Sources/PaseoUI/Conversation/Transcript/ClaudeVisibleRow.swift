@@ -16,6 +16,11 @@ struct ClaudeVisibleRow: View {
             ClaudeCompactionMarker(status: status, trigger: trigger, preTokens: preTokens)
                 .rowAnchor(row.seqEnd)
                 .background { FindWash(highlighted: highlightedSeq == row.seqEnd) }
+        } else if case .providerSwitch(let item) = row.item {
+            // A switch marker stays visible while the turn collapses, like a compaction.
+            ProviderSwitchMarker(item: item)
+                .rowAnchor(row.seqEnd)
+                .background { FindWash(highlighted: highlightedSeq == row.seqEnd) }
         } else if case .toolCall(let call) = row.item, let text = call.spokenText {
             SpeakMessageRow(message: text)
                 .rowAnchor(row.seqEnd)
