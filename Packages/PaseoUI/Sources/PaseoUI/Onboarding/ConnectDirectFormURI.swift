@@ -12,8 +12,6 @@ struct ConnectDirectFormURI: View {
     let promptHost: String?
     @Binding var promptPassword: String
 
-    @FocusState private var promptFocused: Bool
-
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             TextField(
@@ -29,7 +27,7 @@ struct ConnectDirectFormURI: View {
             .padding(.vertical, 12)
             .accessibilityIdentifier("connect.uri")
             if let promptHost {
-                passwordPrompt(host: promptHost)
+                ConnectURIPasswordField(host: promptHost, password: $promptPassword)
             }
             Text(
                 error
@@ -40,34 +38,6 @@ struct ConnectDirectFormURI: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
-        .onAppear { promptFocused = promptHost != nil }
-        .onChange(of: promptHost) { _, host in
-            // The host just asked for a password: put the cursor there, as upstream autoFocuses.
-            promptFocused = host != nil
-        }
-    }
-
-    private func passwordPrompt(host: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Password for \(host)")
-                .font(.paseo(.caption, weight: .medium))
-                .foregroundStyle(Palette.secondaryInk)
-            SecureField(
-                "Password", text: $promptPassword,
-                prompt: Text("Password").foregroundStyle(Palette.captionInk)
-            )
-            .font(.paseo(.body))
-            .textContentType(.password)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .focused($promptFocused)
-            .submitLabel(.go)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .accessibilityLabel("Password for \(host)")
-            .accessibilityIdentifier("connect.uriPassword")
-        }
-        .padding(.top, 4)
     }
 }
 #endif
