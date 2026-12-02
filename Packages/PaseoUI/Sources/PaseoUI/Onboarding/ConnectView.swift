@@ -223,7 +223,7 @@ public struct ConnectView: View {
                 case .form(let form):
                     host = form.host
                 case .uri(let input):
-                    apply(input)
+                    apply(.uri(input))
                 }
             })
     }
@@ -233,7 +233,7 @@ public struct ConnectView: View {
             get: { connectionURI },
             set: { text in
                 if case .uri(let input) = directInput.editingURI(text) {
-                    apply(input)
+                    apply(.uri(input))
                 }
             })
     }
@@ -259,10 +259,10 @@ public struct ConnectView: View {
             password = form.password
             connectionURI = ""
             uriPrompt = nil
-        case .uri(let input):
+        case .uri(let uri):
             directConnectionMode = .uri
-            connectionURI = input.uri
-            uriPrompt = input.prompt
+            connectionURI = uri.uri
+            uriPrompt = uri.prompt
         }
     }
 
