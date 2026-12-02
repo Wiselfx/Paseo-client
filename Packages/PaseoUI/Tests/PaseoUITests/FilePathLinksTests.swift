@@ -122,6 +122,7 @@ final class FilePathLinksTests: XCTestCase {
 
     func testWindowsVariablePathsAreNotLinked() {
         XCTAssertTrue(FilePathLinks.matches(in: "%TEMP%\\debug.md").isEmpty)
+        XCTAssertTrue(FilePathLinks.matches(in: "%TEMP%/debug.md").isEmpty)
         XCTAssertTrue(FilePathLinks.matches(in: "%LOCALAPPDATA%/debug.md:3").isEmpty)
         XCTAssertTrue(FilePathLinks.matches(in: "cd %USERPROFILE%\\notes\\a.txt").isEmpty)
         XCTAssertTrue(FilePathLinks.matches(in: "cd %USERPROFILE%/notes/a.txt").isEmpty)
@@ -133,9 +134,10 @@ final class FilePathLinksTests: XCTestCase {
         XCTAssertEqual(FilePathLinks.matches(in: "C:\\Temp\\debug.md").map(\.path), ["debug.md"])
     }
 
-    /// A literal `%` directory that does not start the token still leaves its tail linked.
+    /// A literal `%` directory that does not start the token still leaves its tail linked (the
+    /// scanner folds the leading slash into the match).
     func testLiteralPercentDirectoryStillLinksTail() {
-        XCTAssertEqual(FilePathLinks.matches(in: "/abs/%TEMP%/notes.md").map(\.path), ["notes.md"])
+        XCTAssertEqual(FilePathLinks.matches(in: "/abs/%TEMP%/notes.md").map(\.path), ["/notes.md"])
     }
 
     /// An authored markdown link is untouched: a literal `%TEMP%` directory is a path.

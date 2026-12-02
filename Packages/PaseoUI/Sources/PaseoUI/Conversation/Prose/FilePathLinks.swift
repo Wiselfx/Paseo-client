@@ -71,8 +71,11 @@ enum FilePathLinks {
             range: NSRange(location: 0, length: location))
         let start = leading.location == NSNotFound ? 0 : leading.location + leading.length
         guard start < location else { return false }
-        let tokenPrefix = ns.substring(
-            with: NSRange(location: start, length: location - start))
+        // The scanner folds a leading `/` into the match itself (`%TEMP%/debug.md` matches
+        // `/debug.md`), so include it when deciding what precedes the match.
+        var end = location
+        if end < ns.length, ns.character(at: end) == 0x2F { end += 1 }
+        let tokenPrefix = ns.substring(with: NSRange(location: start, length: end - start))
         guard
             let match = variablePrefix.firstMatch(
                 in: tokenPrefix, range: NSRange(location: 0, length: (tokenPrefix as NSString).length))
