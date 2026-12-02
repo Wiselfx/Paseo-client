@@ -9,6 +9,11 @@ permissions:
   contents: read
 
 on:
+  # Until this workflow is on the default branch GitHub does not register it for manual
+  # dispatch from a feature branch. The branch trigger lets the branch that adds it run it;
+  # dispatch stays available once it is on main.
+  push:
+    branches: ['feature/perf-baseline', 'harness/**']
   workflow_dispatch:
 
 concurrency:
