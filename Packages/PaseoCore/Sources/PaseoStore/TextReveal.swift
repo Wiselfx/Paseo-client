@@ -209,8 +209,7 @@ public enum TextReveal {
     /// return after one cheap check and no scan.
     /// Upstream: `withholdPartialClosingFence`.
     public static func withholdPartialClosingFence(_ text: String) -> String {
-        let lineStart = text.lastIndex(of: "\n").map { text.index(after: $0) }
-        guard let lineStart else { return text }
+        guard let lineStart = lastLineStart(in: text) else { return text }
         let lastLine = text[lineStart...]
         guard let run = fenceRun(lastLine) else { return text }
         guard let open = openFence(endingBefore: text[..<lineStart]),
@@ -252,8 +251,7 @@ public enum TextReveal {
         endingBefore prefix: Substring
     ) -> (marker: Character, length: Int)? {
         var open: (marker: Character, length: Int, contentIndent: Int)?
-        for rawLine in prefix.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = rawLine.last == "\r" ? rawLine.dropLast() : rawLine[...]
+        for line in lineSlices(prefix) {
             if let current = open {
                 if isClosingFence(
                     line, marker: current.marker, length: current.length,
@@ -269,6 +267,40 @@ public enum TextReveal {
         }
         guard let open else { return nil }
         return (open.marker, open.length)
+    }
+
+    /// A line break as Swift sees it: LF, CRLF (one grapheme) or a lone CR.
+    private static func isLineBreak(_ character: Character) -> Bool {
+        character == "\n" || character == "\r" || character == "\r\n"
+    }
+
+    /// Where the last line starts, or nil when the text has no line break.
+    private static func lastLineStart(in text: String) -> String.Index? {
+        var index = text.endIndex
+        while index > text.startIndex {
+            let previous = text.index(before: index)
+            if isLineBreak(text[previous]) { return text.index(after: previous) }
+            index = previous
+        }
+        return nil
+    }
+
+    /// The source split at line breaks, with the breaks removed.
+    private static func lineSlices(_ text: Substring) -> [Substring] {
+        var lines: [Substring] = []
+        var start = text.startIndex
+        var index = start
+        while index < text.endIndex {
+            if isLineBreak(text[index]) {
+                lines.append(text[start..<index])
+                index = text.index(after: index)
+                start = index
+            } else {
+                index = text.index(after: index)
+            }
+        }
+        lines.append(text[start..<text.endIndex])
+        return lines
     }
 
     private static func openingFence(

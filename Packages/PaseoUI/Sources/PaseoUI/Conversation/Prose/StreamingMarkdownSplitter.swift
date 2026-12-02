@@ -81,7 +81,15 @@ public struct StreamingMarkdownSplitter: Sendable {
     /// Split `text`, a prefix of a message that may still grow.
     public mutating func split(_ text: String) -> Split {
         let chars = Array(text)
-        let completeEnd = chars.lastIndex(of: "\n").map { $0 + 1 } ?? 0
+        var completeEnd = 0
+        var cursor = chars.count - 1
+        while cursor >= 0 {
+            if Self.isLineBreak(chars[cursor]) {
+                completeEnd = cursor + 1
+                break
+            }
+            cursor -= 1
+        }
         advance(String(chars[0..<completeEnd]))
         guard boundary > 0, boundary <= chars.count else {
             return Split(head: [], tail: text)
@@ -145,13 +153,36 @@ public struct StreamingMarkdownSplitter: Sendable {
         var remaining = line - 1
         var offset = 0
         for character in text {
-            if character == "\n" {
+            if isLineBreak(character) {
                 remaining -= 1
                 if remaining == 0 { return offset + 1 }
             }
             offset += 1
         }
         return nil
+    }
+
+    /// A line break as Swift sees it: LF, CRLF (one grapheme) or a lone CR.
+    private static func isLineBreak(_ character: Character) -> Bool {
+        character == "\n" || character == "\r" || character == "\r\n"
+    }
+
+    /// The source split at line breaks, without the breaks.
+    private static func lineSlices(_ text: String) -> [Substring] {
+        var lines: [Substring] = []
+        var start = text.startIndex
+        var index = start
+        while index < text.endIndex {
+            if isLineBreak(text[index]) {
+                lines.append(text[start..<index])
+                index = text.index(after: index)
+                start = index
+            } else {
+                index = text.index(after: index)
+            }
+        }
+        lines.append(text[start..<text.endIndex])
+        return lines
     }
 
     // MARK: - Parser helpers
@@ -163,8 +194,7 @@ public struct StreamingMarkdownSplitter: Sendable {
 
     /// A line that starts (within three spaces) with `[label]:` — a link reference definition.
     private static func containsDefinitionLine(_ text: String) -> Bool {
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = rawLine.last == "\r" ? rawLine.dropLast() : rawLine
+        for line in lineSlices(text) {
             var index = line.startIndex
             var spaces = 0
             while index < line.endIndex, line[index] == " ", spaces < 4 {

@@ -135,58 +135,39 @@ public struct StreamingMarkdownStabilizer: Sendable {
         String(source[range])
     }
 
-    private func lastCr(in source: [Character], minOffset: Int, maxExclusive: Int) -> Int {
-        var index = maxExclusive - 1
-        while index >= minOffset {
-            if source[index] == "\r" { return index }
-            index -= 1
-        }
-        return -1
+    /// A line break as Swift sees it: LF, CRLF (one grapheme) or a lone CR.
+    private static func isLineBreak(_ character: Character) -> Bool {
+        character == "\n" || character == "\r" || character == "\r\n"
     }
 
     private func prevLineSlice(_ source: [Character], _ endOffset: Int) -> LineSlice? {
         if endOffset <= 0 { return nil }
         var contentEnd = endOffset
-        if source[contentEnd - 1] == "\n" {
-            contentEnd -= 1
-            if contentEnd > 0, source[contentEnd - 1] == "\r" { contentEnd -= 1 }
-        } else if source[contentEnd - 1] == "\r" {
-            contentEnd -= 1
-        }
-        var prevLf = -1
-        if contentEnd > 0 {
-            var index = contentEnd - 1
-            while index >= 0 {
-                if source[index] == "\n" {
-                    prevLf = index
-                    break
-                }
-                index -= 1
+        if Self.isLineBreak(source[contentEnd - 1]) { contentEnd -= 1 }
+        var start = 0
+        var index = contentEnd - 1
+        while index >= 0 {
+            if Self.isLineBreak(source[index]) {
+                start = index + 1
+                break
             }
+            index -= 1
         }
-        let prevCr = lastCr(in: source, minOffset: prevLf + 1, maxExclusive: contentEnd)
-        let start = max(prevLf, prevCr) + 1
         return LineSlice(start: start, end: endOffset, contentEnd: contentEnd)
     }
 
     private func sourceEndsWithNewline(_ source: [Character]) -> Bool {
         guard let last = source.last else { return false }
-        return last == "\n" || last == "\r"
+        return Self.isLineBreak(last)
     }
 
     private func lastCompletedLineEnd(_ source: [Character]) -> Int {
-        var lastLf = -1
         var index = source.count - 1
         while index >= 0 {
-            if source[index] == "\n" {
-                lastLf = index
-                break
-            }
+            if Self.isLineBreak(source[index]) { return index + 1 }
             index -= 1
         }
-        let lastCr = lastCr(in: source, minOffset: lastLf + 1, maxExclusive: source.count)
-        let lastBreak = max(lastLf, lastCr)
-        return lastBreak == -1 ? 0 : lastBreak + 1
+        return 0
     }
 
     private func lineChars(_ source: [Character], _ line: LineSlice) -> [Character] {
@@ -371,12 +352,9 @@ public struct StreamingMarkdownStabilizer: Sendable {
         var start = from
         var index = from
         while index < to {
-            let ch = source[index]
-            if ch == "\n" || ch == "\r" {
-                let contentEnd = index
-                if ch == "\r", index + 1 < to, source[index + 1] == "\n" { index += 1 }
+            if Self.isLineBreak(source[index]) {
                 stepFenceLine(
-                    Array(source[start..<contentEnd]), lineStart: start,
+                    Array(source[start..<index]), lineStart: start,
                     isTrailingPartialLine: false, state: &state)
                 start = index + 1
             }
@@ -988,7 +966,7 @@ public struct StreamingMarkdownStabilizer: Sendable {
         lineContentStarts: [Int: Int], state: inout InlineScanState
     ) -> Int? {
         let ch = source[index]
-        if ch == "\n" { return lineContentStarts[index + 1] ?? index + 1 }
+        if Self.isLineBreak(ch) { return lineContentStarts[index + 1] ?? index + 1 }
         if ch == "\\" {
             if index + 1 == source.count {
                 state.trailingBackslash = true
@@ -1227,7 +1205,7 @@ public struct StreamingMarkdownStabilizer: Sendable {
     }
 
     private func isKnownHTMLTagPrefix(_ fragment: String) -> Bool {
-        if fragment.contains("\n") || fragment.contains(">") { return false }
+        if fragment.contains(where: Self.isLineBreak) || fragment.contains(">") { return false }
         if fragment == "</" { return true }
         let chars = Array(fragment)
         guard chars.count >= 2, chars[0] == "<" else { return false }
@@ -1518,7 +1496,7 @@ public struct StreamingMarkdownStabilizer: Sendable {
         var split = output.count
         while split > 0 {
             let ch = output[split - 1]
-            if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" {
+            if ch == " " || ch == "\t" || Self.isLineBreak(ch) {
                 split -= 1
                 continue
             }
@@ -1558,7 +1536,7 @@ public struct StreamingMarkdownStabilizer: Sendable {
 
     private func isWhitespaceChar(_ ch: Character?) -> Bool {
         guard let ch else { return true }
-        return ch == " " || ch == "\t" || ch == "\n" || ch == "\r"
+        return ch == " " || ch == "\t" || Self.isLineBreak(ch)
     }
 
     private func isASCIILetter(_ ch: Character) -> Bool {
