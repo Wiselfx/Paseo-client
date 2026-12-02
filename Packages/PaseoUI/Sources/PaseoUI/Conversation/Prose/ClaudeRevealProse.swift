@@ -117,8 +117,13 @@ struct ClaudeRevealProse: View {
         var tailDocument: MarkdownDocumentModel?
         /// Streaming head/tail split (upstream `streaming.ts`): sealed parts keep their split.
         var splitter = StreamingMarkdownSplitter()
+        /// The last split, so a body pass at the same painted text does not split again.
+        var splitSource: String?
+        var splitResult: StreamingMarkdownSplitter.Split?
         /// Stabilizes only the open tail, never a sealed head part.
         var tailStabilizer = StreamingMarkdownStabilizer()
+        var tailStabilizeSource: String?
+        var tailStabilizeResult: String?
         /// Rich pieces per part, keyed by the part's start offset. A sealed part's text never
         /// changes, so its split is reused for the rest of the message.
         var partCache: [String: CachedPart] = [:]
@@ -160,7 +165,14 @@ struct ClaudeRevealProse: View {
             memo.partCache.removeAll()
         }
 
-        let split = memo.splitter.split(source)
+        let split: StreamingMarkdownSplitter.Split
+        if memo.splitSource == source, let cached = memo.splitResult {
+            split = cached
+        } else {
+            split = memo.splitter.split(source)
+            memo.splitSource = source
+            memo.splitResult = split
+        }
         var parts: [StreamPart] = []
         var start = 0
         for text in split.head {
@@ -172,7 +184,14 @@ struct ClaudeRevealProse: View {
             start += text.count
         }
 
-        let tail = memo.tailStabilizer.stabilize(split.tail)
+        let tail: String
+        if memo.tailStabilizeSource == split.tail, let cached = memo.tailStabilizeResult {
+            tail = cached
+        } else {
+            tail = memo.tailStabilizer.stabilize(split.tail)
+            memo.tailStabilizeSource = split.tail
+            memo.tailStabilizeResult = tail
+        }
         if !tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parts.isEmpty {
             let refs = partRefs(
                 tail, key: "tail", baseOffset: start, openTail: true, transient: true,

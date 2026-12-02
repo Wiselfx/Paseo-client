@@ -113,7 +113,7 @@ public struct StreamingMarkdownSplitter: Sendable {
 
         let open = String(Array(lines)[boundary...])
         let tree = parser(open)
-        if tree.contains(where: \.isDefinition) {
+        if tree.contains(where: { $0.isDefinition }) {
             hasDefinitions = true
             boundary = 0
             partStarts = [0]

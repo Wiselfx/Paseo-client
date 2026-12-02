@@ -225,7 +225,10 @@ import Testing
         let document = MarkdownDocumentModel(
             source: Stabilizer.stabilizeStreamingMarkdown("See [Paseo docs"))
         guard case .paragraph(let inline)? = document.blocks.first,
-            case .link(let destination, let label)? = inline.first
+            let link = inline.first(where: {
+                if case .link = $0 { true } else { false }
+            }),
+            case .link(let destination, let label) = link
         else {
             Issue.record("expected a link in the stabilized paragraph")
             return

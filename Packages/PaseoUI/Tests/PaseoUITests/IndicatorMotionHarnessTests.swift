@@ -36,20 +36,18 @@ final class IndicatorMotionHarnessTests: XCTestCase {
         let zero = Date(timeIntervalSinceReferenceDate: 0)
         var clock = IndicatorHoldClock(held: ClaudeMotion.sweepDelay)
         var samples: [FrameSample] = []
-        var lastSweep: Double?
 
         for frame in 0..<Self.frameCount {
             let date = zero.addingTimeInterval(Double(frame) * Self.frameSeconds)
             let visible = !(frame >= Self.motionStart && frame < Self.motionEnd)
             clock.setRunning(visible, at: date)
             let elapsed = clock.elapsed(at: date)
-            let phase = ClaudeSweep.phase(elapsed: elapsed)
-            if let phase { lastSweep = phase }
             samples.append(
                 FrameSample(
                     frame: frame, visible: visible,
                     dotOpacity: StatusDot.pulseOpacity(elapsed: elapsed),
-                    sweepPhase: lastSweep, butterflyTime: elapsed))
+                    sweepPhase: ClaudeSweep.phase(elapsed: elapsed),
+                    butterflyTime: elapsed))
         }
 
         let dotDeltas = zip(samples.dropFirst(), samples).map { pair in

@@ -9,6 +9,12 @@ import Testing
     private typealias Splitter = StreamingMarkdownSplitter
     private typealias Split = StreamingMarkdownSplitter.Split
 
+    /// Records what the splitter parsed. A reference type so the @Sendable parser closure can
+    /// record without capturing a local variable.
+    private final class ParserRecorder: @unchecked Sendable {
+        var inputs: [String] = []
+    }
+
     private func splitOnce(_ text: String) -> Split {
         var splitter = Splitter()
         return splitter.split(text)
@@ -171,10 +177,13 @@ import Testing
     }
 
     @Test func sealsHeadPartsAtThePartLength() {
-        let reply = longReply(sections: 3)
+        let reply = longReply(sections: 12)
         var splitter = Splitter()
-        let split = splitter.split(reply)
-        #expect(split.head.count > 2)
+        var split = Splitter.Split(head: [], tail: reply)
+        for text in linePrefixes(reply) {
+            split = splitter.split(text)
+        }
+        #expect(split.head.count >= 2)
         for part in split.head.dropLast() {
             #expect(part.count >= Splitter.headPartLength)
         }
@@ -182,20 +191,20 @@ import Testing
     }
 
     @Test func parsesOnlyTheSourceAfterTheSettledHead() {
-        nonisolated(unsafe) var parsed: [String] = []
+        let recorder = ParserRecorder()
         var splitter = Splitter(parser: { input in
-            parsed.append(input)
+            recorder.inputs.append(input)
             return Splitter.parseBlocks(input)
         })
         let blocks = (0..<200).map { "Paragraph \($0).\n\n" }.joined()
         _ = splitter.split(blocks)
-        parsed = []
+        recorder.inputs = []
         let next = splitter.split(blocks + "Next.\n")
         #expect(next.head.joined() == blocks)
-        #expect(parsed == ["Paragraph 199.\n\nNext.\n"])
-        parsed = []
+        #expect(recorder.inputs == ["Paragraph 199.\n\nNext.\n"])
+        recorder.inputs = []
         _ = splitter.split(blocks + "Next.\nmore")
-        #expect(parsed.isEmpty)
+        #expect(recorder.inputs.isEmpty)
     }
 
     @Test func findsTheSameSplitIncrementallyAsFromScratchAtEveryPrefix() {

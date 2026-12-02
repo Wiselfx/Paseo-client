@@ -45,10 +45,10 @@ struct ClaudeCrabView: View {
                 ) { context in
                     CrabFrame(animation: current, index: frameIndex(at: clock.elapsed(at: context.date)))
                 }
-                .onChange(of: paused, initial: true) { _, paused in
-                    clock.setRunning(!paused, at: .now)
-                }
             }
+        }
+        .onChange(of: paused, initial: true) { _, paused in
+            clock.setRunning(!paused, at: .now)
         }
         .frame(width: CGFloat(CrabAnimation.gridWidth) * CrabAnimation.cellPoints,
                height: CGFloat(CrabAnimation.gridHeight) * CrabAnimation.cellPoints,
