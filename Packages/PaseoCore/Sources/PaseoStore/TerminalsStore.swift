@@ -66,10 +66,6 @@ public final class TerminalsStore {
     /// `terminal-restore-modes` is mandatory for attaching; otherwise show the host-update UI.
     public var isSupported: Bool { capabilities.restoreModes }
 
-    /// The active palette a created terminal gets. Set by the terminal UI from the live theme;
-    /// nil on hosts that never showed a terminal (the daemon keeps its dark defaults).
-    public var defaultColors: TerminalDefaultColors?
-
     public var isConnected: Bool {
         if case .connected = connectionState { return true }
         return false
@@ -199,8 +195,7 @@ public final class TerminalsStore {
             let response = try await client.send(
                 CreateTerminalRequest(
                     cwd: directory, workspaceId: workspaceId, name: name, command: command,
-                    args: args, size: size,
-                    defaultColors: defaultColors ?? self.defaultColors))
+                    args: args, size: size, defaultColors: defaultColors))
             if let message = response.error {
                 error = message
                 return nil
@@ -226,12 +221,13 @@ public final class TerminalsStore {
     /// leaving the bare command.
     public func createTerminal(
         profile: TerminalProfile, prompt: String = "", in workspaceId: String,
-        cwd: String? = nil, size: TerminalSize? = nil
+        cwd: String? = nil, size: TerminalSize? = nil,
+        defaultColors: TerminalDefaultColors? = nil
     ) async -> TerminalInfo? {
         let launch = TerminalProfiles.resolveLaunch(profile, prompt: prompt)
         return await createTerminal(
             in: workspaceId, cwd: cwd, name: launch.name, command: launch.command,
-            args: launch.args, size: size)
+            args: launch.args, size: size, defaultColors: defaultColors)
     }
 
     /// Kills a terminal. Returns false and sets `error` when the daemon refuses.

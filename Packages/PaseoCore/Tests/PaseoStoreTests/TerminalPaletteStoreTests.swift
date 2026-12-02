@@ -56,6 +56,25 @@ struct TerminalPaletteStoreTests {
         #expect(request.defaultColors == colors)
     }
 
+    @Test func profileCreateCarriesThePalette() async throws {
+        let client = FakeDaemonClient()
+        let colors = self.colors
+        client.onCreateTerminal { request in
+            #expect(request.command == "claude")
+            #expect(request.defaultColors == colors)
+            return try Self.created()
+        }
+        let store = TerminalsStore(client: client)
+        await store.handle(connection: .connected(try Self.serverInfo(palette: false)))
+
+        _ = await store.createTerminal(
+            profile: TerminalProfile(id: "claude", name: "Claude Code", command: "claude"),
+            in: "w", cwd: "/w", defaultColors: colors)
+
+        let request = try #require(client.requests(CreateTerminalRequest.self).first)
+        #expect(request.defaultColors == colors)
+    }
+
     @Test func paletteInputIsOnlySentWhenTheHostSupportsIt() async throws {
         let client = FakeDaemonClient()
         let store = TerminalsStore(client: client)
