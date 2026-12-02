@@ -21,7 +21,7 @@ struct WorkspaceArchiveDialogs: ViewModifier {
                 Button("Archive", role: .destructive) {
                     archive.confirmWarning(session: session, toast: toast)
                 }
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) { archive.cancelWarning() }
             } message: { warning in
                 Text(warning.message)
             }

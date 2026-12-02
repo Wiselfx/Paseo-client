@@ -32,7 +32,13 @@ struct SidebarWorkspaceRow: View, Equatable {
             }
         } label: {
             HStack(spacing: 8) {
-                if model.isSelectionMode {
+                if model.isArchivePending {
+                    // The same quiet spinner the workspace actions use while the host answers.
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Palette.secondaryInk)
+                        .accessibilityHidden(true)
+                } else if model.isSelectionMode {
                     Image(systemName: model.bulkSelected ? "checkmark.circle.fill" : "circle")
                         .font(.glyph(.small, weight: .semibold))
                         .foregroundStyle(
@@ -60,6 +66,7 @@ struct SidebarWorkspaceRow: View, Equatable {
             .background(highlighted ? Palette.chip : Color.clear, in: .rect(cornerRadius: Radius.sm))
         }
         .buttonStyle(.plain)
+        .disabled(model.isArchivePending)
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenValue)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
@@ -200,6 +207,7 @@ extension PaseoSidebar {
             manuallyUnread: manuallyUnread,
             hidden: isHiddenFromSidebar(workspace),
             firstAgentId: rowAgents.first?.id,
+            isArchivePending: archive.pendingConfirmationIds.contains(workspace.id),
             runningAgentIds: rowAgents.filter { $0.activeTurn != nil || $0.status == .running }
                 .map(\.id),
             branchText: workspace.branch ?? workspaceKindLabel(workspace),

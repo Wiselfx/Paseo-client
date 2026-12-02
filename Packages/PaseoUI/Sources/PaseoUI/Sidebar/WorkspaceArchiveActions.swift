@@ -16,6 +16,13 @@ final class WorkspaceArchiveActions {
     var pendingWarning: WorktreeArchiveWarning?
     /// Set when a batch contains worktrees with uncommitted or unpushed changes.
     var pendingBulkWarning: BulkArchiveWarning?
+    /// Worktrees whose archive is waiting on the host's checkout check. The row shows its quiet
+    /// pending style until the answer (warning shown, archive starts, or the read fails); a
+    /// repeat request for the same workspace is ignored meanwhile (upstream 7454db9b0d).
+    private(set) var pendingConfirmationIds: Set<String> = []
+    /// Test seam: how a worktree's risk is read. Nil uses the live checkout and git stores.
+    @ObservationIgnored var worktreeRiskCheck:
+        ((WorkspaceDescriptor, HostSession) async -> WorktreeArchiveRisk?)?
     /// True while the bulk flow runs: the selection bar's two buttons stay disabled.
     private(set) var isBulkArchiving = false
     /// Called after a successful archive. The workspace panel closes itself through it; the
@@ -28,13 +35,29 @@ final class WorkspaceArchiveActions {
             continueFlow(workspace, session: session, toast: toast)
             return
         }
+        // One check per workspace at a time: a slow host must not turn repeat taps into reads.
+        let id = workspace.id
+        guard pendingConfirmationIds.insert(id).inserted else { return }
         Task { @MainActor in
-            if let risk = await Self.worktreeRisk(workspace, session: session) {
+            let check =
+                worktreeRiskCheck ?? { workspace, session in
+                    await Self.worktreeRisk(workspace, session: session)
+                }
+            let risk = await check(workspace, session)
+            pendingConfirmationIds.remove(id)
+            if let risk {
                 pendingWarning = WorktreeArchiveWarning(workspace: workspace, risk: risk)
             } else {
                 continueFlow(workspace, session: session, toast: toast)
             }
         }
+    }
+
+    /// The user dismissed a worktree warning without archiving: the row is interactive again.
+    func cancelWarning() {
+        guard let warning = pendingWarning else { return }
+        pendingWarning = nil
+        pendingConfirmationIds.remove(warning.workspace.id)
     }
 
     /// The destructive button of the "Archive worktree?" confirmation. A confirmed dirty
