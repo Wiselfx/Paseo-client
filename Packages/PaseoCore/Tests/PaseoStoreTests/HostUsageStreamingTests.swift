@@ -143,7 +143,7 @@ struct HostUsageStreamingTests {
         #expect(firstOK)
         #expect(secondOK)
         #expect(store.reports.count == 2)
-        #expect(Set(store.reports.map(\.sourceId)) == ["claude", "copilot"])
+        #expect(Set(store.reports.map(\.sourceId)) == Set(["claude", "copilot"]))
     }
 
     @Test func aStreamedReportIsOnScreenBeforeTheResponseArrives() async throws {
