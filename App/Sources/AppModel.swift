@@ -389,9 +389,9 @@ final class AppModel {
     }
 
     /// Approving a changed daemon key is recorded only by a successful connect: `performConnect`
-    /// calls `pins.record`, and on `.daemonKeyChanged` clears the password saved for the old key
-    /// (upstream 0b5b9b5111 `identityReplaced`). Nothing is replaced before the attempt, so a
-    /// failed connect or a cancelled password prompt leaves the saved host unchanged.
+    /// calls `pins.replaceIdentity` for a changed key (record + clear the password saved for the
+    /// old key, upstream 0b5b9b5111 `identityReplaced`). Nothing is replaced before the attempt,
+    /// so a failed connect or a cancelled password prompt leaves the saved host unchanged.
     ///
     /// Pairs a scanned/pasted link: connects the relay endpoint for `offer`, optionally
     /// with a password the user just typed. On success the host is saved (keyed on daemon
@@ -463,9 +463,13 @@ final class AppModel {
             let savedID: UUID
             if let relayOffer {
                 // S4: a changed daemon key must not inherit the old key's password.
-                let change = pins.record(relayOffer)
-                if case .daemonKeyChanged = change {
-                    relaySecrets.savePassword("", serverID: relayOffer.serverID)
+                // `replaceIdentity` is the shipped path for an approved change: it records the
+                // new pin and clears the password saved for the old key. An unchanged key just
+                // refreshes the pin.
+                if pins.wouldChangeKey(for: relayOffer) {
+                    pins.replaceIdentity(relayOffer, secrets: relaySecrets)
+                } else {
+                    pins.record(relayOffer)
                 }
                 // Saved before the upsert: a direct row for this daemon merges into the relay
                 // row there and moves its password only into an account that has none, so the

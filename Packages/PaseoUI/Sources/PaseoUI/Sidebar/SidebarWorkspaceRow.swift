@@ -7,9 +7,6 @@ import UIKit
 struct SidebarWorkspaceRow: View, Equatable {
     let model: SidebarRowModel
     let actions: SidebarRowActions
-    /// The muted trailing spinner appears after a beat, so a fast local check never flashes
-    /// (upstream 16b4c0b25c, following 7454db9b0d).
-    @State private var showsArchiveSpinner = false
 
     nonisolated static func == (left: Self, right: Self) -> Bool { left.model == right.model }
 
@@ -57,11 +54,9 @@ struct SidebarWorkspaceRow: View, Equatable {
                 }
                 .opacity(model.isArchivePending ? 0.55 : 1)
                 Spacer(minLength: 0)
-                if showsArchiveSpinner {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(Palette.secondaryInk)
-                        .accessibilityHidden(true)
+                if model.isArchivePending {
+                    // Exists only while pending: no task or state on ordinary rows.
+                    SidebarArchiveSpinner()
                 }
                 if model.attention {
                     StatusDot(.unread)
@@ -74,15 +69,6 @@ struct SidebarWorkspaceRow: View, Equatable {
         }
         .buttonStyle(.plain)
         .disabled(model.isArchivePending)
-        .task(id: model.isArchivePending) {
-            if model.isArchivePending {
-                try? await Task.sleep(for: .milliseconds(150))
-                guard !Task.isCancelled else { return }
-                showsArchiveSpinner = true
-            } else {
-                showsArchiveSpinner = false
-            }
-        }
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenValue)
         .accessibilityAddTraits(highlighted ? .isSelected : [])

@@ -231,6 +231,13 @@ public struct ConnectView: View {
 
     // MARK: Direct connection modes
 
+    // These three bindings are deliberate (`Binding(get:set:)`, not `$` projections). Each edit
+    // must be transformed *before* it is written: a pasted URI in Host switches the screen to URI
+    // mode and drops the form's values, and a mode switch converts the other mode's storage —
+    // including clearing the hidden mode, as upstream's hidden mode keeps none. An `onChange`
+    // would see the raw value already stored, and `.switching(to:)` in particular needs the old
+    // mode to convert from, so it cannot be expressed as a change handler.
+
     /// Typing or pasting a URI or pairing link into Host switches to URI mode.
     private var hostFieldBinding: Binding<String> {
         Binding(

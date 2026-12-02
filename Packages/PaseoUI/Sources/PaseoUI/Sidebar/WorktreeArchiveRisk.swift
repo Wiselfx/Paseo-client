@@ -42,7 +42,7 @@ struct WorktreeArchiveRisk: Equatable {
             self.init(isDirty: false, message: "This worktree's status could not be read.")
             return
         }
-        var parts = Self.parts(for: status)
+        let parts = Self.parts(for: status)
         if parts.isEmpty { return nil }
         self.init(isDirty: status.isDirty == true, message: parts.joined(separator: " · "))
     }

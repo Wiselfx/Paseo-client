@@ -70,11 +70,14 @@ struct ClaudeHistoryView: View {
     }
 
     var body: some View {
+        // One snapshot per body pass: the fleet lookup builds a fresh array, and the filter,
+        // task key and change key all read the same hosts.
+        let hosts = listedHosts
         SheetScaffold("History", detents: .large, onClose: onClose) {
             VStack(spacing: 0) {
                 HistorySearchField(text: $searchText)
-                if listedHosts.count > 1 {
-                    HistoryHostFilter(hosts: listedHosts, selection: $selectedHostID)
+                if hosts.count > 1 {
+                    HistoryHostFilter(hosts: hosts, selection: $selectedHostID)
                         .padding(.horizontal, Space.lg)
                         .padding(.bottom, Space.sm)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,14 +95,14 @@ struct ClaudeHistoryView: View {
         // Hosts can arrive after the sheet opens (a background connection settling), and a
         // reconnect can replace a host's session while keeping its id, so key on both: load
         // every host that has not loaded yet whenever the set of sessions changes.
-        .task(id: listedHosts.map { "\($0.id)#\(ObjectIdentifier($0.session))" }) {
+        .task(id: hosts.map { "\($0.id)#\(ObjectIdentifier($0.session))" }) {
             resetMissingHostFilter()
             rebuild()
             await loadIdleHosts()
         }
         // Rename and archive patch an entry in place, so the count and last id stay the same:
         // watch the entries themselves on every host.
-        .onChange(of: listedHosts.map { $0.session.agentLifecycle.entries }) { rebuild() }
+        .onChange(of: hosts.map { $0.session.agentLifecycle.entries }) { rebuild() }
         .onChange(of: selectedHostID) { _, hostID in
             model.setHostFilter(hostID)
         }

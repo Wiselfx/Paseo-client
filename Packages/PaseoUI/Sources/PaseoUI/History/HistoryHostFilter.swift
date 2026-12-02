@@ -25,13 +25,19 @@ struct HistoryHostFilter: View {
                 Label { Text("All hosts") } icon: { Image(systemName: "server.rack") }
                     .tag(Optional<String>.none)
                 ForEach(hosts) { entry in
+                    // A UIKit-backed menu renders a row's title and image, not an arbitrary
+                    // view: a custom status-dot icon would be dropped. State the status in words
+                    // and lead with the host's SF Symbol; the trigger keeps the full
+                    // `HostStatusIcon` (b6220fd9c6).
                     Label {
-                        Text(entry.label)
+                        Text(
+                            verbatim:
+                                "\(entry.label), \(entry.connectionStatus.label.lowercased())")
                     } icon: {
-                        HostStatusIcon(
-                            appearance: entry.appearance,
-                            detectedMachineKind: entry.detectedMachineKind,
-                            status: entry.connectionStatus, knockout: Palette.background)
+                        Image(
+                            systemName: entry.appearance.resolvedIcon(
+                                detectedMachineKind: entry.detectedMachineKind
+                            ).symbolName)
                     }
                     .tag(Optional<String>.some(entry.id))
                 }

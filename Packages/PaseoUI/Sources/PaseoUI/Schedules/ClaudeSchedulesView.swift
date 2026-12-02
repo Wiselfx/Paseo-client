@@ -80,12 +80,15 @@ struct ClaudeSchedulesView: View {
     }
 
     var body: some View {
+        // One snapshot per body pass: the fleet lookup builds a fresh array, and the list, its
+        // route targets and the empty check all read the same hosts.
+        let hosts = listedHosts
         SheetScaffold("Schedules", detents: .large) {
             // Any connected host renders the list; with none supported it says so. Only the New
             // action and its target are gated on `activeHosts`.
-            if listedHosts.first != nil {
+            if hosts.first != nil {
                 SchedulesListPage(
-                    hosts: listedHosts,
+                    hosts: hosts,
                     selectedHostID: $selectedHostID,
                     onNew: { hostID in
                         editorRequest = EditorSeed(hostID: hostID, stored: nil, isHeartbeat: false)
@@ -94,7 +97,7 @@ struct ClaudeSchedulesView: View {
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case .detail(let hostID, let scheduleId):
-                            if let host = listedHosts.first(where: { $0.id == hostID }) {
+                            if let host = hosts.first(where: { $0.id == hostID }) {
                                 ScheduleDetailPage(
                                     session: host.session, scheduleId: scheduleId, hostID: hostID)
                             } else {
