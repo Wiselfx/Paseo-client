@@ -28,6 +28,8 @@ struct StreamingProsePipeline {
     /// True once this pipeline has rendered a live message: settling keeps its part keys.
     private var started = false
 
+    init() {}
+
     /// `live` is true while text is arriving or the paced backlog is still draining. A message
     /// that never streamed renders as one `whole` part, exactly as history always has.
     mutating func parts(_ source: String, live: Bool) -> [Part] {
