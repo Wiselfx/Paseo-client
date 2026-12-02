@@ -26,7 +26,7 @@ struct ImportSessionPresentation: Equatable {
         state = firstLoad ? .firstLoad : .content
         showsProviderErrors = errorCount > 0 && !firstLoad
         showsRefresh = showsProviderErrors
-        refreshDisabled = phase == .loading
+        refreshDisabled = showsProviderErrors && phase == .loading
         showsSessions = sessionCount > 0
         showsEmptyText = !loading && sessionCount == 0 && errorCount == 0
     }
