@@ -5,7 +5,7 @@ import PaseoProtocol
 /// would send it and decoded by the production response types, so the stores and the transcript
 /// engine build the model through their own code.
 enum PerfFixtures {
-    static let epoch = "perf-epoch"
+    static let epoch = "synthetic-epoch"
     static let firstSeq = 100
     static let baseTimestamp: TimeInterval = 1_795_000_000
 
@@ -54,7 +54,7 @@ enum PerfFixtures {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var entries: [[String: Any]] = []
         var seq = firstSeq
-        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        let seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         for turn in 0..<turns {
             let turnId = "turn-\(turn)"
             var items: [[String: Any]] = []

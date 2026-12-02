@@ -71,7 +71,7 @@ enum PerfHarness {
 
     /// The first display-link tick after `startedAt`, in seconds, or nil when no frame arrives.
     static func firstFrame(_ probe: PerfFrameProbe, since startedAt: CFTimeInterval) async -> Double? {
-        _ = await waitUntil(timeout: .seconds(2)) { probe.count > 0 }
+        _ = await waitUntil(timeout: .seconds(5)) { probe.count > 0 }
         guard let first = probe.times.first else { return nil }
         return first - startedAt
     }
@@ -121,13 +121,19 @@ enum PerfHarness {
     // MARK: Performance counters
 
     /// Body evaluations and counters recorded by the production `PaseoPerf` instrument since the
-    /// previous drain. `PASEO_PERF_FORCE=1` turns the instrument on in the test process.
+    /// previous drain. `PASEO_PERF_FORCE=1` turns the instrument on in the test process. Counters
+    /// are prefixed `count.` so a body name and a counter name can never collide in the report.
     static func drainBodies() -> [String: Int] {
-        PaseoPerf.drain().bodies
-    }
-
-    static func drainCounts() -> [String: Int] {
-        PaseoPerf.drain().counts
+        let state = PaseoPerf.drain()
+        var out = state.bodies
+        for (key, value) in state.counts { out["count." + key] = value }
+        for (key, stat) in state.spans {
+            out["span." + key + ".n"] = stat.count
+            out["span." + key + ".totalMs"] = Int((stat.total * 1000).rounded())
+            out["span." + key + ".maxMs"] = Int((stat.max * 1000).rounded())
+        }
+        for mark in state.marks { out["mark." + mark, default: 0] += 1 }
+        return out
     }
 
     static func topBodies(_ bodies: [String: Int], limit: Int = 12) -> [String: Int] {

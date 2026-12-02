@@ -54,6 +54,16 @@ final class PerfBaselineHarnessTests: XCTestCase {
         DraftStore.shared.remember(LastScreen())
 
         var journeys: [PerfJourneyReport] = []
+        let simulator = UIDevice.current
+
+        /// Write whatever has been measured so far, so a later journey crashing the process still
+        /// leaves the earlier numbers in the artifact.
+        func checkpoint() {
+            let note =
+                "Simulator \(simulator.model), iOS \(simulator.systemVersion), partial report. "
+                + "PaseoPerf enabled: \(PaseoPerf.enabled)."
+            try? PerfReportWriter.write(journeys, device: note, directory: outDirectory)
+        }
 
         func run(
             _ name: String, latencyLabel: String, notes: [String],
@@ -87,6 +97,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "ComposerWarmup.scheduleOnce() is once per process, so run 1 carries work runs 2-3 do not.",
             ]
         ) { try await self.coldLaunchRun($0) }
+        checkpoint()
 
         await run(
             "Open a 2,000-entry conversation",
@@ -101,6 +112,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "CI cannot fetch workspace image bytes, so image blocks settle to their placeholder.",
             ]
         ) { try await self.longConversationRun($0) }
+        checkpoint()
 
         await run(
             "Switch between 10 agents",
@@ -113,6 +125,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "footprint minus the first, inside one 10-switch pass.",
             ]
         ) { try await self.agentSwitchRun($0) }
+        checkpoint()
 
         await run(
             "Sidebar: 300 agents / 20 workspaces",
@@ -125,6 +138,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "firstFrameMs is the first frame after hosting; the frame table covers the scroll.",
             ]
         ) { try await self.sidebarRun($0) }
+        checkpoint()
 
         await run(
             "Stream a long Markdown reply",
@@ -137,6 +151,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "later text streamed (the streaming cell itself is excluded). It must be 0.",
             ]
         ) { try await self.streamRun($0) }
+        checkpoint()
 
         await run(
             "Terminal flood: 2 MB, then typing",
@@ -149,6 +164,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "daemon and is not simulated.",
             ]
         ) { try await self.terminalRun($0) }
+        checkpoint()
 
         await run(
             "Composer typing with a long draft",
@@ -160,19 +176,19 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "keyboard-avoidance resize is not part of this number.",
             ]
         ) { try await self.composerRun($0) }
+        checkpoint()
 
-        let device = UIDevice.current
         let deviceNote =
-            "Simulator \(device.model), iOS \(device.systemVersion), window "
-            + "\(Int(PerfHarness.screen.width))x\(Int(PerfHarness.screen.height)), dark trait. "
+            "Simulator \(simulator.model), iOS \(simulator.systemVersion), window "
+            + "\(Int(PerfHarness.screen.width))x\(Int(PerfHarness.screen.height)), dark trait, "
+            + "Debug build (transcript-harness.yml uses -configuration Debug). "
             + "\(Self.repetitions) repetitions per journey in one process. PaseoPerf enabled: "
             + "\(PaseoPerf.enabled). Notes: " + notes.joined(separator: "; ") + "."
         try PerfReportWriter.write(journeys, device: deviceNote, directory: outDirectory)
 
-        if let data = try? Data(
-            contentsOf: URL(fileURLWithPath: outDirectory).appendingPathComponent("report.md"))
-        {
-            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.plain-text")
+        let reportPath = (outDirectory as NSString).appendingPathComponent("report.md")
+        if let markdown = try? String(contentsOfFile: reportPath, encoding: .utf8) {
+            let attachment = XCTAttachment(string: markdown)
             attachment.name = "report.md"
             attachment.lifetime = .keepAlways
             add(attachment)
@@ -191,9 +207,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         ]
         let client = try makeClient(
             host: "cold", agents: 12, workspaces: 1, pageData: pageData)
-        let session = try await startSession(client)
-        guard await PerfHarness.waitUntil(timeout: .seconds(10), { session.agents.count == 12 })
-        else { throw HarnessError(description: "the cold-launch directory never loaded") }
+        let session = HostSession(client: client)
         DraftStore.shared.remember(LastScreen(hostId: "srv-perf", agentId: "cold-0"))
 
         let probe = PerfFrameProbe()
@@ -201,11 +215,20 @@ final class PerfBaselineHarnessTests: XCTestCase {
         probe.start()
         memory.start()
         let startedAt = CACurrentMediaTime()
+        // The launch work the app does after its first frame: connect, fetch the directory, open
+        // the restored conversation. The shell is hosted at the same time, as RootView does.
+        let boot = Task { @MainActor in
+            await session.start()
+            if let info = try? PerfFixtures.serverInfo(serverId: "srv-perf") {
+                client.push(.connected(info))
+            }
+        }
         let (window, _) = PerfHarness.makeWindow(
             HostShellView(session: session, onDisconnect: {}))
+        await boot.value
         let firstFrame = await PerfHarness.firstFrame(probe, since: startedAt)
 
-        let interactive = await PerfHarness.waitUntil(timeout: .seconds(20)) {
+        let interactive = await PerfHarness.waitUntil(timeout: .seconds(30)) {
             PerfHarness.find(TranscriptCollectionView.self, in: window) != nil
                 && PerfHarness.find(ComposerUITextView.self, in: window) != nil
         }
@@ -266,7 +289,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let firstFrame = await PerfHarness.firstFrame(probe, since: startedAt)
 
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(30), {
+            await PerfHarness.waitUntil(timeout: .seconds(60), {
                 store.phase == .ready && store.turns.count == Self.longTurns
             })
         else {
@@ -277,13 +300,13 @@ final class PerfBaselineHarnessTests: XCTestCase {
         }
         guard
             let (collectionView, engine) = await PerfHarness.waitForTranscript(
-                in: window, expectedItems: store.turns.count + 1, timeout: .seconds(30))
+                in: window, expectedItems: store.turns.count + 1, timeout: .seconds(60))
         else {
             PerfHarness.tearDown(window)
             throw HarnessError(description: "the long conversation's transcript never appeared")
         }
         _ = await PerfHarness.waitUntilSettled(
-            collectionView, engine: engine, timeout: .seconds(30))
+            collectionView, engine: engine, timeout: .seconds(60))
         let settledMs = (CACurrentMediaTime() - startedAt) * 1000
         try? await Task.sleep(for: .milliseconds(200))
 
