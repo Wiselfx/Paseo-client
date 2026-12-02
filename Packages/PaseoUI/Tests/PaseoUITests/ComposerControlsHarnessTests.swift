@@ -200,6 +200,27 @@ final class ComposerControlsHarnessTests: XCTestCase {
                 "delta=\(delta) notAccent=\(notAccent) notInk=\(notInk)",
                 differs && notAccent && notInk)
         }
+
+        // The stroke width is unchanged, so focusing the card must not move its frame.
+        let restingSize = Self.cardSize(focused: false)
+        let focusedSize = Self.cardSize(focused: true)
+        record(
+            "focus.noLayoutShift",
+            "resting=\(restingSize.width)x\(restingSize.height) "
+                + "focused=\(focusedSize.width)x\(focusedSize.height)",
+            restingSize == focusedSize)
+    }
+
+    private static func cardSize(focused: Bool) -> CGSize {
+        let host = UIHostingController(
+            rootView: Color.clear
+                .frame(width: 300, height: 60)
+                .composerCardChrome(expanded: true, focused: focused))
+        host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 200)
+        host.view.layoutIfNeeded()
+        return host.view.systemLayoutSizeFitting(
+            CGSize(width: 393, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
     }
 
     // MARK: Row 5: Profiles card on Agent settings Home
@@ -289,6 +310,14 @@ final class ComposerControlsHarnessTests: XCTestCase {
             "primary=\(partition.primary.map(\.id)) folded=\(partition.folded.map(\.id))",
             partition.primary.map(\.id) == ["sonnet", "opus", "default-old"]
                 && partition.folded.map(\.id) == ["opus-3"])
+        // Every folded row carries the "Older" tag; the current/default rows do not.
+        let tagged = partition.folded.allSatisfy(ModelPickerModelRow.isOlder)
+        let currentUntagged = partition.primary
+            .filter { $0.id != "default-old" }
+            .allSatisfy { !ModelPickerModelRow.isOlder($0) }
+        record(
+            "fold.olderTag", "foldedTagged=\(tagged) currentUntagged=\(currentUntagged)",
+            tagged && currentUntagged)
         // The default model is never folded, even when the host wrongly marks it legacy.
         record(
             "fold.defaultNeverFolded",

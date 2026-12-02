@@ -26,10 +26,16 @@ struct ModelPickerModelRow: View {
         }
     }
 
+    /// A folded previous release: the host marks it `legacy`, but the default model is never
+    /// treated as older. The rule lives here so the tag and its test share one definition.
+    static func isOlder(_ model: AgentModelDefinition) -> Bool {
+        model.legacy == true && model.isDefault != true
+    }
+
     private var accessory: ListRow.Accessory {
         // A folded previous release carries the "Older" tag; the check wins a slot beside it when
         // it is the current model.
-        if model.legacy == true && model.isDefault != true {
+        if Self.isOlder(model) {
             return .checkmarkAndBadge(selected, "Older")
         }
         if selected { return .checkmark(true) }
