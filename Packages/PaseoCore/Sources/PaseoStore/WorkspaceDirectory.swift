@@ -334,9 +334,12 @@ public final class WorkspaceDirectory {
     }
 
     /// Archives a workspace. A canceled archive (undo raced it) leaves the row in place.
-    public func archiveWorkspace(_ workspaceId: String) async -> Bool {
+    /// `force` asks the host to remove a worktree with uncommitted changes; send it only after
+    /// the user confirmed the dirty-worktree warning (upstream c9ec9863ba).
+    public func archiveWorkspace(_ workspaceId: String, force: Bool = false) async -> Bool {
         do {
-            let response = try await client.send(ArchiveWorkspaceRequest(workspaceId: workspaceId))
+            let response = try await client.send(
+                ArchiveWorkspaceRequest(workspaceId: workspaceId, force: force ? true : nil))
             if response.canceled == true {
                 actionError = response.error ?? "The archive was canceled."
                 return false

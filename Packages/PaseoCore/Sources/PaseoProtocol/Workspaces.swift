@@ -601,7 +601,23 @@ public struct ArchiveWorkspaceRequest: PaseoRequest {
     public static let responseType = "archive_workspace_response"
     public var requestId = ""
     public var workspaceId: String
-    public init(workspaceId: String) { self.workspaceId = workspaceId }
+    /// Ask the host to remove a worktree even when it has uncommitted changes. Sent only after the
+    /// user confirmed the "Archive worktree?" warning for a dirty worktree (upstream c9ec9863ba).
+    public var force: Bool?
+    public init(workspaceId: String, force: Bool? = nil) {
+        self.workspaceId = workspaceId
+        self.force = force
+    }
+
+    private enum CodingKeys: String, CodingKey { case requestId, workspaceId, force }
+
+    // Omit `force` unless set: a clean worktree archive must look exactly like today's request.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(requestId, forKey: .requestId)
+        try c.encode(workspaceId, forKey: .workspaceId)
+        try c.encodeIfPresent(force, forKey: .force)
+    }
 
     public struct Response: Decodable, Sendable {
         public var requestId: String

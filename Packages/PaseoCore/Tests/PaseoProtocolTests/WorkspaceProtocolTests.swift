@@ -235,6 +235,22 @@ import Testing
         #expect(release.subscriptionId.isEmpty == false)
     }
 
+    @Test func archiveRequestEncodesForceOnlyWhenSet() throws {
+        func object(for request: ArchiveWorkspaceRequest) throws -> [String: Any] {
+            let data = try JSONEncoder().encode(SessionRequestEnvelope(request))
+            let envelope = try #require(
+                JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return try #require(envelope["message"] as? [String: Any])
+        }
+
+        let forced = try object(for: ArchiveWorkspaceRequest(workspaceId: "wks_1", force: true))
+        #expect(forced["force"] as? Bool == true)
+        #expect(forced["workspaceId"] as? String == "wks_1")
+
+        let plain = try object(for: ArchiveWorkspaceRequest(workspaceId: "wks_1"))
+        #expect(plain.keys.contains("force") == false)
+    }
+
     @Test func unknownCheckoutAndDiffValuesDoNotThrow() throws {
         let errorJSON = #"{"code":"COSMIC_RAY","message":"nope"}"#
         let error = try decoder.decode(CheckoutError.self, from: Data(errorJSON.utf8))
