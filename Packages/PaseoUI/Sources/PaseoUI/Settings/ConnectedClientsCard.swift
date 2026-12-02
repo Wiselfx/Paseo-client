@@ -12,6 +12,8 @@ struct ConnectedClientsCard: View {
     let session: HostSession
 
     @Environment(\.scenePhase) private var scenePhase
+    /// Guards the idle-triggered reload from firing for a card that is already leaving.
+    @State private var isVisible = false
 
     private var store: ConnectedClientsStore { session.connectedClients }
 
@@ -73,11 +75,14 @@ struct ConnectedClientsCard: View {
         }
         .onChange(of: store.phase) { _, phase in
             // `.idle` means a connection finished resetting the store: ask again.
-            guard phase == .idle, scenePhase == .active, isOnline else { return }
+            guard isVisible, phase == .idle, scenePhase == .active, isOnline else { return }
             Task { await store.loadIfNeeded() }
         }
+        .onAppear { isVisible = true }
         .onDisappear {
-            // Stop the daemon's pushed snapshots once there is no card to read them.
+            // Stop the daemon's pushed snapshots once there is no card to read them. Fall out of
+            // the idle-triggered reload first, or releasing would start a new observation.
+            isVisible = false
             Task { await store.stopObserving() }
         }
         .accessibilityIdentifier("settings.devices.connectedClients")
