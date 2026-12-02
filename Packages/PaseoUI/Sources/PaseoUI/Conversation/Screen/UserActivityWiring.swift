@@ -29,7 +29,9 @@ struct UserActivityWiring: ViewModifier {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
-                guard phase != .active else { return }
+                // `.inactive` is the permission alert, Control Center or the app switcher, not
+                // the user leaving: only `.background` ends audio.
+                guard ScenePhaseAudioPolicy.action(for: phase) == .stop else { return }
                 controller.dictation.stop(keepingDraft: true)
                 // M15: voice mode stops cleanly in the background (mic + wake lock off).
                 controller.voiceEngineIfCreated?.stopCapture()

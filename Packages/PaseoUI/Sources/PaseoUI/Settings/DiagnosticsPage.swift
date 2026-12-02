@@ -21,6 +21,10 @@ struct DiagnosticsPage: View {
     @State private var scrubMemo = ScrubMemo()
     @State private var testAudioPlaying = false
     @State private var testAudioResult: String?
+    @State private var voiceCheckRunning = false
+    @State private var voiceCheckCountdown: Int?
+    @State private var voiceCheckReport: String?
+    @State private var voiceCheckVerdict: String?
 
     var body: some View {
         PageList {
@@ -57,6 +61,7 @@ struct DiagnosticsPage: View {
             }
             Section {
                 testAudioRow
+                voiceCheckRow
             } header: {
                 Text("Audio")
             }
@@ -155,6 +160,81 @@ struct DiagnosticsPage: View {
         .padding(.vertical, Space.md)
         .frame(minHeight: 44)
         .panelRow()
+    }
+
+    // MARK: Voice check (F4: the on-device proof for voice mode and dictation)
+
+    private var voiceCheckRow: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .center, spacing: Space.md) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Voice check")
+                        .font(.paseo(.body))
+                        .foregroundStyle(Palette.ink)
+                    Text(voiceCheckSubtitle)
+                        .font(.paseo(.footnote))
+                        .foregroundStyle(Palette.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Space.sm)
+                Button {
+                    Haptics.light()
+                    runVoiceCheck()
+                } label: {
+                    Text(voiceCheckRunning ? "Listening..." : "Run voice check")
+                }
+                .buttonStyle(.paseoSecondary)
+                .disabled(voiceCheckRunning)
+                .accessibilityIdentifier("settings.diagnostics.voiceCheck")
+            }
+            if let voiceCheckReport {
+                Text(voiceCheckReport)
+                    .font(.paseo(.codeCaption))
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.sm)
+                HStack {
+                    CopyButton(text: voiceCheckReport)
+                        .accessibilityIdentifier("settings.diagnostics.voiceCheck.copy")
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
+        .panelRow()
+    }
+
+    private var voiceCheckSubtitle: String {
+        if let voiceCheckCountdown {
+            return voiceCheckCountdown > 0
+                ? "Say a sentence in \(voiceCheckCountdown)..."
+                : "Recording for 4 seconds..."
+        }
+        if let voiceCheckVerdict {
+            return "Last run: \(voiceCheckVerdict)"
+        }
+        return "Records four seconds, streams them to the host, and reports every stage."
+    }
+
+    private func runVoiceCheck() {
+        guard !voiceCheckRunning else { return }
+        voiceCheckRunning = true
+        voiceCheckReport = nil
+        voiceCheckVerdict = nil
+        Task {
+            for seconds in stride(from: 4, through: 1, by: -1) {
+                voiceCheckCountdown = seconds
+                try? await Task.sleep(for: .seconds(1))
+            }
+            voiceCheckCountdown = 0
+            let outcome = await VoiceCheck().run(host: session)
+            voiceCheckReport = outcome.report
+            voiceCheckVerdict = outcome.verdict
+            voiceCheckCountdown = nil
+            voiceCheckRunning = false
+        }
     }
 
     private func playTestTone() {

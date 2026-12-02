@@ -82,6 +82,12 @@ public final class DictationStreamSender {
     public private(set) var isActive = false
     /// Called on the main actor whenever a partial for this stream arrives.
     public var onPartial: ((String) -> Void)?
+    /// Chunks written to the socket on the current stream (diagnostics Voice check).
+    public private(set) var sentChunkCount = 0
+    /// Highest contiguous chunk seq the daemon acknowledged, -1 before any.
+    public private(set) var lastAckSeq = -1
+    /// The daemon's adaptive `finish_accepted` budget, when it answered.
+    public private(set) var lastFinishAcceptedTimeoutMs: Int?
 
     private let client: any DaemonClient
     private let isConnected: @MainActor () -> Bool
@@ -203,6 +209,9 @@ public final class DictationStreamSender {
         acknowledgedSeq = -1
         streamReady = false
         streamFailure = nil
+        sentChunkCount = 0
+        lastAckSeq = -1
+        lastFinishAcceptedTimeoutMs = nil
         isActive = true
 
         do {
@@ -298,6 +307,7 @@ public final class DictationStreamSender {
             handleAck(id: id, ackSeq: ackSeq)
         case .finishAccepted(let id, let timeoutMs):
             guard id == dictationId else { return }
+            lastFinishAcceptedTimeoutMs = timeoutMs
             deliverFinishSignal(.accepted(timeoutMs))
         case .partial(let id, let text):
             guard id == dictationId else { return }
@@ -354,6 +364,7 @@ public final class DictationStreamSender {
             return
         }
         if ackSeq > acknowledgedSeq { acknowledgedSeq = ackSeq }
+        if ackSeq > lastAckSeq { lastAckSeq = ackSeq }
         resolveDrain(timedOut: false)
     }
 
@@ -433,6 +444,7 @@ public final class DictationStreamSender {
                 // belongs to a newer loop, and this one must not touch it.
                 guard flushGeneration == generation, dictationId == id else { return }
                 sendSeq = seq + 1
+                sentChunkCount += 1
                 sent += 1
             }
             if hasPendingSegments() { await Task.yield() }

@@ -2,6 +2,9 @@ import Foundation
 import Observation
 import PaseoKit
 import PaseoProtocol
+#if canImport(OSLog)
+import OSLog
+#endif
 
 /// Realtime voice mode for this socket: enter/leave the voice lane, stream mic PCM, queue
 /// synthesized replies for the UI's audio engine and ack them.
@@ -84,6 +87,14 @@ public final class VoiceModeSession {
     /// the console upstream). Nil after a clean play cycle.
     public private(set) var lastPlaybackError: String?
 
+    // Capture telemetry, reset when a lane starts. The diagnostics Voice check reads these.
+    /// Mic chunks actually handed to the socket, in capture order.
+    public private(set) var sentChunkCount = 0
+    /// Chunks produced while the transport was not ready (or muted) and therefore dropped.
+    public private(set) var droppedChunkCount = 0
+    /// Chunk sends that threw. A broken socket must not drop the rest of the stream silently.
+    public private(set) var chunkSendFailureCount = 0
+
     // Telemetry (upstream `VoiceRuntimeTelemetrySnapshot`).
     /// Smoothed mic level 0…1, published at most every 120 ms or on a 0.02 change.
     public private(set) var volume: Double = 0
@@ -117,6 +128,13 @@ public final class VoiceModeSession {
     private var turnInProgress = false
     private var generation = 0
     private var lastVolumePublish = 0.0  // ms, same epoch as `nowMs` parameters
+    /// One serial sender per lane. `Task { send }` per chunk is unordered and swallowed
+    /// failures; voice chunks carry no seq, so arrival order is the only order.
+    private var chunkContinuation: AsyncStream<Data>.Continuation?
+    private var chunkTask: Task<Void, Never>?
+    private var chunkSenderGeneration = 0
+    private var didLogChunkDrop = false
+    private var didLogChunkSendFailure = false
 
     private struct PlaybackGroup {
         var id: String
@@ -171,6 +189,7 @@ public final class VoiceModeSession {
             // Switching agents ends the previous lane first (no agentId: the daemon
             // clears the session's active agent, like upstream's stop path).
             if wasVoice, activeAgentId != agentId {
+                endChunkSender()
                 _ = try? await client.send(SetVoiceModeRequest(enabled: false))
             }
             let response = try await client.send(
@@ -191,6 +210,8 @@ public final class VoiceModeSession {
             error = nil
             missingModelIds = []
             activeAgentId = agentId
+            resetChunkTelemetry()
+            startChunkSender()
             phase = .listening
             return true
         } catch let failure {
@@ -221,6 +242,7 @@ public final class VoiceModeSession {
         phase = .stopping
         isVoiceSwitching = true
         playbackStopRequested &+= 1
+        endChunkSender()
         resetPlaybackState()
 
         var failed = false
@@ -261,12 +283,17 @@ public final class VoiceModeSession {
     /// of voice mode, muted, or the transport broke. Send failures drop the chunk
     /// (upstream logs and keeps going).
     public func handleCapturePCM(_ data: Data) {
-        guard transportReady, isVoiceMode, !isMuted, !data.isEmpty else { return }
-        let chunk = VoiceAudioChunk(audio: VoiceWire.encodePCM(data))
-        let client = self.client
-        Task {
-            try? await client.send(chunk)
+        guard !data.isEmpty else { return }
+        guard transportReady, isVoiceMode, !isMuted else {
+            droppedChunkCount += 1
+            if !didLogChunkDrop {
+                didLogChunkDrop = true
+                Self.log("voice: dropped mic chunk while transport is not ready")
+            }
+            return
         }
+        if chunkTask == nil { startChunkSender() }
+        chunkContinuation?.yield(data)
     }
 
     /// The mic level, same smoothing as upstream (`publishDisplayVolume`):
@@ -398,6 +425,7 @@ public final class VoiceModeSession {
         switch connection {
         case .reconnecting:
             transportReady = false
+            endChunkSender()
             turnInProgress = false
             isSpeaking = false
             volume = 0
@@ -409,6 +437,7 @@ public final class VoiceModeSession {
             // The socket is gone for good: full local teardown so the UI stops capture,
             // clears the wake lock and returns the composer to a normal state.
             transportReady = false
+            endChunkSender()
             turnInProgress = false
             playbackStopRequested &+= 1
             resetPlaybackState()
@@ -429,6 +458,7 @@ public final class VoiceModeSession {
                 if response.accepted {
                     transportReady = true
                     error = nil
+                    startChunkSender()
                 } else {
                     transportReady = false
                     error = voiceErrorText(response)
@@ -440,6 +470,71 @@ public final class VoiceModeSession {
             }
             isVoiceSwitching = false
         }
+    }
+
+    // MARK: Chunk sender
+
+    /// One ordered consumer for the lane. `AsyncStream` is FIFO across `yield`, and this single
+    /// task awaits each send before the next, so voice chunks reach the daemon in capture order
+    /// (they carry no seq) and a failure is counted instead of silently discarded.
+    private func startChunkSender() {
+        guard chunkTask == nil else { return }
+        chunkSenderGeneration &+= 1
+        let senderGeneration = chunkSenderGeneration
+        let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .unbounded)
+        chunkContinuation = continuation
+        chunkTask = Task { @MainActor [weak self] in
+            for await pcm in stream {
+                guard let self else { return }
+                guard self.transportReady, self.isVoiceMode, !self.isMuted else {
+                    self.noteDroppedChunk()
+                    continue
+                }
+                do {
+                    try await self.client.send(
+                        VoiceAudioChunk(audio: VoiceWire.encodePCM(pcm)))
+                    self.sentChunkCount += 1
+                } catch {
+                    self.chunkSendFailureCount += 1
+                    if !self.didLogChunkSendFailure {
+                        self.didLogChunkSendFailure = true
+                        Self.log("voice: mic chunk send failed (further failures counted)")
+                    }
+                }
+            }
+            guard let self, self.chunkSenderGeneration == senderGeneration else { return }
+            self.chunkTask = nil
+        }
+    }
+
+    private func endChunkSender() {
+        chunkSenderGeneration &+= 1
+        chunkContinuation?.finish()
+        chunkContinuation = nil
+        chunkTask?.cancel()
+        chunkTask = nil
+    }
+
+    private func noteDroppedChunk() {
+        droppedChunkCount += 1
+        guard !didLogChunkDrop else { return }
+        didLogChunkDrop = true
+        Self.log("voice: dropped mic chunk while transport is not ready")
+    }
+
+    private func resetChunkTelemetry() {
+        sentChunkCount = 0
+        droppedChunkCount = 0
+        chunkSendFailureCount = 0
+        didLogChunkDrop = false
+        didLogChunkSendFailure = false
+    }
+
+    private static func log(_ message: String) {
+#if canImport(OSLog)
+        Logger(subsystem: "com.wiselfx.paseoclient", category: "voice")
+            .info("\(message, privacy: .public)")
+#endif
     }
 
     // MARK: Internals
