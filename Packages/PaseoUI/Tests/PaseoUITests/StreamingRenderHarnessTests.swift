@@ -54,13 +54,10 @@ final class StreamingRenderHarnessTests: XCTestCase {
         }
     }
 
-    override func setUp() {
-        super.setUp()
-        // A package test cannot pass launch arguments to its host process.
-        setenv("PASEO_PERF", "1", 1)
-    }
-
     func testStreamsLongTextReply() async throws {
+        // A package test cannot pass launch arguments to its host process. Nothing reads
+        // PaseoPerf before this test hosts a view, so its lazy `enabled` sees this.
+        setenv("PASEO_PERF", "1", 1)
         let outDirectory =
             ProcessInfo.processInfo.environment["HARNESS_OUT"]
             ?? ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
@@ -118,7 +115,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
             }
             report.append("\n")
         }
-        try String(report).write(
+        try "\(report)".write(
             toFile: (outDirectory as NSString).appendingPathComponent("report-streaming.md"),
             atomically: true, encoding: .utf8)
 
