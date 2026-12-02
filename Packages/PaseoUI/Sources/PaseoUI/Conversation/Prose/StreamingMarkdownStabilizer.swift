@@ -509,7 +509,7 @@ public struct StreamingMarkdownStabilizer: Sendable {
             collected.append(line)
             cursor = line.start
         }
-        return collected.reversed()
+        return Array(collected.reversed())
     }
 
     private func isValidTableSeparator(

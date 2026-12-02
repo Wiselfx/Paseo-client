@@ -224,6 +224,28 @@ import Testing
         }
     }
 
+    @Test func splitPartsRenderTheSameBlocksAsTheWholeDocument() {
+        // A completed message renders unsplit in production; this checks that the parts the
+        // splitter would hand the renderer still compose the same document (headings, lists,
+        // tasks, quotes, tables, code, images, rules).
+        let fixture = longReply(sections: 2) + "Finished.\n"
+        var splitter = Splitter()
+        var split = Splitter.Split(head: [], tail: fixture)
+        for text in linePrefixes(fixture) {
+            split = splitter.split(text)
+        }
+        #expect(split.head.joined() + split.tail == fixture)
+
+        var combined: [MarkdownBlock] = []
+        for part in split.head where !part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            combined += MarkdownDocumentModel(source: part).blocks
+        }
+        if !split.tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            combined += MarkdownDocumentModel(source: split.tail).blocks
+        }
+        #expect(combined == MarkdownDocumentModel(source: fixture).blocks)
+    }
+
     @Test func neverLosesOrReordersSourceAcrossEveryPrefix() {
         let source = longReply(sections: 2)
         var splitter = Splitter()
