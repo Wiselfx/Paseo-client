@@ -48,6 +48,8 @@ struct DevicesPage: View {
                 online: session.tailscale.isHostOnline,
                 supported: session.tailscale.supportsTailscale)
         ) {
+            // The card loads once per connection; a reconnect resets it to idle.
+            if scenePhase == .active { await session.connectedClients.loadIfNeeded() }
             // Same cadence as upstream (`refetchInterval: 2_000`), and the loop only runs while
             // this page is on screen, the app is active, and the host is connected; the
             // disconnected row has nothing to read and must not show a read failure.

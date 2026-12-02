@@ -57,7 +57,18 @@ public final class ConnectedClientsStore {
             subscriptionId = nil
             sessions = []
             phase = .permissionRequired
+        } else if phase != .loading {
+            // A fresh server_info (first connect or a reconnect) means the page may load again.
+            phase = .idle
         }
+    }
+
+    /// Loads once per connection when the card appears; a reconnect resets the phase so the next
+    /// appearance asks again.
+    public func loadIfNeeded() async {
+        guard isSupported, canViewClients else { return }
+        guard case .idle = phase else { return }
+        await load()
     }
 
     /// Lists the connected clients and, when the host supports it, keeps observing changes.
@@ -103,9 +114,12 @@ public final class ConnectedClientsStore {
         phase = .ready
     }
 
-    /// A reconnect drops every subscription; the next `load()` asks again.
+    /// A reconnect drops every subscription; the next load asks again.
     internal func disconnected() {
         subscriptionId = nil
+        if isSupported, canViewClients, phase != .loading {
+            phase = .idle
+        }
     }
 
     private func apply(_ next: [DaemonSessionSummary]) {
