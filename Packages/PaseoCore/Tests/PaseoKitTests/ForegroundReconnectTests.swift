@@ -7,9 +7,35 @@ import Testing
 /// without inflating it. Upstream: `daemon-client-core.ts` `ensureConnected({ verify })` and
 /// `FOREGROUND_STALE_CONNECT_MS` (839d45103b).
 @Suite(.timeLimit(.minutes(2))) struct ForegroundReconnectTests {
+    /// A foreground nudge while the handshake is younger than the stale threshold leaves it alone.
+    /// The threshold is far longer than the test, so a loaded runner cannot make the attempt look
+    /// stale before the nudge arrives.
+    @Test func youngHandshakeIsLeftOnForeground() async throws {
+        var configuration = testConfiguration(helloTimeout: .seconds(30))
+        configuration.foregroundStaleConnect = .seconds(30)
+        let factory = FakeTransportFactory()
+        let connection = makeConnection(factory: factory, configuration: configuration)
+
+        let first = Task { try? await connection.connect() }
+        try await waitUntil {
+            factory.count == 1
+                && factory.transports[0].outbound.contains { $0.contains("hello") }
+        }
+
+        connection.reconnectNow()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(factory.count == 1)
+        #expect(!factory.transports[0].isClosedByClient)
+
+        connection.disconnect()
+        _ = await first.value
+    }
+
     @Test func staleHandshakeIsReplacedOnForeground() async throws {
         var configuration = testConfiguration(helloTimeout: .seconds(30))
-        configuration.foregroundStaleConnect = .milliseconds(60)
+        // Older than the threshold as soon as the test looks, so runner load cannot change the
+        // verdict.
+        configuration.foregroundStaleConnect = .milliseconds(1)
         let factory = FakeTransportFactory()
         let connection = makeConnection(factory: factory, configuration: configuration)
         let states = StateLog()
@@ -20,14 +46,8 @@ import Testing
             factory.count == 1
                 && factory.transports[0].outbound.contains { $0.contains("hello") }
         }
-
-        // Younger than the threshold: the attempt is left to finish.
-        connection.reconnectNow()
         try await Task.sleep(for: .milliseconds(10))
-        #expect(factory.count == 1)
-        #expect(!factory.transports[0].isClosedByClient)
 
-        try await Task.sleep(for: .milliseconds(80))
         connection.reconnectNow()
         try await waitUntil { factory.count == 2 }
         #expect(factory.transports[0].isClosedByClient)
