@@ -4,13 +4,14 @@ import SwiftUI
 
 // MARK: - Confirmation
 
-/// "Connect to this host?" with the three rows (Host = serverId, Key fingerprint, Relay =
-/// endpoint), upstream wording verbatim. Exact-match links never reach here.
+/// The pairing link confirmation. A new host and a changed route show the ordinary card; a
+/// changed daemon key shows "Host identity changed" with both fingerprints and a destructive
+/// "Replace host identity" action. Exact-match links never reach here.
 public struct HostConfirmationPairingSheet: View {
     public let offer: ConnectionOffer
     public let kind: HostConfirmationKind
-    /// True while a connect attempt is in flight: Connect is disabled (one attempt at a
-    /// time, S1), with a spinner in place of the label.
+    /// True while a connect attempt is in flight: the primary action is disabled (one attempt
+    /// at a time, S1), with a spinner in place of the label.
     public var isAttempting: Bool
     public var onConnect: () -> Void
 
@@ -25,39 +26,38 @@ public struct HostConfirmationPairingSheet: View {
     }
     @Environment(\.dismiss) private var dismiss
 
+    private var model: HostConfirmationSheetModel {
+        HostConfirmationSheetModel(offer: offer, kind: kind)
+    }
+
     public var body: some View {
-        SheetScaffold("Connect to this host?", detents: .large) {
+        SheetScaffold(model.title, detents: .large) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(kind == .changedConnection
-                        ? "This link changes how you connect to this host. The host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it."
-                        : "This host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.")
+                    Text(model.description)
                         .font(.paseo(.callout))
                         .foregroundStyle(Palette.secondaryInk)
                     RowGroup {
-                        HostConfirmationDetailRow(label: "Host", value: offer.serverID)
-                        RowDivider()
-                        HostConfirmationDetailRow(
-                            label: "Key fingerprint",
-                            value: HostConfirmation.keyFingerprint(offer.daemonPublicKeyB64))
-                        RowDivider()
-                        HostConfirmationDetailRow(label: "Relay", value: offer.relayEndpoint)
+                        ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
+                            if index > 0 {
+                                RowDivider()
+                            }
+                            HostConfirmationDetailRow(label: row.label, value: row.value)
+                        }
+                    }
+                    if let note = model.note {
+                        Text(note)
+                            .font(.paseo(.callout))
+                            .foregroundStyle(Palette.secondaryInk)
                     }
                     HStack(spacing: 10) {
-                        Button("Cancel") { dismiss() }
-                            .font(.paseo(.callout, weight: .medium))
-                            .buttonStyle(.bordered)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("pairing.confirm.cancel")
-                        Button {
-                            onConnect()
-                        } label: {
-                            Text("Connect")
-                                .frame(maxWidth: .infinity)
+                        if model.isDestructive {
+                            primaryButton(destructive: true)
+                            cancelButton
+                        } else {
+                            cancelButton
+                            primaryButton(destructive: false)
                         }
-                        .buttonStyle(.paseoPrimary(isWorking: isAttempting))
-                        .disabled(isAttempting)
-                        .accessibilityIdentifier("pairing.confirm.connect")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -65,6 +65,30 @@ public struct HostConfirmationPairingSheet: View {
             }
             .scrollIndicators(.hidden)
         }
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel") { dismiss() }
+            .font(.paseo(.callout, weight: .medium))
+            .buttonStyle(.bordered)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("pairing.confirm.cancel")
+    }
+
+    private func primaryButton(destructive: Bool) -> some View {
+        let style: PrimaryButtonStyle =
+            destructive
+            ? .paseoDestructive(isWorking: isAttempting)
+            : .paseoPrimary(isWorking: isAttempting)
+        return Button {
+            onConnect()
+        } label: {
+            Text(model.primaryTitle)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(style)
+        .disabled(isAttempting)
+        .accessibilityIdentifier("pairing.confirm.connect")
     }
 }
 #endif

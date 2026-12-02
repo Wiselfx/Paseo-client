@@ -132,6 +132,15 @@ public final class RelayHostPins: Sendable {
         return change
     }
 
+    /// Replaces a host's daemon identity after the user approved a changed key: records the
+    /// new pin and clears the password saved for the old key, so the old password is never
+    /// offered to the daemon holding the new one (upstream c9ec9863ba / 0b5b9b5111
+    /// `identityReplaced`). A host holds one key: the previous pin is overwritten.
+    public func replaceIdentity(_ offer: ConnectionOffer, secrets: any RelaySecretStore) {
+        _ = record(offer)
+        secrets.savePassword("", serverID: offer.serverID)
+    }
+
     public func forget(serverID: String) {
         store.remove(serverID: serverID)
     }

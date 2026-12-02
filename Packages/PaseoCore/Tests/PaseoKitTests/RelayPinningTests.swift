@@ -64,6 +64,27 @@ import Testing
         #expect(pins.pin(serverID: Self.serverID)?.minimumSecurityMode == .protected)
     }
 
+    /// 0b5b9b5111: approving a changed key must clear the old password before the endpoint
+    /// is built, so it is never offered to the daemon holding the new key.
+    @Test func replacingTheIdentityClearsTheOldPassword() throws {
+        let pins = RelayHostPins(store: InMemoryRelayPinStore())
+        let secrets = InMemoryRelaySecretStore()
+        _ = pins.record(Self.offer())
+        secrets.savePassword("old-password", serverID: Self.serverID)
+        let newOffer = Self.offer(keyB64: Self.otherKeyB64)
+
+        // Before the replace, the stored password would ride along with the new key.
+        let before = try newOffer.makeEndpoint(secrets: secrets, pins: pins)
+        #expect(before.credential == .password("old-password"))
+
+        pins.replaceIdentity(newOffer, secrets: secrets)
+
+        #expect(secrets.password(serverID: Self.serverID) == nil)
+        #expect(pins.pin(serverID: Self.serverID)?.daemonPublicKeyB64 == Self.otherKeyB64)
+        let after = try newOffer.makeEndpoint(secrets: secrets, pins: pins)
+        #expect(after.credential == nil)
+    }
+
     @Test func aStoredFloorIsNeverLoweredByALaterRecord() throws {
         // A pin written as protected, then a record whose offer claims nothing weaker can exist
         // today; the rule is expressed by the merge, so assert the merge keeps the pin's mode.

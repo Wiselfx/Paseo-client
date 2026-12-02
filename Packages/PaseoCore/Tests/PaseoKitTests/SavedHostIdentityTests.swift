@@ -64,21 +64,49 @@ import Testing
         #expect(HostConfirmation.confirmationKind(offer: offer, savedHosts: [saved]) == nil)
     }
 
-    @Test func changedKeyOrEndpointAsksChanged() {
+    @Test func aChangedDaemonKeyIsItsOwnWarningWithBothFingerprints() {
         let offer = self.offer(keySeed: 7)
-        var saved = SavedHost(
-            label: "srv_fixture", url: "wss://fixture-relay:443/ws",
-            serverID: offer.serverID,
-            daemonPublicKeyB64: Data([UInt8](repeating: 9, count: 32)).base64EncodedString(),
+        let oldKey = Data([UInt8](repeating: 9, count: 32)).base64EncodedString()
+        let saved = SavedHost(
+            label: "studio", url: "wss://fixture-relay:443/ws",
+            serverID: offer.serverID, daemonPublicKeyB64: oldKey,
             relayEndpoint: offer.relayEndpoint, relayUseTLS: true)
         #expect(
             HostConfirmation.confirmationKind(offer: offer, savedHosts: [saved])
-                == .changedConnection)
-        saved.daemonPublicKeyB64 = offer.daemonPublicKeyB64
+                == .keyChanged(
+                    savedLabel: "studio",
+                    savedKeyFingerprint: HostConfirmation.keyFingerprint(oldKey)))
+    }
+
+    @Test func aChangedRouteAsksChangedWithTheSavedLabel() {
+        let offer = self.offer(keySeed: 7)
+        var saved = SavedHost(
+            label: "studio", url: "wss://fixture-relay:443/ws",
+            serverID: offer.serverID, daemonPublicKeyB64: offer.daemonPublicKeyB64,
+            relayEndpoint: offer.relayEndpoint, relayUseTLS: true)
+        // Another relay endpoint, same key.
         saved.relayEndpoint = "fixture-relay:8443"
         #expect(
             HostConfirmation.confirmationKind(offer: offer, savedHosts: [saved])
-                == .changedConnection)
+                == .changedConnection(savedLabel: "studio"))
+
+        // Another TLS setting, same key.
+        saved.relayEndpoint = offer.relayEndpoint
+        saved.relayUseTLS = false
+        #expect(
+            HostConfirmation.confirmationKind(offer: offer, savedHosts: [saved])
+                == .changedConnection(savedLabel: "studio"))
+
+        // A saved relay row with no key yet asks about the route, not the identity.
+        saved.relayUseTLS = true
+        saved.daemonPublicKeyB64 = nil
+        #expect(
+            HostConfirmation.confirmationKind(offer: offer, savedHosts: [saved])
+                == .changedConnection(savedLabel: "studio"))
+    }
+
+    @Test func aDirectRowWithTheSameIdStringIsStillANewHost() {
+        let offer = self.offer(keySeed: 7)
         // A direct host with the same serverID string is still a new host: identity is
         // the daemon identity, and direct entries carry none.
         let direct = SavedHost(label: "mac", url: "ws://192.0.2.1:6767/ws")

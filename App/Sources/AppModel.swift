@@ -326,6 +326,14 @@ final class AppModel {
         case failed(String)
     }
 
+    /// Approving a changed daemon key replaces the host's identity before the endpoint is
+    /// built: the pin follows the new key and the password saved for the old key is cleared,
+    /// so `connectRelay` cannot offer it to the daemon holding the new key
+    /// (upstream 0b5b9b5111 `identityReplaced`).
+    func replaceRelayIdentity(for offer: ConnectionOffer) {
+        pins.replaceIdentity(offer, secrets: relaySecrets)
+    }
+
     /// Pairs a scanned/pasted link: connects the relay endpoint for `offer`, optionally
     /// with a password the user just typed. On success the host is saved (keyed on daemon
     /// identity), the password kept in the Keychain, and the pin recorded. On a password

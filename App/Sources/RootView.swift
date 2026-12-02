@@ -417,6 +417,12 @@ struct RootView: View {
     /// completion; a newer attempt supersedes an older one (upstream cancels the older
     /// question, host-confirmation.ts ask()).
     private func attemptPairing(_ pending: PendingPairing, password: String?, fromPassword: Bool) {
+        // A changed key is approved with "Replace host identity": replace the pin and clear
+        // the old key's password before `connectRelay` builds the endpoint, so the old
+        // password is never sent to the daemon holding the new key (0b5b9b5111).
+        if case .keyChanged = pending.kind {
+            model.replaceRelayIdentity(for: pending.offer)
+        }
         let attempt = UUID()
         pairingAttempt = attempt
         Task {

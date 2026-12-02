@@ -5,6 +5,8 @@ import SwiftUI
 /// `isWorking` keeps the width and swaps the label for a spinner.
 struct PrimaryButtonStyle: ButtonStyle {
     var isWorking = false
+    /// An irreversible action uses the failure ink with white text instead of the ink capsule.
+    var isDestructive = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -12,15 +14,16 @@ struct PrimaryButtonStyle: ButtonStyle {
         ZStack {
             configuration.label
                 .font(.paseo(.callout, weight: .semibold))
-                .foregroundStyle(Palette.background)
+                .foregroundStyle(isDestructive ? Palette.onAccent : Palette.background)
                 .padding(.horizontal, Space.xl)
                 .frame(minHeight: 44)
                 .opacity(isWorking ? 0 : 1)
             if isWorking {
-                ProgressView().controlSize(.small).tint(Palette.background)
+                ProgressView().controlSize(.small)
+                    .tint(isDestructive ? Palette.onAccent : Palette.background)
             }
         }
-        .background(Palette.ink, in: .capsule)
+        .background(isDestructive ? Palette.failureInk : Palette.ink, in: .capsule)
         .opacity(isEnabled ? 1 : 0.4)
         .opacity(configuration.isPressed ? 0.85 : 1)
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: configuration.isPressed)
