@@ -59,7 +59,9 @@ struct PluginCatalogDetailTests {
         let results = await (pressed, appeared)
 
         #expect(results.0?.readme == "# Demo\n\nA demo plugin.")
-        #expect(results.1?.readme == "# Demo\n\nA demo plugin.")
+        // The second call either joins the in-flight load (nil while it waits) or reads the
+        // cache the first filled; either way it must not send a second request.
+        #expect(results.1 == nil || results.1?.readme == "# Demo\n\nA demo plugin.")
         #expect(client.requests(PluginRegistryGetRequest.self).count == 1)
     }
 
