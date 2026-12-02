@@ -310,8 +310,10 @@ struct WorkspaceFilesDirectoryList: View {
     /// search), exactly upstream's `handleMatchPress`.
     private func open(_ match: WorkspaceFileFilter.Match) {
         // The preview opens over this page without taking input, so the filter must give up the
-        // keyboard or it covers the bottom of the file.
+        // keyboard or it covers the bottom of the file (upstream `Keyboard.dismiss()`).
         filterFocused = false
+        _ = UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         filter.clear()
         if match.isDirectory {
             onOpenDirectory(match.path)

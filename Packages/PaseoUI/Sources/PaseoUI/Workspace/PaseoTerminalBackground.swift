@@ -27,9 +27,9 @@ enum PaseoTerminalBackground {
         coordinator.appliedBackground = key
         view.nativeBackgroundColor = UIColor(Palette.panel).resolvedColor(with: traits)
         view.nativeForegroundColor = UIColor(Palette.ink).resolvedColor(with: traits)
-        // The caret is painted with the foreground, which is also the cursor colour reported to
-        // the host: one source of truth for the palette the terminal shows and the one it claims.
-        view.caretColor = UIColor(Palette.ink).resolvedColor(with: traits)
+        // The caret keeps SwiftTerm's default of following the foreground, which is the cursor
+        // colour reported to the host: one source of truth for the palette the terminal shows
+        // and the one it claims.
         if paletteChanged {
             view.installColors(PaseoTerminalPalette.colors(for: traits.userInterfaceStyle))
         }

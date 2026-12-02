@@ -33,8 +33,10 @@ import Testing
         #expect(factory.transports[0].isClosedByClient)
 
         // The replacement connects, and the retired attempt cannot move state afterwards.
-        factory.transports[1].push(text: try fixtureText("server_info"))
-        try await waitForLoggedState(.connected(try serverInfoFixture()), in: states)
+        let info = try serverInfoFixture()
+        let serverInfoText = try fixtureText("server_info")
+        factory.transports[1].push(text: serverInfoText)
+        try await waitForLoggedState(.connected(info), in: states)
         _ = await first.value
         #expect(
             !states.states.contains { state in
@@ -64,8 +66,10 @@ import Testing
 
         let connected = Task { try? await connection.connect() }
         try await waitUntil { factory.count == 1 }
-        factory.transports[0].push(text: try fixtureText("server_info"))
-        try await waitForLoggedState(.connected(try serverInfoFixture()), in: states)
+        let info = try serverInfoFixture()
+        let serverInfoText = try fixtureText("server_info")
+        factory.transports[0].push(text: serverInfoText)
+        try await waitForLoggedState(.connected(info), in: states)
         _ = await connected.value
 
         factory.transports[0].serverClose(code: 1006, reason: "network gone")

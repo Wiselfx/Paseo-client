@@ -65,23 +65,27 @@ public final class WorkspaceFiles {
     private struct ListFlight {
         let id: UUID
         let path: String?
+        /// The connection generation the request was started in. A flight from an older
+        /// generation is not shared: the newer page starts a fresh request.
+        let generation: Int?
         let task: Task<Int, Never>
     }
 
     private struct ReadFlight {
         let id: UUID
         let path: String
+        let generation: Int?
         let task: Task<Void, Never>
     }
 
-    private var listFlight: ListFlight?
-    private var readFlight: ReadFlight?
+    @ObservationIgnored private var listFlight: ListFlight?
+    @ObservationIgnored private var readFlight: ReadFlight?
     /// Bumped for every read: an older file answer never overwrites a newer opened file.
-    private var readGeneration = 0
+    @ObservationIgnored private var readGeneration = 0
     /// What the last load asked for, and the connection generation it ran in. The reconnect
     /// resync reads this to reload exactly once per connection.
-    private var lastLoad: LoadKind?
-    private var lastAttemptGeneration: Int?
+    @ObservationIgnored private var lastLoad: LoadKind?
+    @ObservationIgnored private var lastAttemptGeneration: Int?
 
     internal init(
         cwd: String, client: any DaemonClient, binaryFileReads: BinaryFileReads? = nil,
@@ -104,13 +108,13 @@ public final class WorkspaceFiles {
     public func list(_ path: String? = nil, force: Bool = false) async -> Int {
         let requested = normalized(path)
         if !force, hasAnswer(for: .list(requested)) { return listingGeneration }
-        if let flight = listFlight, flight.path == requested {
+        if let flight = listFlight, flight.path == requested,
+            flight.generation == connection?.connectedGeneration
+        {
             return await flight.task.value
         }
 
         listingGeneration &+= 1
-        // A file read still in flight must not paint its file over this listing.
-        readGeneration &+= 1
         let generation = listingGeneration
         phase = .loading
         let id = UUID()
@@ -118,7 +122,8 @@ public final class WorkspaceFiles {
             guard let self else { return generation }
             return await self.performList(requested, token: generation)
         }
-        listFlight = ListFlight(id: id, path: requested, task: task)
+        listFlight = ListFlight(
+            id: id, path: requested, generation: connection?.connectedGeneration, task: task)
         let result = await task.value
         if listFlight?.id == id { listFlight = nil }
         return result
@@ -126,11 +131,15 @@ public final class WorkspaceFiles {
 
     private func performList(_ requested: String?, token: Int) async -> Int {
         phase = .loading
+        // Recorded before the wait so a load the host gave up on is retried after the next
+        // connect; the wait itself sends nothing.
+        lastLoad = .list(requested)
+        var didStartRequest = false
         do {
             try await waitForConnection()
             guard token == listingGeneration else { return token }
-            lastLoad = .list(requested)
             lastAttemptGeneration = connection?.connectedGeneration
+            didStartRequest = true
             let response = try await client.send(
                 FileExplorerRequest(cwd: cwd, mode: .list, path: requested))
             guard token == listingGeneration else { return token }
@@ -155,7 +164,10 @@ public final class WorkspaceFiles {
                 phase = .failed(paseoStoreErrorText(error))
                 self.error = paseoStoreErrorText(error)
             }
-            lastAttemptGeneration = connection?.connectedGeneration
+            // A request that had started keeps the generation it ran in: if the socket dropped
+            // and reconnected meanwhile, that generation is already behind us and the resync
+            // must retry. A wait that failed never made an attempt in the new generation.
+            if !didStartRequest { lastAttemptGeneration = connection?.connectedGeneration }
         }
         return token
     }
@@ -164,14 +176,14 @@ public final class WorkspaceFiles {
     /// larger content as binary. Same connection gate and per-connection reuse as `list`.
     public func read(_ path: String, maxBytes: Int? = nil, force: Bool = false) async {
         if !force, hasAnswer(for: .read(path)) { return }
-        if let flight = readFlight, flight.path == path {
+        if let flight = readFlight, flight.path == path,
+            flight.generation == connection?.connectedGeneration
+        {
             await flight.task.value
             return
         }
 
         readGeneration &+= 1
-        // A listing still in flight must not replace this file with directory rows.
-        listingGeneration &+= 1
         let token = readGeneration
         phase = .loading
         let id = UUID()
@@ -179,18 +191,21 @@ public final class WorkspaceFiles {
             guard let self else { return }
             await self.performRead(path, maxBytes: maxBytes, token: token)
         }
-        readFlight = ReadFlight(id: id, path: path, task: task)
+        readFlight = ReadFlight(
+            id: id, path: path, generation: connection?.connectedGeneration, task: task)
         await task.value
         if readFlight?.id == id { readFlight = nil }
     }
 
     private func performRead(_ path: String, maxBytes: Int?, token: Int) async {
         phase = .loading
+        lastLoad = .read(path)
+        var didStartRequest = false
         do {
             try await waitForConnection()
             guard token == readGeneration else { return }
-            lastLoad = .read(path)
             lastAttemptGeneration = connection?.connectedGeneration
+            didStartRequest = true
             let response = try await client.send(
                 FileExplorerRequest(
                     cwd: cwd,
@@ -216,7 +231,7 @@ public final class WorkspaceFiles {
                 phase = .failed(paseoStoreErrorText(error))
                 self.error = paseoStoreErrorText(error)
             }
-            lastAttemptGeneration = connection?.connectedGeneration
+            if !didStartRequest { lastAttemptGeneration = connection?.connectedGeneration }
         }
     }
 
@@ -224,9 +239,13 @@ public final class WorkspaceFiles {
     /// `HostSession` reconnect resync: a page that failed while the host was away gets its answer
     /// back without the user tapping Try again. Idempotent within one connection generation.
     public func resyncIfNeeded() async {
+        // A load left in flight by the dropped connection decides its own outcome first; if it
+        // fails in the old generation, the retry below is the one that runs in the new one.
+        if let flight = listFlight { _ = await flight.task.value }
+        if let flight = readFlight { await flight.task.value }
         guard let connection, connection.isConnected,
             let load = lastLoad, lastAttemptGeneration != connection.connectedGeneration,
-            phase != .loading
+            phase == .ready || isFailed
         else { return }
         switch load {
         case .list(let path):
@@ -234,6 +253,12 @@ public final class WorkspaceFiles {
         case .read(let path):
             await read(path, force: true)
         }
+    }
+
+    /// Whether the last load ended in an error rather than an answer.
+    private var isFailed: Bool {
+        if case .failed = phase { return true }
+        return false
     }
 
     /// Whether the current connection generation already answered this exact load. A failure

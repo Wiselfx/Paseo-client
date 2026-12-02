@@ -14,7 +14,7 @@ public final class ConnectionGate {
     /// Bumped on every transition into `.connected`.
     public private(set) var connectedGeneration = 0
 
-    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     public init() {}
 
@@ -57,9 +57,7 @@ public final class ConnectionGate {
                 let id = UUID()
                 await withTaskCancellationHandler {
                     await withCheckedContinuation { continuation in
-                        if isConnected {
-                            continuation.resume()
-                        } else if isUnavailable {
+                        if isConnected || isUnavailable || Task.isCancelled {
                             continuation.resume()
                         } else {
                             waiters[id] = continuation

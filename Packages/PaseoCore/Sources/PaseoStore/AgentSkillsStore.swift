@@ -38,9 +38,9 @@ public final class AgentSkillsStore {
     private let connection: ConnectionGate?
     /// Set when someone asked for the status. A page opened while the host was still connecting
     /// asks once; the connection hook then performs the load when the capability is known.
-    private var loadRequested = false
+    @ObservationIgnored private var loadRequested = false
     /// The connection generation of the last completed status request.
-    private var lastAttemptGeneration: Int?
+    @ObservationIgnored private var lastAttemptGeneration: Int?
 
     public init(client: any DaemonClient, connection: ConnectionGate? = nil) {
         self.client = client
@@ -150,11 +150,15 @@ public final class AgentSkillsStore {
         // wins and the next appearance refreshes.
         guard supportsSkillManagement, !isWorking else { return }
         phase = .loading
+        var didStartRequest = false
+        var attemptGeneration: Int?
         do {
             if let connection, !connection.isConnected {
                 try await connection.waitUntilConnected()
             }
-            lastAttemptGeneration = connection?.connectedGeneration
+            attemptGeneration = connection?.connectedGeneration
+            lastAttemptGeneration = attemptGeneration
+            didStartRequest = true
             let response = try await client.send(AgentSkillsGetStatusRequest())
             apply(response.status)
             phase = .ready
@@ -165,7 +169,15 @@ public final class AgentSkillsStore {
             let message = skillsErrorText(error)
             phase = .failed(message)
             self.error = message
-            lastAttemptGeneration = connection?.connectedGeneration
+            if !didStartRequest {
+                lastAttemptGeneration = connection?.connectedGeneration
+            } else if let connection, connection.isConnected,
+                let attemptGeneration, attemptGeneration != connection.connectedGeneration
+            {
+                // The socket dropped and came back while the request was in flight. The
+                // reconnect resync may already have run, so retry once for the new connection.
+                Task { await self.load() }
+            }
         }
     }
 

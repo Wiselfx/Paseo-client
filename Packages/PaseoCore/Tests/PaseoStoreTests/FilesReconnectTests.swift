@@ -154,6 +154,40 @@ struct FilesReconnectTests {
         #expect(calls.value == 3)
     }
 
+    /// A request that fails because the socket dropped is retried after the reconnect that
+    /// happened while it was in flight, even though the connection generation already moved on.
+    @Test func failedDuringReconnectReloadsOnTheNewGeneration() async throws {
+        let info = try Self.serverInfo()
+        let gate = ConnectionGate()
+        gate.update(.connected(info))
+        let client = FakeDaemonClient()
+        let calls = Counter()
+        let reloaded = try Self.serverInfo()
+        client.on(FileExplorerRequest.self) { request in
+            if calls.increment() == 1 {
+                await MainActor.run {
+                    gate.update(.reconnecting(attempt: 1, lastError: .transport("drop")))
+                    gate.update(.connected(reloaded))
+                }
+                throw ConnectionError.disconnected
+            }
+            return try Self.response(request, names: ["after.txt"])
+        }
+        let files = WorkspaceFiles(cwd: "/w", client: client, connection: gate)
+
+        _ = await files.list()
+        #expect(calls.value == 1)
+        guard case .failed = files.phase else {
+            Issue.record("expected the dropped listing to fail")
+            return
+        }
+
+        await files.resyncIfNeeded()
+        #expect(calls.value == 2)
+        #expect(files.phase == .ready)
+        #expect(files.entries.map(\.name) == ["after.txt"])
+    }
+
     /// The viewer's read path has the same gate.
     @Test func viewerReadWaitsForTheHost() async throws {
         let gate = ConnectionGate()
