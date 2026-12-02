@@ -7,6 +7,9 @@ import UIKit
 struct SidebarWorkspaceRow: View, Equatable {
     let model: SidebarRowModel
     let actions: SidebarRowActions
+    /// The muted trailing spinner appears after a beat, so a fast local check never flashes
+    /// (upstream 16b4c0b25c, following 7454db9b0d).
+    @State private var showsArchiveSpinner = false
 
     nonisolated static func == (left: Self, right: Self) -> Bool { left.model == right.model }
 
@@ -32,30 +35,34 @@ struct SidebarWorkspaceRow: View, Equatable {
             }
         } label: {
             HStack(spacing: 8) {
-                if model.isArchivePending {
-                    // The same quiet spinner the workspace actions use while the host answers.
+                // The leading status stays put while archiving; only the content dims.
+                Group {
+                    if model.isSelectionMode {
+                        Image(systemName: model.bulkSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.glyph(.small, weight: .semibold))
+                            .foregroundStyle(
+                                model.bulkSelected ? Palette.selection : Palette.tertiaryInk
+                            )
+                            .accessibilityHidden(true)
+                    } else {
+                        StatusDot(model.statusKind)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.title)
+                            .font(.paseo(.callout, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        SidebarRowMetaLine(model: model)
+                    }
+                }
+                .opacity(model.isArchivePending ? 0.55 : 1)
+                Spacer(minLength: 0)
+                if showsArchiveSpinner {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(Palette.secondaryInk)
                         .accessibilityHidden(true)
-                } else if model.isSelectionMode {
-                    Image(systemName: model.bulkSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.glyph(.small, weight: .semibold))
-                        .foregroundStyle(
-                            model.bulkSelected ? Palette.selection : Palette.tertiaryInk
-                        )
-                        .accessibilityHidden(true)
-                } else {
-                    StatusDot(model.statusKind)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.title)
-                        .font(.paseo(.callout, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    SidebarRowMetaLine(model: model)
-                }
-                Spacer(minLength: 0)
                 if model.attention {
                     StatusDot(.unread)
                 }
@@ -67,6 +74,15 @@ struct SidebarWorkspaceRow: View, Equatable {
         }
         .buttonStyle(.plain)
         .disabled(model.isArchivePending)
+        .task(id: model.isArchivePending) {
+            if model.isArchivePending {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                showsArchiveSpinner = true
+            } else {
+                showsArchiveSpinner = false
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenValue)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
@@ -130,8 +146,10 @@ struct SidebarWorkspaceRow: View, Equatable {
             model.manuallyUnread
             ? String(localized: "Manually marked unread", bundle: #bundle)
             : (model.attention ? String(localized: "Needs attention", bundle: #bundle) : nil)
+        let archiving = model.isArchivePending ? String(localized: "Archiving", bundle: #bundle) : nil
         return [
             statusSpokenName, flag, pullRequestSpokenState, checkSpokenState, serviceSpokenState,
+            archiving,
         ].compactMap { $0 }.formatted()
     }
 

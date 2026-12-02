@@ -86,14 +86,15 @@ struct DraftDiscardTests {
         store.editText("lost", for: orphan)
 
         let removed = store.sweepOrphanedDrafts(
-            referencedDraftIds: ["keep"], defaults: defaults)
+            referencedDraftIds: Set(["keep"]), defaults: defaults)
 
         #expect(removed == [orphan])
         #expect(store.record(for: orphan)?.lifecycle == .abandoned)
         #expect(store.record(for: keep)?.lifecycle == .active)
 
         // Already swept: a later launch leaves even an unreferenced draft alone.
-        #expect(store.sweepOrphanedDrafts(referencedDraftIds: [], defaults: defaults).isEmpty)
+        #expect(
+            store.sweepOrphanedDrafts(referencedDraftIds: Set<String>(), defaults: defaults).isEmpty)
         #expect(store.record(for: keep)?.lifecycle == .active)
     }
 }
