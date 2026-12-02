@@ -58,13 +58,14 @@ enum PerfHarness {
     // MARK: Waiting
 
     static func waitUntil(
-        timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool
+        timeout: Duration = .seconds(10), interval: Duration = .milliseconds(5),
+        _ condition: @MainActor () -> Bool
     ) async -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
             if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(5))
+            try? await Task.sleep(for: interval)
         }
         return condition()
     }

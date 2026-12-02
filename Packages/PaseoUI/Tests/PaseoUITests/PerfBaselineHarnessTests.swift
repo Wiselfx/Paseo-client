@@ -18,6 +18,10 @@ import XCTest
 /// It is a measurement, not a pass/fail budget: it fails only when the harness itself cannot get a
 /// number (a view never appeared, a store never became ready). Every journey runs three times;
 /// frame pacing is a `CADisplayLink`, memory is sampled `phys_footprint`.
+///
+/// Re-run on CI:
+/// `gh workflow run transcript-harness.yml --ref <branch> -f only_testing=PaseoUITests/PerfBaselineHarnessTests`
+/// then `gh run download <run-id> -n transcript-harness -D <dir>` for report.md / report.json.
 @MainActor
 final class PerfBaselineHarnessTests: XCTestCase {
     private struct HarnessError: Error, CustomStringConvertible {
@@ -688,7 +692,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             binaryFrame: TerminalStreamFrame(
                 opcode: .output, slot: slot, payload: Data("FLOOD-END\r\n".utf8)).encoded)
         let drainStartedAt = CACurrentMediaTime()
-        let endMarkerSeen = await PerfHarness.waitUntil(timeout: .seconds(15)) {
+        let endMarkerSeen = await PerfHarness.waitUntil(
+            timeout: .seconds(15), interval: .milliseconds(50)
+        ) {
             surface.visibleRowsText(0..<200).joined(separator: "\n").contains("FLOOD-END")
         }
         let feedDrainMs = (CACurrentMediaTime() - drainStartedAt) * 1000
@@ -699,7 +705,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             let before = client.typed(for: "t1").joined().count
             let mark = CACurrentMediaTime()
             surface.insertText("x")
-            let arrived = await PerfHarness.waitUntil(timeout: .seconds(2)) {
+            let arrived = await PerfHarness.waitUntil(
+                timeout: .seconds(2), interval: .milliseconds(1)
+            ) {
                 client.typed(for: "t1").joined().count > before
             }
             if arrived { inputLatencies.append((CACurrentMediaTime() - mark) * 1000) }
