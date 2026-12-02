@@ -45,21 +45,24 @@ struct AgentQueueStoreTests {
         return Data(json.utf8)
     }
 
+    /// A snapshot row with its two different sequences: `admission` is `QueuedAgentMessage.seq`
+    /// (assigned once at enqueue, used to sort), `collection` is the wrapper `item.seq` (advances
+    /// on every change and is the only counter a delta is judged by).
     private func snapshot(
-        _ items: [(String, Int)], held: Bool = false, epoch: String = "e1",
-        subscriptionId: String? = "sub-1"
+        _ items: [(id: String, admission: Int, collection: Int)], held: Bool = false,
+        epoch: String = "e1", subscriptionId: String? = "sub-1"
     ) -> AgentQueueSyncRequest.Response {
-        AgentQueueSyncRequest.Response(
+        let headSeq = items.map(\.collection).max() ?? 0
+        return AgentQueueSyncRequest.Response(
             requestId: "sync",
             subscriptionId: subscriptionId,
-            sync: AgentQueueSyncMeta(
-                mode: "snapshot", epoch: epoch, headSeq: items.map { $0.1 }.max() ?? 0),
+            sync: AgentQueueSyncMeta(mode: "snapshot", epoch: epoch, headSeq: headSeq),
             snapshot: AgentQueueSnapshot(
                 items: items.map {
                     AgentQueueVersionedItem(
-                        seq: $0.1,
+                        seq: $0.collection,
                         value: QueuedAgentMessage(
-                            id: $0.0, seq: $0.1, enqueuedAt: "", text: "text",
+                            id: $0.id, seq: $0.admission, enqueuedAt: "", text: "text",
                             sender: .user, held: held, state: .queued))
                 },
                 meta: AgentQueueMeta(held: held)))
@@ -107,7 +110,7 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let response = snapshot([("m1", 1), ("m2", 2)], held: true)
+        let response = snapshot([(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)], held: true)
         client.on(AgentQueueSyncRequest.self) { _ in response }
 
         await store.activate(agentId: "a1")
@@ -124,15 +127,17 @@ struct AgentQueueStoreTests {
         #expect(request.sync == nil, "a first open starts from a snapshot, not a cursor")
     }
 
-    @Test func changesApplyBySequenceAndOlderValuesAreIgnored() async throws {
+    @Test func changesApplyByCollectionSequenceAndOlderVersionsAreIgnored() async throws {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let response = snapshot([("m1", 1), ("m2", 2)])
+        let response = snapshot(
+            [(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)])
         client.on(AgentQueueSyncRequest.self) { _ in response }
         await store.activate(agentId: "a1")
 
-        // A newer row appears and the first is removed.
+        // A newer row appears and the first is removed, both judged by the wrapper's collection
+        // seq rather than the row's admission seq.
         store.handle(
             messageType: "agent.queue.update",
             raw: updateData(
@@ -152,23 +157,65 @@ struct AgentQueueStoreTests {
                 upserts: [versioned(itemJSON(id: "m4", seq: 3), seq: 3)]))
         #expect(store.queue(for: "a1").items.map(\.id) == ["m2", "m3"])
 
-        // A stale value for a row we hold at a newer seq is ignored; a stale removal too.
+        // A version we already applied is ignored, even though the value's admission seq differs:
+        // a stale upsert for m2 and a stale removal for m2 both carry wrapper seq 2.
         store.handle(
             messageType: "agent.queue.update",
             raw: updateData(
                 prevSeq: 3, seq: 4,
-                upserts: [versioned(itemJSON(id: "m2", seq: 1, text: "stale"), seq: 4)],
-                removals: [#"{"id":"m2","seq":1}"#]))
+                upserts: [versioned(itemJSON(id: "m2", seq: 99, text: "stale"), seq: 2)],
+                removals: [#"{"id":"m2","seq":2}"#]))
         let afterStale = store.queue(for: "a1")
         #expect(afterStale.items.map(\.id) == ["m2", "m3"])
         #expect(afterStale.items.first?.text == "text")
+    }
+
+    /// The regression this guards: m1 is enqueued (admission 1, collection 1), withdrawn
+    /// (collection 2) and m2 is enqueued (admission 2, collection 3). An old fold compared the
+    /// new row's admission seq (2) with the collection head (2) and dropped it forever.
+    @Test func aNewRowAppearsAfterAnEarlierRemoval() async throws {
+        let client = FakeDaemonClient()
+        let store = AgentQueueStore(client: client)
+        store.serverInfoChanged(try serverInfo(true))
+        let response = snapshot([(id: "m1", admission: 1, collection: 1)])
+        client.on(AgentQueueSyncRequest.self) { _ in response }
+        await store.activate(agentId: "a1")
+
+        store.handle(
+            messageType: "agent.queue.update",
+            raw: updateData(
+                prevSeq: 1, seq: 2, removals: [#"{"id":"m1","seq":2}"#]))
+        #expect(store.queue(for: "a1").items.isEmpty)
+
+        store.handle(
+            messageType: "agent.queue.update",
+            raw: updateData(
+                prevSeq: 2, seq: 3,
+                upserts: [versioned(itemJSON(id: "m2", seq: 2), seq: 3)]))
+        #expect(store.queue(for: "a1").items.map(\.id) == ["m2"])
+        #expect(store.queue(for: "a1").headSeq == 3)
+    }
+
+    @Test func itemsSortByAdmissionSeqNotCollectionSeq() async throws {
+        let client = FakeDaemonClient()
+        let store = AgentQueueStore(client: client)
+        store.serverInfoChanged(try serverInfo(true))
+        let response = snapshot([
+            (id: "later", admission: 9, collection: 1),
+            (id: "sooner", admission: 1, collection: 2),
+        ])
+        client.on(AgentQueueSyncRequest.self) { _ in response }
+
+        await store.activate(agentId: "a1")
+
+        #expect(store.queue(for: "a1").items.map(\.id) == ["sooner", "later"])
     }
 
     @Test func aGapTriggersACatchUp() async throws {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let initial = snapshot([("m1", 1), ("m2", 2)])
+        let initial = snapshot([(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)])
         let caughtUp = AgentQueueSyncRequest.Response(
             requestId: "sync",
             subscriptionId: "sub-1",
@@ -204,8 +251,8 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let first = snapshot([("m1", 1), ("m2", 2)], epoch: "e1")
-        let second = snapshot([("m1", 1), ("m2", 2)], epoch: "e2")
+        let first = snapshot([(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)], epoch: "e1")
+        let second = snapshot([(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)], epoch: "e2")
         client.on(AgentQueueSyncRequest.self) { request in
             request.sync == nil ? first : second
         }
@@ -224,7 +271,7 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let response = snapshot([("m1", 1), ("m2", 2)])
+        let response = snapshot([(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)])
         client.on(AgentQueueSyncRequest.self) { _ in response }
         await store.activate(agentId: "a1")
         await store.resubscribe()
@@ -243,7 +290,7 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let snapshotResponse = snapshot([("m1", 1), ("m2", 2)])
+        let snapshotResponse = snapshot([(id: "m1", admission: 1, collection: 1), (id: "m2", admission: 2, collection: 2)])
         client.on(AgentQueueSyncRequest.self) { _ in snapshotResponse }
         await store.activate(agentId: "a1")
         client.on(AgentQueueWithdrawRequest.self) { request in
@@ -270,15 +317,20 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let response = snapshot([("m1", 1)])
+        let response = snapshot([(id: "m1", admission: 1, collection: 1)])
         client.on(AgentQueueSyncRequest.self) { _ in response }
         await store.activate(agentId: "a1")
-        // A dispatching row arrives through an update whose value says so.
+        // The row turns dispatching: the collection seq advances but its admission seq does not.
+        // The old fold compared admission seqs and ignored this update, so the row never looked
+        // busy and its controls stayed live.
         store.handle(
             messageType: "agent.queue.update",
             raw: updateData(
                 prevSeq: 1, seq: 2,
-                upserts: [versioned(itemJSON(id: "m1", seq: 2, state: "dispatching"), seq: 2)]))
+                upserts: [versioned(itemJSON(id: "m1", seq: 1, state: "dispatching"), seq: 2)]))
+
+        #expect(store.queue(for: "a1").items.first?.state == .dispatching)
+        #expect(store.queue(for: "a1").isBusy("m1"))
 
         let withdraw = await store.withdraw(agentId: "a1", messageId: "m1")
         let promote = await store.promote(
@@ -294,7 +346,7 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let response = snapshot([("m1", 1)])
+        let response = snapshot([(id: "m1", admission: 1, collection: 1)])
         client.on(AgentQueueSyncRequest.self) { _ in response }
         await store.activate(agentId: "a1")
         client.on(AgentQueueWithdrawRequest.self) { request in
@@ -319,7 +371,7 @@ struct AgentQueueStoreTests {
         let client = FakeDaemonClient()
         let store = AgentQueueStore(client: client)
         store.serverInfoChanged(try serverInfo(true))
-        let response = snapshot([("m1", 1)])
+        let response = snapshot([(id: "m1", admission: 1, collection: 1)])
         client.on(AgentQueueSyncRequest.self) { _ in response }
         await store.activate(agentId: "a1")
         client.on(AgentQueuePromoteRequest.self) { request in

@@ -30,6 +30,10 @@ public final class AgentQueueStore {
         /// The last collection sequence folded into `items`.
         public var headSeq = 0
         public var subscriptionId: String?
+        /// The collection sequence of the last change applied to each id, removals included.
+        /// This is a different counter from `QueuedAgentMessage.seq` (admission order, assigned
+        /// once at enqueue): the collection sequence advances on every change to any row.
+        var versions: [String: Int] = [:]
 
         public init() {}
 
@@ -169,8 +173,11 @@ public final class AgentQueueStore {
 
         if let snapshot = response.snapshot {
             state.items = snapshot.items.map(\.value).sorted { $0.seq < $1.seq }
+            state.versions = Dictionary(
+                snapshot.items.map { ($0.value.id, $0.seq) }, uniquingKeysWith: { max($0, $1) })
             state.held = snapshot.meta?.held ?? false
-            state.headSeq = response.sync?.headSeq ?? state.items.map(\.seq).max() ?? 0
+            state.headSeq =
+                response.sync?.headSeq ?? snapshot.items.map(\.seq).max() ?? 0
             state.status = .ready
         } else if let delta = response.delta,
             response.sync?.mode == "changes" || response.sync == nil
@@ -190,24 +197,24 @@ public final class AgentQueueStore {
         queues[agentId] = state
     }
 
-    /// Folds one delta, ignoring a value older than the row we already hold and a removal older
-    /// than that row's own sequence. A later full sync repairs anything skipped.
+    /// Folds one delta, judging every change by the wrapper's collection sequence against the
+    /// last version applied for that id (removals leave a tombstone). `QueuedAgentMessage.seq` is
+    /// admission order, assigned once at enqueue and never changed, so it is used only to sort
+    /// rows. Upstream: `packages/client/src/sync/collection-reducer.ts` (`applyChanges`).
     private static func fold(_ delta: AgentQueueDelta, into state: inout QueueState) {
+        for removal in delta.removals {
+            guard removal.seq > (state.versions[removal.id] ?? 0) else { continue }
+            state.versions[removal.id] = removal.seq
+            state.items.removeAll { $0.id == removal.id }
+        }
         for upsert in delta.upserts.sorted(by: { $0.seq < $1.seq }) {
             let value = upsert.value
+            guard upsert.seq > (state.versions[value.id] ?? 0) else { continue }
+            state.versions[value.id] = upsert.seq
             if let index = state.items.firstIndex(where: { $0.id == value.id }) {
-                if state.items[index].seq < value.seq {
-                    state.items[index] = value
-                }
-            } else if value.seq > state.headSeq {
+                state.items[index] = value
+            } else {
                 state.items.append(value)
-            }
-        }
-        for removal in delta.removals {
-            if let index = state.items.firstIndex(where: { $0.id == removal.id }),
-                state.items[index].seq <= removal.seq
-            {
-                state.items.remove(at: index)
             }
         }
         state.items.sort { $0.seq < $1.seq }
