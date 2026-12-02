@@ -14,7 +14,7 @@ on:
     inputs:
       only_testing:
         description: 'TestTarget/TestClass[/testMethod] to run'
-        default: 'PaseoUITests/TranscriptHarnessTests'
+        default: 'PaseoUITests/PerfBaselineHarnessTests'
         required: false
 
 concurrency:
@@ -28,7 +28,7 @@ jobs:
     env:
       PKG_DIR: Packages/PaseoUI
       # Identifier form is TestTarget[/TestClass[/TestMethod]] (xcodebuild man page).
-      ONLY_TESTING: ${{ inputs.only_testing || 'PaseoUITests/TranscriptHarnessTests' }}
+      ONLY_TESTING: ${{ inputs.only_testing || 'PaseoUITests/PerfBaselineHarnessTests' }}
     steps:
       - uses: actions/checkout@v4
 
