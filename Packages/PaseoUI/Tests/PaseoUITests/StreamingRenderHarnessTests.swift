@@ -56,6 +56,14 @@ final class StreamingRenderHarnessTests: XCTestCase {
         }
     }
 
+    /// The plain prose reply is the one the lane's before/after cost comparison uses. The rich
+    /// reply adds the units that exercise the rich-piece split (a fenced code block and a
+    /// standalone file line), so a regression in that half cannot hide behind prose-only steps.
+    private enum Fixture {
+        case prose
+        case rich
+    }
+
     func testStreamsLongTextReply() async throws {
         // A package test cannot pass launch arguments to its host process. Nothing reads
         // PaseoPerf before this test runs.
@@ -69,7 +77,8 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
         let small = measure(targetBytes: 2_048, name: "2 KB")
         let large = measure(targetBytes: 20_480, name: "20 KB")
-        let scenarios = [small, large]
+        let rich = measure(targetBytes: 8_192, name: "8 KB rich", fixture: .rich)
+        let scenarios = [small, large, rich]
 
         let ratio =
             small.medianCostMs > 0 ? large.medianCostMs / small.medianCostMs : Double.infinity
@@ -77,6 +86,8 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
         var markdown = "# Streaming Markdown harness\n\n"
         markdown += "Each step appends one line and runs the production render pipeline.\n\n"
+        markdown += "The rich scenario adds a fenced code block and a standalone file line, "
+            + "so the rich-piece split is exercised too.\n\n"
         for scenario in scenarios {
             markdown += "## \(scenario.name)\n\n"
             markdown += "- steps: \(scenario.steps.count)\n"
@@ -164,11 +175,19 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
     // MARK: - One scenario
 
-    private func measure(targetBytes: Int, name: String) -> Scenario {
-        let reply = Self.makeReply(bytes: targetBytes)
+    private func measure(
+        targetBytes: Int, name: String, fixture: Fixture = .prose
+    ) -> Scenario {
+        let reply: String
+        switch fixture {
+        case .prose:
+            reply = Self.makeReply(bytes: targetBytes)
+        case .rich:
+            reply = Self.makeRichReply(bytes: targetBytes)
+        }
         // Each scenario gets its own cache namespace. Both replies share the same seeded prefix,
         // so a shared key would let the 2 KB run warm the 20 KB run and report zero parse calls.
-        let home = "streaming-harness-\(targetBytes)"
+        let home = "streaming-harness-\(name)"
         var pipeline = StreamingProsePipeline()
         // What the view's per-part cache holds: a part is rendered again only when its text moves.
         var partTextByKey: [String: String] = [:]
@@ -242,6 +261,35 @@ final class StreamingRenderHarnessTests: XCTestCase {
             let paragraph = SyntheticText.paragraph(&rng, sentences: 2 + rng.int(3))
             out.append(paragraph)
             size += paragraph.utf8.count + 2
+        }
+        return out.joined(separator: "\n\n")
+    }
+
+    /// The same seeded prose, plus a code fence and a standalone file line every few
+    /// paragraphs. Both are rich units: the fence makes `MarkdownDocumentModel` parse code and
+    /// the lone path makes `richPieces` emit a file card, so the moving part's rich split is
+    /// measured instead of only prose.
+    private static func makeRichReply(bytes: Int) -> String {
+        var rng = SplitMix64(seed: 0x5EED_F11E)
+        var out: [String] = []
+        var size = 0
+        var index = 0
+        while size < bytes {
+            let paragraph = SyntheticText.paragraph(&rng, sentences: 2 + rng.int(3))
+            out.append(paragraph)
+            size += paragraph.utf8.count + 2
+            if index % 3 == 2 {
+                let rich = """
+                    ```swift
+                    let total = values.reduce(0, +) // \(index)
+                    ```
+
+                    ./Sources/PaseoUI/Conversation/Turn.swift
+                    """
+                out.append(rich)
+                size += rich.utf8.count + 2
+            }
+            index += 1
         }
         return out.joined(separator: "\n\n")
     }

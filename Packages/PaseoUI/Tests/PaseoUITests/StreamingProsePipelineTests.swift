@@ -17,11 +17,15 @@ import Testing
             liveParts = pipeline.parts(prefix, live: true)
         }
         #expect(liveParts.count > 1)
-        #expect(liveParts.last?.isOpen == true)
-        #expect(liveParts.dropLast().allSatisfy { !$0.isOpen })
+        #expect(liveParts.last?.key == "tail")
+        // Both the open tail and the last head part can still grow: the head part is the block
+        // the next line completes, exactly as `StreamingProsePipeline` and `ClaudeRevealProse`
+        // document. Every part before them is sealed.
+        #expect(liveParts.dropLast(2).allSatisfy { !$0.isOpen })
+        #expect(liveParts.dropLast().last?.isOpen == true)
 
-        // Settle must not fall back to one "whole" part: the head keys stay, and only the tail
-        // stops being open.
+        // Settle must not fall back to one "whole" part: the head keys stay, and only the open
+        // parts stop being open.
         let settled = pipeline.parts(text, live: false)
         #expect(settled.map(\.key) == liveParts.map(\.key))
         #expect(settled.allSatisfy { !$0.isOpen })

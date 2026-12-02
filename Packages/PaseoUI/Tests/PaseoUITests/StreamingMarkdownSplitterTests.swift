@@ -142,8 +142,15 @@ import Testing
         var splitter = Splitter()
         #expect(splitter.split("First.\n\nSecond.\n").head == ["First.\n\n"])
         #expect(splitter.split("Other.\n\nText.\n").head == ["Other.\n\n"])
+        // Same UTF-8 length but different content: the count fast path must still reset.
+        #expect(splitter.split("Fresh.\n\nTexu.\n").head == ["Fresh.\n\n"])
         #expect(splitter.split("[a]: /b\n\nOther.\n").head.isEmpty)
         #expect(splitter.split("Fresh.\n\nText.\n").head == ["Fresh.\n\n"])
+        // A grapheme the whole-string `dropFirst` used to miscount: append by UTF-8 offset.
+        let emoji = "Fresh.\n\nText.\n😀 tail\n"
+        let split = splitter.split(emoji)
+        #expect(split.head == ["Fresh.\n\n"])
+        #expect(split.tail == "Text.\n😀 tail\n")
     }
 
     // MARK: - Long replies and incremental parsing

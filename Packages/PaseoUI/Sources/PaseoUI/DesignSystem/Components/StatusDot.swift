@@ -34,11 +34,13 @@ struct StatusDot: View {
         self.state = state
     }
 
-    /// A 2.4 s cosine needs far less than display rate; 30 Hz also keeps many sidebar dots from
-    /// re-evaluating their body on every display frame.
-    private static let pulseFrameInterval = 1.0 / 30.0
+    /// A 2.4 s cosine needs far less than display rate; 15 Hz halves the main-thread body work
+    /// of a sidebar with many running dots. The 8 pt mark moves at most ~0.057 opacity per step,
+    /// which is below a visible pulse step for a dot this small.
+    private static let pulseFrameInterval = 1.0 / 15.0
 
     var body: some View {
+        let _ = PaseoPerf.body("StatusDot")
         let paused = !pulses || isSurfaceObscured || reduceMotion
         Group {
             if pulses, !paused {

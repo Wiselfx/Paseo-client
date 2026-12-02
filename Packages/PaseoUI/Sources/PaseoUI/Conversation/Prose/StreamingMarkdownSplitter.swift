@@ -9,7 +9,9 @@ import Markdown
 /// the boundary. Sealing parts at `headPartLength` keeps the work of re-rendering a part bounded
 /// as the reply grows, so a long reply has a few views instead of one that re-parses every token.
 /// The frame keeps one character array and one cached string per sealed part, so its own work is
-/// bounded by the open part plus the new line, not by the whole message.
+/// bounded by the open part plus the new line, not by the whole message. One prefix comparison
+/// still walks the unchanged source to prove that a changed input really extends the last one;
+/// a length change takes the appended suffix straight from the UTF-8 view.
 ///
 /// HTML needs its complete enclosing source, so an HTML block and everything after it stay in the
 /// tail. A link definition can turn `[label]` into a link anywhere in the message, so a message
@@ -73,6 +75,10 @@ public struct StreamingMarkdownSplitter: Sendable {
     /// The text last handed to `split`. A growing prefix appends only its new characters, so a
     /// frame never converts the whole message to `[Character]` again.
     private var input = ""
+    /// UTF-8 length of `input`. Comparing it first decides whether the text can be a growth of
+    /// the last input without a whole-string `hasPrefix`/`dropFirst` walk; the appended suffix
+    /// is then taken by UTF-8 offset and decoded once.
+    private var inputUTF8Count = 0
     /// Every character of `input`, in one array, so offsets stay cheap to slice.
     private var characters: [Character] = []
     /// Characters of `characters` that end at a completed line.
@@ -90,9 +96,15 @@ public struct StreamingMarkdownSplitter: Sendable {
 
     /// Split `text`, a prefix of a message that may still grow.
     public mutating func split(_ text: String) -> Split {
-        if text != input {
-            if text.hasPrefix(input) {
-                characters.append(contentsOf: text.dropFirst(input.count))
+        // A different length is already a different string: skip the whole-string equality and
+        // let the growth path take the suffix by UTF-8 offset. Only a same-length input needs
+        // the full comparison, and a non-prefix resets the scan.
+        let textUTF8Count = text.utf8.count
+        if textUTF8Count != inputUTF8Count || text != input {
+            if textUTF8Count > inputUTF8Count, text.hasPrefix(input) {
+                let appended = String(
+                    decoding: text.utf8.dropFirst(inputUTF8Count), as: UTF8.self)
+                characters.append(contentsOf: appended)
             } else {
                 characters = Array(text)
                 completeCount = 0
@@ -102,6 +114,7 @@ public struct StreamingMarkdownSplitter: Sendable {
                 hasDefinitions = false
             }
             input = text
+            inputUTF8Count = textUTF8Count
         }
 
         var completeEnd = 0
