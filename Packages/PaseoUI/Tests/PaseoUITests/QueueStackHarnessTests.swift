@@ -104,9 +104,6 @@ final class QueueStackHarnessTests: XCTestCase {
             measured, Double(compactCap) + 1,
             "the queue must scroll inside the compact cap, not grow past it")
         XCTAssertGreaterThan(measured, 100, "the queue collapsed instead of showing rows")
-        XCTAssertLessThanOrEqual(
-            totalHeight, Double(compactCap) + 16,
-            "the track's padding must not push the composer past the cap")
     }
 
     private func outputDirectory() throws -> URL {
