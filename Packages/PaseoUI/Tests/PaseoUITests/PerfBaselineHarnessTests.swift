@@ -517,13 +517,17 @@ final class PerfBaselineHarnessTests: XCTestCase {
             }
         }
         let scrollStartedAt = CACurrentMediaTime()
-        let steps = 40
-        for cycle in 0..<2 {
-            for step in 0...steps {
-                let fraction = cycle == 0 ? Double(step) / Double(steps) : 1 - Double(step) / Double(steps)
-                scrollView.contentOffset = CGPoint(x: 0, y: maximumOffset * fraction)
-                try? await Task.sleep(for: .milliseconds(16))
-            }
+        let step: CGFloat = 60
+        var offset: CGFloat = 0
+        while offset < maximumOffset {
+            offset = min(offset + step, maximumOffset)
+            scrollView.contentOffset = CGPoint(x: 0, y: offset)
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+        while offset > 0 {
+            offset = max(offset - step, 0)
+            scrollView.contentOffset = CGPoint(x: 0, y: offset)
+            try? await Task.sleep(for: .milliseconds(16))
         }
         await updates.value
         let scrollSeconds = CACurrentMediaTime() - scrollStartedAt
