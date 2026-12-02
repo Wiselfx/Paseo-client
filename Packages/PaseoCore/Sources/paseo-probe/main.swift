@@ -279,6 +279,7 @@ func itemType(_ item: TimelineItem) -> String {
     case .error: "error"
     case .notification: "notification"
     case .compaction: "compaction"
+    case .providerSwitch: "provider_switch"
     case .unknown(let type, _): type
     }
 }
@@ -294,6 +295,7 @@ func shortText(_ item: TimelineItem) -> String {
     case .error(let message): text = message
     case .notification(let level, let message): text = "\(level): \(message)"
     case .compaction(let status, _, _): text = status
+    case .providerSwitch(let marker): text = "\(marker.fromProvider) -> \(marker.toProvider)"
     case .unknown(let type, _): text = type
     }
     let singleLine = text.replacingOccurrences(of: "\n", with: " ")

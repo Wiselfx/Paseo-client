@@ -122,6 +122,7 @@ extension Turn {
         case .error(let message): message.count
         case .notification(_, let message): message.count
         case .compaction(let status, _, _): status.count
+        case .providerSwitch(let marker): marker.toProvider.count
         case .unknown(let type, _): type.count
         case .userMessage(let message): message.text.count
         }

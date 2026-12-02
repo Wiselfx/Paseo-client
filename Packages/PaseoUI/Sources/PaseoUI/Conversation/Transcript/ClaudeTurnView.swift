@@ -99,7 +99,7 @@ struct ClaudeTurnView: View {
             if segment.id == answerId { return true }
             guard case .notice(let row) = segment else { return false }
             switch row.item {
-            case .userMessage, .compaction: return true
+            case .userMessage, .compaction, .providerSwitch: return true
             case .toolCall(let call):
                 // A spoken message after the turn's last reply stays on the page: upstream folds
                 // only what came before the reply and leaves everything after it visible, and a

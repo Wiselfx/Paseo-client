@@ -128,11 +128,25 @@ public struct TimelineState: Sendable, Equatable {
         var pending = rows.filter(\.isPending)
         if !pending.isEmpty {
             for index in pageRows.indices {
-                guard case .userMessage(let message) = pageRows[index].item, let clientId = message.clientMessageId,
+                if case .userMessage(let message) = pageRows[index].item, let clientId = message.clientMessageId,
                     let pendingIndex = pending.firstIndex(where: { $0.id == "local:\(clientId)" })
-                else { continue }
-                pageRows[index].id = pending[pendingIndex].id
-                pending.remove(at: pendingIndex)
+                {
+                    pageRows[index].id = pending[pendingIndex].id
+                    pending.remove(at: pendingIndex)
+                    continue
+                }
+                // The same switch can reach us as a page before its live event: confirm the
+                // optimistic marker in place instead of showing it twice.
+                if case .providerSwitch(let pageMarker) = pageRows[index].item,
+                    let pendingIndex = pending.firstIndex(where: { row in
+                        guard case .providerSwitch(let optimistic) = row.item else { return false }
+                        return optimistic.fromProvider == pageMarker.fromProvider
+                            && optimistic.toProvider == pageMarker.toProvider
+                    })
+                {
+                    pageRows[index].id = pending[pendingIndex].id
+                    pending.remove(at: pendingIndex)
+                }
             }
         }
 
@@ -217,6 +231,36 @@ public struct TimelineState: Sendable, Equatable {
         rebuildDigest()
     }
 
+    /// Shows the switch marker above the pending bubble for a send that goes through
+    /// `agent.provider.switch.request`. Replaced in place when the daemon's committed
+    /// `provider_switch` row arrives; removed with the bubble if the switch is refused.
+    public mutating func addPendingProviderSwitch(
+        fromProvider: String, toProvider: String, fromModel: String?, toModel: String?,
+        clientMessageId: String, timestamp: String
+    ) {
+        let item = TimelineItem.ProviderSwitch(
+            fromProvider: fromProvider, toProvider: toProvider,
+            fromModel: fromModel, toModel: toModel)
+        let seq = nextSeq ?? 0
+        rows.append(
+            TimelineRow(
+                id: "switch:\(clientMessageId)", turnId: nil, item: .providerSwitch(item),
+                timestamp: timestamp, seqStart: seq, seqEnd: seq, isPending: true))
+        rowsVersion += 1
+        rebuildDigest()
+    }
+
+    /// Drops the optimistic marker when its switch is rolled back. A committed marker
+    /// (`seq:<n>`) is never removed: the daemon's history owns it.
+    public mutating func removePendingProviderSwitch(clientMessageId: String) {
+        guard rows.contains(where: { $0.isPending && $0.id == "switch:\(clientMessageId)" }) else {
+            return
+        }
+        rows.removeAll { $0.isPending && $0.id == "switch:\(clientMessageId)" }
+        rowsVersion += 1
+        rebuildDigest()
+    }
+
     /// Puts a completed turn's provider metrics on its footer anchor: the turn's last assistant
     /// message, else its last tool call (upstream `timeline/turn-metrics.ts:23-39`). Returns true
     /// when a row changed, so the caller can rebuild the turns once.
@@ -268,6 +312,10 @@ public struct TimelineState: Sendable, Equatable {
         switch item {
         case .userMessage:
             return true
+        case .providerSwitch:
+            // `timeline-turn.ts:25-37` treats a switch marker as a turn trigger: it opens the
+            // segment the new provider's turn belongs to.
+            return true
         case .toolCall(let call):
             return deliveredPromptToolNames.contains(call.name)
         default:
@@ -302,6 +350,26 @@ public struct TimelineState: Sendable, Equatable {
                 let oldItem = rows[index].item
                 let oldSeqEnd = rows[index].seqEnd
                 rows[index].item = item
+                rows[index].isPending = false
+                rows[index].seqStart = seq
+                rows[index].seqEnd = seq
+                rows[index].turnId = turnId
+                rows[index].timestamp = timestamp
+                digestDidChangeRow(at: index, from: oldItem, oldSeqEnd: oldSeqEnd)
+                return
+            }
+        case .providerSwitch(let switchItem):
+            // Reconcile the optimistic marker in place, keeping its id, so the mounted row never
+            // unmounts or shifts when the daemon commits the switch (upstream
+            // `reduceTimelineProviderSwitch`).
+            if let index = rows.firstIndex(where: { row in
+                guard row.isPending, case .providerSwitch(let pending) = row.item else { return false }
+                return pending.fromProvider == switchItem.fromProvider
+                    && pending.toProvider == switchItem.toProvider
+            }) {
+                let oldItem = rows[index].item
+                let oldSeqEnd = rows[index].seqEnd
+                rows[index].item = .providerSwitch(switchItem)
                 rows[index].isPending = false
                 rows[index].seqStart = seq
                 rows[index].seqEnd = seq

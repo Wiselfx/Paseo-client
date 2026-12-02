@@ -29,6 +29,8 @@ struct ClaudeNoticeRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .compaction(let status, let trigger, let preTokens):
             ClaudeCompactionMarker(status: status, trigger: trigger, preTokens: preTokens)
+        case .providerSwitch(let item):
+            ProviderSwitchMarker(item: item)
         case .unknown(let type, _):
             // A debugging aid: a host may send item types this build doesn't know yet (§20).
             #if DEBUG

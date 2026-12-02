@@ -32,6 +32,9 @@ import Testing
         "background_agents",
         "browser_host",
         "voice",
+        // daemon v0.18.0 (upstream 5f453a2f74)
+        "timeline_provider_switches",
+        "timeline_rewind_operations",
         "timeline_replacement_invalidation",
         "timeline_notifications",
         "workspace_setup_blocked",
@@ -49,6 +52,8 @@ import Testing
         "voice",        "timeline_replacement_invalidation",
         "timeline_notifications",
         "workspace_setup_blocked",
+        // Renders the `provider_switch` marker; `timeline_rewind_operations` stays deferred.
+        "timeline_provider_switches",
     ]
 
     @Test func advertisedNamesArePinned() {
@@ -63,8 +68,9 @@ import Testing
     }
 
     @Test func theAllowListHasTheUpstreamCount() {
-        // 23 CLIENT_CAPS entries + `voice` (hello schema). The ledger's count of 22 was a grep miss.
-        #expect(Self.upstreamNames.count == 24)
+        // 25 CLIENT_CAPS entries in v0.18.0 (`timeline_provider_switches` and
+        // `timeline_rewind_operations` added by 5f453a2f74) + `voice` (hello schema).
+        #expect(Self.upstreamNames.count == 26)
     }
 
     @Test func helloCarriesEveryAdvertisedCapabilityAsTrue() throws {

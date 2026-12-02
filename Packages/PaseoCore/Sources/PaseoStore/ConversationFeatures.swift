@@ -27,7 +27,9 @@ extension ConversationStore {
         agent = snapshot
         do {
             let response = try await client.send(
-                SetAgentFeatureRequest(agentId: agentId, featureId: featureId, value: value))
+                SetAgentFeatureRequest(
+                    agentId: agentId, featureId: featureId, value: value,
+                    expectedProvider: providerSwitch.expectedProvider(liveProvider: before.provider)))
             if let error = response.error ?? (response.accepted ? nil : "The daemon rejected the change.") {
                 agent = before
                 actionError = error

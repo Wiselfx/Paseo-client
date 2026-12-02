@@ -1062,6 +1062,9 @@ public final class ConversationStore: Identifiable {
     public let backgroundWork: BackgroundWorkStore
     /// File uploads for this conversation (`file.upload.request` + binary frames).
     public let uploads: ConversationUpload
+    /// In-chat provider switching (daemon v0.18.0): the staged draft for this agent and the
+    /// feature gates read from `server_info`. Empty and unused on a 0.17.4 host.
+    public let providerSwitch = ProviderSwitchStore()
 
     internal let client: (any DaemonClient)?
     private var isCatchingUp = false
@@ -1159,6 +1162,14 @@ public final class ConversationStore: Identifiable {
         guard !trimmed.isEmpty, let client else { return }
 
         let clientId = UUID().uuidString
+        // A staged provider switch turns this send into `agent.provider.switch.request`; the
+        // plain path below is the fallback when no different provider is staged.
+        if await sendStagedProviderSwitch(
+            text: trimmed, images: [], attachments: [], clientId: clientId,
+            restoringDraftOnFailure: true)
+        {
+            return
+        }
         timeline.addPendingUserMessage(text: trimmed, clientMessageId: clientId, timestamp: Self.nowTimestamp())
         updateTurns()
         if trimmed == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -1194,6 +1205,73 @@ public final class ConversationStore: Identifiable {
             // The frame never reached the socket: a clean failure.
             rollBackSend(clientId: clientId, text: trimmed, error: errorText(error))
         }
+    }
+
+    /// Sends a prompt through a staged provider switch. Returns true when a switch was staged and
+    /// handled (accepted, rejected or failed); false to let the caller use `send_agent_message`.
+    ///
+    /// The optimistic rows are the switch marker and the user bubble, in that order. Acceptance
+    /// applies the returned snapshot and clears the staged draft; rejection rolls both rows back
+    /// but keeps the draft so the user can retry, matching upstream `dispatchComposerAgentMessage`.
+    internal func sendStagedProviderSwitch(
+        text trimmed: String, images: [ImageAttachment], attachments: [AgentAttachment],
+        clientId: String, restoringDraftOnFailure: Bool
+    ) async -> Bool {
+        guard let staged = providerSwitch.effective(for: agentId, liveProvider: agent?.provider),
+            let client
+        else { return false }
+
+        let fromProvider = agent?.provider ?? staged.provider
+        let fromModel = agent?.model
+        timeline.addPendingProviderSwitch(
+            fromProvider: fromProvider, toProvider: staged.provider,
+            fromModel: fromModel, toModel: staged.model,
+            clientMessageId: clientId, timestamp: Self.nowTimestamp())
+        timeline.addPendingUserMessage(
+            text: trimmed, clientMessageId: clientId, timestamp: Self.nowTimestamp())
+        updateTurns()
+        if !trimmed.isEmpty, trimmed == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
+            draft = ""
+        }
+
+        let request = AgentProviderSwitchRequest(
+            agentId: agentId, provider: staged.provider, text: trimmed, messageId: clientId,
+            model: staged.model, modeId: staged.modeId,
+            thinkingOptionId: staged.thinkingOptionId, providerOptions: staged.providerOptions,
+            images: images.isEmpty ? nil : images, attachments: attachments)
+        providerSwitch.beginSwitch(for: agentId)
+        defer { providerSwitch.endSwitch(for: agentId) }
+
+        do {
+            let initiated = try await client.initiate(request, timeout: .seconds(30))
+            do {
+                let response = try await initiated.value()
+                if response.accepted {
+                    if let snapshot = response.agent { applyAgent(snapshot) }
+                    providerSwitch.settle(staged, for: agentId)
+                    actionError = nil
+                } else {
+                    // The draft stays staged so the next send retries the same switch.
+                    rollBackSend(
+                        clientId: clientId, text: trimmed,
+                        error: response.error ?? "The daemon rejected the provider switch.",
+                        restoringDraft: restoringDraftOnFailure)
+                }
+            } catch {
+                if (error as? ConnectionError)?.outcomeUnknown == true {
+                    markSendOutcomeUnknown(error: error)
+                } else {
+                    rollBackSend(
+                        clientId: clientId, text: trimmed, error: errorText(error),
+                        restoringDraft: restoringDraftOnFailure)
+                }
+            }
+        } catch {
+            rollBackSend(
+                clientId: clientId, text: trimmed, error: errorText(error),
+                restoringDraft: restoringDraftOnFailure)
+        }
+        return true
     }
 
     /// Stops the running turn (`CancelAgentRequest`).
@@ -1247,18 +1325,28 @@ public final class ConversationStore: Identifiable {
     /// Switches the agent's approval mode. A provider may stage the change for the next turn and
     /// say so in `lastNotice`.
     public func setMode(_ modeId: String) async {
-        await perform(SetAgentModeRequest(agentId: agentId, modeId: modeId), change: .mode(modeId))
+        await perform(
+            SetAgentModeRequest(
+                agentId: agentId, modeId: modeId,
+                expectedProvider: providerSwitch.expectedProvider(liveProvider: agent?.provider)),
+            change: .mode(modeId))
     }
 
     /// Sets, or with `nil` clears, the model override.
     public func setModel(_ modelId: String?) async {
-        await perform(SetAgentModelRequest(agentId: agentId, modelId: modelId), change: .model(modelId))
+        await perform(
+            SetAgentModelRequest(
+                agentId: agentId, modelId: modelId,
+                expectedProvider: providerSwitch.expectedProvider(liveProvider: agent?.provider)),
+            change: .model(modelId))
     }
 
     /// Sets, or with `nil` clears, the thinking level.
     public func setThinking(_ thinkingOptionId: String?) async {
         await perform(
-            SetAgentThinkingRequest(agentId: agentId, thinkingOptionId: thinkingOptionId),
+            SetAgentThinkingRequest(
+                agentId: agentId, thinkingOptionId: thinkingOptionId,
+                expectedProvider: providerSwitch.expectedProvider(liveProvider: agent?.provider)),
             change: .thinking(thinkingOptionId))
     }
 
@@ -1539,6 +1627,7 @@ public final class ConversationStore: Identifiable {
     internal func rollBackSend(
         clientId: String, text: String, error: String, restoringDraft: Bool = true
     ) {
+        timeline.removePendingProviderSwitch(clientMessageId: clientId)
         timeline.removePendingUserMessage(clientMessageId: clientId)
         updateTurns()
         if restoringDraft, draft.isEmpty { draft = text }

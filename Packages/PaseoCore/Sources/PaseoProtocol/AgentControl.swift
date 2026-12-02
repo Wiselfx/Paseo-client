@@ -186,6 +186,47 @@ public struct CreateAgentModernRequest: PaseoRequest {
 
 // Source: messages.ts `SetAgentModeRequestMessageSchema`
 
+/// One bundle of live-agent settings (`AgentConfigApplySchema`). An omitted field is left alone;
+/// `null` on model/thinking clears it. Defined for protocol completeness; this client applies
+/// profiles through the single-field setters (see `ConversationStore.applyProfile`).
+public struct AgentConfigApply: Encodable, Sendable {
+    public var modelId: String?
+    public var modeId: String?
+    public var thinkingOptionId: String?
+    /// `featureValues` (legacy profile field) mapped to an options patch by the daemon; this
+    /// client sends `options` directly.
+    public var options: [String: JSONValue]?
+
+    public init(
+        modelId: String? = nil, modeId: String? = nil, thinkingOptionId: String? = nil,
+        options: [String: JSONValue]? = nil
+    ) {
+        self.modelId = modelId
+        self.modeId = modeId
+        self.thinkingOptionId = thinkingOptionId
+        self.options = options
+    }
+}
+
+/// Source: messages.ts `AgentConfigApplyRequestMessageSchema` (`agent.config.apply.request`).
+public struct AgentConfigApplyRequest: PaseoRequest {
+    public static let type = "agent.config.apply.request"
+    public static let responseType = "agent.config.apply.response"
+    public var requestId = ""
+    public var agentId: String
+    public var config: AgentConfigApply
+    /// See `SetAgentModeRequest.expectedProvider`.
+    public var expectedProvider: String?
+
+    public init(agentId: String, config: AgentConfigApply, expectedProvider: String? = nil) {
+        self.agentId = agentId
+        self.config = config
+        self.expectedProvider = expectedProvider
+    }
+
+    public typealias Response = AgentActionResponse
+}
+
 public struct SetAgentModeRequest: PaseoRequest {
     public static let type = "set_agent_mode_request"
     public static let responseType = "set_agent_mode_response"
@@ -193,9 +234,14 @@ public struct SetAgentModeRequest: PaseoRequest {
     public var agentId: String
     /// Mode ids are provider-defined and may be URIs; never shorten them.
     public var modeId: String
-    public init(agentId: String, modeId: String) {
+    /// The provider this control was resolved against. Sent only when the daemon supports
+    /// in-chat switching, so a control tapped just as the agent switches provider is rejected
+    /// instead of moving the new provider's mode. Source: messages.ts:2248.
+    public var expectedProvider: String?
+    public init(agentId: String, modeId: String, expectedProvider: String? = nil) {
         self.agentId = agentId
         self.modeId = modeId
+        self.expectedProvider = expectedProvider
     }
     public typealias Response = AgentActionResponse
 }
@@ -209,14 +255,17 @@ public struct SetAgentModelRequest: PaseoRequest {
     public var agentId: String
     /// `null` clears the override and falls back to the provider default.
     public var modelId: String?
-    public init(agentId: String, modelId: String?) {
+    /// See `SetAgentModeRequest.expectedProvider`.
+    public var expectedProvider: String?
+    public init(agentId: String, modelId: String?, expectedProvider: String? = nil) {
         self.agentId = agentId
         self.modelId = modelId
+        self.expectedProvider = expectedProvider
     }
 
     public typealias Response = AgentActionResponse
 
-    private enum K: String, CodingKey { case requestId, agentId, modelId }
+    private enum K: String, CodingKey { case requestId, agentId, modelId, expectedProvider }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
@@ -226,6 +275,7 @@ public struct SetAgentModelRequest: PaseoRequest {
         try c.encode(agentId, forKey: .agentId)
         // The schema is `z.string().nullable()`: the key must be present even when clearing.
         if let modelId { try c.encode(modelId, forKey: .modelId) } else { try c.encodeNil(forKey: .modelId) }
+        if let expectedProvider { try c.encode(expectedProvider, forKey: .expectedProvider) }
     }
 }
 
@@ -238,14 +288,17 @@ public struct SetAgentThinkingRequest: PaseoRequest {
     public var agentId: String
     /// `null` clears the override.
     public var thinkingOptionId: String?
-    public init(agentId: String, thinkingOptionId: String?) {
+    /// See `SetAgentModeRequest.expectedProvider`.
+    public var expectedProvider: String?
+    public init(agentId: String, thinkingOptionId: String?, expectedProvider: String? = nil) {
         self.agentId = agentId
         self.thinkingOptionId = thinkingOptionId
+        self.expectedProvider = expectedProvider
     }
 
     public typealias Response = AgentActionResponse
 
-    private enum K: String, CodingKey { case requestId, agentId, thinkingOptionId }
+    private enum K: String, CodingKey { case requestId, agentId, thinkingOptionId, expectedProvider }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: K.self)
@@ -257,6 +310,7 @@ public struct SetAgentThinkingRequest: PaseoRequest {
         } else {
             try c.encodeNil(forKey: .thinkingOptionId)
         }
+        if let expectedProvider { try c.encode(expectedProvider, forKey: .expectedProvider) }
     }
 }
 

@@ -18,8 +18,57 @@ public enum TimelineItem: Sendable, Hashable, Decodable {
     /// `messages.ts:772-776`: `status` is always there; `trigger` (`auto` / `manual`) and the
     /// context size before compaction arrived later and old daemons send neither.
     case compaction(status: String, trigger: String? = nil, preTokens: Int? = nil)
+    /// In-chat provider switch marker (daemon v0.18.0, `ProviderSwitchTimelineItem`).
+    case providerSwitch(ProviderSwitch)
     /// `plugin` items and anything newer than this client.
     case unknown(type: String, raw: JSONValue)
+
+    /// `protocol/src/agent-types.ts` `ProviderSwitchTimelineItem`. Every optional field is
+    /// absent on daemons that only know the providers/models, and `context` is kept optional so a
+    /// payload that omits it still decodes; the marker still stands without it.
+    public struct ProviderSwitch: Sendable, Hashable, Decodable {
+        public var fromProvider: String
+        public var toProvider: String
+        public var fromModel: String?
+        public var toModel: String?
+        public var fromSessionId: String?
+        public var toSessionId: String?
+        public var context: Context?
+
+        public init(
+            fromProvider: String, toProvider: String, fromModel: String? = nil,
+            toModel: String? = nil, fromSessionId: String? = nil,
+            toSessionId: String? = nil, context: Context? = nil
+        ) {
+            self.fromProvider = fromProvider
+            self.toProvider = toProvider
+            self.fromModel = fromModel
+            self.toModel = toModel
+            self.fromSessionId = fromSessionId
+            self.toSessionId = toSessionId
+            self.context = context
+        }
+
+        public struct Context: Sendable, Hashable, Decodable {
+            public var includedItems: Int
+            public var truncated: Bool
+            public var charCount: Int
+            public var budgetChars: Int
+            /// `tail_window_limit`, `char_budget`, or a newer daemon's reason.
+            public var omittedReasons: [String]?
+
+            public init(
+                includedItems: Int, truncated: Bool, charCount: Int, budgetChars: Int,
+                omittedReasons: [String]? = nil
+            ) {
+                self.includedItems = includedItems
+                self.truncated = truncated
+                self.charCount = charCount
+                self.budgetChars = budgetChars
+                self.omittedReasons = omittedReasons
+            }
+        }
+    }
 
     public struct UserMessage: Sendable, Hashable, Decodable {
         public var text: String
@@ -118,6 +167,8 @@ public enum TimelineItem: Sendable, Hashable, Decodable {
                 trigger: try c.decodeIfPresent(String.self, forKey: .trigger),
                 // Tolerant: a future payload that puts something else here must not break the page.
                 preTokens: (try? c.decodeIfPresent(Int.self, forKey: .preTokens)) ?? nil)
+        case "provider_switch":
+            self = .providerSwitch(try ProviderSwitch(from: decoder))
         default:
             self = .unknown(type: type, raw: try JSONValue(from: decoder))
         }

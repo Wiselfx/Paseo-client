@@ -343,7 +343,32 @@ struct ComposerView: View {
     private var composerFieldLineLimit: Int { fieldLineLimit }
 
     private var modelChipTitle: String {
-        modelLabel ?? "Model"
+        // A staged switch names its provider's model, and the chip keeps naming it until the
+        // switch is sent or cleared (upstream's provider picker writes the staged draft).
+        if let store,
+            let staged = store.providerSwitch.effective(
+                for: store.agentId, liveProvider: store.agent?.provider)
+        {
+            let catalog = controller?.session.agentControl
+            if let model = staged.model {
+                return catalog?.models(forProvider: staged.provider)
+                    .first(where: { $0.id == model })?.label ?? model
+            }
+            return catalog?.defaultModel(forProvider: staged.provider)?.label
+                ?? catalog?.provider(staged.provider)?.label
+                ?? staged.provider
+        }
+        return modelLabel ?? "Model"
+    }
+
+    /// The staged switch's provider label, or nil when no different provider is staged (or the
+    /// host does not support switching). Read by the banner above the field.
+    private var stagedProviderLabel: String? {
+        guard let store,
+            let staged = store.providerSwitch.effective(
+                for: store.agentId, liveProvider: store.agent?.provider)
+        else { return nil }
+        return controller?.session.agentControl.provider(staged.provider)?.label ?? staged.provider
     }
 
     private var modelLabel: String? {
@@ -475,6 +500,15 @@ struct ComposerView: View {
                         .foregroundStyle(Palette.failureInk)
                         .padding(.horizontal, 8)
                         .transition(.opacity)
+                }
+                if composerExpanded, let stagedProviderLabel {
+                    ProviderSwitchStaging(
+                        providerLabel: stagedProviderLabel,
+                        isRunning: store?.isRunning == true,
+                        onCancel: {
+                            if let store { store.providerSwitch.clear(for: store.agentId) }
+                        })
+                        .padding(.horizontal, 8)
                 }
                 fieldRow
                 if composerExpanded,

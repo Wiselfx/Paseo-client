@@ -15,11 +15,14 @@ public struct SetAgentFeatureRequest: PaseoRequest {
     public var featureId: String
     /// Encoded verbatim: `.bool(_)` for toggles, `.string(_)` / `.null` for selects.
     public var value: JSONValue
+    /// See `SetAgentModeRequest.expectedProvider`. Omitted on daemons without in-chat switching.
+    public var expectedProvider: String?
 
-    public init(agentId: String, featureId: String, value: JSONValue) {
+    public init(agentId: String, featureId: String, value: JSONValue, expectedProvider: String? = nil) {
         self.agentId = agentId
         self.featureId = featureId
         self.value = value
+        self.expectedProvider = expectedProvider
     }
 
     public typealias Response = AgentActionResponse
