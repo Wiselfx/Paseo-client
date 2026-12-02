@@ -194,12 +194,13 @@ public final class AgentQueueStore {
     /// than that row's own sequence. A later full sync repairs anything skipped.
     private static func fold(_ delta: AgentQueueDelta, into state: inout QueueState) {
         for upsert in delta.upserts.sorted(by: { $0.seq < $1.seq }) {
-            if let index = state.items.firstIndex(where: { $0.id == upsert.value.id }) {
-                if state.items[index].seq < upsert.seq {
-                    state.items[index] = upsert.value
+            let value = upsert.value
+            if let index = state.items.firstIndex(where: { $0.id == value.id }) {
+                if state.items[index].seq < value.seq {
+                    state.items[index] = value
                 }
-            } else if upsert.seq > state.headSeq {
-                state.items.append(upsert.value)
+            } else if value.seq > state.headSeq {
+                state.items.append(value)
             }
         }
         for removal in delta.removals {

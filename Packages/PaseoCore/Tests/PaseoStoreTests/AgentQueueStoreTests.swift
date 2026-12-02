@@ -26,6 +26,11 @@ struct AgentQueueStoreTests {
         """
     }
 
+    /// A versioned collection item: the wrapper the wire carries around each value.
+    private func versioned(_ item: String, seq: Int) -> String {
+        #"{"seq":\#(seq),"value":\#(item)}"#
+    }
+
     private func updateData(
         subscriptionId: String = "sub-1", epoch: String = "e1", prevSeq: Int, seq: Int,
         upserts: [String] = [], removals: [String] = [], held: Bool? = nil
@@ -132,7 +137,7 @@ struct AgentQueueStoreTests {
             messageType: "agent.queue.update",
             raw: updateData(
                 prevSeq: 2, seq: 3,
-                upserts: [itemJSON(id: "m3", seq: 3)],
+                upserts: [versioned(itemJSON(id: "m3", seq: 3), seq: 3)],
                 removals: [#"{"id":"m1","seq":3}"#], held: true))
         let afterChange = store.queue(for: "a1")
         #expect(afterChange.items.map(\.id) == ["m2", "m3"])
@@ -142,7 +147,9 @@ struct AgentQueueStoreTests {
         // An update we already folded changes nothing.
         store.handle(
             messageType: "agent.queue.update",
-            raw: updateData(prevSeq: 2, seq: 3, upserts: [itemJSON(id: "m4", seq: 3)]))
+            raw: updateData(
+                prevSeq: 2, seq: 3,
+                upserts: [versioned(itemJSON(id: "m4", seq: 3), seq: 3)]))
         #expect(store.queue(for: "a1").items.map(\.id) == ["m2", "m3"])
 
         // A stale value for a row we hold at a newer seq is ignored; a stale removal too.
@@ -150,7 +157,7 @@ struct AgentQueueStoreTests {
             messageType: "agent.queue.update",
             raw: updateData(
                 prevSeq: 3, seq: 4,
-                upserts: [itemJSON(id: "m2", seq: 1, text: "stale")],
+                upserts: [versioned(itemJSON(id: "m2", seq: 1, text: "stale"), seq: 4)],
                 removals: [#"{"id":"m2","seq":1}"#]))
         let afterStale = store.queue(for: "a1")
         #expect(afterStale.items.map(\.id) == ["m2", "m3"])
@@ -183,7 +190,8 @@ struct AgentQueueStoreTests {
         store.handle(
             messageType: "agent.queue.update",
             raw: updateData(
-                prevSeq: 4, seq: 5, upserts: [itemJSON(id: "m3", seq: 5)]))
+                prevSeq: 4, seq: 5,
+                upserts: [versioned(itemJSON(id: "m3", seq: 5), seq: 5)]))
 
         #expect(await eventually { store.queue(for: "a1").items.map(\.id) == ["m1", "m2", "m3"] })
         let requests = client.requests(AgentQueueSyncRequest.self)
@@ -206,7 +214,7 @@ struct AgentQueueStoreTests {
         store.handle(
             messageType: "agent.queue.update",
             raw: updateData(epoch: "e2", prevSeq: 2, seq: 3,
-                            upserts: [itemJSON(id: "m9", seq: 3)]))
+                            upserts: [versioned(itemJSON(id: "m9", seq: 3), seq: 3)]))
 
         #expect(await eventually { store.queue(for: "a1").epoch == "e2" })
         #expect(store.queue(for: "a1").items.map(\.id) == ["m1", "m2"])
@@ -270,7 +278,7 @@ struct AgentQueueStoreTests {
             messageType: "agent.queue.update",
             raw: updateData(
                 prevSeq: 1, seq: 2,
-                upserts: [itemJSON(id: "m1", seq: 2, state: "dispatching")]))
+                upserts: [versioned(itemJSON(id: "m1", seq: 2, state: "dispatching"), seq: 2)]))
 
         let withdraw = await store.withdraw(agentId: "a1", messageId: "m1")
         let promote = await store.promote(
