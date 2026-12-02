@@ -77,7 +77,67 @@ public enum RichLocalSource: Sendable, Equatable, Hashable {
         return joinedWithHome(trimmed, home: home)
     }
 
+    /// A local image path the app may read through the daemon, or nil when the destination is
+    /// not a file on the host: a UNC path naming another machine, a Win32 device namespace, or a
+    /// `file:` URI with a remote host. Mirrors upstream's `parseLocalImagePath` /
+    /// `normalizeLocalImagePath` after f4a6d7841c: the daemon read is never sent for a shape the
+    /// file opener cannot resolve, and a Windows host can never be asked to open a network share.
+    ///
+    /// Accepts POSIX (`/abs/a.png`), home (`~/a.png`), drive (`C:\a.png`) and relative paths, and
+    /// the `file:` forms `file:///abs/a.png` and `file://localhost/abs` (which maps to `/abs`).
+    public static func validate(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if trimmed.lowercased().hasPrefix("file:") {
+            return validateFileURI(trimmed)
+        }
+
+        // Win32 device namespaces (`\\?\…`, `\\.\…`) name devices, pipes or extended paths that
+        // the file opener cannot resolve; upstream rejects them before any read.
+        if trimmed.hasPrefix("\\\\?\\") || trimmed.hasPrefix("\\\\.\\") { return nil }
+
+        // UNC (`\\host\share\…` or `//host/share/…`): accepted only when the host is this
+        // machine (empty or `localhost`), which is mapped to a POSIX path.
+        if trimmed.hasPrefix("\\\\") || trimmed.hasPrefix("//") {
+            return localUNC(trimmed)
+        }
+
+        // A drive path keeps its literal shape on the wire; normalise the separators the way
+        // upstream does so a host that accepts POSIX paths still finds the file.
+        if trimmed.count >= 3, trimmed[trimmed.index(trimmed.startIndex, offsetBy: 1)] == ":",
+            trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)] == "\\"
+                || trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)] == "/"
+        {
+            return trimmed.replacing("\\", with: "/")
+        }
+
+        return trimmed
+    }
+
     // MARK: - Helpers
+
+    /// `file:///abs/a.png` → `/abs/a.png`; `file://localhost/abs` → `/abs`. A `file:` URI with a
+    /// host other than `localhost` names another machine, and a URI that does not parse is not
+    /// a path. A query or fragment is dropped by `URL.path`.
+    private static func validateFileURI(_ raw: String) -> String? {
+        guard let url = URL(string: raw), url.isFileURL else { return nil }
+        if let host = url.host, !host.isEmpty, host.lowercased() != "localhost" { return nil }
+        let path = url.path(percentEncoded: false)
+        return path.isEmpty ? nil : path
+    }
+
+    /// A `\\host\share\…` / `//host/share/…` path when the host is this machine, else nil.
+    /// `\\?\…` and `\\.\…` never reach here (rejected before this call).
+    private static func localUNC(_ raw: String) -> String? {
+        let body = raw.dropFirst(2)
+        let parts = body.split(whereSeparator: { $0 == "\\" || $0 == "/" })
+        guard let host = parts.first else { return nil }
+        if host == "." || host == "?" { return nil }
+        if !host.isEmpty, host.lowercased() != "localhost" { return nil }
+        let rest = parts.dropFirst().joined(separator: "/")
+        return rest.isEmpty ? nil : "/" + rest
+    }
 
     /// `RFC 3986` scheme: a letter followed by letters, digits, `+`, `-` or `.`, then `:`.
     private static func hasScheme(_ value: String) -> Bool {

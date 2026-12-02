@@ -60,6 +60,29 @@ struct RichLocalSourceTests {
                 == .file(path: "https://example.com:8080"))
     }
 
+    // MARK: - Local image path validation (f4a6d7841c)
+
+    @Test("host-bearing and device-namespace image paths are rejected")
+    func validateRejectsRemoteNamespaces() {
+        #expect(RichLocalSource.validate("\\\\host\\share\\a.png") == nil)
+        #expect(RichLocalSource.validate("//host/share/a.png") == nil)
+        #expect(RichLocalSource.validate("\\\\?\\C:\\a.png") == nil)
+        #expect(RichLocalSource.validate("\\\\.\\pipe\\x") == nil)
+        #expect(RichLocalSource.validate("file://host/share/a.png") == nil)
+        #expect(RichLocalSource.validate("   ") == nil)
+        #expect(RichLocalSource.validate("file://") == nil)
+    }
+
+    @Test("local image shapes pass validation")
+    func validateAcceptsLocalPaths() {
+        #expect(RichLocalSource.validate("/abs/a.png") == "/abs/a.png")
+        #expect(RichLocalSource.validate("~/a.png") == "~/a.png")
+        #expect(RichLocalSource.validate("C:\\a.png") == "C:/a.png")
+        #expect(RichLocalSource.validate("file:///abs/a.png") == "/abs/a.png")
+        #expect(RichLocalSource.validate("file://localhost/abs/a.png") == "/abs/a.png")
+        #expect(RichLocalSource.validate("relative/a.png") == "relative/a.png")
+    }
+
     // MARK: - The file-path pattern's number rule (J2 §5)
 
     /// `FilePathLinks.pathPattern` (PaseoUI) with J2's fix: the extension must start

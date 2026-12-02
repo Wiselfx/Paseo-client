@@ -178,28 +178,13 @@ private struct ChangelogSectionView: View {
 }
 
 /// The changelog's prose through the app's Markdown renderer. The sheet is a compact surface, so
-/// it uses the artifact theme rather than the conversation prose ladder.
+/// it uses the artifact theme rather than the conversation prose ladder. The prose is
+/// author-controlled release text, so only https links and images work (f4a6d7841c).
 private struct ChangelogMarkdown: View {
     let source: String
 
-    @Environment(\.openURL) private var openURL
-    @Environment(\.toast) private var toast
-
     var body: some View {
-        ClaudeMarkdownView(
-            document: .cached(source), theme: .artifact,
-            onAction: { action in
-                switch action {
-                case .openLink(let url):
-                    openURL(url)
-                case .image(let image):
-                    if let url = URL(string: image.source) { openURL(url) }
-                case .copyCode(let content):
-                    Clipboard.copy(content, toast: toast)
-                default:
-                    break
-                }
-            })
+        PluginOverviewMarkdown(source: source, theme: .artifact)
     }
 }
 #endif

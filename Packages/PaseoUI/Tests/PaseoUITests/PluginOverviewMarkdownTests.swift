@@ -1,0 +1,47 @@
+#if canImport(UIKit)
+import Foundation
+import Testing
+
+@testable import PaseoUI
+
+/// f4a6d7841c: plugin READMEs and the changelog are author-controlled Markdown. Only absolute
+/// https links and images may act; everything else stays inert (no toast, no opener).
+struct PluginOverviewMarkdownTests {
+    @Test("https links open")
+    func httpsLinksOpen() {
+        #expect(PluginOverviewMarkdown.httpsURL("https://example.com/guide") != nil)
+        #expect(PluginOverviewMarkdown.httpsURL("https://example.com/a?b=c#d") != nil)
+        #expect(PluginOverviewMarkdown.httpsURL("  https://example.com/a  ") != nil)
+    }
+
+    @Test("other schemes and relative links are ignored")
+    func otherSchemesAreInert() {
+        let blocked = [
+            "http://example.com/guide",
+            "mailto:hello@example.com",
+            "tel:+15555550100",
+            "javascript:alert(1)",
+            "paseo://open",
+            "myapp://thing",
+            "file:///etc/passwd",
+            "/relative/path",
+            "example.com/guide",
+            "",
+            "   ",
+            "https://",
+        ]
+        for raw in blocked {
+            #expect(PluginOverviewMarkdown.httpsURL(raw) == nil, "\(raw) must not open")
+        }
+    }
+
+    @Test("https images render; local image sources are not used")
+    func imageSources() {
+        #expect(PluginOverviewMarkdown.httpsURL("https://example.com/shot.png") != nil)
+        #expect(PluginOverviewMarkdown.httpsURL("./shot.png") == nil)
+        #expect(PluginOverviewMarkdown.httpsURL("/abs/shot.png") == nil)
+        #expect(PluginOverviewMarkdown.httpsURL("file:///abs/shot.png") == nil)
+        #expect(PluginOverviewMarkdown.httpsURL("\\\\host\\share\\shot.png") == nil)
+    }
+}
+#endif

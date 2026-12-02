@@ -1447,8 +1447,12 @@ extension EnvironmentValues {
             inlineImage = InlineProseImage(markdown: image, uiImage: nil)
             return
         }
-        let path = image.source.hasPrefix("file://")
-            ? (URL(string: image.source)?.path ?? image.source) : image.source
+        // UNC hosts, Win32 device namespaces and remote `file:` URIs are not readable files:
+        // reject them before the daemon read (f4a6d7841c).
+        guard let path = RichLocalSource.validate(image.source) else {
+            showToast("Couldn't read that image.")
+            return
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard let loaded = await self.loadImage(path: path) else {

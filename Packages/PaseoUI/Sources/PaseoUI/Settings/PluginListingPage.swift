@@ -265,9 +265,9 @@ struct PluginListingPage: View {
             !PluginDirectory.overview(detail, language: language).isEmpty
         {
             Section {
-                ClaudeMarkdownView(PluginDirectory.overview(detail, language: language)) { action in
-                    if case .openLink(let url) = action { openURL(url) }
-                }
+                PluginOverviewMarkdown(
+                    source: PluginDirectory.overview(detail, language: language)
+                )
                 .padding(.horizontal, Space.lg)
                 .padding(.vertical, Space.md)
                 .panelRow(Palette.background)
