@@ -81,7 +81,7 @@ struct ScriptTunnelStoreTests {
 
     // MARK: Gate
 
-    @Test func tunnelProvidersAloneDoesNotUnlockTheFeature() throws {
+    @Test func tunnelProvidersAloneDoesNotUnlockTheFeature() async throws {
         let (store, client) = try Self.makeStore(
             features: ["tunnelProviders": true])
         #expect(store.supportsTunnels == false)
