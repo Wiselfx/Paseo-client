@@ -1,0 +1,168 @@
+name: Live host
+
+# Starts a real Paseo daemon (@getpaseo/cli, pinned) on the runner and runs the PaseoLiveTests
+# suite against it through our production client/stores. This is the regression net for
+# protocol-level breakage (the kind that silently broke voice/dictation): unit fixtures cannot
+# catch a daemon that no longer decodes our frames.
+#
+# Manual run: gh workflow run live-host.yml --ref <branch>
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/**', 'ci/**']
+
+concurrency:
+  group: live-host-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Bump together with the version assertion in LiveHostConnectionTests.
+  PASEO_CLI_VERSION: '0.17.4'
+
+jobs:
+  live-host:
+    # Same Xcode 27 image as core-tests.yml and unsigned-ipa.yml.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      PASEO_LIVE_NPM: ${{ runner.temp }}/live-host-npm
+      PASEO_LIVE_HOME: ${{ runner.temp }}/live-host/home
+      PASEO_LIVE_MODELS: ${{ runner.temp }}/live-host-models
+      PASEO_LIVE_LOG: ${{ runner.temp }}/live-host/daemon.log
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_27.1*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$XCODE" ] || XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then
+            echo "::error::No Xcode 27 on this runner image"
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+          swift --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache npm downloads and the installed CLI
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ${{ runner.temp }}/live-host-npm
+          key: live-host-npm-${{ runner.os }}-${{ env.PASEO_CLI_VERSION }}
+          restore-keys: live-host-npm-${{ runner.os }}-
+
+      - name: Cache local speech model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/live-host-models
+          key: live-host-models-${{ runner.os }}-${{ env.PASEO_CLI_VERSION }}-v1
+          restore-keys: live-host-models-${{ runner.os }}-
+
+      - name: Install the pinned daemon CLI
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$PASEO_LIVE_NPM" "@getpaseo/cli@${PASEO_CLI_VERSION}"
+          "$PASEO_LIVE_NPM/bin/paseo" --version
+
+      # One step: a background process started in an earlier step is not reliably alive in the
+      # next one on hosted runners.
+      - name: Run the live tests against a real daemon
+        run: |
+          set -euo pipefail
+          export PATH="$PASEO_LIVE_NPM/bin:$PATH"
+          mkdir -p "$PASEO_LIVE_HOME" "$PASEO_LIVE_MODELS" "$(dirname "$PASEO_LIVE_LOG")"
+
+          # Isolated home, ephemeral loopback port, relay off. PASEO_NODE_ENV=development is what
+          # registers the keyless `mock` provider (no API key, no provider binary).
+          env \
+            HOME="$PASEO_LIVE_HOME" \
+            PASEO_HOME="$PASEO_LIVE_HOME" \
+            PASEO_NODE_ENV=development \
+            PASEO_LISTEN=127.0.0.1:0 \
+            PASEO_RELAY_ENABLED=false \
+            PASEO_DICTATION_ENABLED=true \
+            PASEO_VOICE_MODE_ENABLED=false \
+            PASEO_LOCAL_MODELS_DIR="$PASEO_LIVE_MODELS" \
+            CI=true \
+            paseo daemon run --home "$PASEO_LIVE_HOME" >"$PASEO_LIVE_LOG" 2>&1 &
+          DAEMON_PID=$!
+
+          cleanup() {
+            status=$?
+            paseo daemon stop --home "$PASEO_LIVE_HOME" >/dev/null 2>&1 \
+              || kill "$DAEMON_PID" >/dev/null 2>&1 || true
+            exit $status
+          }
+          trap cleanup EXIT
+
+          echo "Waiting for the daemon to publish its listen address..."
+          for _ in $(seq 1 120); do
+            if [ -f "$PASEO_LIVE_HOME/paseo.pid" ] \
+              && grep -q '"listen":"' "$PASEO_LIVE_HOME/paseo.pid"; then break; fi
+            sleep 1
+          done
+          if ! [ -f "$PASEO_LIVE_HOME/paseo.pid" ] \
+            || ! grep -q '"listen":"' "$PASEO_LIVE_HOME/paseo.pid"; then
+            echo "::error::Daemon did not become ready"
+            tail -100 "$PASEO_LIVE_LOG" || true
+            exit 1
+          fi
+          LISTEN=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).listen)' "$PASEO_LIVE_HOME/paseo.pid")
+          echo "Daemon listens on $LISTEN"
+
+          for _ in $(seq 1 30); do
+            [ -s "$PASEO_LIVE_HOME/local-credential" ] && break
+            sleep 1
+          done
+          CREDENTIAL=$(tr -d '\n' < "$PASEO_LIVE_HOME/local-credential")
+          test -n "$CREDENTIAL"
+
+          # Dictation is optional: gate the suite on the local model actually being usable so a
+          # transient download failure does not fail the whole live-host job.
+          DICTATION=0
+          for _ in $(seq 1 240); do
+            if grep -q '"msg":"Model download completed"' "$PASEO_LIVE_LOG"; then
+              DICTATION=1
+              break
+            fi
+            if grep -q '"msg":"Model download failed"' "$PASEO_LIVE_LOG"; then break; fi
+            sleep 1
+          done
+          MODEL_DIR="$PASEO_LIVE_MODELS/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
+          if [ -f "$MODEL_DIR/encoder.int8.onnx" ] \
+            && [ -f "$MODEL_DIR/decoder.int8.onnx" ] \
+            && [ -f "$MODEL_DIR/joiner.int8.onnx" ] \
+            && [ -f "$MODEL_DIR/tokens.txt" ]; then
+            DICTATION=1
+          fi
+          if [ "$DICTATION" = 1 ]; then
+            # Give reconciliation a moment to mark the capability ready before clients connect.
+            sleep 3
+          fi
+          echo "dictation=$DICTATION"
+
+          export PASEO_LIVE_TEST_URL="ws://$LISTEN/ws"
+          export PASEO_LIVE_TEST_CREDENTIAL="$CREDENTIAL"
+          export PASEO_LIVE_TEST_DICTATION="$DICTATION"
+
+          set -o pipefail
+          # PaseoLiveTests is one `.serialized` suite: its tests share this daemon one at a time.
+          swift test --package-path Packages/PaseoCore --filter LiveHost \
+            2>&1 | tee "$PASEO_LIVE_HOME/tests.log"
+
+      - name: Upload daemon log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-host-daemon-log
+          path: |
+            ${{ env.PASEO_LIVE_LOG }}
+            ${{ env.PASEO_LIVE_HOME }}/tests.log
+          if-no-files-found: warn

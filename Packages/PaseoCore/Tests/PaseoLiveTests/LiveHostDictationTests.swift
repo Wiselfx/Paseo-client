@@ -1,0 +1,51 @@
+import Foundation
+import PaseoProtocol
+import PaseoStore
+import Testing
+
+/// Dictation round trip through the production sender: PCM fixture → `dictation_stream_*` →
+/// final transcript from the daemon's local speech model.
+///
+/// The workflow enables this test only after the local model has finished downloading
+/// (`PASEO_LIVE_TEST_DICTATION=1`); when the download is unavailable it is skipped rather than
+/// turning the live-host job red.
+@MainActor
+extension LiveHostSuite {
+    @Test(
+        "dictation round trip through the local speech model",
+        .enabled(if: LiveHost.dictationEnabled))
+    func dictationRoundTrip() async throws {
+        let host = try await LiveHostConnection.open()
+        defer { host.close() }
+
+        try await liveHostWait(for: "dictation readiness", timeout: .seconds(60)) {
+            host.session.canStartDictation
+        }
+
+        let fixtureURL = try #require(
+            Bundle.module.url(forResource: "dictation", withExtension: "pcm"),
+            "dictation fixture is missing from the test bundle")
+        let audio = try Data(contentsOf: fixtureURL)
+        #expect(audio.count > 0)
+        #expect(audio.count % 2 == 0, "fixture is not 16-bit aligned")
+
+        let sender = host.session.makeDictationStreamSender()
+        // 2048 frames at 16 kHz = 4096 bytes, the buffer size the app's input tap installs.
+        let chunkBytes = 4096
+        let chunks = stride(from: 0, to: audio.count, by: chunkBytes).map { offset in
+            audio.subdata(in: offset..<min(offset + chunkBytes, audio.count))
+        }
+        for (index, chunk) in chunks.enumerated() {
+            sender.enqueueSegment(chunk.base64EncodedString())
+            if index < chunks.count - 1 {
+                try await Task.sleep(for: .milliseconds(120))
+            }
+        }
+        #expect(sender.getFinalSeq() == chunks.count - 1)
+
+        let transcript = try await sender.finish()
+        let normalized = transcript.lowercased()
+        #expect(normalized.contains("quick brown fox"), "transcript: \(transcript)")
+        #expect(normalized.contains("lazy dog"), "transcript: \(transcript)")
+    }
+}

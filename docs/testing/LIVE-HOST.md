@@ -1,0 +1,71 @@
+# Live host tests
+
+`live-host.yml` installs the pinned Paseo daemon (`@getpaseo/cli`), starts it with an isolated
+`PASEO_HOME` on a loopback ephemeral port, and runs the `PaseoLiveTests` target against it with
+our production client and stores. The daemon is the real 0.17.4 build; no protocol is hand-written
+in the tests.
+
+## What it covers
+
+| Suite | Proves |
+| --- | --- |
+| `LiveHostConnectionTests` | WebSocket hello with the local credential, `server_info` decoding (version, protocol, features), project/workspace directory subscription, project add + local workspace create. |
+| `LiveHostWorkspaceTests` | `file_explorer_request` directory listing in a temp git repo; terminal create/attach/input/echo/kill through `TerminalsStore`. |
+| `LiveHostAgentTests` | Provider catalogue, agent create with the keyless `mock` provider, `ConversationStore.send`, a live assistant reply, archive. |
+| `LiveHostDictationTests` | 16 kHz PCM fixture → `DictationStreamSender` → daemon local speech model → final transcript. Runs only when the model is available. |
+
+The keyless agent provider is the daemon's development-only `mock` provider. The workflow sets
+`PASEO_NODE_ENV=development` to register it, so no API key or provider binary is needed.
+Dictation uses the local `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` model; the workflow caches
+the model directory and skips the dictation suite (`PASEO_LIVE_TEST_DICTATION=0`) if the download
+is unavailable.
+
+## Running locally
+
+There is no local Swift toolchain in the main checkout; use CI:
+
+```
+gh workflow run live-host.yml --ref <branch>
+gh run watch <id> --exit-status
+```
+
+Locally (with a toolchain) start a daemon the same way the workflow does:
+
+```
+export PASEO_HOME=/tmp/paseo-live PASEO_NODE_ENV=development \
+       PASEO_LISTEN=127.0.0.1:0 PASEO_RELAY_ENABLED=false \
+       PASEO_DICTATION_ENABLED=true PASEO_VOICE_MODE_ENABLED=false
+paseo daemon run --home "$PASEO_HOME"
+# then, in another shell:
+LISTEN=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).listen)' "$PASEO_HOME/paseo.pid")
+PASEO_LIVE_TEST_URL="ws://$LISTEN/ws" \
+PASEO_LIVE_TEST_CREDENTIAL="$(tr -d '\n' < "$PASEO_HOME/local-credential")" \
+PASEO_LIVE_TEST_DICTATION=1 \
+swift test --package-path Packages/PaseoCore --filter LiveHost
+```
+
+Without `PASEO_LIVE_TEST_URL` / `PASEO_LIVE_TEST_CREDENTIAL` the suites are disabled, so
+`core-tests.yml` and a plain `swift test` skip them.
+
+## Adding a test
+
+1. Add a `@Test` to `Packages/PaseoCore/Tests/PaseoLiveTests/` (or a new file in that target).
+2. Open a `LiveHostConnection` (one fresh connection per test) and drive the production store
+   for the feature — never encode frames by hand.
+3. Poll with `liveHostWait(for:timeout:_:)`; a live daemon answers asynchronously.
+4. Create throwaway state under `LiveHostRepo.make()` and clean it up (archive agents, kill
+   terminals).
+5. Keep the suite `.serialized` so the shared daemon is not raced by parallel tests.
+6. New environment inputs must be documented here and set by `live-host.yml`.
+
+## Bumping the daemon version
+
+Change the version in three places, together:
+
+1. `.github/workflows/live-host.yml`: `PASEO_CLI_VERSION` (and the model-cache key suffix if the
+   local speech model set changed).
+2. `Packages/PaseoCore/Tests/PaseoLiveTests/LiveHostConnectionTests.swift`: the asserted
+   `info.version`.
+3. This table if the mock models or speech model change.
+
+Then run `live-host.yml`, `core-tests.yml` and `unsigned-ipa.yml` on the branch before landing.
