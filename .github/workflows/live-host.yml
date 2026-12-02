@@ -24,11 +24,6 @@ jobs:
     # Same Xcode 27 image as core-tests.yml and unsigned-ipa.yml.
     runs-on: xcode-27
     timeout-minutes: 45
-    env:
-      PASEO_LIVE_NPM: ${{ runner.temp }}/live-host-npm
-      PASEO_LIVE_HOME: ${{ runner.temp }}/live-host/home
-      PASEO_LIVE_MODELS: ${{ runner.temp }}/live-host-models
-      PASEO_LIVE_LOG: ${{ runner.temp }}/live-host/daemon.log
     steps:
       - uses: actions/checkout@v4
 
@@ -68,15 +63,20 @@ jobs:
       - name: Install the pinned daemon CLI
         run: |
           set -euo pipefail
-          npm install --global --prefix "$PASEO_LIVE_NPM" "@getpaseo/cli@${PASEO_CLI_VERSION}"
-          "$PASEO_LIVE_NPM/bin/paseo" --version
+          NPM_PREFIX="$RUNNER_TEMP/live-host-npm"
+          npm install --global --prefix "$NPM_PREFIX" "@getpaseo/cli@${PASEO_CLI_VERSION}"
+          "$NPM_PREFIX/bin/paseo" --version
 
       # One step: a background process started in an earlier step is not reliably alive in the
       # next one on hosted runners.
       - name: Run the live tests against a real daemon
         run: |
           set -euo pipefail
-          export PATH="$PASEO_LIVE_NPM/bin:$PATH"
+          NPM_PREFIX="$RUNNER_TEMP/live-host-npm"
+          PASEO_LIVE_HOME="$RUNNER_TEMP/live-host/home"
+          PASEO_LIVE_MODELS="$RUNNER_TEMP/live-host-models"
+          PASEO_LIVE_LOG="$RUNNER_TEMP/live-host/daemon.log"
+          export PATH="$NPM_PREFIX/bin:$PATH"
           mkdir -p "$PASEO_LIVE_HOME" "$PASEO_LIVE_MODELS" "$(dirname "$PASEO_LIVE_LOG")"
 
           # Isolated home, ephemeral loopback port, relay off. PASEO_NODE_ENV=development is what
@@ -163,6 +163,6 @@ jobs:
         with:
           name: live-host-daemon-log
           path: |
-            ${{ env.PASEO_LIVE_LOG }}
-            ${{ env.PASEO_LIVE_HOME }}/tests.log
+            ${{ runner.temp }}/live-host/daemon.log
+            ${{ runner.temp }}/live-host/home/tests.log
           if-no-files-found: warn
