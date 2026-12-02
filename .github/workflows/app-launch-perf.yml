@@ -130,6 +130,18 @@ jobs:
           grep -E "XCTApplicationLaunchMetric|XCTClockMetric|measured|average|values:" "$LOG" | tail -n 80 || true
           echo "::endgroup::"
 
+      - name: Extract XCTest metrics
+        if: always()
+        run: |
+          XCRESULT="$RUNNER_TEMP/AppLaunchPerf.xcresult"
+          OUT="$RUNNER_TEMP/launch-metrics.json"
+          # Xcode 16+ has a structured metrics view; keep the raw xcresult when it is unavailable.
+          xcrun xcresulttool get test-results metrics --path "$XCRESULT" --format json > "$OUT" 2>&1 || true
+          echo "::group::launch metrics json"
+          cat "$OUT" 2>/dev/null || true
+          echo "::endgroup::"
+          if [ -s "$OUT" ]; then cat "$OUT" >> "$GITHUB_STEP_SUMMARY"; fi
+
       - name: List errors
         if: failure()
         run: |
@@ -145,6 +157,7 @@ jobs:
           path: |
             ${{ runner.temp }}/AppLaunchPerf.xcresult
             ${{ runner.temp }}/launch-xcodebuild.log
+            ${{ runner.temp }}/launch-metrics.json
           if-no-files-found: warn
           retention-days: 14
 
