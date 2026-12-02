@@ -72,7 +72,7 @@ struct WorkspaceScriptTunnelRow: View {
             .accessibilityLabel(
                 "\(state.label), \(providerLabel ?? "tunnel") URL for \(scriptName)")
         Spacer(minLength: Space.sm)
-        if let url = state.url.flatMap(URL.init(string:)) {
+        if let urlString = state.url, let url = URL(string: urlString) {
             ScriptTunnelIconButton(
                 systemName: "arrow.up.right.square",
                 label: "Open tunnel URL for \(scriptName)",

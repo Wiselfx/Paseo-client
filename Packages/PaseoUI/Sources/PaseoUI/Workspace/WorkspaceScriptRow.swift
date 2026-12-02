@@ -162,7 +162,10 @@ struct WorkspaceScriptRow: View {
         // A 0.17.4 host still advertises proxy URLs, and those are the ones a phone can reach;
         // new daemons removed the proxy and report only a port, so fall back to localhost.
         if let preferred = script.preferredURL, let url = URL(string: preferred) { return url }
-        return ScriptURLTarget.local(for: script)?.url.flatMap(URL.init(string:))
+        if let direct = ScriptURLTarget.local(for: script)?.url {
+            return URL(string: direct)
+        }
+        return nil
     }
 
     private var tunnelState: ScriptTunnelRowState? {
