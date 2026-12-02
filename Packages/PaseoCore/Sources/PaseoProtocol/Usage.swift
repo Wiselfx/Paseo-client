@@ -365,15 +365,26 @@ public enum UsageReport: Sendable, Hashable, Decodable {
         case "unavailable":
             self = .unavailable(problem: try c.decode(UsageProblem.self, forKey: .problem))
         case "error":
+            // A retry time must be a valid ISO 8601 date; a malformed one is dropped rather than
+            // failing the whole report.
+            let rawRetry = (try? c.decodeIfPresent(String.self, forKey: .retryAt)) ?? nil
             self = .failure(
                 error: try c.decode(String.self, forKey: .error),
-                // Malformed dates are ignored rather than failing the whole report.
-                retryAt: (try? c.decodeIfPresent(String.self, forKey: .retryAt)) ?? nil)
+                retryAt: rawRetry.flatMap(Self.validISO8601Date))
         case "not_fetched":
             self = .notFetched
         default:
             self = .failure(error: "unknown report status", retryAt: nil)
         }
+    }
+
+    /// The string when it parses as an ISO 8601 instant, else nil.
+    private static func validISO8601Date(_ value: String) -> String? {
+        let plain = ISO8601DateFormatter()
+        if plain.date(from: value) != nil { return value }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: value) != nil ? value : nil
     }
 }
 

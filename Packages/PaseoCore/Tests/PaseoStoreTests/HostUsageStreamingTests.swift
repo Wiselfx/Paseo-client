@@ -188,6 +188,36 @@ struct HostUsageStreamingTests {
         return Data(envelope.utf8)
     }
 
+    /// A streamed `usage.list_reports.update`, re-addressed to a request.
+    private nonisolated static func updateFrame(
+        id: String, fetchedAt: String, requestId: String, defaultEnabled: Bool? = nil
+    ) -> Data {
+        let hint = defaultEnabled.map { ",\"defaultEnabled\":\($0)" } ?? ""
+        let envelope = """
+        {"type":"session","message":{"type":"usage.list_reports.update","payload":{"requestId":"\(requestId)","report":{"id":"\(id)","account":{},"fetchedAt":"\(fetchedAt)"\(hint),"sourceId":"claude","sourceLabel":"Claude","report":{"status":"available","windows":[]}}}}}
+        """
+        return Data(envelope.utf8)
+    }
+
+    /// Shows one report in the store through a real load, so a push has a listed copy to replace.
+    private func seed(
+        _ store: HostUsageStore, _ client: FakeDaemonClient,
+        id: String, fetchedAt: String, defaultEnabled: Bool? = nil
+    ) async throws {
+        client.on(UsageListReportsRequest.self) { request in
+            await MainActor.run {
+                store.handle(
+                    messageType: "usage.list_reports.update",
+                    raw: Self.updateFrame(
+                        id: id, fetchedAt: fetchedAt, requestId: request.requestId,
+                        defaultEnabled: defaultEnabled))
+            }
+            return try Self.response()
+        }
+        _ = await store.load()
+        #expect(store.reports.map(\.id) == [id])
+    }
+
     @Test func aHostThatAdvertisesUsageReportUpdatesSubscribesToTheEvent() throws {
         let (store, client) = try makeStore(features: ["usageReportUpdates": true])
         #expect(store.supportsReportPush)
@@ -211,13 +241,11 @@ struct HostUsageStreamingTests {
     }
 
     @Test func aPushedReportReplacesItsCopyAndKeepsThePollSchedule() async throws {
-        let (store, _) = try makeStore(features: ["usageReportUpdates": true])
+        let (store, client) = try makeStore(features: ["usageReportUpdates": true])
         let shownFetchedAt = "2026-12-01T00:00:00.000Z"
-        store.handle(
-            messageType: "status",
-            raw: try Self.statusFrame(
-                id: "a", fetchedAt: shownFetchedAt, defaultEnabled: false))
-        #expect(store.reports.count == 1)
+        try await seed(
+            store, client, id: "a", fetchedAt: shownFetchedAt, defaultEnabled: false)
+        let scheduleBefore = store.lastPollUpdatedAt
 
         let pushedFetchedAt = "2026-12-01T00:05:00.000Z"
         store.handle(
@@ -230,25 +258,21 @@ struct HostUsageStreamingTests {
         // The push carries usage only: the listed hint stays.
         #expect(store.reports[0].defaultEnabled == false)
         // A push never moves the poll schedule.
-        #expect(store.reportsUpdatedAt == nil)
+        #expect(store.lastPollUpdatedAt == scheduleBefore)
     }
 
-    @Test func anOlderPushedReportIsIgnored() throws {
-        let (store, _) = try makeStore(features: ["usageReportUpdates": true])
-        store.handle(
-            messageType: "status",
-            raw: try Self.statusFrame(id: "a", fetchedAt: "2026-12-01T08:00:00.000Z"))
+    @Test func anOlderPushedReportIsIgnored() async throws {
+        let (store, client) = try makeStore(features: ["usageReportUpdates": true])
+        try await seed(store, client, id: "a", fetchedAt: "2026-12-01T08:00:00.000Z")
         store.handle(
             messageType: "status",
             raw: try Self.statusFrame(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z"))
         #expect(store.reports.first?.fetchedAt == "2026-12-01T08:00:00.000Z")
     }
 
-    @Test func aPushedReportForAnUnknownAccountChangesNothing() throws {
-        let (store, _) = try makeStore(features: ["usageReportUpdates": true])
-        store.handle(
-            messageType: "status",
-            raw: try Self.statusFrame(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z"))
+    @Test func aPushedReportForAnUnknownAccountChangesNothing() async throws {
+        let (store, client) = try makeStore(features: ["usageReportUpdates": true])
+        try await seed(store, client, id: "a", fetchedAt: "2026-12-01T07:00:00.000Z")
         store.handle(
             messageType: "status",
             raw: try Self.statusFrame(id: "b", fetchedAt: "2026-12-01T08:00:00.000Z"))
