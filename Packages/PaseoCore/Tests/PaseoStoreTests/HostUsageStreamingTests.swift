@@ -294,7 +294,9 @@ struct HostUsageStreamingTests {
     }
 
     @Test func aZeroSeventeenHostNeverSubscribesToTheEvent() async throws {
-        let features = ["usageReportUpdates": false]
+        // 0.17.4 speaks owned subscriptions but predates `usageReportUpdates`, so the event name
+        // must stay out of the request, not keep the request from being sent at all.
+        let features = ["ownedSubscriptions": true, "usageReportUpdates": false]
         let (store, client) = try makeStore(features: features)
         #expect(!store.supportsReportPush)
         let owned = OwnedEventSubscription(client: client)

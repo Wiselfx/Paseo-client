@@ -13,7 +13,7 @@ struct AgentToolsConfigTests {
     }
 
     private let base =
-        #"{"autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":""#
+        #"{"autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":"""#
 
     @Test func toolsAreOnByDefault() throws {
         let empty = try config(base + "}")
