@@ -67,16 +67,18 @@ final class PerfDaemonClient: DaemonClient, @unchecked Sendable {
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
         locked { requestTypes.append(R.type) }
         if request is FetchAgentsRequest {
-            return try cast(agentsResponse)
+            return try cast(agentsResponse, as: FetchAgentsRequest.self)
         }
         if request is ProjectListRequest {
-            return try cast(projectsResponse)
+            return try cast(projectsResponse, as: ProjectListRequest.self)
         }
         if request is FetchWorkspacesRequest {
-            return try cast(workspacesResponse)
+            return try cast(workspacesResponse, as: FetchWorkspacesRequest.self)
         }
         if let subscription = request as? SetAgentTimelineSubscriptionRequest {
-            return try cast(try PerfFixtures.subscriptionResponse(agentIds: subscription.agentIds))
+            return try cast(
+                try PerfFixtures.subscriptionResponse(agentIds: subscription.agentIds),
+                as: SetAgentTimelineSubscriptionRequest.self)
         }
         if let timeline = request as? FetchAgentTimelineRequest {
             locked {
@@ -85,18 +87,19 @@ final class PerfDaemonClient: DaemonClient, @unchecked Sendable {
             if timeline.direction.rawValue == "tail", let data = pageData[timeline.agentId] {
                 let decoded = try JSONDecoder().decode(
                     FetchAgentTimelineRequest.Response.self, from: data)
-                return try cast(decoded)
+                return try cast(decoded, as: FetchAgentTimelineRequest.self)
             }
             if timeline.direction.rawValue == "tail", let page = pages[timeline.agentId] {
-                return try cast(page)
+                return try cast(page, as: FetchAgentTimelineRequest.self)
             }
             return try cast(
-                try PerfFixtures.emptyTimeline(agentId: timeline.agentId, direction: timeline.direction))
+                try PerfFixtures.emptyTimeline(agentId: timeline.agentId, direction: timeline.direction),
+                as: FetchAgentTimelineRequest.self)
         }
         throw Unanswered(request: R.type)
     }
 
-    private func cast<R: PaseoRequest>(_ response: Any) throws -> R.Response {
+    private func cast<R: PaseoRequest>(_ response: Any, as type: R.Type) throws -> R.Response {
         guard let typed = response as? R.Response else {
             throw Unanswered(request: R.type)
         }
