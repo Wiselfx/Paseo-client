@@ -108,7 +108,8 @@ struct WorkspaceScriptRow: View {
         .frame(minHeight: 48)
         .contextMenu {
             Button("Restart", systemImage: "arrow.clockwise", action: onRestart)
-            let urlTargets = ScriptURLTarget.targets(for: script)
+            let urlTargets = ScriptURLTarget.targets(
+                for: script, supportsTunnels: supportsTunnels)
             if urlTargets.count > 1 {
                 Menu("Choose URL", systemImage: "link") {
                     ForEach(urlTargets) { target in
@@ -130,20 +131,12 @@ struct WorkspaceScriptRow: View {
                     copy(serviceURL.absoluteString)
                 }
             }
-            if letsTunnel {
-                Divider()
-                if let tunnel = script.tunnel, tunnel.state == .ready, let url = tunnel.url {
-                    Button("Open tunnel URL", systemImage: "arrow.up.right.square") {
-                        if let tunnelURL = URL(string: url) { openURL(tunnelURL) }
-                    }
-                    Button("Copy tunnel URL", systemImage: "doc.on.doc") { copy(url) }
-                    Button("Stop tunnel", systemImage: "stop.fill", role: .destructive) {
-                        stopTunnel()
-                    }
-                } else {
-                    Button("Tunnel…", systemImage: "link") { showsTunnelPicker = true }
-                }
-            }
+            ScriptTunnelMenu(
+                state: tunnelState,
+                onPickProvider: { showsTunnelPicker = true },
+                onOpenURL: { openURL($0) },
+                onCopyURL: { copy($0.absoluteString) },
+                onStop: stopTunnel)
         }
         .sheet(isPresented: $showsTunnelPicker) {
             ScriptTunnelPicker(
@@ -155,29 +148,21 @@ struct WorkspaceScriptRow: View {
     /// port, so this is the row's one reachable link; 0.17.4 keeps its proxy options in the menu.
     private var localTarget: ScriptURLTarget? {
         guard script.lifecycle == .running else { return nil }
-        return ScriptURLTarget.local(for: script)
+        return ScriptURLTarget.local(for: script, supportsTunnels: supportsTunnels)
     }
 
     private var serviceURL: URL? {
-        guard script.lifecycle == .running else { return nil }
-        // A 0.17.4 host still advertises proxy URLs, and those are the ones a phone can reach;
-        // new daemons removed the proxy and report only a port, so fall back to localhost.
-        if let preferred = script.preferredURL, let url = URL(string: preferred) { return url }
-        if let direct = ScriptURLTarget.local(for: script)?.url {
-            return URL(string: direct)
-        }
-        return nil
+        guard
+            let address = ScriptURLTarget.serviceAddress(
+                for: script, supportsTunnels: supportsTunnels)
+        else { return nil }
+        return URL(string: address)
     }
 
     private var tunnelState: ScriptTunnelRowState? {
         ScriptTunnelRowState.resolve(
             script: script, supportsTunnels: supportsTunnels,
             isOpening: tunnelStore.isOpening(script.scriptName, in: workspaceId))
-    }
-
-    private var letsTunnel: Bool {
-        supportsTunnels && script.type == .service && script.lifecycle == .running
-            && script.port != nil
     }
 
     private func copy(_ text: String) {

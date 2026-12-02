@@ -5,8 +5,9 @@ import XCTest
 @testable import PaseoUI
 
 /// The tunnel row's state mapping, copied from upstream's `ServiceTunnelRows`: when the row
-/// appears, and which short line and actions each tunnel state gets. Also checks the link row a
-/// host with no proxy URLs leaves: only the Direct `localhost:<port>` target.
+/// appears, and which short line and actions each tunnel state gets. Also checks the link row:
+/// a gated daemon's link is only the Direct `localhost:<port>` target even though its legacy
+/// proxy fields carry the ready tunnel URL, while 0.17.4 keeps its proxy routes.
 ///
 /// This is a report, not a pass/fail harness: it writes `report.md` / `report.json` to
 /// `HARNESS_OUT` so the simulator workflow keeps its numbers, and fails only when the mapping
@@ -96,22 +97,44 @@ final class ScriptTunnelRowStateTests: XCTestCase {
         rows.append(record("closed", closed))
 
         // The link row: no proxy URLs means only the Direct address.
-        let direct = ScriptURLTarget.targets(for: script(port: 3000))
+        let direct = ScriptURLTarget.targets(for: script(port: 3000), supportsTunnels: true)
         XCTAssertEqual(direct.map(\.kind), ["direct"])
         XCTAssertEqual(direct.first?.url, "http://localhost:3000")
         XCTAssertEqual(direct.first?.hostLabel, "localhost:3000")
         XCTAssertEqual(
-            ScriptURLTarget.local(for: script(port: 3000))?.url, "http://localhost:3000")
+            ScriptURLTarget.local(for: script(port: 3000), supportsTunnels: true)?.url,
+            "http://localhost:3000")
 
-        // 0.17.4 still advertises proxy URLs; its routes stay available.
+        // A gated daemon fills the legacy proxy fields with the ready tunnel URL for old
+        // clients; they must not become link targets or the service's own address.
+        let tunnelURL = "https://demo.trycloudflare.com"
+        let gated = WorkspaceScript(
+            scriptName: "web", type: .service, hostname: "web", port: 3000,
+            localProxyUrl: tunnelURL, publicProxyUrl: tunnelURL, proxyUrl: tunnelURL,
+            tunnel: tunnel(state: .ready), lifecycle: .running)
+        XCTAssertEqual(
+            ScriptURLTarget.targets(for: gated, supportsTunnels: true).map(\.kind), ["direct"])
+        XCTAssertEqual(
+            ScriptURLTarget.targets(for: gated, supportsTunnels: true).first?.url,
+            "http://localhost:3000")
+        XCTAssertEqual(
+            ScriptURLTarget.serviceAddress(for: gated, supportsTunnels: true),
+            "http://localhost:3000")
+
+        // 0.17.4 has no tunnels, so its proxy URLs are still the phone-reachable routes.
         let legacy = WorkspaceScript(
             scriptName: "web", type: .service, hostname: "web", port: 3000,
             localProxyUrl: "http://web.paseo.localhost",
             publicProxyUrl: "https://public.example.test", lifecycle: .running)
         XCTAssertEqual(
-            ScriptURLTarget.targets(for: legacy).map(\.kind), ["public", "paseo", "direct"])
+            ScriptURLTarget.targets(for: legacy, supportsTunnels: false).map(\.kind),
+            ["public", "paseo", "direct"])
         XCTAssertEqual(
-            ScriptURLTarget.local(for: legacy)?.url, "http://localhost:3000")
+            ScriptURLTarget.local(for: legacy, supportsTunnels: false)?.url,
+            "http://localhost:3000")
+        XCTAssertEqual(
+            ScriptURLTarget.serviceAddress(for: legacy, supportsTunnels: false),
+            "http://web.paseo.localhost")
 
         try writeReport(rows: rows)
     }
