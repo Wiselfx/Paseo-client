@@ -40,6 +40,11 @@ struct RichLocalSourceTests {
         #expect(RichLocalSource.image("data:image/png;base64,AAAA", home: nil) == nil)
         #expect(RichLocalSource.image("https://example.com/page", home: nil) == nil)
         #expect(RichLocalSource.image("", home: nil) == nil)
+        // A bare local image token goes through the same host/device validation.
+        #expect(RichLocalSource.image("\\\\host\\share\\a.png", home: nil) == nil)
+        #expect(RichLocalSource.image("//host/share/a.png", home: nil) == nil)
+        #expect(RichLocalSource.image("\\\\?\\C:\\a.png", home: nil) == nil)
+        #expect(RichLocalSource.image("\\\\.\\pipe\\a.png", home: nil) == nil)
     }
 
     @Test("links: a scheme-less web URL becomes https")

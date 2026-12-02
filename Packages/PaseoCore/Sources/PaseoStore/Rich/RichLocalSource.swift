@@ -33,8 +33,12 @@ public enum RichLocalSource: Sendable, Equatable, Hashable {
         if RichContentDetector.isRemoteImageURL(trimmed) {
             return .remoteImage(url: trimmed)
         }
-        guard let path = filePath(trimmed, home: home) else { return nil }
-        return .file(path: path)
+        // The same host/device validation as the Markdown image path: a bare local image token
+        // must not reach the daemon as a UNC share or Win32 device path either.
+        guard let path = filePath(trimmed, home: home), let valid = validate(path) else {
+            return nil
+        }
+        return .file(path: valid)
     }
 
     /// The file a link opens: a local path with an extension, or a scheme-less web URL,
