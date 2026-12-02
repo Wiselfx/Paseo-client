@@ -136,6 +136,14 @@ final class ScriptTunnelRowStateTests: XCTestCase {
             ScriptURLTarget.serviceAddress(for: legacy, supportsTunnels: false),
             "http://web.paseo.localhost")
 
+        // An empty proxy field is not a link; 0.17.4 falls back to the port as before.
+        let emptyProxy = WorkspaceScript(
+            scriptName: "web", type: .service, hostname: "web", port: 3000,
+            localProxyUrl: "", lifecycle: .running)
+        XCTAssertEqual(
+            ScriptURLTarget.serviceAddress(for: emptyProxy, supportsTunnels: false),
+            "http://localhost:3000")
+
         try writeReport(rows: rows)
     }
 

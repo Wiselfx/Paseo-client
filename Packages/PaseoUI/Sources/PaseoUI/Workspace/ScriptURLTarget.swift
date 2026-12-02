@@ -67,7 +67,8 @@ struct ScriptURLTarget: Identifiable {
         if supportsTunnels {
             return local(for: script, supportsTunnels: true)?.url
         }
-        return script.preferredURL ?? local(for: script, supportsTunnels: false)?.url
+        if let preferred = script.preferredURL, !preferred.isEmpty { return preferred }
+        return local(for: script, supportsTunnels: false)?.url
     }
 }
 #endif
