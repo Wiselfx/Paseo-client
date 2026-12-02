@@ -684,7 +684,12 @@ struct ComposerView: View {
                 return recall.handleKeyPress(press) {
                     ComposerRecall.sentMessages(in: store.timeline.rows)
                 }
-            }
+            },
+            // Hardware Return on every iOS device (upstream 5140065373). The field only registers
+            // the command when it can send; `tapSend()` is the primary button's path, so a running
+            // turn still honours DefaultSendBehavior (steer, queue or interrupt).
+            canSubmit: canSend,
+            onHardwareSubmit: { tapSend() }
         ) { images in
             attachPastedImages(images)
         }

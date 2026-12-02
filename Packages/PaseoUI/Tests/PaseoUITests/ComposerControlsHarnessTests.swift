@@ -28,6 +28,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
     /// alone; it fails with the full list so one run explains everything that is wrong.
     func testComposerControlsLane() async throws {
         await imageClampChecks()
+        hardwareReturnChecks()
         writeReport()
 
         XCTAssertTrue(
@@ -105,6 +106,61 @@ final class ComposerControlsHarnessTests: XCTestCase {
         } else {
             record("image.ceiling", "could not build noisy image", false)
         }
+    }
+
+    // MARK: Row 2: hardware Return
+
+    private func hardwareReturnChecks() {
+        let field = ComposerUITextView(frame: .zero)
+        field.canSubmit = true
+
+        let returnCommands = { () -> [UIKeyCommand] in
+            (field.keyCommands ?? []).filter {
+                $0.input == "\r"
+                    && $0.modifierFlags.intersection([.shift, .alternate, .control, .command])
+                        .isEmpty
+            }
+        }
+        let idiom = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+        let plain = returnCommands()
+        record(
+            "return.present", "count=\(plain.count) idiom=\(idiom) (no idiom gate)",
+            plain.count == 1)
+        if let command = plain.first {
+            record(
+                "return.priority", "priority=\(command.wantsPriorityOverSystemBehavior)",
+                command.wantsPriorityOverSystemBehavior)
+        }
+        // Shift+Return must still insert a newline: the registered command has no modifiers.
+        let shiftReturn = (field.keyCommands ?? []).filter {
+            $0.input == "\r" && $0.modifierFlags.contains(.shift)
+        }
+        record("return.shiftNotMatched", "count=\(shiftReturn.count)", shiftReturn.isEmpty)
+
+        // An empty composer (or an upload in flight) keeps Return's caret behaviour.
+        field.canSubmit = false
+        record("return.requiresCanSend", "count=\(returnCommands().count)", returnCommands().isEmpty)
+        field.canSubmit = true
+
+        // The dictation overlay's claim removes it; the seam defaults to false.
+        field.isPlainReturnClaimed = true
+        record("return.claimed", "count=\(returnCommands().count)", returnCommands().isEmpty)
+        field.isPlainReturnClaimed = false
+
+        // Mid-composition (marked text) it is absent too.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 120))
+        field.frame = window.bounds
+        window.addSubview(field)
+        window.makeKeyAndVisible()
+        _ = field.becomeFirstResponder()
+        field.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+        let composing = field.markedTextRange != nil
+        record(
+            "return.midComposition",
+            "count=\(returnCommands().count) marked=\(composing)",
+            composing && returnCommands().isEmpty)
+        field.unmarkText()
+        window.isHidden = true
     }
 
     // MARK: Helpers
