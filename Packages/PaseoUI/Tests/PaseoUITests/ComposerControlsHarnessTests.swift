@@ -91,7 +91,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
             record(
                 "image.ceiling",
                 "q85=\(q85) q70=\(q70) q55=\(q55) first=\(first) stepped=\(stepped) gaveUp=\(gaveUp)",
-                q55 < q70 && q70 < q85 && first == q85 && stepped <= q85 - 1 && stepped > 0 && gaveUp)
+                q70 < q85 && first == q85 && stepped == q70 && gaveUp)
 
             if let png = noisy.pngData(),
                 let processed = await ComposerImageProcessor.downscaledJPEG(data: png)
