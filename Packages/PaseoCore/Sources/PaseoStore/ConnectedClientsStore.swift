@@ -1,0 +1,129 @@
+import Foundation
+import Observation
+import PaseoKit
+import PaseoProtocol
+
+// Connected clients and inbound daemon links for Settings → Host → Devices.
+// Source: `daemon.clients.list.request` (observed with `subscriptionId`) and
+// `daemon.clients.changed` (upstream 914143e8b0). Gated on `features.connectedClients`
+// (daemon v0.19.0) and on the session holding `access.manage`; without either nothing is sent.
+
+@MainActor @Observable
+public final class ConnectedClientsStore {
+    public enum Phase: Sendable, Equatable {
+        case idle
+        /// The host predates `features.connectedClients`.
+        case unsupported
+        /// The session cannot manage access, so the daemon would refuse the list.
+        case permissionRequired
+        case loading
+        case ready
+        case failed(String)
+    }
+
+    public private(set) var phase: Phase = .idle
+    public private(set) var sessions: [DaemonSessionSummary] = []
+    /// `features.connectedClients` on this connection.
+    public private(set) var isSupported = false
+    /// The session holds `access.manage`, or the daemon did not name permissions at all.
+    public private(set) var canViewClients = true
+
+    private let client: any DaemonClient
+    private var subscriptionId: String?
+
+    public init(client: any DaemonClient) {
+        self.client = client
+    }
+
+    /// The sessions with this device first, then the daemon's order.
+    public var orderedSessions: [DaemonSessionSummary] {
+        sessions.sorted { first, second in
+            if first.isCurrentSession != second.isCurrentSession { return first.isCurrentSession }
+            return false
+        }
+    }
+
+    /// Reads the host's capabilities on every `server_info`.
+    internal func update(serverInfo info: ServerInfo?) {
+        guard let info else { return }
+        isSupported = info.hasFeature("connectedClients")
+        canViewClients =
+            info.permissions?.contains(DaemonPermission.accessManage.wireValue) ?? true
+        if !isSupported {
+            subscriptionId = nil
+            sessions = []
+            phase = .unsupported
+        } else if !canViewClients {
+            subscriptionId = nil
+            sessions = []
+            phase = .permissionRequired
+        }
+    }
+
+    /// Lists the connected clients and, when the host supports it, keeps observing changes.
+    /// A host without the feature is never asked anything.
+    public func load() async {
+        guard isSupported else {
+            phase = .unsupported
+            return
+        }
+        guard canViewClients else {
+            phase = .permissionRequired
+            return
+        }
+        phase = .loading
+        do {
+            let response = try await client.send(
+                DaemonClientsListRequest(observe: true))
+            subscriptionId = response.subscriptionId
+            apply(response.sessions)
+            phase = .ready
+        } catch {
+            if Self.isAccessDenied(error) {
+                phase = .permissionRequired
+            } else {
+                phase = .failed(hostConnectedClientsErrorText(error))
+            }
+        }
+    }
+
+    /// One pushed `daemon.clients.changed`; only the observe subscription's frames count.
+    internal func handle(messageType: String, raw: Data) {
+        guard messageType == "daemon.clients.changed", isSupported, canViewClients else {
+            return
+        }
+        guard
+            let changed = try? JSONDecoder().decode(
+                SessionPayloadEnvelope<DaemonClientsChanged>.self, from: raw
+            ).payload
+        else { return }
+        if let expected = subscriptionId, changed.subscriptionId != expected { return }
+        if subscriptionId == nil { subscriptionId = changed.subscriptionId }
+        apply(changed.sessions)
+        phase = .ready
+    }
+
+    /// A reconnect drops every subscription; the next `load()` asks again.
+    internal func disconnected() {
+        subscriptionId = nil
+    }
+
+    private func apply(_ next: [DaemonSessionSummary]) {
+        if sessions != next { sessions = next }
+    }
+
+    private static func isAccessDenied(_ error: Error) -> Bool {
+        let text = String(describing: error).lowercased()
+        return text.contains("access") || text.contains("permission") || text.contains("forbidden")
+    }
+}
+
+private func hostConnectedClientsErrorText(_ error: Error) -> String {
+    switch error {
+    case ConnectionError.disconnected: "Lost the connection to the daemon."
+    case ConnectionError.timeout: "The daemon did not answer in time."
+    case ConnectionError.protocolViolation(let message):
+        "Unexpected reply from the daemon: \(message)"
+    default: String(describing: error)
+    }
+}

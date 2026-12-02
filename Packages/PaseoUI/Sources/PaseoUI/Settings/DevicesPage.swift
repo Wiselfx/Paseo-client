@@ -23,6 +23,11 @@ struct DevicesPage: View {
     var body: some View {
         PageList {
             Section {
+                ConnectedClientsCard(session: session)
+            } header: {
+                Text("Connected clients")
+            }
+            Section {
                 PageLink(
                     SettingsRoute.pairDevice,
                     title: "Relay",
