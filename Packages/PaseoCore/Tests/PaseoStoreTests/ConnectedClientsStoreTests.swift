@@ -106,16 +106,21 @@ struct ConnectedClientsStoreTests {
         let released = try #require(
             client.requests(SubscriptionReleaseRequest.self).first)
         #expect(released.subscriptionId == "sub_1")
+
+        // A frame that races the release must not re-open an observation nobody reads.
+        store.handle(
+            messageType: "daemon.clients.changed",
+            raw: try changed(subscriptionId: "sub_1", sessions: [sessionJSON("b")]))
+        #expect(store.sessions.map(\.sessionId) == ["a"])
     }
 
     @Test func aPushedSnapshotReplacesTheList() async throws {
         let client = FakeDaemonClient()
+        let listed = try response(sessions: [sessionJSON("a")])
+        client.on(DaemonClientsListRequest.self) { _ in listed }
         let store = ConnectedClientsStore(client: client)
         store.update(serverInfo: try serverInfo(features: ["connectedClients": true]))
-        store.handle(
-            messageType: "daemon.clients.changed",
-            raw: try changed(subscriptionId: "sub_1", sessions: [sessionJSON("a")]))
-        // No subscription yet: the first frame seeds it.
+        await store.load()
         #expect(store.phase == .ready)
         #expect(store.sessions.map(\.sessionId) == ["a"])
 

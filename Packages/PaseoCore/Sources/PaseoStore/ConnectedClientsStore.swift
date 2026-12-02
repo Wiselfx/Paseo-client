@@ -30,6 +30,9 @@ public final class ConnectedClientsStore {
 
     private let client: any DaemonClient
     private var subscriptionId: String?
+    /// False before the first load, after a release, and after a disconnect. Pushed frames are
+    /// ignored then, so a frame racing a release cannot re-open an observation nobody reads.
+    private var isObserving = false
 
     public init(client: any DaemonClient) {
         self.client = client
@@ -83,6 +86,7 @@ public final class ConnectedClientsStore {
             return
         }
         phase = .loading
+        isObserving = true
         do {
             let response = try await client.send(
                 DaemonClientsListRequest(observe: true))
@@ -90,6 +94,7 @@ public final class ConnectedClientsStore {
                 // The card left while the daemon was answering. Release the observation it
                 // could not have known about, so pushes stop with the page.
                 await client.releaseOwnedSubscription(response.subscriptionId)
+                isObserving = false
                 phase = .idle
                 return
             }
@@ -100,10 +105,14 @@ public final class ConnectedClientsStore {
             if error is CancellationError || Task.isCancelled {
                 // The card went away or its connection key changed mid-load; the next trigger
                 // must be able to ask again instead of showing an error the user never caused.
+                isObserving = false
                 phase = .idle
             } else if Self.isAccessDenied(error) {
+                isObserving = false
                 phase = .permissionRequired
             } else {
+                // A failed refresh over a live observation keeps receiving pushes.
+                if subscriptionId == nil { isObserving = false }
                 phase = .failed(hostConnectedClientsErrorText(error))
             }
         }
@@ -111,9 +120,9 @@ public final class ConnectedClientsStore {
 
     /// One pushed `daemon.clients.changed`; only the observe subscription's frames count.
     internal func handle(messageType: String, raw: Data) {
-        guard messageType == "daemon.clients.changed", isSupported, canViewClients else {
-            return
-        }
+        guard messageType == "daemon.clients.changed", isObserving, isSupported,
+            canViewClients
+        else { return }
         guard
             let changed = try? JSONDecoder().decode(
                 SessionPayloadEnvelope<DaemonClientsChanged>.self, from: raw
@@ -128,14 +137,17 @@ public final class ConnectedClientsStore {
     /// Releases the observe subscription when the card leaves the screen. Without this the daemon
     /// keeps pushing snapshots until the socket closes. The next load asks again.
     public func stopObserving() async {
+        isObserving = false
         let released = subscriptionId
         subscriptionId = nil
         await client.releaseOwnedSubscription(released)
-        if isSupported, canViewClients, phase != .loading { phase = .idle }
+        // A load that started while the release was in flight now owns the observation.
+        if !isObserving, isSupported, canViewClients, phase != .loading { phase = .idle }
     }
 
     /// A reconnect drops every subscription; the next load asks again.
     internal func disconnected() {
+        isObserving = false
         subscriptionId = nil
         if isSupported, canViewClients, phase != .loading {
             phase = .idle
