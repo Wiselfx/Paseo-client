@@ -229,6 +229,9 @@ enum PerfReportWriter {
             let latencies = journey.runs.map { number($0[journey.latencyLabel]) }
             noise.append((journey.name + " " + journey.latencyLabel,
                           PerfHarness.coefficientOfVariation(latencies)))
+            let p95 = journey.runs.map { number(($0["frames"] as? [String: Any])?["p95ms"]) }
+            noise.append((journey.name + " p95 frame",
+                          PerfHarness.coefficientOfVariation(p95)))
         }
 
         for journey in journeys {

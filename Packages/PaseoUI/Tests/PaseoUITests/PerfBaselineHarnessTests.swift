@@ -462,12 +462,12 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let firstFrame = await PerfHarness.firstFrame(probe, since: startedAt)
         guard
             await PerfHarness.waitUntil(timeout: .seconds(10), {
-                guard let scrollView = PerfHarness.find(UIScrollView.self, in: window) else {
-                    return false
+                PerfHarness.all(UIScrollView.self, in: window).contains {
+                    $0.contentSize.height > $0.bounds.height + 100
                 }
-                return scrollView.contentSize.height > scrollView.bounds.height + 100
             }),
-            let scrollView = PerfHarness.find(UIScrollView.self, in: window)
+            let scrollView = PerfHarness.all(UIScrollView.self, in: window)
+                .max(by: { $0.contentSize.height < $1.contentSize.height })
         else {
             PerfHarness.tearDown(window)
             throw HarnessError(description: "the sidebar never produced a scrollable directory")
