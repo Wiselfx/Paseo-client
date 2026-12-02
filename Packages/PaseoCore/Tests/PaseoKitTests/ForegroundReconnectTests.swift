@@ -1,0 +1,96 @@
+import Foundation
+import PaseoKit
+import PaseoProtocol
+import Testing
+
+/// Foregrounding replaces a connect attempt that has been stalled for 3 s, and skips the backoff
+/// without inflating it. Upstream: `daemon-client-core.ts` `ensureConnected({ verify })` and
+/// `FOREGROUND_STALE_CONNECT_MS` (839d45103b).
+@Suite struct ForegroundReconnectTests {
+    @Test func staleHandshakeIsReplacedOnForeground() async throws {
+        var configuration = testConfiguration(helloTimeout: .seconds(30))
+        configuration.foregroundStaleConnect = .milliseconds(60)
+        let factory = FakeTransportFactory()
+        let connection = makeConnection(factory: factory, configuration: configuration)
+        let states = StateLog()
+        states.start(connection.states)
+
+        let first = Task { try? await connection.connect() }
+        try await waitUntil {
+            factory.count == 1
+                && factory.transports[0].outbound.contains { $0.contains("hello") }
+        }
+
+        // Younger than the threshold: the attempt is left to finish.
+        connection.reconnectNow()
+        try await Task.sleep(for: .milliseconds(10))
+        #expect(factory.count == 1)
+        #expect(!factory.transports[0].isClosedByClient)
+
+        try await Task.sleep(for: .milliseconds(80))
+        connection.reconnectNow()
+        try await waitUntil { factory.count == 2 }
+        #expect(factory.transports[0].isClosedByClient)
+
+        // The replacement connects, and the retired attempt cannot move state afterwards.
+        factory.transports[1].push(text: try fixtureText("server_info"))
+        try await waitForLoggedState(.connected(try serverInfoFixture()), in: states)
+        _ = await first.value
+        #expect(
+            !states.states.contains { state in
+                if case .failed = state { return true }
+                return false
+            })
+    }
+
+    @Test func foregroundWithoutAnAttemptDoesNothing() async throws {
+        let factory = FakeTransportFactory()
+        let connection = makeConnection(factory: factory)
+        connection.reconnectNow()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(factory.count == 0)
+    }
+
+    /// A foreground nudge during the backoff retries at once, and the next failure starts from
+    /// attempt 1 again instead of doubling.
+    @Test func foregroundNudgeResetsBackoffAttempt() async throws {
+        var configuration = testConfiguration(
+            reconnectBaseDelay: .milliseconds(400), reconnectMaxDelay: .milliseconds(400))
+        configuration.foregroundStaleConnect = .seconds(1)
+        let factory = FakeTransportFactory()
+        let connection = makeConnection(factory: factory, configuration: configuration)
+        let states = StateLog()
+        states.start(connection.states)
+
+        let connected = Task { try? await connection.connect() }
+        try await waitUntil { factory.count == 1 }
+        factory.transports[0].push(text: try fixtureText("server_info"))
+        try await waitForLoggedState(.connected(try serverInfoFixture()), in: states)
+        _ = await connected.value
+
+        factory.transports[0].serverClose(code: 1006, reason: "network gone")
+        try await waitUntil { reconnectingAttempts(states).count == 1 }
+        #expect(reconnectingAttempts(states) == [1])
+
+        connection.reconnectNow()
+        try await waitUntil { factory.count == 2 }
+
+        factory.transports[1].serverClose(code: 1006, reason: "still gone")
+        try await waitUntil { reconnectingAttempts(states).count == 2 }
+        #expect(reconnectingAttempts(states) == [1, 1])
+    }
+
+    private func reconnectingAttempts(_ log: StateLog) -> [Int] {
+        log.states.compactMap { state in
+            if case .reconnecting(let attempt, _) = state { return attempt }
+            return nil
+        }
+    }
+
+    private func serverInfoFixture() throws -> ServerInfo {
+        try JSONDecoder().decode(
+            SessionPayloadEnvelope<ServerInfo>.self,
+            from: Data(try fixtureText("server_info").utf8)
+        ).payload
+    }
+}

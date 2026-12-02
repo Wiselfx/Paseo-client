@@ -140,11 +140,13 @@ public final class HostSession {
     public func reconnectNow() {
         guard let connection = client as? DaemonConnection else { return }
         switch self.connection {
-        case .reconnecting:
+        case .reconnecting, .connecting:
+            // `.connecting` is forwarded too: a handshake stalled while the app was away is
+            // replaced at once instead of waiting out its timeout (839d45103b).
             connection.reconnectNow()
         case .failed:
             Task { _ = try? await connection.connect() }
-        case .idle, .connecting, .connected:
+        case .idle, .connected:
             break
         }
     }
