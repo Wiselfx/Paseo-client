@@ -5,7 +5,7 @@ import UIKit
 
 /// The queued messages above the card, one row each. On a host with `features.agentMessageQueue`
 /// the host owns the queue and this shows its rows; on an older host it shows the client-only
-/// queue. Either way the list scrolls in a capped frame.
+/// queue. Either way the list takes its content height until the cap, then scrolls.
 struct ComposerQueueStack: View {
     let controller: ChatController
     @Binding var focused: Bool
@@ -18,9 +18,9 @@ struct ComposerQueueStack: View {
             HostQueueTrack(
                 controller: controller, focused: $focused, sendBehavior: sendBehavior)
         } else {
-            // The client-only queue (daemon 0.17.4), in the same capped frame.
+            // The client-only queue (daemon 0.17.4), in the same content-sized, capped frame.
             let queue = controller.composerQueue.queue(for: controller.store.agentId)
-            ScrollView {
+            QueueTrackScroll(cap: QueueHeightCap.value(for: horizontalSizeClass)) {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(queue.messages) { message in
                         QueueRow(
@@ -32,8 +32,6 @@ struct ComposerQueueStack: View {
                     }
                 }
             }
-            .frame(maxHeight: QueueHeightCap.value(for: horizontalSizeClass))
-            .scrollIndicators(.visible)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
             .padding(.bottom, 6)

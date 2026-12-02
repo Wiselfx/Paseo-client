@@ -75,6 +75,11 @@ extension ConversationStore {
     ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty, let client else { return false }
+        // A second long-press while the first answer is in flight would queue the same draft
+        // twice; the host assigns both rows distinct ids, so nothing downstream would dedupe them.
+        guard !hostEnqueueInFlight else { return false }
+        hostEnqueueInFlight = true
+        defer { hostEnqueueInFlight = false }
         do {
             let response = try await client.send(
                 SendAgentMessageRequest(

@@ -13,6 +13,26 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     private let agentQueue: AgentQueueSyncRequest.Response?
     /// Answers a send and lets a test inspect it. Nil leaves sends unanswered, as before.
     var onSendAgentMessage: (@Sendable (SendAgentMessageRequest) -> SendAgentMessageRequest.Response)?
+    /// Answers a queue withdraw; throws to exercise the failure path. Nil leaves it unanswered.
+    var onAgentQueueWithdraw:
+        (@Sendable (AgentQueueWithdrawRequest) async throws -> AgentQueueWithdrawRequest.Response)?
+    /// Answers a queue promote; throws to exercise the failure path. Nil leaves it unanswered.
+    var onAgentQueuePromote:
+        (@Sendable (AgentQueuePromoteRequest) async throws -> AgentQueuePromoteRequest.Response)?
+
+    private let lock = NSLock()
+    private var recorded: [any PaseoRequest] = []
+
+    /// Every answered or attempted request, in order.
+    var requests: [any PaseoRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func requests<R: PaseoRequest>(_ type: R.Type) -> [R] {
+        requests.compactMap { $0 as? R }
+    }
 
     init(
         page: FetchAgentTimelineRequest.Response,
@@ -27,12 +47,29 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     }
 
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
+        lock.lock()
+        recorded.append(request)
+        lock.unlock()
         if request is AgentQueueSyncRequest, let queue = agentQueue as? R.Response {
             return queue
         }
         if let request = request as? SendAgentMessageRequest, let handler = onSendAgentMessage,
             let typed = handler(request) as? R.Response
         {
+            return typed
+        }
+        if let request = request as? AgentQueueWithdrawRequest,
+            let handler = onAgentQueueWithdraw
+        {
+            let response = try await handler(request)
+            guard let typed = response as? R.Response else { throw Unanswered(request: R.type) }
+            return typed
+        }
+        if let request = request as? AgentQueuePromoteRequest,
+            let handler = onAgentQueuePromote
+        {
+            let response = try await handler(request)
+            guard let typed = response as? R.Response else { throw Unanswered(request: R.type) }
             return typed
         }
         guard request is FetchAgentTimelineRequest, let typed = page as? R.Response else {

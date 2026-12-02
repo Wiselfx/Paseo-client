@@ -17,6 +17,7 @@ struct HostQueueTrack: View {
 
     var body: some View {
         let state = controller.session.agentQueue.queue(for: controller.store.agentId)
+        let titles = agentTitlesByID
         VStack(alignment: .leading, spacing: Space.xs) {
             if let notice = HostQueuePresentation.notice(
                 held: state.held, itemCount: state.items.count)
@@ -34,31 +35,39 @@ struct HostQueueTrack: View {
                 }
                 .padding(.horizontal, 10)
             }
-            ScrollView {
-                LazyVStack(spacing: 0) {
+            QueueTrackScroll(cap: cap) {
+                VStack(spacing: 0) {
                     ForEach(state.items) { message in
                         HostQueueRow(
-                            row: row(for: message, busy: state.isBusy(message.id)),
+                            row: row(for: message, busy: state.isBusy(message.id),
+                                titles: titles),
                             onEdit: { edit(message) },
                             onSendNow: { sendNow(message) },
                             onRemove: { remove(message) })
                     }
                 }
             }
-            .frame(maxHeight: cap)
-            .scrollIndicators(.visible)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 2)
         .padding(.bottom, 6)
     }
 
-    private func row(for message: QueuedAgentMessage, busy: Bool) -> HostQueuePresentation.Row {
+    /// Every agent title once per body, so a row does not search the agent list for each sender.
+    private var agentTitlesByID: [String: String] {
+        var titles: [String: String] = [:]
+        for agent in controller.session.agents {
+            if let title = agent.title { titles[agent.id] = title }
+        }
+        return titles
+    }
+
+    private func row(
+        for message: QueuedAgentMessage, busy: Bool, titles: [String: String]
+    ) -> HostQueuePresentation.Row {
         HostQueuePresentation.row(
             for: message,
-            agentTitle: { agentId in
-                controller.session.agents.first { $0.id == agentId }?.title
-            },
+            agentTitle: { titles[$0] },
             providerLabel: { provider in
                 controller.session.agentControl.provider(provider)?.label
             },

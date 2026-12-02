@@ -1078,6 +1078,10 @@ public final class ConversationStore: Identifiable {
     public let backgroundWork: BackgroundWorkStore
     /// File uploads for this conversation (`file.upload.request` + binary frames).
     public let uploads: ConversationUpload
+    /// A host enqueue is unanswered. A second long-press must not queue the same draft again
+    /// before the first answer clears it (and before the draft is cleared on acceptance).
+    /// Internal because `enqueueOnHost` lives in the `ConversationExtras` extension file.
+    @ObservationIgnored var hostEnqueueInFlight = false
 
     internal let client: (any DaemonClient)?
     private var isCatchingUp = false

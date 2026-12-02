@@ -1057,6 +1057,10 @@ extension EnvironmentValues {
 
     var isQueueNonEmpty: Bool {
         if supportsHostQueue {
+            // A local queue written by a build that predates the host queue stays on disk. It is
+            // never uploaded into the host queue; see `flushQueuedMessage`. This lane leaves it
+            // invisible; a follow-up can surface it as a local-only group so it can be edited or
+            // sent again.
             return !session.agentQueue.queue(for: store.agentId).items.isEmpty
         }
         return !composerQueue.queue(for: store.agentId).isEmpty
@@ -1088,9 +1092,15 @@ extension EnvironmentValues {
             // local queue is not used on a supporting host.
             Task { [weak self] in
                 guard let self else { return }
+                let agentId = self.store.agentId
+                // Subscribe before enqueuing so the host's `agent.queue.update` has somewhere to
+                // land; a row queued before the first sync would otherwise wait for a reopen.
+                if self.session.agentQueue.queue(for: agentId).status != .ready {
+                    await self.session.agentQueue.activate(agentId: agentId)
+                }
                 let accepted = await self.store.enqueueOnHost(text, attachments: ready)
                 guard accepted else { return }
-                self.attachmentStore.consumeDoneAttachments(for: self.store.agentId)
+                self.attachmentStore.consumeDoneAttachments(for: agentId)
                 Haptics.medium()
             }
             return

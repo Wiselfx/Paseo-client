@@ -56,6 +56,13 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
 
+## Client notes
+
+- 6fffbb8c18 (host message queues): a local `composer-queues.json` written by a build that
+  predates the host queue stays on disk after the host starts advertising `agentMessageQueue`, but
+  it is hidden and never auto-uploaded (the host owns the queue). Follow-up: surface those rows as
+  a local-only group so the reader can edit or send them again.
+
 ## Archive
 
 The full parity audit is archived in `docs/parity/PARITY.md` and `docs/parity/INTEGRATION.md`; both stay unchanged.
