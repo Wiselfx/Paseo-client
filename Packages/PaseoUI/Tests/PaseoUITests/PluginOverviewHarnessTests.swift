@@ -82,7 +82,10 @@ final class PluginOverviewHarnessTests: XCTestCase {
         window.layoutIfNeeded()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
         window.layoutIfNeeded()
-        return markerFrame(in: host.view)?.minY
+        let marker = markerFrame(in: host.view)
+        // Leave no key window behind for the next harness test in the same process.
+        window.isHidden = true
+        return marker?.minY
     }
 
     private func makeWindow() -> UIWindow {
