@@ -145,10 +145,11 @@ struct WorkspaceScriptRow: View {
     }
 
     /// The running service's loopback address, as the host reports it. New daemons send only a
-    /// port, so this is the row's one reachable link; 0.17.4 keeps its proxy options in the menu.
+    /// port, so this is the row's one reachable link; 0.17.4 keeps its proxy options in the menu
+    /// and gets no local row, since localhost is not reachable from the phone.
     private var localTarget: ScriptURLTarget? {
-        guard script.lifecycle == .running else { return nil }
-        return ScriptURLTarget.local(for: script, supportsTunnels: supportsTunnels)
+        guard supportsTunnels else { return nil }
+        return ScriptURLTarget.local(for: script)
     }
 
     private var serviceURL: URL? {

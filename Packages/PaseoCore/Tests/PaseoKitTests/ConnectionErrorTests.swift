@@ -16,6 +16,7 @@ import Testing
         .timeout,
         .transport("network is down"),
         .protocolViolation("could not decode fetch_agents_response"),
+        .rpcError(code: "unauthorized", message: "Session is not authorized for workspace.script.tunnel.open.request"),
         .disconnected,
     ]
 
@@ -46,6 +47,16 @@ import Testing
         #expect(ConnectionError.transport("reset").outcomeUnknown)
         #expect(!ConnectionError.rejected(reason: "password_required").outcomeUnknown)
         #expect(!ConnectionError.protocolViolation("bad frame").outcomeUnknown)
+        #expect(!ConnectionError.rpcError(code: "unauthorized", message: "no").outcomeUnknown)
+    }
+
+    @Test func anRPCErrorShowsTheHostsSentence() {
+        #expect(
+            ConnectionError.rpcError(code: "unauthorized", message: "Missing permission: tunnel.manage")
+                .errorDescription == "Missing permission: tunnel.manage")
+        #expect(
+            ConnectionError.rpcError(code: nil, message: "").errorDescription
+                == "The host refused the request.")
     }
 
     @Test func aConnectionErrorIsALocalizedError() {

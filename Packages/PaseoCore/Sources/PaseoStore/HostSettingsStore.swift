@@ -878,7 +878,7 @@ public final class HostSettingsStore {
     private func isReconnectFailure(_ error: ConnectionError) -> Bool {
         switch error {
         case .disconnected, .timeout, .closed, .transport: true
-        case .rejected, .protocolViolation: false
+        case .rejected, .protocolViolation, .rpcError: false
         }
     }
 

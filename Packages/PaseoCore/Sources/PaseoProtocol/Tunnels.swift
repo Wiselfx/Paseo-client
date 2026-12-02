@@ -102,10 +102,6 @@ public struct TunnelProviderInfo: Sendable, Hashable, Decodable, Identifiable {
         self.docsUrl = docsUrl
         self.availability = availability
     }
-
-    private enum K: String, CodingKey {
-        case id, pluginId, label, description, docsUrl, availability
-    }
 }
 
 // Source: tunnels.ts `WorkspaceScriptTunnelSchema`, carried by

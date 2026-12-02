@@ -293,6 +293,9 @@ struct DiagnosticsPage: View {
             "closed (\(code))"
         case .protocolViolation:
             "protocol violation"
+        case .rpcError(let code, _):
+            // Only the machine-readable code; the host's sentence can carry addresses.
+            code.map { "rpc error (\($0))" } ?? "rpc error"
         case .disconnected:
             "disconnected"
         }

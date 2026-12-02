@@ -75,7 +75,8 @@ public final class ScriptTunnelStore {
         }
         let previousStatus = providersStatus
         isLoadingProviders = true
-        if providers.isEmpty { providersStatus = .loading }
+        // Retrying after a failure must look like work, even with a list still on screen.
+        if providers.isEmpty || providersStatus == .failed { providersStatus = .loading }
         defer { isLoadingProviders = false }
         do {
             let response = try await client.send(TunnelProvidersListRequest())
@@ -191,7 +192,7 @@ public final class ScriptTunnelStore {
     // MARK: Errors
 
     private func errorText(_ error: Error, fallback: String) -> String {
-        let description = error.localizedDescription
+        let description = paseoStoreErrorText(error)
         return description.isEmpty ? fallback : description
     }
 

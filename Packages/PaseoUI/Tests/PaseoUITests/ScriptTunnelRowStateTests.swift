@@ -102,7 +102,7 @@ final class ScriptTunnelRowStateTests: XCTestCase {
         XCTAssertEqual(direct.first?.url, "http://localhost:3000")
         XCTAssertEqual(direct.first?.hostLabel, "localhost:3000")
         XCTAssertEqual(
-            ScriptURLTarget.local(for: script(port: 3000), supportsTunnels: true)?.url,
+            ScriptURLTarget.local(for: script(port: 3000))?.url,
             "http://localhost:3000")
 
         // A gated daemon fills the legacy proxy fields with the ready tunnel URL for old
@@ -130,7 +130,7 @@ final class ScriptTunnelRowStateTests: XCTestCase {
             ScriptURLTarget.targets(for: legacy, supportsTunnels: false).map(\.kind),
             ["public", "paseo", "direct"])
         XCTAssertEqual(
-            ScriptURLTarget.local(for: legacy, supportsTunnels: false)?.url,
+            ScriptURLTarget.local(for: legacy)?.url,
             "http://localhost:3000")
         XCTAssertEqual(
             ScriptURLTarget.serviceAddress(for: legacy, supportsTunnels: false),

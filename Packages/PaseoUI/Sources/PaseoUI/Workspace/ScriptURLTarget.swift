@@ -52,10 +52,12 @@ struct ScriptURLTarget: Identifiable {
 
     /// The address a running service is reachable at from this phone: `localhost:<port>` on the
     /// host's loopback, as new daemons require. Nil while stopped or without a port.
-    static func local(
-        for script: WorkspaceScript, supportsTunnels: Bool
-    ) -> ScriptURLTarget? {
-        targets(for: script, supportsTunnels: supportsTunnels).first { $0.kind == "direct" }
+    static func local(for script: WorkspaceScript) -> ScriptURLTarget? {
+        guard script.type == .service, script.lifecycle == .running, let port = script.port
+        else { return nil }
+        let host = "localhost:\(port)"
+        return ScriptURLTarget(
+            kind: "direct", title: "Direct", url: "http://\(host)", hostLabel: host)
     }
 
     /// The address the row's "View service" button opens. On a gated daemon that is only the
@@ -65,10 +67,10 @@ struct ScriptURLTarget: Identifiable {
     ) -> String? {
         guard script.lifecycle == .running else { return nil }
         if supportsTunnels {
-            return local(for: script, supportsTunnels: true)?.url
+            return local(for: script)?.url
         }
         if let preferred = script.preferredURL, !preferred.isEmpty { return preferred }
-        return local(for: script, supportsTunnels: false)?.url
+        return local(for: script)?.url
     }
 }
 #endif

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The provider list behind a running service's "Tunnel ›" row.
 ///
-/// Names only, matching upstream: a provider that cannot run says "Unavailable" and carries its
+/// Each provider shows its description; one that cannot run says "Unavailable" and carries its
 /// reason and fix underneath. Loading, empty and failed states use upstream's copy.
 struct ScriptTunnelPicker: View {
     let scriptName: String
@@ -71,6 +71,15 @@ struct ScriptTunnelPicker: View {
                 providerButton(provider)
             }
             .listStyle(.plain)
+            // A retry after a failed refresh keeps the old list on screen; show that it is working.
+            .overlay(alignment: .top) {
+                if status == .loading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(.top, Space.sm)
+                        .accessibilityLabel("Refreshing tunnel providers")
+                }
+            }
         }
     }
 
@@ -124,19 +133,19 @@ struct ScriptTunnelPicker: View {
         }
     }
 
-    /// What sits under a provider's name: why one cannot run and how to fix it. A provider that
-    /// can run stays a single name, matching upstream's names-only list.
+    /// What sits under a provider's name: its own description, or for one that cannot run, why
+    /// and how to fix it. Upstream shows a description or availability detail for every provider.
     private func detail(for provider: TunnelProviderInfo) -> String? {
         switch provider.availability {
-        case .available:
-            return nil
+        case .available(let availabilityDetail):
+            return provider.description ?? availabilityDetail
         case .unavailable(let reason, let installURL, let fixHint):
             var lines = [reason]
             if let fixHint { lines.append(fixHint) }
             if let installURL { lines.append(installURL) }
             return lines.joined(separator: "\n")
         case .unknown:
-            return nil
+            return provider.description
         }
     }
 }

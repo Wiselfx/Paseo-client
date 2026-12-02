@@ -157,6 +157,28 @@ struct ScriptTunnelStoreTests {
         #expect(store.providersError == nil)
     }
 
+    @Test func aRetryAfterAFailedRefreshShowsLoadingWithAPopulatedList() async throws {
+        let (store, client) = try Self.makeStore()
+        client.on(TunnelProvidersListRequest.self) { _ in Self.providers() }
+        await store.loadProviders()
+        #expect(store.providersStatus == .ready)
+
+        let gate = Gate()
+        client.on(TunnelProvidersListRequest.self) { _ in
+            await gate.wait()
+            throw FakeDaemonClient.FakeError.noHandler("boom")
+        }
+        let retry = Task { await store.loadProviders(force: true) }
+        #expect(await eventually { store.providersStatus == .loading })
+        // The list stays on screen while the retry runs.
+        #expect(store.providers.count == 1)
+
+        await gate.open()
+        await retry.value
+        #expect(store.providersStatus == .failed)
+        #expect(store.providersError != nil)
+    }
+
     @Test func aCancelledProviderLoadIsNotRecordedAsAFailure() async throws {
         let (store, client) = try Self.makeStore()
         client.on(TunnelProvidersListRequest.self) { _ in throw CancellationError() }
@@ -266,6 +288,19 @@ struct ScriptTunnelStoreTests {
             scriptName: "web", providerId: "cloudflared", in: "wks_1")
         #expect(!opened)
         #expect(store.error(for: "web", in: "wks_1") == "Missing permission: tunnel.manage")
+    }
+
+    @Test func anRPCErrorKeepsTheHostsSentence() async throws {
+        let (store, client) = try Self.makeStore()
+        let refusal = "Session is not authorized for workspace.script.tunnel.open.request"
+        client.on(OpenWorkspaceScriptTunnelRequest.self) { _ in
+            throw ConnectionError.rpcError(code: "unauthorized", message: refusal)
+        }
+
+        let opened = await store.openTunnel(
+            scriptName: "web", providerId: "cloudflared", in: "wks_1")
+        #expect(!opened)
+        #expect(store.error(for: "web", in: "wks_1") == refusal)
     }
 
     @Test func aTransportFailureAlsoLeavesAnError() async throws {
