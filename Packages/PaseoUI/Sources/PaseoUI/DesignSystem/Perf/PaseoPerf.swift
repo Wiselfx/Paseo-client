@@ -22,7 +22,12 @@
     /// Rules in `docs/perf/PERFORMANCE-RULES.md`; scenarios in `docs/perf/scenarios/`.
     public enum PaseoPerf {
         /// True only when launched with `-paseo-perf`. Read once.
-        public static let enabled: Bool = ProcessInfo.processInfo.arguments.contains("-paseo-perf")
+        /// `PASEO_PERF_FORCE=1` is the package harness's switch: the test host cannot pass launch
+        /// arguments, and this keeps the instrument's counters available to it without a second
+        /// build of the app. Production never sets it.
+        public static let enabled: Bool =
+            ProcessInfo.processInfo.arguments.contains("-paseo-perf")
+            || ProcessInfo.processInfo.environment["PASEO_PERF_FORCE"] == "1"
 
         static let subsystem = "com.wiselfx.paseoclient"
         static let log = Logger(subsystem: subsystem, category: "perf")
