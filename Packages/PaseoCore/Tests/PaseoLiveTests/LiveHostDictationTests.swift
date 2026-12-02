@@ -15,15 +15,25 @@ extension LiveHostSuite {
         "dictation round trip through the local speech model",
         .enabled(if: LiveHost.dictationEnabled))
     func dictationRoundTrip() async throws {
-        let host = try await LiveHostConnection.open()
+        // Readiness is carried in the handshake's `server_info`; a daemon that finishes
+        // reconciling after we connect keeps the stale snapshot. Retry the handshake instead of
+        // waiting on a value that will not change.
+        var readyHost: LiveHostConnection?
+        for _ in 0..<6 {
+            let candidate = try await LiveHostConnection.open()
+            if candidate.session.canStartDictation {
+                readyHost = candidate
+                break
+            }
+            candidate.close()
+            try await Task.sleep(for: .seconds(5))
+        }
+        let host = try #require(readyHost, "the daemon never reported dictation ready")
         defer { host.close() }
 
-        try await liveHostWait(for: "dictation readiness", timeout: .seconds(60)) {
-            host.session.canStartDictation
-        }
-
         let fixtureURL = try #require(
-            Bundle.module.url(forResource: "dictation", withExtension: "pcm"),
+            Bundle.module.url(
+                forResource: "dictation", withExtension: "pcm", subdirectory: "Fixtures"),
             "dictation fixture is missing from the test bundle")
         let audio = try Data(contentsOf: fixtureURL)
         #expect(audio.count > 0)
