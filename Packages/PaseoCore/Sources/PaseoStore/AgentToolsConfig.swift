@@ -6,59 +6,6 @@ import PaseoProtocol
 // Hosts without `features.daemonToolsConfig` keep the legacy switches: the master writes
 // `mcp.injectIntoAgents`, and only the browser group is controllable (`browserTools.enabled`).
 
-/// One of the daemon's built-in tool groups. Raw values are the wire names.
-public enum AgentToolGroup: String, Sendable, Hashable, CaseIterable {
-    case orchestration
-    case schedules
-    case changeRequests
-    case browser
-}
-
-/// The four group switches as the host holds them.
-public struct AgentToolGroups: Sendable, Hashable {
-    public var orchestration: Bool
-    public var schedules: Bool
-    public var changeRequests: Bool
-    public var browser: Bool
-
-    public init(
-        orchestration: Bool = true, schedules: Bool = true,
-        changeRequests: Bool = true, browser: Bool = false
-    ) {
-        self.orchestration = orchestration
-        self.schedules = schedules
-        self.changeRequests = changeRequests
-        self.browser = browser
-    }
-
-    public subscript(group: AgentToolGroup) -> Bool {
-        get {
-            switch group {
-            case .orchestration: orchestration
-            case .schedules: schedules
-            case .changeRequests: changeRequests
-            case .browser: browser
-            }
-        }
-        set {
-            switch group {
-            case .orchestration: orchestration = newValue
-            case .schedules: schedules = newValue
-            case .changeRequests: changeRequests = newValue
-            case .browser: browser = newValue
-            }
-        }
-    }
-}
-
-/// What the Agents settings page draws: the master switch, the group switches, and whether the
-/// host can control groups individually.
-public struct AgentToolsState: Sendable, Hashable {
-    public var enabled: Bool
-    public var groups: AgentToolGroups
-    public var supportsGroupControls: Bool
-}
-
 /// The pure logic behind the Agents page's tools section, ported from `agent-tools-config.ts`.
 public enum AgentToolsConfig {
     /// Tools are on by default. A host whose legacy injection flag is explicitly false keeps

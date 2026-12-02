@@ -56,6 +56,28 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
 
+## Deliberate deviations
+
+Recorded where our Swift client cannot or should not match upstream exactly. Each names the
+upstream sha and the check that covers the behaviour.
+
+- **Usage poll schedule (82415b7c15, 5adfd4961c).** Upstream reads the wall clock inside its
+  query hook; our SwiftUI driver (`SidebarUsageDriver`) starts a `Task` on the real clock and has
+  no injected clock. The schedule itself is one pure function, `UsageModel.nextPollDelay`, and its
+  hide/show continuity is pinned by `HostUsageTests.hidingAndShowingTheFooterKeepsThePollSchedule`.
+  The minute countdown is pinned by the PaseoUI check
+  `UsageReportClockTests.testTheRetryCountdownFollowsTheInjectedClock`, which draws the real card
+  body at two fixed dates.
+- **Connected-clients observe subscription (914143e8b0).** The daemon's `daemon.clients.*`
+  protocol has no unsubscribe message: an observe subscription ends only when the socket closes.
+  The card still loads only while it is online and can manage access, and a reconnect resets it,
+  but pushes continue after the page leaves until disconnect. Upstream's client runtime has the
+  same limit on the wire; its extra `release()` call is a client-runtime API we do not have.
+- **Unknown permission scopes (914143e8b0).** Upstream's `summarizePermissions` counts unique
+  values, so eight known permissions plus one unknown read as "Full access". We compare against
+  the nine known permissions explicitly; an unknown scope counts in the numeric pill but never
+  stands in for a known permission (`ConnectedClientsStoreTests.permissionsSummarizeLikeUpstream`).
+
 ## Archive
 
 The full parity audit is archived in `docs/parity/PARITY.md` and `docs/parity/INTEGRATION.md`; both stay unchanged.
