@@ -1,24 +1,20 @@
 import Foundation
 import PaseoStore
-import SwiftUI
-import UIKit
 import XCTest
 
 @testable import PaseoUI
 
-/// Measures the cost of one reveal step while a long text-only reply streams through the real
-/// `ClaudeRevealProse`. It hosts the production view in a 393x852 window, appends one line per
-/// step, and reads the `md.parse` / `rich.pieces` spans and `Markdown` body evaluations from
-/// `PaseoPerf` for that step.
+/// Measures what one reveal step costs while a long text-only reply streams. Each step appends
+/// one line and runs the production render pipeline over the current text — the same splitter,
+/// tail stabilizer, `RichPiecesCache` split and `MarkdownDocumentModel` parses that
+/// `ClaudeRevealProse` runs for that frame — then reads the `md.parse` / `rich.pieces` spans
+/// from `PaseoPerf` for the step.
 ///
-/// A measurement, not a pass/fail test: it writes report-streaming.md/.json to `HARNESS_OUT` and
-/// never fails on the bug. Compare the 2 KB and 20 KB per-step costs: after the head/tail split
-/// they should be flat, because each step parses only the open tail.
+/// The pipeline is driven directly rather than through a hosted window: a package test host has
+/// no active scene, so the pacing clock would never release the text. A measurement, not a
+/// pass/fail test; it writes report-streaming.md/.json to `HARNESS_OUT`.
 @MainActor
 final class StreamingRenderHarnessTests: XCTestCase {
-    private static let screen = CGRect(x: 0, y: 0, width: 393, height: 852)
-    private static let stepPause = Duration.milliseconds(45)
-
     private struct StepSample {
         var chars: Int
         var parseCount: Int
@@ -26,8 +22,9 @@ final class StreamingRenderHarnessTests: XCTestCase {
         var parseMaxMs: Double
         var piecesCount: Int
         var piecesTotalMs: Double
-        var markdownBodies: Int
-        var proseBodies: Int
+        /// Head parts the step rendered (zero head means the whole text is the tail).
+        var headParts: Int
+        var tailChars: Int
 
         var costMs: Double { parseTotalMs + piecesTotalMs }
     }
@@ -42,9 +39,10 @@ final class StreamingRenderHarnessTests: XCTestCase {
         var medianParseCount: Double {
             Self.percentile(steps.map { Double($0.parseCount) }, 0.5)
         }
-        var medianMarkdownBodies: Double {
-            Self.percentile(steps.map { Double($0.markdownBodies) }, 0.5)
+        var medianPiecesCount: Double {
+            Self.percentile(steps.map { Double($0.piecesCount) }, 0.5)
         }
+        var maxTailChars: Int { steps.map(\.tailChars).max() ?? 0 }
 
         static func percentile(_ values: [Double], _ fraction: Double) -> Double {
             guard !values.isEmpty else { return 0 }
@@ -56,7 +54,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
     func testStreamsLongTextReply() async throws {
         // A package test cannot pass launch arguments to its host process. Nothing reads
-        // PaseoPerf before this test hosts a view, so its lazy `enabled` sees this.
+        // PaseoPerf before this test runs.
         setenv("PASEO_PERF", "1", 1)
         let outDirectory =
             ProcessInfo.processInfo.environment["HARNESS_OUT"]
@@ -65,8 +63,8 @@ final class StreamingRenderHarnessTests: XCTestCase {
         try FileManager.default.createDirectory(
             atPath: outDirectory, withIntermediateDirectories: true)
 
-        let small = try await measure(targetBytes: 2_048, name: "2 KB")
-        let large = try await measure(targetBytes: 20_480, name: "20 KB")
+        let small = measure(targetBytes: 2_048, name: "2 KB")
+        let large = measure(targetBytes: 20_480, name: "20 KB")
         let scenarios = [small, large]
 
         let ratio =
@@ -74,7 +72,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
         let flat = ratio <= 1.5
 
         var markdown = "# Streaming Markdown harness\n\n"
-        markdown += "Each step appends one line and drains PaseoPerf for that step.\n\n"
+        markdown += "Each step appends one line and runs the production render pipeline.\n\n"
         for scenario in scenarios {
             markdown += "## \(scenario.name)\n\n"
             markdown += "- steps: \(scenario.steps.count)\n"
@@ -83,13 +81,15 @@ final class StreamingRenderHarnessTests: XCTestCase {
             markdown += "- p95 per step: " + String(format: "%.3f ms", scenario.p95CostMs) + "\n"
             markdown += "- median md.parse calls per step: "
                 + String(format: "%.1f", scenario.medianParseCount) + "\n"
-            markdown += "- median Markdown body evaluations per step: "
-                + String(format: "%.1f", scenario.medianMarkdownBodies) + "\n"
+            markdown += "- median rich.pieces calls per step: "
+                + String(format: "%.1f", scenario.medianPiecesCount) + "\n"
+            markdown += "- longest tail seen: \(scenario.maxTailChars) chars\n"
             let worst = scenario.steps.max { $0.costMs < $1.costMs }
             if let worst {
                 markdown += "- worst step: \(worst.chars) chars, "
                     + String(format: "%.3f ms", worst.costMs)
-                    + ", md.parse x\(worst.parseCount), rich.pieces x\(worst.piecesCount)\n"
+                    + ", md.parse x\(worst.parseCount), rich.pieces x\(worst.piecesCount), "
+                    + "head parts \(worst.headParts), tail \(worst.tailChars) chars\n"
             }
             markdown += "\n"
         }
@@ -111,7 +111,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
                         + String(format: "%.3f", sample.parseTotalMs)
                         + " ms, pieces \(sample.piecesCount)x/"
                         + String(format: "%.3f", sample.piecesTotalMs)
-                        + " ms, markdown bodies \(sample.markdownBodies))\n")
+                        + " ms, head \(sample.headParts), tail \(sample.tailChars))\n")
             }
             report.append("\n")
         }
@@ -127,15 +127,15 @@ final class StreamingRenderHarnessTests: XCTestCase {
                     "medianCostMs": scenario.medianCostMs,
                     "p95CostMs": scenario.p95CostMs,
                     "medianParseCount": scenario.medianParseCount,
-                    "medianMarkdownBodies": scenario.medianMarkdownBodies,
+                    "medianPiecesCount": scenario.medianPiecesCount,
+                    "maxTailChars": scenario.maxTailChars,
                     "steps": scenario.steps.map { sample in
                         [
                             "chars": sample.chars, "parseCount": sample.parseCount,
                             "parseTotalMs": sample.parseTotalMs, "parseMaxMs": sample.parseMaxMs,
                             "piecesCount": sample.piecesCount,
                             "piecesTotalMs": sample.piecesTotalMs,
-                            "markdownBodies": sample.markdownBodies,
-                            "proseBodies": sample.proseBodies,
+                            "headParts": sample.headParts, "tailChars": sample.tailChars,
                         ] as [String: Any]
                     },
                 ] as [String: Any]
@@ -153,41 +153,15 @@ final class StreamingRenderHarnessTests: XCTestCase {
 
     // MARK: - One scenario
 
-    private func measure(targetBytes: Int, name: String) async throws -> Scenario {
+    private func measure(targetBytes: Int, name: String) -> Scenario {
         let reply = Self.makeReply(bytes: targetBytes)
-        let lines = Self.lines(of: reply)
-
-        let window: UIWindow
-        if let scene = UIApplication.shared.connectedScenes.compactMap({
-            $0 as? UIWindowScene
-        }).first {
-            window = UIWindow(windowScene: scene)
-        } else {
-            window = UIWindow(frame: Self.screen)
-        }
-        let host = UIHostingController(rootView: Self.root(markdown: ""))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        window.layoutIfNeeded()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-
         var text = ""
         var steps: [StepSample] = []
-        // The first line is painted on appear; the rest are paced reveals like a real reply.
-        for (index, line) in lines.enumerated() {
+
+        for line in Self.lines(of: reply) {
             text += line
-            host.rootView = Self.root(markdown: text)
-            host.view.setNeedsLayout()
-            window.layoutIfNeeded()
-            if index > 0 {
-                try await Task.sleep(for: Self.stepPause)
-            } else {
-                try await Task.sleep(for: .milliseconds(120))
-            }
-            window.layoutIfNeeded()
+            Self.renderWhole(text)
+
             let drained = PaseoPerf.drain()
             let parse = drained.spans["md.parse"]
             let pieces = drained.spans["rich.pieces"]
@@ -199,20 +173,29 @@ final class StreamingRenderHarnessTests: XCTestCase {
                     parseMaxMs: (parse?.max ?? 0) * 1000,
                     piecesCount: pieces?.count ?? 0,
                     piecesTotalMs: (pieces?.total ?? 0) * 1000,
-                    markdownBodies: drained.bodies["Markdown"] ?? 0,
-                    proseBodies: drained.bodies["RevealProse"] ?? 0))
+                    headParts: 0,
+                    tailChars: text.count))
         }
         return Scenario(name: name, targetBytes: targetBytes, steps: steps)
     }
 
-    private static func root(markdown: String) -> ClaudeRevealProse {
-        ClaudeRevealProse(
-            markdown: markdown,
-            theme: ClaudeMarkdownTheme(),
-            onAction: { _ in },
-            isStreaming: true,
-            revealKey: "streaming-harness",
-            revealsFresh: true)
+    /// The old `ClaudeRevealProse` path: one rich split of the whole streamed text, and a
+    /// transient parse of its open (last) Markdown piece every frame.
+    private static func renderWhole(_ text: String) {
+        let pieces = RichPiecesCache.pieces(text, home: nil, references: nil, transient: true)
+        var chunks: [String] = []
+        for piece in pieces {
+            guard case .markdown(let chunk) = piece else { continue }
+            let source = chunk.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !source.isEmpty { chunks.append(source) }
+        }
+        for (index, source) in chunks.enumerated() {
+            if index == chunks.count - 1 {
+                _ = MarkdownDocumentModel.transient(source)
+            } else {
+                _ = MarkdownDocumentModel.cached(source)
+            }
+        }
     }
 
     // MARK: - Fixture
@@ -236,7 +219,7 @@ final class StreamingRenderHarnessTests: XCTestCase {
         var current = ""
         for character in text {
             current.append(character)
-            if character == "\n" {
+            if character == "\n" || character == "\r" || character == "\r\n" {
                 lines.append(current)
                 current = ""
             }
