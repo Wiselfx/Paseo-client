@@ -159,17 +159,16 @@ struct ScriptTunnelStoreTests {
 
     @Test func concurrentLoadsSendOneRequest() async throws {
         let (store, client) = try Self.makeStore()
-        let gate = AsyncGate()
+        let gate = Gate()
         client.on(TunnelProvidersListRequest.self) { _ in
             await gate.wait()
             return Self.providers()
         }
 
         let first = Task { await store.loadProviders() }
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(await eventually { client.requests(TunnelProvidersListRequest.self).count == 1 })
         let second = Task { await store.loadProviders() }
-        try await Task.sleep(for: .milliseconds(50))
-        gate.open()
+        await gate.open()
         await first.value
         await second.value
         #expect(client.requests(TunnelProvidersListRequest.self).count == 1)
@@ -179,7 +178,7 @@ struct ScriptTunnelStoreTests {
 
     @Test func openSendsTheRequestAndTracksItsProgress() async throws {
         let (store, client) = try Self.makeStore()
-        let gate = AsyncGate()
+        let gate = Gate()
         client.on(OpenWorkspaceScriptTunnelRequest.self) { request in
             await gate.wait()
             return try Self.operation(
@@ -190,10 +189,9 @@ struct ScriptTunnelStoreTests {
         let task = Task {
             await store.openTunnel(scriptName: "web", providerId: "cloudflared", in: "wks_1")
         }
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(store.isOpening("web", in: "wks_1"))
+        #expect(await eventually { store.isOpening("web", in: "wks_1") })
 
-        gate.open()
+        await gate.open()
         let opened = await task.value
         #expect(opened)
         #expect(!store.isOpening("web", in: "wks_1"))
@@ -207,7 +205,7 @@ struct ScriptTunnelStoreTests {
 
     @Test func closeSendsTheRequestAndTracksItsProgress() async throws {
         let (store, client) = try Self.makeStore()
-        let gate = AsyncGate()
+        let gate = Gate()
         client.on(CloseWorkspaceScriptTunnelRequest.self) { request in
             await gate.wait()
             return try Self.operation(
@@ -216,10 +214,9 @@ struct ScriptTunnelStoreTests {
         }
 
         let task = Task { await store.closeTunnel(scriptName: "web", in: "wks_1") }
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(store.isClosing("web", in: "wks_1"))
+        #expect(await eventually { store.isClosing("web", in: "wks_1") })
 
-        gate.open()
+        await gate.open()
         let closed = await task.value
         #expect(closed)
         #expect(!store.isClosing("web", in: "wks_1"))
@@ -256,7 +253,7 @@ struct ScriptTunnelStoreTests {
 
     @Test func aScriptKeepsOneOpenRequestInFlight() async throws {
         let (store, client) = try Self.makeStore()
-        let gate = AsyncGate()
+        let gate = Gate()
         client.on(OpenWorkspaceScriptTunnelRequest.self) { request in
             await gate.wait()
             return try Self.operation(
@@ -267,12 +264,12 @@ struct ScriptTunnelStoreTests {
         let first = Task {
             await store.openTunnel(scriptName: "web", providerId: "cloudflared", in: "wks_1")
         }
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(await eventually { store.isOpening("web", in: "wks_1") })
         let duplicate = await store.openTunnel(
             scriptName: "web", providerId: "cloudflared", in: "wks_1")
         #expect(!duplicate)
 
-        gate.open()
+        await gate.open()
         _ = await first.value
         #expect(client.requests(OpenWorkspaceScriptTunnelRequest.self).count == 1)
     }
@@ -369,34 +366,5 @@ private final class AttemptCounter: @unchecked Sendable {
         defer { lock.unlock() }
         count += 1
         return count
-    }
-}
-
-/// Suspends a handler until the test releases it, so in-flight row state can be observed.
-private final class AsyncGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var isOpen = false
-
-    func wait() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            lock.lock()
-            if isOpen {
-                lock.unlock()
-                continuation.resume()
-                return
-            }
-            self.continuation = continuation
-            lock.unlock()
-        }
-    }
-
-    func open() {
-        lock.lock()
-        isOpen = true
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume()
     }
 }
