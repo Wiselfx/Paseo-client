@@ -26,40 +26,49 @@ struct StatusDot: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSurfaceObscured) private var isSurfaceObscured
-    @State private var pulsing = false
+    /// Active-run time for the pulse. It holds while the surface is covered, so uncovering draws
+    /// the same opacity the dot last showed instead of restarting at the top of the pulse.
+    @State private var clock = IndicatorHoldClock()
 
     init(_ state: State) {
         self.state = state
     }
 
     var body: some View {
-        Circle()
-            .fill(fill)
-            .frame(width: 8, height: 8)
-            .overlay {
-                if case .idle = state {
-                    Circle().strokeBorder(Palette.captionInk, lineWidth: 1)
+        let paused = !pulses || isSurfaceObscured || reduceMotion
+        TimelineView(.animation(paused: paused)) { context in
+            Circle()
+                .fill(fill)
+                .frame(width: 8, height: 8)
+                .overlay {
+                    if case .idle = state {
+                        Circle().strokeBorder(Palette.captionInk, lineWidth: 1)
+                    }
                 }
-            }
-            .opacity(pulses ? (pulsing ? 1 : 0.35) : 1)
-            .animation(animation, value: pulsing)
-            .onChange(of: pulses, initial: true) { _, isPulsing in
-                // Turning on animates with `repeatForever`; turning off has a nil animation, so
-                // the dot snaps back to full opacity.
-                pulsing = isPulsing
-            }
-            .accessibilityHidden(true)
+                .opacity(opacity(at: context.date))
+                .accessibilityHidden(true)
+        }
+        .onChange(of: paused, initial: true) { _, paused in
+            clock.setRunning(!paused, at: .now)
+        }
     }
 
     /// The continuous loop the pulse needs: not under Reduce Motion, not while the surface is
     /// covered.
     private var pulses: Bool {
         guard case .running = state else { return false }
-        return !isSurfaceObscured && !reduceMotion
+        return !reduceMotion
     }
 
-    private var animation: Animation? {
-        pulses ? .easeInOut(duration: 1.2).repeatForever(autoreverses: true) : nil
+    /// Upstream's `easeInOut` loop: 1.2 s from full to 35% and 1.2 s back, derived from the held
+    /// clock rather than from an animation that restarts when visibility changes.
+    static func pulseOpacity(elapsed: TimeInterval) -> Double {
+        0.675 + 0.325 * cos(2 * .pi * elapsed / 2.4)
+    }
+
+    private func opacity(at date: Date) -> Double {
+        guard case .running = state, !reduceMotion else { return 1 }
+        return Self.pulseOpacity(elapsed: clock.elapsed(at: date))
     }
 
     private var fill: Color {

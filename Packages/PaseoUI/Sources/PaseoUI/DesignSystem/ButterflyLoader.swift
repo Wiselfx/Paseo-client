@@ -19,7 +19,17 @@ struct ButterflyLoader: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSurfaceObscured) private var isSurfaceObscured
     @Environment(\.scenePhase) private var scenePhase
-    @State private var appearedAt = Date.now
+    /// Active-run time: it holds while the surface is covered, so the drawing resumes where it
+    /// stopped instead of jumping to wall-clock phase.
+    @State private var clock: IndicatorHoldClock
+
+    init(startedAt: Date? = nil) {
+        self.startedAt = startedAt
+        // An older turn joins the loop where it is instead of replaying the entrance. That join
+        // offset is the clock's held time until the loader first runs.
+        let joined = startedAt.map { max(0, Date.now.timeIntervalSince($0)) } ?? 0
+        _clock = State(initialValue: IndicatorHoldClock(held: joined))
+    }
 
     /// The box, in points.
     static let side: Double = 18
@@ -32,7 +42,7 @@ struct ButterflyLoader: View {
             .animation(minimumInterval: reduceMotion ? 1.0 / 30 : nil, paused: paused)
         ) { context in
             Canvas { canvas, size in
-                let t = context.date.timeIntervalSince(origin)
+                let t = clock.elapsed(at: context.date)
                 if reduceMotion {
                     Self.drawBreath(canvas, in: size, t: t)
                 } else {
@@ -40,18 +50,15 @@ struct ButterflyLoader: View {
                 }
             }
         }
+        .onChange(of: paused, initial: true) { _, paused in
+            clock.setRunning(!paused, at: .now)
+        }
         .frame(width: Self.side, height: Self.side)
         .accessibilityHidden(true)
     }
 
     private var paused: Bool {
         isSurfaceObscured || scenePhase != .active
-    }
-
-    /// The turn's start when it is in the past on this device's clock, else first appearance.
-    private var origin: Date {
-        guard let startedAt else { return appearedAt }
-        return min(startedAt, appearedAt)
     }
 
     // MARK: Drawing

@@ -13,20 +13,24 @@ struct ClaudeSweepLabel<Label: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSurfaceObscured) private var isSurfaceObscured
     @Environment(\.scenePhase) private var scenePhase
+    /// Active-run time. It holds while the surface is covered, so the band keeps its place and
+    /// continues from it when the panel appears.
+    @State private var clock = IndicatorHoldClock()
 
     var body: some View {
+        let paused = isSurfaceObscured || scenePhase != .active
         label(rest).overlay(alignment: .leading) {
             if !reduceMotion {
-                TimelineView(
-                    ClaudeSweepSchedule(
-                        start: startedAt, paused: isSurfaceObscured || scenePhase == .background)
-                ) { context in
+                TimelineView(ClaudeSweepSchedule(start: startedAt, paused: paused)) { context in
                     // A hair past the entry, so a step boundary never rounds back into the last step.
                     if let phase = ClaudeSweep.phase(
-                        startedAt: startedAt, at: context.date.addingTimeInterval(0.001))
+                        elapsed: clock.elapsed(at: context.date) + 0.001)
                     {
                         label(band).mask { ClaudeSweep.windowGradient(phase: phase) }
                     }
+                }
+                .onChange(of: paused, initial: true) { _, paused in
+                    clock.setRunning(!paused, at: .now)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

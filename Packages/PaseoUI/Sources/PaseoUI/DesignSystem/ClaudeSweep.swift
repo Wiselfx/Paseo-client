@@ -8,7 +8,13 @@ import SwiftUI
 enum ClaudeSweep {
     /// The stepped 0...<1 sweep position, or nil while the band rests (last third of the period).
     static func phase(startedAt start: Date, at date: Date) -> Double? {
-        let elapsed = date.timeIntervalSince(start) - ClaudeMotion.sweepDelay
+        phase(elapsed: date.timeIntervalSince(start))
+    }
+
+    /// The phase from active-run time: a held clock freezes it while the surface is covered, so
+    /// the band continues where it stopped instead of jumping on reveal.
+    static func phase(elapsed: TimeInterval) -> Double? {
+        let elapsed = elapsed - ClaudeMotion.sweepDelay
         guard elapsed >= 0 else { return nil }
         let cycle = elapsed.truncatingRemainder(dividingBy: ClaudeMotion.statusPeriod)
         let active = ClaudeMotion.statusPeriod * (2.0 / 3.0) // 1 s of motion, 0.5 s of rest
