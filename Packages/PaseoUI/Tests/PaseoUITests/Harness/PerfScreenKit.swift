@@ -204,7 +204,7 @@ enum PerfReportWriter {
             + "Simulator numbers are not device numbers; use them to rank and to compare revisions.\n\n"
 
         markdown += "## Summary\n\n"
-        markdown += "| Journey | \(journeys.first?.latencyLabel ?? "latency") | p50 frame | p95 frame | hitches | hitch time | peak MB |\n"
+        markdown += "| Journey | Latency | p50 frame | p95 frame | hitches | hitch time | peak MB |\n"
         markdown += "|---|---|---|---|---|---|---|\n"
         for journey in journeys {
             let runs = journey.runs
@@ -217,7 +217,7 @@ enum PerfReportWriter {
             }
             let peak = runs.map { number($0["peakMB"]) }
             markdown +=
-                "| \(journey.name) | \(f(PerfHarness.median(latencies))) ms | "
+                "| \(journey.name) | \(f(PerfHarness.median(latencies))) ms (\(journey.latencyLabel)) | "
                 + "\(f(PerfHarness.median(p50))) ms | \(f(PerfHarness.median(p95))) ms | "
                 + "\(Int(PerfHarness.median(hitches))) | "
                 + "\(f(PerfHarness.median(hitchRatio) * 100, 1))% | "

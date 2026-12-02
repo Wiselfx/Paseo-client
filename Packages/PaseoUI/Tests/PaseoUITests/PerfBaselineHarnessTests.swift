@@ -448,11 +448,33 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "\(session.workspaceDirectory.workspaces.count) workspaces")
         }
 
+        // A second, empty host makes the sidebar's All-hosts section render every one of the 300
+        // agents as a scrollable row (with one host the section is intentionally hidden and the
+        // directory below is the whole fleet). The 300 agents stay spread over 20 workspaces.
+        let secondClient = try makeClient(host: "sb2", agents: 0, workspaces: 1)
+        let secondSession = HostSession(client: secondClient)
+        await secondSession.start()
+        if let info = try? PerfFixtures.serverInfo(serverId: "srv-perf-2") {
+            secondClient.push(.connected(info))
+        }
+        _ = await PerfHarness.waitUntil(timeout: .seconds(10)) {
+            secondSession.serverInfo?.serverId == "srv-perf-2"
+        }
+        let fleet = HostFleet()
+        let primaryHost = UUID()
+        fleet.attach(
+            session, id: primaryHost, label: "Studio", serverID: "srv-perf", asPrimary: true)
+        fleet.attach(
+            secondSession, id: UUID(), label: "Build box", serverID: "srv-perf-2",
+            asPrimary: false)
+
         let sidebar = PaseoSidebar(
             session: session, selectedAgentId: nil, onSelectAgent: { _ in },
             onRecoverWorkspace: { _ in }, onNewSession: { _ in }, onNewAgent: { _ in },
             onOpenWorkspaceTerminal: { _, _ in }, currentWorkspaceId: nil, onDisconnect: {},
             addProjectRequest: .constant(false))
+            .environment(\.hostFleet, fleet)
+            .environment(\.hostSwitch, HostSwitchContext())
         let probe = PerfFrameProbe()
         let memory = PerfMemoryProbe()
         probe.start()
@@ -508,7 +530,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(300))
 
         notes.append(
-            "sidebar run \(repetition + 1): \(session.agents.count) agents, "
+            "sidebar run \(repetition + 1): \(session.agents.count) agents over \(fleet.hosts.count) hosts, "
                 + "\(session.workspaceDirectory.workspaces.count) workspaces, content "
                 + "\(Int(scrollView.contentSize.height)) pt, viewport "
                 + "\(Int(scrollView.bounds.height)) pt, first frame "
