@@ -21,8 +21,12 @@
     ///
     /// Rules in `docs/perf/PERFORMANCE-RULES.md`; scenarios in `docs/perf/scenarios/`.
     public enum PaseoPerf {
-        /// True only when launched with `-paseo-perf`. Read once.
-        public static let enabled: Bool = ProcessInfo.processInfo.arguments.contains("-paseo-perf")
+        /// True only when launched with `-paseo-perf`, or when a harness asks for it with
+        /// `PASEO_PERF=1` (a package test cannot pass launch arguments to its host process).
+        /// Read once.
+        public static let enabled: Bool =
+            ProcessInfo.processInfo.arguments.contains("-paseo-perf")
+            || ProcessInfo.processInfo.environment["PASEO_PERF"] == "1"
 
         static let subsystem = "com.wiselfx.paseoclient"
         static let log = Logger(subsystem: subsystem, category: "perf")
