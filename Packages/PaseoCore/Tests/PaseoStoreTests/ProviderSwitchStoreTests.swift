@@ -175,7 +175,7 @@ struct ProviderSwitchStoreTests {
         #expect(store.actionError == "provider unavailable")
         #expect(store.providerSwitch.staged(for: "agent-1") == draft, "the draft stays for a retry")
         #expect(store.agent?.provider == "claude")
-        #expect(!store.timeline.rows.contains(where: \.isPending),
+        #expect(!store.timeline.rows.contains(where: { $0.isPending }),
                 "both the pending marker and bubble are rolled back")
         #expect(store.timeline.rows.allSatisfy {
             if case .providerSwitch = $0.item { return false } else { return true }

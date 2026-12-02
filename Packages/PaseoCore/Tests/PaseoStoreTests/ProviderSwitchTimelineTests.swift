@@ -157,7 +157,7 @@ import Testing
 
         #expect(state.rows.count == 2, "the page rows replace both optimistic rows")
         #expect(state.rows[0].id == "switch:msg-3", "the marker keeps its mounted identity")
-        #expect(!state.rows.contains(where: \.isPending))
+        #expect(!state.rows.contains(where: { $0.isPending }))
         guard case .providerSwitch? = state.rows.first?.item else {
             Issue.record("expected the committed marker")
             return
