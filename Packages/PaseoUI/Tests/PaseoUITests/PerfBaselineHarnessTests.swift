@@ -633,26 +633,31 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 throw HarnessError(description: "a streamed delta changed the epoch")
             }
             try? await Task.sleep(for: .milliseconds(16))
-            var frames: [Int: CGFloat] = [:]
-            for cell in collectionView.visibleCells {
-                guard let indexPath = collectionView.indexPath(for: cell) else { continue }
-                frames[indexPath.item] = cell.frame.minY
-            }
-            var currentCount = 0
-            for (item, y) in frames {
-                guard item < engine.items.count else { continue }
-                currentCount += 1
-                guard let previous = previousFrames[item] else { continue }
-                let movement = abs(Double(y - previous))
-                if movement > 0.5 {
-                    drawnMoves += 1
-                    drawnMax = max(drawnMax, movement)
+            // Sampling every fifth delta keeps the harness's own read of the cell frames out of
+            // most frames; movement over five deltas is still caught.
+            if chunkCount % 5 == 0 {
+                var frames: [Int: CGFloat] = [:]
+                for cell in collectionView.visibleCells {
+                    guard let indexPath = collectionView.indexPath(for: cell) else { continue }
+                    frames[indexPath.item] = cell.frame.minY
                 }
+                var currentCount = 0
+                for (item, y) in frames {
+                    guard item < engine.items.count else { continue }
+                    currentCount += 1
+                    guard let previous = previousFrames[item] else { continue }
+                    let movement = abs(Double(y - previous))
+                    if movement > 0.5 {
+                        drawnMoves += 1
+                        drawnMax = max(drawnMax, movement)
+                    }
+                }
+                if currentCount == 0 {
+                    notes.append(
+                        "stream run \(repetition + 1): no visible cells to compare at delta \(chunkCount)")
+                }
+                previousFrames = frames
             }
-            if currentCount == 0 {
-                notes.append("stream run \(repetition + 1): no visible cells to compare at delta \(chunkCount)")
-            }
-            previousFrames = frames
         }
         try? await Task.sleep(for: .milliseconds(300))
         let streamSeconds = CACurrentMediaTime() - startedAt
