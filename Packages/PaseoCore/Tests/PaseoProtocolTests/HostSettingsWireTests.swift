@@ -196,17 +196,17 @@ struct HostSettingsWireTests {
     }
 
     @Test func toolsConfigDecodesItsGroups() throws {
-        let config = try config(
+        let decoded = try config(
             """
             {"autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":"",
              "tools":{"enabled":false,"groups":{"orchestration":true,"schedules":false,
              "changeRequests":true,"browser":true,"futureGroup":true}}}
             """)
-        #expect(config.tools?.enabled == false)
-        #expect(config.tools?.groups?.orchestration == true)
-        #expect(config.tools?.groups?.schedules == false)
-        #expect(config.tools?.groups?.changeRequests == true)
-        #expect(config.tools?.groups?.browser == true)
+        #expect(decoded.tools?.enabled == false)
+        #expect(decoded.tools?.groups?.orchestration == true)
+        #expect(decoded.tools?.groups?.schedules == false)
+        #expect(decoded.tools?.groups?.changeRequests == true)
+        #expect(decoded.tools?.groups?.browser == true)
     }
 
     @Test func toolsConfigToleratesMissingGroupsAndOldHosts() throws {

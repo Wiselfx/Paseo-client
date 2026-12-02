@@ -177,28 +177,15 @@ struct HostUsageStreamingTests {
 
     // MARK: Live pushed reports (82415b7c15)
 
-    private nonisolated static func statusFrame(report: UsageReportEntry) throws -> Data {
-        let object: [String: Any] = [
-            "type": "session",
-            "message": [
-                "type": "status",
-                "payload": [
-                    "status": "usage_report_changed",
-                    "report": try JSONSerialization.jsonObject(
-                        with: JSONEncoder().encode(report)),
-                ],
-            ],
-        ]
-        return try JSONSerialization.data(withJSONObject: object)
-    }
-
-    private func entry(
+    private nonisolated static func statusFrame(
         id: String, fetchedAt: String, defaultEnabled: Bool? = nil,
-        report: UsageReport = .available(AvailableUsageReport(windows: []))
-    ) -> UsageReportEntry {
-        UsageReportEntry(
-            id: id, fetchedAt: fetchedAt, sourceId: "claude", sourceLabel: "Claude",
-            report: report, defaultEnabled: defaultEnabled)
+        reportJSON: String = #"{"status":"available","windows":[]}"#
+    ) throws -> Data {
+        let hint = defaultEnabled.map { ",\"defaultEnabled\":\($0)" } ?? ""
+        let envelope = """
+        {"type":"session","message":{"type":"status","payload":{"status":"usage_report_changed","report":{"id":"\(id)","account":{},"fetchedAt":"\(fetchedAt)"\(hint),"sourceId":"claude","sourceLabel":"Claude","report":\(reportJSON)}}}}
+        """
+        return Data(envelope.utf8)
     }
 
     @Test func aHostThatAdvertisesUsageReportUpdatesSubscribesToTheEvent() throws {
@@ -225,17 +212,21 @@ struct HostUsageStreamingTests {
 
     @Test func aPushedReportReplacesItsCopyAndKeepsThePollSchedule() async throws {
         let (store, _) = try makeStore(features: ["usageReportUpdates": true])
-        let shown = entry(
-            id: "a", fetchedAt: "2026-12-01T00:00:00.000Z", defaultEnabled: false)
-        store.handle(messageType: "status", raw: try Self.statusFrame(report: shown))
+        let shownFetchedAt = "2026-12-01T00:00:00.000Z"
+        store.handle(
+            messageType: "status",
+            raw: try Self.statusFrame(
+                id: "a", fetchedAt: shownFetchedAt, defaultEnabled: false))
         #expect(store.reports.count == 1)
 
-        let pushed = entry(
-            id: "a", fetchedAt: "2026-12-01T00:05:00.000Z",
-            report: .available(AvailableUsageReport(planLabel: "Streamed", windows: [])))
-        store.handle(messageType: "status", raw: try Self.statusFrame(report: pushed))
+        let pushedFetchedAt = "2026-12-01T00:05:00.000Z"
+        store.handle(
+            messageType: "status",
+            raw: try Self.statusFrame(
+                id: "a", fetchedAt: pushedFetchedAt,
+                reportJSON: #"{"status":"available","planLabel":"Streamed","windows":[]}"#))
         #expect(store.reports.count == 1)
-        #expect(store.reports[0].fetchedAt == pushed.fetchedAt)
+        #expect(store.reports[0].fetchedAt == pushedFetchedAt)
         // The push carries usage only: the listed hint stays.
         #expect(store.reports[0].defaultEnabled == false)
         // A push never moves the poll schedule.
@@ -244,19 +235,23 @@ struct HostUsageStreamingTests {
 
     @Test func anOlderPushedReportIsIgnored() throws {
         let (store, _) = try makeStore(features: ["usageReportUpdates": true])
-        let shown = entry(id: "a", fetchedAt: "2026-12-01T08:00:00.000Z")
-        store.handle(messageType: "status", raw: try Self.statusFrame(report: shown))
-        let older = entry(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z")
-        store.handle(messageType: "status", raw: try Self.statusFrame(report: older))
-        #expect(store.reports.first?.fetchedAt == shown.fetchedAt)
+        store.handle(
+            messageType: "status",
+            raw: try Self.statusFrame(id: "a", fetchedAt: "2026-12-01T08:00:00.000Z"))
+        store.handle(
+            messageType: "status",
+            raw: try Self.statusFrame(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z"))
+        #expect(store.reports.first?.fetchedAt == "2026-12-01T08:00:00.000Z")
     }
 
     @Test func aPushedReportForAnUnknownAccountChangesNothing() throws {
         let (store, _) = try makeStore(features: ["usageReportUpdates": true])
-        let shown = entry(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z")
-        store.handle(messageType: "status", raw: try Self.statusFrame(report: shown))
-        let pushed = entry(id: "b", fetchedAt: "2026-12-01T08:00:00.000Z")
-        store.handle(messageType: "status", raw: try Self.statusFrame(report: pushed))
+        store.handle(
+            messageType: "status",
+            raw: try Self.statusFrame(id: "a", fetchedAt: "2026-12-01T07:00:00.000Z"))
+        store.handle(
+            messageType: "status",
+            raw: try Self.statusFrame(id: "b", fetchedAt: "2026-12-01T08:00:00.000Z"))
         #expect(store.reports.map(\.id) == ["a"])
     }
 }
