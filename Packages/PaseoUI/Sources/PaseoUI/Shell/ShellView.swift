@@ -190,13 +190,17 @@ public struct ShellView: View {
             }
             .confirmationDialog(
                 "Discard this draft?",
-                isPresented: discardDraftPresented,
+                isPresented: $showsDiscardDraftPrompt,
                 titleVisibility: .visible
             ) {
                 Button("Discard", role: .destructive) { discardDraftAndContinue() }
                 Button("Keep editing", role: .cancel) {}
             } message: {
                 Text("Its text and attachments will be lost.")
+            }
+            .onChange(of: showsDiscardDraftPrompt) { _, presented in
+                // A system dismissal (outside tap) is Keep editing: the navigation is dropped.
+                if !presented { pendingDraftLeave = nil }
             }
     }
 
@@ -954,16 +958,6 @@ public struct ShellView: View {
             isSent: draft.isSent)
     }
 
-    private var discardDraftPresented: Binding<Bool> {
-        Binding(
-            get: { showsDiscardDraftPrompt },
-            set: { presented in
-                showsDiscardDraftPrompt = presented
-                // A system dismissal (outside tap) is Keep editing: the navigation is dropped.
-                if !presented { pendingDraftLeave = nil }
-            })
-    }
-
     /// Discard: abandon the draft record, then run the navigation the user asked for.
     private func discardDraftAndContinue() {
         guard let pending = pendingDraftLeave else { return }
@@ -1133,16 +1127,13 @@ public struct ShellView: View {
     }
 
     private func dropDraft() {
+        // Dropping the screen must also finalise its record: the launch sweep has already run
+        // this session, so a record left active (an attachment-only draft, whose text is empty)
+        // would never be swept and would leak (dc66f296da).
+        draft?.discard()
         draft = nil
         draftOpenedByUser = false
     }
-}
-
-/// A navigation the user asked for while a New Agent draft with content was on screen. It runs
-/// after the discard confirmation; Keep editing throws it away (upstream dc66f296da).
-private enum PendingDraftLeave: Equatable {
-    case selectAgent(String, closeDrawer: Bool)
-    case newSession(workspaceId: String?, userInitiated: Bool, draftId: String?)
 }
 
 /// A workspace link held until the directory has hydrated, so "missing" means archived rather
