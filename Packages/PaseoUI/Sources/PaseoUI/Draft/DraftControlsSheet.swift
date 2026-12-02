@@ -22,9 +22,22 @@ struct DraftControlsSheet: View {
     @State private var selectionCount = 0
     /// The profile roster or editor presented over the picker.
     @State private var profileSheet: ProfilePickerSheet?
-    /// Home's Profiles card. A new chat starts open; the draft sheet owns the state so switching
-    /// pages and coming back does not fold it.
-    @State private var profilesExpanded = true
+    /// Home's Profiles card. Seeded from the shared presentation rule: a new chat starts open.
+    /// The draft sheet owns the state so switching pages and coming back does not fold it.
+    @State private var profilesExpanded: Bool
+
+    init(session: HostSession, draft: DraftSession) {
+        self.session = session
+        self.draft = draft
+        let providers = session.agentControl.providers.filter(\.enabled)
+        let profiles = AgentProfilesPickerModel.applicable(
+            session.hostSettings.profiles, availableProviders: providers.map(\.provider))
+        _profilesExpanded = State(
+            initialValue: AgentProfilesCard.presentation(
+                isDraft: true, hasProfiles: !profiles.isEmpty,
+                featureOn: session.hostSettings.supportsProfiles
+            ).initiallyExpanded)
+    }
 
     enum Page: Equatable { case root, providers, models, thinking, modes }
 
@@ -98,7 +111,7 @@ struct DraftControlsSheet: View {
             case .root:
                 // Scrolls so the last rows stay reachable at large text sizes.
                 ScrollView {
-                    VStack(spacing: 12) {
+                    VStack(spacing: Space.md) {
                         if AgentProfilesCard.presentation(
                             isDraft: true, hasProfiles: !profiles.isEmpty,
                             featureOn: canManageProfiles).visible {
@@ -121,7 +134,7 @@ struct DraftControlsSheet: View {
                             RowDivider()
                             ListRow(title: "Mode", accessory: .value(modeLabel)) { page = .modes }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Space.lg)
                     }
                 }
             case .providers:

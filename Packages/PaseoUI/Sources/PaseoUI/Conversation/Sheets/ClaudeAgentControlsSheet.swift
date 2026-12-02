@@ -16,9 +16,31 @@ struct ClaudeAgentControlsSheet: View {
     @State private var pickPulse = 0
     /// The profile roster or editor presented over the picker.
     @State private var profileSheet: ProfilePickerSheet?
-    /// Home's Profiles card. A running agent's sheet starts collapsed; the sheet owns the state so
-    /// switching pages and coming back does not fold it, and reopening starts collapsed again.
-    @State private var profilesExpanded = false
+    /// Home's Profiles card. Seeded from the shared presentation rule below, so a running agent's
+    /// sheet starts collapsed; the sheet owns the state so switching pages and coming back does
+    /// not fold it, and reopening starts from the same rule again.
+    @State private var profilesExpanded: Bool
+
+    init(session: HostSession, store: ConversationStore) {
+        self.session = session
+        self.store = store
+        let providerId: String?
+        if let id = store.agent?.provider, !id.isEmpty {
+            providerId = id
+        } else {
+            providerId = session.agentControl.readyProviders.first?.provider
+        }
+        let profiles =
+            providerId.map {
+                AgentProfilesPickerModel.applicable(
+                    session.hostSettings.profiles, availableProviders: [$0])
+            } ?? []
+        _profilesExpanded = State(
+            initialValue: AgentProfilesCard.presentation(
+                isDraft: false, hasProfiles: !profiles.isEmpty,
+                featureOn: session.hostSettings.supportsProfiles
+            ).initiallyExpanded)
+    }
 
     enum Page: Equatable { case root, models, thinking, modes, features, feature(String) }
 
