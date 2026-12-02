@@ -34,6 +34,10 @@ public struct ShellView: View {
     /// True when the draft was opened from an entry point rather than by the idle shell, so a
     /// late agent list never yanks it away from someone who is typing.
     @State private var draftOpenedByUser = false
+    /// A navigation asked for while a New Agent draft with content was on screen: it runs
+    /// after the "Discard this draft?" confirmation, and is dropped on Keep editing.
+    @State private var pendingDraftLeave: PendingDraftLeave?
+    @State private var showsDiscardDraftPrompt = false
     /// A terminal to open the panel on, from a notification tap; cleared when the panel closes.
     @State private var panelTerminalId: String?
     /// A page the panel should show (the chat's diff track opens Changes). Scene-local, one
@@ -184,6 +188,16 @@ public struct ShellView: View {
                 // workspace's store; the id rebuilds the sheet for the new target.
                 .id(target.workspaceId)
             }
+            .confirmationDialog(
+                "Discard this draft?",
+                isPresented: discardDraftPresented,
+                titleVisibility: .visible
+            ) {
+                Button("Discard", role: .destructive) { discardDraftAndContinue() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("Its text and attachments will be lost.")
+            }
     }
 
     /// The shell's startup wiring, in the order it needs: presence and attention first, then the
@@ -199,6 +213,9 @@ public struct ShellView: View {
         session.hostSettings.startPresence(
             focusedAgentId: selectedAgentId, appVisible: scenePhase == .active)
         session.attention.setFocusedAgent(scenePhase == .active ? selectedAgentId : nil)
+        // Drafts left behind by an older build that dropped a New Agent tab without
+        // finalising its record are abandoned once at launch (dc66f296da).
+        DraftStore.shared.sweepOrphanedDrafts()
         restoreStartupScreen()
         ComposerWarmup.scheduleOnce()
         handleNotificationTarget()
@@ -692,6 +709,16 @@ public struct ShellView: View {
     }
 
     private func select(_ agentId: String, closeDrawer: Bool = true) {
+        // Leaving a New Agent draft with unsent content asks first; Discard then runs this.
+        if leaveDecisionForDraft() == .prompt {
+            pendingDraftLeave = .selectAgent(agentId, closeDrawer: closeDrawer)
+            showsDiscardDraftPrompt = true
+            return
+        }
+        performSelect(agentId, closeDrawer: closeDrawer)
+    }
+
+    private func performSelect(_ agentId: String, closeDrawer: Bool = true) {
         // Picking an agent always leaves the draft, even when it is the agent the sidebar still
         // shows selected: the row is the way back to the conversation.
         let changed = selectedAgentId != agentId
@@ -848,6 +875,23 @@ public struct ShellView: View {
     private func openNewSession(
         workspaceId: String?, userInitiated: Bool = true, draftId: String? = nil
     ) {
+        // Replacing a draft that holds unsent content asks first; reopening the same draft does
+        // not. Discard then runs this same navigation.
+        if let draft, leavesDraft(draft, workspaceId: workspaceId, draftId: draftId),
+            leaveDecisionForDraft() == .prompt
+        {
+            pendingDraftLeave = .newSession(
+                workspaceId: workspaceId, userInitiated: userInitiated, draftId: draftId)
+            showsDiscardDraftPrompt = true
+            return
+        }
+        performOpenNewSession(
+            workspaceId: workspaceId, userInitiated: userInitiated, draftId: draftId)
+    }
+
+    private func performOpenNewSession(
+        workspaceId: String?, userInitiated: Bool = true, draftId: String? = nil
+    ) {
         let directory = session.workspaceDirectory
         let onScreen = conversation?.agent?.workspaceId
         let resolved =
@@ -882,6 +926,56 @@ public struct ShellView: View {
                 draftId: draftId, drafts: .shared)
         }
         if !reusedDraft { rememberScreen() }
+    }
+
+    /// Whether opening a new session would replace `draft` rather than reuse it. Mirrors the
+    /// reuse rules inside `performOpenNewSession`, so only a real replacement can prompt.
+    private func leavesDraft(
+        _ draft: DraftSession, workspaceId: String?, draftId: String?
+    ) -> Bool {
+        if let draftId, draft.draftId == draftId { return false }
+        guard draftId == nil else { return true }
+        let directory = session.workspaceDirectory
+        let onScreen = conversation?.agent?.workspaceId
+        let resolved =
+            workspaceId.flatMap { directory.workspace(id: $0) }
+            ?? onScreen.flatMap { directory.workspace(id: $0) }
+            ?? mostRecentWorkspace
+        return !(draft.workspaceId == resolved?.id && draft.pendingPrompt == nil)
+    }
+
+    /// The draft's leave decision: content asks, an empty or sent draft proceeds. The stored
+    /// record is the source for attachments, which the in-memory session does not hold.
+    private func leaveDecisionForDraft() -> DraftLeaveDecision {
+        guard let draft else { return .proceed }
+        let stored = DraftStore.shared.input(for: draft.key)
+        return DraftLeaveDecision(
+            hasContent: !draft.textIsBlank || stored?.hasContent == true,
+            isSent: draft.isSent)
+    }
+
+    private var discardDraftPresented: Binding<Bool> {
+        Binding(
+            get: { showsDiscardDraftPrompt },
+            set: { presented in
+                showsDiscardDraftPrompt = presented
+                // A system dismissal (outside tap) is Keep editing: the navigation is dropped.
+                if !presented { pendingDraftLeave = nil }
+            })
+    }
+
+    /// Discard: abandon the draft record, then run the navigation the user asked for.
+    private func discardDraftAndContinue() {
+        guard let pending = pendingDraftLeave else { return }
+        pendingDraftLeave = nil
+        if let draft { draft.discard() }
+        switch pending {
+        case .selectAgent(let agentId, let closeDrawer):
+            performSelect(agentId, closeDrawer: closeDrawer)
+        case .newSession(let workspaceId, let userInitiated, let draftId):
+            performOpenNewSession(
+                workspaceId: workspaceId, userInitiated: userInitiated, draftId: draftId)
+        }
     }
 
     /// Changes what the main surface shows. Animated, it cross-fades (`Motion.fade`, which
@@ -1042,6 +1136,13 @@ public struct ShellView: View {
         draft = nil
         draftOpenedByUser = false
     }
+}
+
+/// A navigation the user asked for while a New Agent draft with content was on screen. It runs
+/// after the discard confirmation; Keep editing throws it away (upstream dc66f296da).
+private enum PendingDraftLeave: Equatable {
+    case selectAgent(String, closeDrawer: Bool)
+    case newSession(workspaceId: String?, userInitiated: Bool, draftId: String?)
 }
 
 /// A workspace link held until the directory has hydrated, so "missing" means archived rather
