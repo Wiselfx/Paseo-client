@@ -243,8 +243,9 @@ final class VoiceCaptureFixtureTests: XCTestCase {
         let firstOutput = try XCTUnwrap(oneShot.convert(first, to: outputFormat, reset: false))
         XCTAssertGreaterThan(firstOutput.frameLength, 0)
         let secondOutput = oneShot.convert(second, to: outputFormat, reset: false)
-        XCTAssertTrue(secondOutput == nil || secondOutput?.frameLength == 0,
-                      "the old one-shot converter yields one buffer and then nothing")
+        XCTAssertEqual(
+            secondOutput?.frameLength ?? 0, 0,
+            "the old one-shot converter yields one buffer and then nothing")
     }
 
     func testSceneAndWarmupPolicies() {
