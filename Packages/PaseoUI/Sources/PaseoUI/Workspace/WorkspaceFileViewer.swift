@@ -467,7 +467,10 @@ struct WorkspaceFileViewer: View {
         } else if case .failed(let message) = files.phase {
             EmptyState(
                 systemImage: "exclamationmark.triangle", title: message,
-                action: (title: "Try again", run: { Task { await files.read(relativePath, force: true) } }))
+                action: (
+                    title: "Try again",
+                    run: { Task { await files.read(relativePath, force: true) } }
+                ))
                 .padding(.horizontal, Space.xxxl)
         } else {
             LoadingState()

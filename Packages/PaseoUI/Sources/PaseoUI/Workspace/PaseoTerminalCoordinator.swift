@@ -384,7 +384,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
             } else {
                 self.pendingResize = nil
             }
-            self.syncPalette(forceClaim: true)
+            self.syncPalette()
             self.consume(stream, for: terminalId)
         }
     }
@@ -515,8 +515,9 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         lastResizeSent = CACurrentMediaTime()
         if intent == .claim {
             claimed = true
-            // Taking the size on focus is the moment upstream also claims palette ownership.
-            syncPalette(forceClaim: true)
+            // Taking the size on focus is the moment upstream also claims palette ownership. The
+            // key dedupes it, so the claim made at attach is not repeated here.
+            syncPalette()
         }
         attachedSize = size
         pendingResize = nil
