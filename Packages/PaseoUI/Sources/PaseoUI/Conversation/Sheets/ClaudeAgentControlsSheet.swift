@@ -205,6 +205,7 @@ struct ClaudeAgentControlsSheet: View {
                         providers: session.agentControl.providers,
                         selectedId: providerId,
                         phase: session.agentControl.phase,
+                        isEnabled: providerPickerEnabled,
                         onSelect: { pickProvider($0) })
                     if !providerPickerEnabled {
                         Text("The provider can change once this turn finishes.")

@@ -9,6 +9,9 @@ struct DraftProviderPage: View {
     let providers: [ProviderSnapshotEntry]
     let selectedId: String?
     let phase: AgentControlStore.CatalogPhase
+    /// False when the daemon cannot queue a switch behind the running turn: every row is dimmed
+    /// and inert (the caller explains why), so the tap is never silently ignored.
+    var isEnabled: Bool = true
     let onSelect: (ProviderSnapshotEntry) -> Void
 
     var body: some View {
@@ -19,18 +22,19 @@ struct DraftProviderPage: View {
                 } else {
                     RowGroup {
                         ForEach(providers.enumerated(), id: \.element.id) { index, provider in
+                            // No action makes the row non-interactive, so VoiceOver reads it as
+                            // static text and nothing consumes a tap.
                             ListRow(
                                 title: provider.label ?? provider.provider,
                                 subtitle: detail(provider),
-                                accessory: accessory(provider)
-                            ) {
-                                guard provider.isAvailable else { return }
-                                onSelect(provider)
-                            }
+                                accessory: accessory(provider),
+                                action: selectAction(for: provider))
                             if index < providers.count - 1 { RowDivider() }
                         }
                     }
                     .padding(.horizontal, 16)
+                    .opacity(isEnabled ? 1 : 0.5)
+                    .accessibilityHint(isEnabled ? "" : "The provider can change once this turn finishes.")
                 }
             }
         }
@@ -53,6 +57,11 @@ struct DraftProviderPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
         }
+    }
+
+    private func selectAction(for provider: ProviderSnapshotEntry) -> (() -> Void)? {
+        guard isEnabled, provider.isAvailable else { return nil }
+        return { onSelect(provider) }
     }
 
     private func detail(_ provider: ProviderSnapshotEntry) -> String? {

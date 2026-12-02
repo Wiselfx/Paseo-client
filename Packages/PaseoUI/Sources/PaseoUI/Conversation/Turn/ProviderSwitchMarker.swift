@@ -11,7 +11,10 @@ import SwiftUI
 struct ProviderSwitchMarker: View {
     let item: TimelineItem.ProviderSwitch
 
+    /// View-local, so a recycled transcript cell collapses the card again. Accepted: hoisting it
+    /// would mean transcript-wide state keyed by a row that usually stays collapsed.
     @State private var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `initiallyExpanded` exists for the simulator harness, which measures both layouts; the
     /// transcript always starts collapsed.
@@ -24,10 +27,20 @@ struct ProviderSwitchMarker: View {
 
     var body: some View {
         VStack(spacing: Space.sm) {
-            HStack(spacing: Space.sm) {
-                ClaudeDivider()
-                trigger
-                ClaudeDivider()
+            if hasContext {
+                Button(action: toggleExpanded) {
+                    // The whole row, dividers included, is the hit area; the label alone is a
+                    // small target and the separators are decoration around it.
+                    dividerRow.contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityHint(
+                    expanded ? "Collapses the switch details" : "Shows what the switch carried over")
+            } else {
+                dividerRow
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(title)
             }
             if expanded, let context = item.context {
                 details(context)
@@ -39,12 +52,24 @@ struct ProviderSwitchMarker: View {
         .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder private var trigger: some View {
-        let label = HStack(spacing: Space.xs) {
+    private var title: String {
+        Self.title(from: item.fromProvider, to: item.toProvider)
+    }
+
+    private var dividerRow: some View {
+        HStack(spacing: Space.sm) {
+            ClaudeDivider()
+            label
+            ClaudeDivider()
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: Space.xs) {
             Image(systemName: "arrow.left.arrow.right")
                 .font(.glyph(.small, weight: .regular))
                 .accessibilityHidden(true)
-            Text(Self.title(from: item.fromProvider, to: item.toProvider))
+            Text(title)
                 .font(.paseo(.footnote))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -55,21 +80,13 @@ struct ProviderSwitchMarker: View {
             }
         }
         .foregroundStyle(Palette.tertiaryInk)
+    }
 
-        if hasContext {
-            Button {
-                expanded.toggle()
-            } label: {
-                label
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Self.title(from: item.fromProvider, to: item.toProvider))
-            .accessibilityHint(expanded ? "Collapses the switch details" : "Shows what the switch carried over")
-            .accessibilityAddTraits(.isButton)
-        } else {
-            label
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(Self.title(from: item.fromProvider, to: item.toProvider))
+    private func toggleExpanded() {
+        // `withAnimation` gives the card's `.transition(.opacity)` a context to animate in; the
+        // design system's disclosure curve is nil under Reduce Motion.
+        withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
+            expanded.toggle()
         }
     }
 
@@ -133,20 +150,11 @@ struct ProviderSwitchMarker: View {
         }
     }
 
-    /// Provider ids are open strings. The catalogue's label is not available inside a timeline
-    /// row, so known ids get their product spelling and anything newer is capitalised.
+    /// Provider ids are open strings. Picker rows use the daemon catalogue's `label`; a timeline
+    /// row has no catalogue in its environment, so it falls back to the shared spelling helper
+    /// (known ids keep their product casing, anything newer is capitalised).
     nonisolated static func displayName(_ provider: String) -> String {
-        switch provider {
-        case "claude": "Claude"
-        case "codex": "Codex"
-        case "opencode": "OpenCode"
-        case "pi": "Pi"
-        case "omp": "OMP"
-        case "gemini": "Gemini"
-        case "cursor": "Cursor"
-        case "copilot": "Copilot"
-        default: provider.prefix(1).uppercased() + provider.dropFirst()
-        }
+        ProviderDisplayName.name(for: provider)
     }
 }
 #endif

@@ -52,7 +52,9 @@ struct SubagentTimelineRow: View {
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.tertiaryInk)
         case .providerSwitch(let marker):
-            Text("Switched from \(marker.fromProvider) to \(marker.toProvider)")
+            Text(
+                "Switched from \(ProviderDisplayName.name(for: marker.fromProvider)) "
+                    + "to \(ProviderDisplayName.name(for: marker.toProvider))")
                 .font(.paseo(.caption))
                 .foregroundStyle(Palette.tertiaryInk)
         case .unknown:
