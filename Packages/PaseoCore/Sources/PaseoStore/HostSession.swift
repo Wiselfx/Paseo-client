@@ -82,6 +82,9 @@ public final class HostSession {
     /// Socket-wide event subscription for pushes the other subscriptions don't carry
     /// (provider snapshots, permissions, script status, subagent and background-work updates).
     public let ownedEvents: OwnedEventSubscription
+    /// The host's durable per-agent message queues (`features.agentMessageQueue`). On a daemon
+    /// without the feature this store stays idle and the client-only queue keeps running.
+    public let agentQueue: AgentQueueStore
     /// Project `paseo.json` read/write + project icons (Settings → host → Projects → Project).
     public let projectConfig: ProjectConfigStore
     public let projectIcons: ProjectIconStore
@@ -245,6 +248,7 @@ public final class HostSession {
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
         self.ownedEvents = OwnedEventSubscription(client: client)
+        self.agentQueue = AgentQueueStore(client: client)
         self.projectConfig = ProjectConfigStore(client: client)
         self.projectIcons = ProjectIconStore(client: client)
         self.agentLifecycle = AgentLifecycleStore(client: client)
@@ -300,6 +304,9 @@ public final class HostSession {
         evictIdleConversations()
         sendSubscription()
 
+        // The host queue is hydrated beside the timeline; on a daemon without the feature this
+        // sends nothing.
+        Task { await agentQueue.activate(agentId: agentId) }
         Task { await store.load() }
         return store
     }
@@ -384,6 +391,7 @@ public final class HostSession {
 
     private func closeConversation(_ agentId: String, resubscribe: Bool) {
         timelineCoalescers.removeValue(forKey: agentId)
+        agentQueue.deactivate(agentId: agentId)
         guard conversations.removeValue(forKey: agentId) != nil else { return }
         if resubscribe { sendSubscription() }
     }
@@ -511,6 +519,7 @@ public final class HostSession {
             gitExtras.update(serverInfo: info)
             labels.update(serverInfo: info)
             ownedEvents.update(serverInfo: info)
+            agentQueue.serverInfoChanged(info)
             for store in checkouts.values { store.update(serverInfo: info) }
             for store in conversations.values { store.update(serverInfo: info) }
             // The daemon drops every subscription with the previous socket: always re-subscribe.
@@ -523,6 +532,9 @@ public final class HostSession {
             } else {
                 await workspaceDirectory.reload()
                 await labels.load()
+                // A conversation can be opened before the first `server_info` (a restored chat);
+                // subscribe it now that the feature flags are known.
+                await agentQueue.resubscribe()
             }
         case .reconnecting:
             sawReconnect = true
@@ -558,6 +570,9 @@ public final class HostSession {
             await store.reloadSubagents()
             await store.reloadBackgroundWork()
         }
+        // The daemon dropped the queue subscriptions with the socket. Catch each open agent up
+        // from its cursor (or a fresh snapshot when the epoch moved).
+        await agentQueue.resubscribe()
         // "Updating messages" describes the transcript catch-up. The directory, labels and git
         // reloads below are not messages, so the status ends with the catch-up it names.
         isResyncing = false
@@ -609,6 +624,7 @@ public final class HostSession {
 
         case .unhandled(let messageType, let raw):
             terminals.handle(messageType: messageType, raw: raw)
+            agentQueue.handle(messageType: messageType, raw: raw)
             agentControl.handle(messageType: messageType, raw: raw, conversations: conversations)
             hostSettings.handle(messageType: messageType, raw: raw)
             pluginInstall.handle(messageType: messageType, raw: raw)

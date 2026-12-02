@@ -10,16 +10,31 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     let events: AsyncStream<DaemonEvent>
     let states: AsyncStream<ConnectionState>
     private let page: FetchAgentTimelineRequest.Response
+    private let agentQueue: AgentQueueSyncRequest.Response?
+    /// Answers a send and lets a test inspect it. Nil leaves sends unanswered, as before.
+    var onSendAgentMessage: (@Sendable (SendAgentMessageRequest) -> SendAgentMessageRequest.Response)?
 
-    init(page: FetchAgentTimelineRequest.Response) {
+    init(
+        page: FetchAgentTimelineRequest.Response,
+        agentQueue: AgentQueueSyncRequest.Response? = nil
+    ) {
         let (events, _) = AsyncStream<DaemonEvent>.makeStream()
         let (states, _) = AsyncStream<ConnectionState>.makeStream()
         self.events = events
         self.states = states
         self.page = page
+        self.agentQueue = agentQueue
     }
 
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
+        if request is AgentQueueSyncRequest, let agentQueue as? R.Response {
+            return agentQueue
+        }
+        if let request = request as? SendAgentMessageRequest, let handler = onSendAgentMessage,
+            let typed = handler(request) as? R.Response
+        {
+            return typed
+        }
         guard request is FetchAgentTimelineRequest, let typed = page as? R.Response else {
             throw Unanswered(request: R.type)
         }

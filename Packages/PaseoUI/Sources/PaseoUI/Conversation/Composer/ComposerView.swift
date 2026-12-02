@@ -175,7 +175,9 @@ struct ComposerView: View {
                 ComposerMenus(
                     store: store, controller: controller, recall: recall, focused: $focused)
                 if controller.isQueueNonEmpty {
-                    ComposerQueueStack(controller: controller, focused: $focused)
+                    ComposerQueueStack(
+                        controller: controller, focused: $focused,
+                        sendBehavior: defaultSendBehavior)
                         .transition(
                             reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }

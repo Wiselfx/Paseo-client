@@ -1056,8 +1056,15 @@ extension EnvironmentValues {
     // MARK: Queue
 
     var isQueueNonEmpty: Bool {
-        !composerQueue.queue(for: store.agentId).isEmpty
+        if supportsHostQueue {
+            return !session.agentQueue.queue(for: store.agentId).items.isEmpty
+        }
+        return !composerQueue.queue(for: store.agentId).isEmpty
     }
+
+    /// The host owns the queue when it advertises `features.agentMessageQueue` (daemon 0.18.2+).
+    /// On an older host the client-only `MessageQueue` keeps its existing behaviour.
+    var supportsHostQueue: Bool { session.agentQueue.isSupported }
 
     /// Long-press on the send button: holds the draft back until the running turn ends. The
     /// message keeps the attachments that are ready to send (uploaded files and forge picks);
@@ -1076,6 +1083,18 @@ extension EnvironmentValues {
         // `handleQueue` resolves the same way). It is not held in the queue.
         if runClientSlashCommandIfNeeded(attachments: ready) { return }
         guard !text.isEmpty || !ready.isEmpty else { return }
+        if supportsHostQueue {
+            // The host persists the row, so every client sees it and it survives a restart. The
+            // local queue is not used on a supporting host.
+            Task { [weak self] in
+                guard let self else { return }
+                let accepted = await self.store.enqueueOnHost(text, attachments: ready)
+                guard accepted else { return }
+                self.attachmentStore.consumeDoneAttachments(for: self.store.agentId)
+                Haptics.medium()
+            }
+            return
+        }
         composerQueue.mutate(store.agentId) { _ = $0.enqueue(text, attachments: ready) }
         store.draft = ""
         // The queued pills leave the tray with the message that carries them.
@@ -1089,6 +1108,9 @@ extension EnvironmentValues {
     /// interrupting it, and with no turn running the daemon starts a normal one.
     /// `Upstream: packages/app/src/runtime/host-runtime.ts:2888-2926`.
     func flushQueuedMessage() {
+        // On a supporting host the queue lives there; a stale local queue from an older build is
+        // never flushed into it (and never uploaded).
+        guard !supportsHostQueue else { return }
         var next: MessageQueue.QueuedMessage?
         composerQueue.mutate(store.agentId) { next = $0.dequeueNext(isIdle: true) }
         guard let next else { return }
@@ -1145,6 +1167,72 @@ extension EnvironmentValues {
             if accepted == nil {
                 self.composerQueue.mutate(self.store.agentId) { $0.restore(taken) }
             }
+        }
+    }
+
+    // MARK: Host queue
+
+    /// Withdraws a host-held row and puts its text — and its attachments as references to the
+    /// files the host already holds — back into the composer. Returns true so the composer can
+    /// focus its field. A row the host is already dispatching stays where it is.
+    func editHostQueuedMessage(_ message: QueuedAgentMessage) async -> Bool {
+        let outcome = await session.agentQueue.withdraw(
+            agentId: store.agentId, messageId: message.id)
+        guard let outcome else { return false }
+        switch outcome {
+        case .withdrawn(let item):
+            let restored = item ?? message
+            if !restored.text.isEmpty {
+                if store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    store.draft = restored.text
+                } else {
+                    store.draft += "\n" + restored.text
+                }
+            }
+            attachmentStore.addReturned(
+                (restored.attachments ?? []).map(DraftAttachment.init), for: store.agentId)
+            return true
+        case .notWithdrawn, .failed:
+            return false
+        }
+    }
+
+    /// Send now on a host-held row: asks the host to promote it. Only the steer setting steers;
+    /// queue and interrupt both interrupt, as upstream's `sendQueuedMessageNow`.
+    func sendHostQueuedNow(_ message: QueuedAgentMessage, behavior: String) async {
+        let result = await session.agentQueue.promote(
+            agentId: store.agentId, messageId: message.id,
+            activeTurnBehavior: behavior == "steer" ? "steer" : "interrupt")
+        guard let result else {
+            showToast("This message is already being sent")
+            return
+        }
+        switch result {
+        case .promoted:
+            stickToEndForSend()
+            Haptics.send()
+        case .notPromoted(let reason):
+            if reason == nil { showToast("This message is already being sent") }
+        case .failed(let error):
+            showToast(error)
+        }
+    }
+
+    /// Removes a host-held row without restoring it.
+    func removeHostQueuedMessage(_ message: QueuedAgentMessage) async {
+        let outcome = await session.agentQueue.withdraw(
+            agentId: store.agentId, messageId: message.id)
+        guard let outcome else {
+            showToast("This message is already being sent")
+            return
+        }
+        switch outcome {
+        case .withdrawn:
+            Haptics.light()
+        case .notWithdrawn(let reason):
+            if reason != "not_found" { showToast("This message is already being sent") }
+        case .failed(let error):
+            showToast(error)
         }
     }
 
