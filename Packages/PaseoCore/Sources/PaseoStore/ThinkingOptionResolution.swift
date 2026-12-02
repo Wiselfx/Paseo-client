@@ -6,15 +6,19 @@ import PaseoProtocol
 /// missing level to the list, so every control shows and checks it instead of falling back to the
 /// first option.
 public enum ThinkingOptionResolution {
-    /// `options` with `resolvedId` appended as `{id, label: id}` when it is non-empty and absent.
-    /// An empty list or a nil/empty id returns `options` unchanged, and an id already present is
-    /// not duplicated. Order is preserved; the resolved level comes last.
+    /// `options` with `resolvedId` appended when it is non-empty and absent. The appended label is
+    /// formatted like upstream's `formatThinkingOptionLabel`, so a compact id such as `xhigh`
+    /// reads "Extra high" rather than its raw id. An empty list or a nil/empty id returns
+    /// `options` unchanged, and an id already present is not duplicated. Order is preserved; the
+    /// resolved level comes last.
     public static func thinkingOptions(
         _ options: [ProviderThinkingOption], including resolvedId: String?
     ) -> [ProviderThinkingOption] {
         guard !options.isEmpty, let resolvedId, !resolvedId.isEmpty,
             !options.contains(where: { $0.id == resolvedId })
         else { return options }
-        return options + [ProviderThinkingOption(id: resolvedId, label: resolvedId)]
+        return options + [
+            ProviderThinkingOption(id: resolvedId, label: ThinkingOptionLabel.format(id: resolvedId))
+        ]
     }
 }

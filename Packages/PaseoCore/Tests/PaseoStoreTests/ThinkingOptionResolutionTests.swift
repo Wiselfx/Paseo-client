@@ -10,11 +10,11 @@ struct ThinkingOptionResolutionTests {
         ProviderThinkingOption(id: id, label: "Level \(id)")
     }
 
-    @Test func missingIdIsAppendedOnceWithItsIdAsLabel() {
+    @Test func missingIdIsAppendedOnceWithAFormattedLabel() {
         let options = [Self.option("low"), Self.option("medium"), Self.option("high")]
         let resolved = ThinkingOptionResolution.thinkingOptions(options, including: "extra-high")
         #expect(resolved.map(\.id) == ["low", "medium", "high", "extra-high"])
-        #expect(resolved.last?.label == "extra-high")
+        #expect(resolved.last?.label == "Extra high")
         #expect(resolved.count == options.count + 1)
     }
 
