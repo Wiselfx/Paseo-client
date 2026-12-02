@@ -42,11 +42,10 @@ final class ComposerControlsHarnessTests: XCTestCase {
     // MARK: Row 1: image clamp
 
     private func imageClampChecks() async {
-        let processor = ComposerImageProcessor.self
 
         // A 4000x3000 screenshot downscales to 2000 on its long edge.
         if let source = Self.image(width: 4000, height: 3000), let png = source.pngData(),
-            let processed = await processor.downscaledJPEG(data: png)
+            let processed = await ComposerImageProcessor.downscaledJPEG(data: png)
         {
             let size = Self.pixelSize(processed.image)
             record(
@@ -57,7 +56,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
 
         // An image already under the ceiling is never upscaled.
         if let source = Self.image(width: 1999, height: 1000), let png = source.pngData(),
-            let processed = await processor.downscaledJPEG(data: png)
+            let processed = await ComposerImageProcessor.downscaledJPEG(data: png)
         {
             let size = Self.pixelSize(processed.image)
             record(
@@ -69,7 +68,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
 
         // A 2048 square PNG becomes a 2000 square JPEG.
         if let source = Self.image(width: 2048, height: 2048), let png = source.pngData(),
-            let processed = await processor.downscaledJPEG(data: png)
+            let processed = await ComposerImageProcessor.downscaledJPEG(data: png)
         {
             let size = Self.pixelSize(processed.image)
             let isJPEG = processed.data.starts(with: [0xFF, 0xD8, 0xFF])
@@ -86,21 +85,21 @@ final class ComposerControlsHarnessTests: XCTestCase {
             let q85 = noisy.jpegData(compressionQuality: 0.85)?.count ?? 0
             let q70 = noisy.jpegData(compressionQuality: 0.7)?.count ?? 0
             let q55 = noisy.jpegData(compressionQuality: 0.55)?.count ?? 0
-            let first = processor.encodedJPEG(noisy, maxBytes: q85)?.count ?? 0
-            let stepped = processor.encodedJPEG(noisy, maxBytes: q85 - 1)?.count ?? 0
-            let gaveUp = processor.encodedJPEG(noisy, maxBytes: 0) == nil
+            let first = ComposerImageProcessor.encodedJPEG(noisy, maxBytes: q85)?.count ?? 0
+            let stepped = ComposerImageProcessor.encodedJPEG(noisy, maxBytes: q85 - 1)?.count ?? 0
+            let gaveUp = ComposerImageProcessor.encodedJPEG(noisy, maxBytes: 0) == nil
             record(
                 "image.ceiling",
                 "q85=\(q85) q70=\(q70) q55=\(q55) first=\(first) stepped=\(stepped) gaveUp=\(gaveUp)",
                 q55 < q70 && q70 < q85 && first == q85 && stepped <= q85 - 1 && stepped > 0 && gaveUp)
 
             if let png = noisy.pngData(),
-                let processed = await processor.downscaledJPEG(data: png)
+                let processed = await ComposerImageProcessor.downscaledJPEG(data: png)
             {
                 record(
                     "image.noisyFitsOrGivesUp",
-                    "bytes=\(processed.data.count) ceiling=\(processor.maxEncodedBytes)",
-                    processed.data.count <= processor.maxEncodedBytes)
+                    "bytes=\(processed.data.count) ceiling=\(ComposerImageProcessor.maxEncodedBytes)",
+                    processed.data.count <= ComposerImageProcessor.maxEncodedBytes)
             } else {
                 // Giving up here is the specified failure path: callers show "Couldn't read that
                 // image." rather than send a poisoned block.
@@ -457,7 +456,9 @@ final class ComposerControlsHarnessTests: XCTestCase {
         try? markdown.write(
             toFile: (outDirectory as NSString).appendingPathComponent("report.md"), atomically: true,
             encoding: .utf8)
-        let json = checks.map { ["name": $0.name, "passed": $0.passed, "detail": $0.detail] }
+        let json: [[String: Any]] = checks.map {
+            ["name": $0.name, "passed": $0.passed, "detail": $0.detail]
+        }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted]) {
             try? data.write(
                 to: URL(fileURLWithPath: outDirectory).appendingPathComponent("report.json"))
