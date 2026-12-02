@@ -34,6 +34,16 @@ struct ListRowAccessoryView: View {
                     .foregroundStyle(Palette.selection)
                     .accessibilityHidden(true)
             }
+        case .checkmarkAndBadge(let isOn, let text):
+            HStack(spacing: Space.sm) {
+                StatePill(text, tone: .neutral)
+                if isOn {
+                    Image(systemName: "checkmark")
+                        .font(.glyph(.regular, weight: .semibold))
+                        .foregroundStyle(Palette.selection)
+                        .accessibilityHidden(true)
+                }
+            }
         case .value(let text):
             Text(text)
                 .font(.paseo(.callout))

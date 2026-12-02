@@ -33,6 +33,9 @@ struct ModelPickerList: View {
     var onEditProfileFromModel: ((AgentProfile) -> Void)? = nil
 
     @State private var query = ""
+    /// The "Older models" fold. Collapsed by default; it opens when the current selection lives
+    /// inside it, and stays as the user left it.
+    @State private var olderExpanded = false
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,6 +49,9 @@ struct ModelPickerList: View {
         // Rank and group once per body: the branches below read these several times, and each
         // computed call would sort/filter the whole catalogue again.
         let results = ModelPickerSearch.ranked(models, providerLabel: providerLabel, query: query)
+        // Search covers the folded models too, so a query that hits an older release shows it
+        // without first opening the fold.
+        let partition = ModelPickerFold.partition(models)
         let matchingProfiles = ModelPickerSearch.rankedProfiles(profiles, query: query)
         let profilesByModel = Dictionary(
             grouping: profiles.filter { !($0.model ?? "").isEmpty }
@@ -88,7 +94,15 @@ struct ModelPickerList: View {
                         if models.isEmpty {
                             emptyModels
                         } else {
-                            modelList(results, profilesByModel: profilesByModel)
+                            modelList(partition.primary, profilesByModel: profilesByModel)
+                            if !partition.folded.isEmpty {
+                                ModelPickerFoldRow(
+                                    count: partition.folded.count, expanded: $olderExpanded)
+                                if olderExpanded {
+                                    modelList(
+                                        partition.folded, profilesByModel: profilesByModel)
+                                }
+                            }
                             if let note {
                                 Text(note)
                                     .font(.paseo(.footnote))
@@ -104,6 +118,16 @@ struct ModelPickerList: View {
             .scrollDismissesKeyboard(.immediately)
             ModelPickerSearchField(text: $query)
         }
+        .onAppear { expandFoldIfSelected() }
+        .onChange(of: selectedId) { _, _ in expandFoldIfSelected() }
+        .onChange(of: models) { _, _ in expandFoldIfSelected() }
+    }
+
+    /// Open the fold when the current model is a previous release, so the checkmark is on screen
+    /// when the picker appears. Never closes a fold the user opened.
+    private func expandFoldIfSelected() {
+        guard ModelPickerFold.selectedIsFolded(models, selectedId: selectedId) else { return }
+        olderExpanded = true
     }
 
     private func modelList(

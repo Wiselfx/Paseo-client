@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 
 /// The agent-controls sheet's first page: one row per control, each showing its current value

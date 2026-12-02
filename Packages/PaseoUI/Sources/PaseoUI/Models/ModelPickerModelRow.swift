@@ -27,6 +27,11 @@ struct ModelPickerModelRow: View {
     }
 
     private var accessory: ListRow.Accessory {
+        // A folded previous release carries the "Older" tag; the check wins a slot beside it when
+        // it is the current model.
+        if model.legacy == true && model.isDefault != true {
+            return .checkmarkAndBadge(selected, "Older")
+        }
         if selected { return .checkmark(true) }
         return model.isDefault == true ? .badge("Default") : .none
     }

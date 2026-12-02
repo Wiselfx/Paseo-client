@@ -31,6 +31,7 @@ final class ComposerControlsHarnessTests: XCTestCase {
         hardwareReturnChecks()
         focusBorderChecks()
         profilesCardChecks()
+        olderModelsFoldChecks()
         writeReport()
 
         XCTAssertTrue(
@@ -240,7 +241,86 @@ final class ComposerControlsHarnessTests: XCTestCase {
             fitting.height <= 430.5)
     }
 
+    // MARK: Row 6: older models fold
+
+    private func olderModelsFoldChecks() {
+        let mixed = """
+            [
+              {"provider":"claude","id":"sonnet","label":"Claude Sonnet"},
+              {"provider":"claude","id":"opus-3","label":"Claude Opus 3","legacy":true},
+              {"provider":"claude","id":"opus","label":"Claude Opus"},
+              {"provider":"claude","id":"default-old","label":"Default Old","legacy":true,
+               "isDefault":true}
+            ]
+            """
+        let current = """
+            [
+              {"provider":"claude","id":"sonnet","label":"Claude Sonnet"},
+              {"provider":"claude","id":"opus","label":"Claude Opus"}
+            ]
+            """
+        let allLegacy = """
+            [
+              {"provider":"claude","id":"old-1","label":"Old One","legacy":true},
+              {"provider":"claude","id":"old-2","label":"Old Two","legacy":true}
+            ]
+            """
+        guard let models = Self.models(mixed), let currentOnly = Self.models(current),
+            let onlyOld = Self.models(allLegacy)
+        else {
+            record("fold.decode", "could not decode fixtures", false)
+            return
+        }
+
+        let partition = ModelPickerFold.partition(models)
+        record(
+            "fold.partition",
+            "primary=\(partition.primary.map(\.id)) folded=\(partition.folded.map(\.id))",
+            partition.primary.map(\.id) == ["sonnet", "opus", "default-old"]
+                && partition.folded.map(\.id) == ["opus-3"])
+        // The default model is never folded, even when the host wrongly marks it legacy.
+        record(
+            "fold.defaultNeverFolded",
+            "default is primary=\(partition.primary.contains { $0.id == "default-old" })",
+            partition.primary.contains { $0.id == "default-old" }
+                && !partition.folded.contains { $0.id == "default-old" })
+        // Nothing changes without a legacy flag.
+        let noFold = ModelPickerFold.partition(currentOnly)
+        record(
+            "fold.noLegacy",
+            "primary=\(noFold.primary.map(\.id)) folded=\(noFold.folded.count)",
+            noFold.primary.map(\.id) == currentOnly.map(\.id) && noFold.folded.isEmpty)
+        // A catalogue of only previous releases stays flat.
+        let flat = ModelPickerFold.partition(onlyOld)
+        record(
+            "fold.allLegacy", "primary=\(flat.primary.count) folded=\(flat.folded.count)",
+            flat.primary.count == onlyOld.count && flat.folded.isEmpty)
+        // Collapsed by default; it opens when the selected model is folded.
+        record(
+            "fold.defaultCollapsed",
+            "selectedIsFolded(none)=\(ModelPickerFold.selectedIsFolded(models, selectedId: nil)) "
+                + "defaultState=false",
+            !ModelPickerFold.selectedIsFolded(models, selectedId: nil))
+        record(
+            "fold.selectedExpands",
+            "selectedIsFolded(opus-3)=\(ModelPickerFold.selectedIsFolded(models, selectedId: "opus-3"))",
+            ModelPickerFold.selectedIsFolded(models, selectedId: "opus-3"))
+        record(
+            "fold.currentDoesNotExpand",
+            "selectedIsFolded(opus)=\(ModelPickerFold.selectedIsFolded(models, selectedId: "opus"))",
+            !ModelPickerFold.selectedIsFolded(models, selectedId: "opus"))
+        // Search reaches a folded model without opening the fold first.
+        let matches = ModelPickerSearch.ranked(models, providerLabel: "Claude", query: "opus 3")
+        record(
+            "fold.search", "matches=\(matches.map(\.id))",
+            matches.contains { $0.id == "opus-3" })
+    }
+
     // MARK: Helpers
+
+    static func models(_ json: String) -> [AgentModelDefinition]? {
+        try? JSONDecoder().decode([AgentModelDefinition].self, from: Data(json.utf8))
+    }
 
     private func record(_ name: String, _ detail: String, _ passed: Bool) {
         checks.append(Check(name: name, detail: detail, passed: passed))

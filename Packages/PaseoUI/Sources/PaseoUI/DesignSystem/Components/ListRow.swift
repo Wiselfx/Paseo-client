@@ -12,6 +12,9 @@ struct ListRow: View {
         /// text and the separators; `PageLink` uses this instead.
         case disclosure(String?)
         case checkmark(Bool)
+        /// A neutral tag beside the selection checkmark, for a row that is both tagged (a folded
+        /// older model) and, when it is the current selection, checked.
+        case checkmarkAndBadge(Bool, String)
         case value(String)
         case toggle(Binding<Bool>)
         case badge(String)
@@ -85,7 +88,10 @@ struct ListRow: View {
     }
 
     private var isChecked: Bool {
-        if case .checkmark(true) = accessory { true } else { false }
+        switch accessory {
+        case .checkmark(true), .checkmarkAndBadge(true, _): true
+        default: false
+        }
     }
 
     /// Where the title starts: past the glyph and its gap when the row has one.
