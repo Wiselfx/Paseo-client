@@ -197,7 +197,7 @@ struct HostUsageStreamingTests {
         #expect(owned.events.contains("status.usage_report_changed"))
     }
 
-    @Test func aZeroSeventeenHostNeverSubscribesToTheEvent() throws {
+    @Test func aZeroSeventeenHostNeverSubscribesToTheEvent() async throws {
         let features = ["usageReportUpdates": false]
         let (store, client) = try makeStore(features: features)
         #expect(!store.supportsReportPush)
