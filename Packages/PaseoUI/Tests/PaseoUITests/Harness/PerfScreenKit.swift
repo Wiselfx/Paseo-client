@@ -97,29 +97,39 @@ enum PerfHarness {
         return (collectionView, engine)
     }
 
-    /// Waits until the transcript's content size and item count have stopped changing for 300 ms.
+    /// Waits until the transcript's content size and item count have stopped changing for `quiet`.
+    /// The check runs on the display link (no polling). `settledAt` is the presentation timestamp of
+    /// the last observed change, i.e. the start of the quiet window, so a caller's latency does not
+    /// carry the quiet wait itself.
     static func waitUntilSettled(
         _ collectionView: TranscriptCollectionView, engine: TranscriptEngine,
-        timeout: Duration = .seconds(20)
-    ) async -> Bool {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        var lastSize = CGSize.zero
-        var lastItems = -1
-        var stableSince = clock.now
-        while clock.now < deadline {
-            let size = collectionView.contentSize
-            let items = engine.items.count
-            if size == lastSize && items == lastItems {
-                if clock.now - stableSince > .milliseconds(300) { return items > 0 }
-            } else {
-                lastSize = size
-                lastItems = items
-                stableSince = clock.now
+        quiet: Duration = .milliseconds(300), timeout: Duration = .seconds(20)
+    ) async -> PerfSettleResult {
+        let waiter = PerfSettleWaiter(
+            collectionView: collectionView, engine: engine,
+            quiet: seconds(quiet), timeout: seconds(timeout))
+        return await waiter.wait()
+    }
+
+    static func seconds(_ duration: Duration) -> CFTimeInterval {
+        Double(duration.components.seconds)
+            + Double(duration.components.attoseconds) / 1_000_000_000_000_000_000
+    }
+
+    /// Yields the main actor until the main queue has drained (a few turns), so UIKit finishes a
+    /// window teardown before the next journey's numbers begin. Not a fixed sleep.
+    static func waitForMainQueueIdle() async {
+        for _ in 0..<4 {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
             }
-            try? await Task.sleep(for: .milliseconds(50))
         }
-        return engine.items.count > 0
+    }
+
+    /// Hides the window, drops its root and waits for the main queue to finish the teardown.
+    static func release(_ window: UIWindow) async {
+        tearDown(window)
+        await waitForMainQueueIdle()
     }
 
     // MARK: Performance counters
@@ -175,14 +185,116 @@ enum PerfHarness {
     static func mb(_ bytes: UInt64) -> Double { PerfMemory.megabytes(bytes) }
 }
 
+struct PerfSettleResult {
+    /// True when the transcript had at least one item (the quiet window may or may not have
+    /// completed before the timeout).
+    let settled: Bool
+    /// Presentation timestamp of the last content-size or item-count change.
+    let settledAt: CFTimeInterval
+}
+
+/// Display-link-driven settle detector. A change to the transcript's content size or item count
+/// restarts a quiet window; the result carries the timestamp of the last change, and a fallback
+/// task guarantees the wait ends even if no frame arrives.
+@MainActor
+private final class PerfSettleWaiter: NSObject {
+    private let collectionView: TranscriptCollectionView
+    private let engine: TranscriptEngine
+    private let quiet: CFTimeInterval
+    private let timeout: CFTimeInterval
+
+    private var link: CADisplayLink?
+    private var continuation: CheckedContinuation<PerfSettleResult, Never>?
+    private var timeoutTask: Task<Void, Never>?
+    private var lastSize = CGSize.zero
+    private var lastItems = -1
+    private var lastChangeAt: CFTimeInterval = 0
+    private var sawBaseline = false
+    private var deadline: CFTimeInterval = 0
+    private var finished = false
+
+    init(
+        collectionView: TranscriptCollectionView, engine: TranscriptEngine,
+        quiet: CFTimeInterval, timeout: CFTimeInterval
+    ) {
+        self.collectionView = collectionView
+        self.engine = engine
+        self.quiet = quiet
+        self.timeout = timeout
+    }
+
+    func wait() async -> PerfSettleResult {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            let now = CACurrentMediaTime()
+            lastChangeAt = now
+            deadline = now + timeout
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            timeoutTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                try? await Task.sleep(for: .seconds(self.timeout + 0.5))
+                self.finish(
+                    settled: !self.engine.items.isEmpty, settledAt: self.lastChangeAt)
+            }
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard !finished else { return }
+        let size = collectionView.contentSize
+        let items = engine.items.count
+        if !sawBaseline || size != lastSize || items != lastItems {
+            sawBaseline = true
+            lastSize = size
+            lastItems = items
+            lastChangeAt = link.timestamp
+        }
+        let now = CACurrentMediaTime()
+        if sawBaseline && now - lastChangeAt >= quiet {
+            finish(settled: items > 0, settledAt: lastChangeAt)
+        } else if now >= deadline {
+            finish(settled: items > 0, settledAt: lastChangeAt)
+        }
+    }
+
+    private func finish(settled: Bool, settledAt: CFTimeInterval) {
+        guard !finished else { return }
+        finished = true
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        link?.invalidate()
+        link = nil
+        continuation?.resume(returning: PerfSettleResult(settled: settled, settledAt: settledAt))
+        continuation = nil
+    }
+}
+
 // MARK: - Report
 
 struct PerfJourneyReport {
     let name: String
     var notes: [String]
     var runs: [[String: Any]]
-    /// The table's headline metric, e.g. "settled", in milliseconds.
+    /// The table's headline metric, e.g. "settled".
     let latencyLabel: String
+    /// Unit of the headline metric: "ms", "%" or "x".
+    let latencyUnit: String
+    /// Leading runs that are one-time warmups: reported, but excluded from the summary medians.
+    let warmupRuns: Int
+
+    init(
+        name: String, notes: [String], runs: [[String: Any]], latencyLabel: String,
+        latencyUnit: String = "ms", warmupRuns: Int = 0
+    ) {
+        self.name = name
+        self.notes = notes
+        self.runs = runs
+        self.latencyLabel = latencyLabel
+        self.latencyUnit = latencyUnit
+        self.warmupRuns = warmupRuns
+    }
 }
 
 @MainActor
@@ -198,6 +310,19 @@ enum PerfReportWriter {
         return 0
     }
 
+    /// The runs the summary medians use: warmup runs stay in the per-run tables but do not pull a
+    /// first-use outlier into the headline.
+    private static func summaryRuns(_ journey: PerfJourneyReport) -> [[String: Any]] {
+        guard journey.warmupRuns > 0, journey.runs.count > journey.warmupRuns else {
+            return journey.runs
+        }
+        return Array(journey.runs.dropFirst(journey.warmupRuns))
+    }
+
+    private static func formatLatency(_ value: Double, _ unit: String) -> String {
+        unit == "%" ? "\(f(value, 1))%" : "\(f(value)) \(unit)"
+    }
+
     static func write(
         _ journeys: [PerfJourneyReport], device: String, directory: String
     ) throws {
@@ -206,15 +331,25 @@ enum PerfReportWriter {
             "Every journey runs the production views in a phone-sized window; data is decoded by "
             + "the production response types. Frame pacing is a CADisplayLink on the main run loop "
             + "(budget = the display link's own); a hitch is an interval over 1.5 budgets. Memory is "
-            + "`TASK_VM_INFO.phys_footprint`, sampled every 50 ms. Body counts come from the "
-            + "production `PaseoPerf` counters, forced on in the test process only. "
-            + "Simulator numbers are not device numbers; use them to rank and to compare revisions.\n\n"
+            + "`TASK_VM_INFO.phys_footprint`, sampled every 50 ms; `mem Δ MB` is the peak minus the "
+            + "journey's start, so a later journey's inherited high-water mark does not hide its own "
+            + "growth. Body counts come from the production `PaseoPerf` counters, forced on in the "
+            + "test process only. Simulator numbers are not device numbers; use them to rank and to "
+            + "compare revisions.\n\n"
+        markdown +=
+            "**Fixture host, not a real daemon.** Every journey talks to an in-process "
+            + "`PerfDaemonClient` that answers only the agent directory, workspaces, timeline pages "
+            + "and the timeline subscription. Terminal echo back from the PTY, image bytes and the "
+            + "real WebSocket decode are not exercised. The cold-launch and terminal numbers will "
+            + "move once a real host is attached; the others measure view and store work that does "
+            + "not depend on the wire.\n\n"
 
         markdown += "## Summary\n\n"
-        markdown += "| Journey | Latency | p50 frame | p95 frame | hitches | hitch time | peak MB |\n"
-        markdown += "|---|---|---|---|---|---|---|\n"
+        markdown +=
+            "| Journey | Latency | p50 frame | p95 frame | hitches | hitch time | mem Δ MB | peak MB |\n"
+        markdown += "|---|---|---|---|---|---|---|---|\n"
         for journey in journeys {
-            let runs = journey.runs
+            let runs = summaryRuns(journey)
             let latencies = runs.map { number($0[journey.latencyLabel]) }
             let p50 = runs.map { number(($0["frames"] as? [String: Any])?["p50ms"]) }
             let p95 = runs.map { number(($0["frames"] as? [String: Any])?["p95ms"]) }
@@ -222,21 +357,32 @@ enum PerfReportWriter {
             let hitchRatio = runs.map {
                 number(($0["frames"] as? [String: Any])?["hitchTimeRatio"])
             }
+            let delta = runs.map { run -> Double in
+                if let value = run["memoryDeltaMB"] { return number(value) }
+                return number(run["peakMB"])
+            }
             let peak = runs.map { number($0["peakMB"]) }
+            let latencyText = formatLatency(PerfHarness.median(latencies), journey.latencyUnit)
             markdown +=
-                "| \(journey.name) | \(f(PerfHarness.median(latencies))) ms (\(journey.latencyLabel)) | "
+                "| \(journey.name) | \(latencyText) (\(journey.latencyLabel)) | "
                 + "\(f(PerfHarness.median(p50))) ms | \(f(PerfHarness.median(p95))) ms | "
                 + "\(Int(PerfHarness.median(hitches))) | "
                 + "\(f(PerfHarness.median(hitchRatio) * 100, 1))% | "
-                + "\(f(PerfHarness.median(peak), 1)) |\n"
+                + "\(f(PerfHarness.median(delta), 1)) | \(f(PerfHarness.median(peak), 1)) |\n"
+        }
+        if journeys.contains(where: { $0.warmupRuns > 0 }) {
+            markdown +=
+                "\nSummary medians exclude the leading warmup run(s) flagged below; the per-run "
+                + "tables keep them so the first-use cost stays visible.\n"
         }
 
         var noise: [(String, Double)] = []
         for journey in journeys {
-            let latencies = journey.runs.map { number($0[journey.latencyLabel]) }
+            let runs = summaryRuns(journey)
+            let latencies = runs.map { number($0[journey.latencyLabel]) }
             noise.append((journey.name + " " + journey.latencyLabel,
                           PerfHarness.coefficientOfVariation(latencies)))
-            let p95 = journey.runs.map { number(($0["frames"] as? [String: Any])?["p95ms"]) }
+            let p95 = runs.map { number(($0["frames"] as? [String: Any])?["p95ms"]) }
             noise.append((journey.name + " p95 frame",
                           PerfHarness.coefficientOfVariation(p95)))
         }
@@ -247,23 +393,31 @@ enum PerfReportWriter {
                 markdown += "- " + journey.notes.joined(separator: "\n- ") + "\n\n"
             }
             markdown +=
-                "| Run | \(journey.latencyLabel) | frames | p50 ms | p95 ms | p99 ms | hitches | dropped | hitch time | worst ms | peak MB |\n"
-            markdown += "|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| Run | \(journey.latencyLabel) (\(journey.latencyUnit)) | frames | p50 ms | p95 ms | p99 ms | hitches | dropped | hitch time | worst ms | mem Δ MB | peak MB |\n"
+            markdown += "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
             for (index, run) in journey.runs.enumerated() {
                 let frames = run["frames"] as? [String: Any] ?? [:]
+                let value = formatLatency(
+                    run[journey.latencyLabel] as? Double ?? 0, journey.latencyUnit)
                 markdown +=
-                    "| \(index + 1) | \(f(run[journey.latencyLabel] as? Double ?? 0)) ms | "
+                    "| \(index + 1)\(index < journey.warmupRuns ? " (warmup)" : "") | \(value) | "
                     + "\(frames["frames"] as? Int ?? 0) | \(f(frames["p50ms"] as? Double ?? 0)) | "
                     + "\(f(frames["p95ms"] as? Double ?? 0)) | \(f(frames["p99ms"] as? Double ?? 0)) | "
                     + "\(frames["hitches"] as? Int ?? 0) | \(frames["droppedFrames"] as? Int ?? 0) | "
                     + "\(f((frames["hitchTimeRatio"] as? Double ?? 0) * 100, 1))% | "
                     + "\(f(frames["worstMs"] as? Double ?? 0)) | "
+                    + "\(f(run["memoryDeltaMB"] as? Double ?? 0, 1)) | "
                     + "\(f(run["peakMB"] as? Double ?? 0, 1)) |\n"
+            }
+            if journey.warmupRuns > 0 {
+                markdown +=
+                    "\nRun 1 is the process's first-use warmup; summary medians exclude it and "
+                    + "cover runs 2-\(journey.runs.count).\n"
             }
 
             // Everything the journey measured beyond the fixed columns.
             let extraKeys = Set(journey.runs.flatMap { $0.keys }).subtracting([
-                journey.latencyLabel, "frames", "peakMB", "bodies",
+                journey.latencyLabel, "frames", "peakMB", "memoryDeltaMB", "bodies",
             ]).sorted()
             if !extraKeys.isEmpty {
                 markdown += "\n| Run | " + extraKeys.joined(separator: " | ") + " |\n"
@@ -313,6 +467,7 @@ enum PerfReportWriter {
         for journey in journeys {
             jsonJourneys.append([
                 "name": journey.name, "latencyLabel": journey.latencyLabel,
+                "latencyUnit": journey.latencyUnit, "warmupRuns": journey.warmupRuns,
                 "notes": journey.notes, "runs": journey.runs,
             ])
         }

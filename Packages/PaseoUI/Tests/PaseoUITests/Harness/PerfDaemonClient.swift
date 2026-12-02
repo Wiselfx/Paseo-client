@@ -7,6 +7,11 @@ import QuartzCore
 /// requests the stores make on startup, can push live `agent_update` and `agent_stream` events,
 /// and records when each conversation's timeline was requested. Every other request fails the way
 /// an unreachable daemon would, which the stores tolerate.
+///
+/// This is an in-process scripted stand-in, not the owner's daemon: terminal echo back from the
+/// PTY, workspace image bytes and the real WebSocket decode are not exercised, so the cold-launch
+/// and terminal journey numbers move once a real host is attached. The other journeys measure view
+/// and store work that does not depend on the wire.
 final class PerfDaemonClient: DaemonClient, @unchecked Sendable {
     struct Unanswered: Error { let request: String }
 

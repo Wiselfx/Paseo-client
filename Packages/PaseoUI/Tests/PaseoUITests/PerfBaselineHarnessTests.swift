@@ -11,18 +11,21 @@ import XCTest
 @testable import PaseoStore
 @testable import PaseoUI
 
-/// The measured performance baseline for the journeys the owner feels most. It renders production
-/// views (the connected shell, `ChatScreen`, `PaseoSidebar`, the real terminal surface, the
-/// composer) with deterministic daemon payloads, drives them in small steps, and writes
+/// The measured performance baseline for the journeys the owner feels most. One test method per
+/// journey, so a later wave can re-measure the worst offender alone:
+///
+///     gh workflow run transcript-harness.yml --ref <branch> \
+///       -f only_testing=PaseoUITests/PerfBaselineHarnessTests/test03Switch
+///
+/// The numeric prefix pins the run order (XCTest otherwise sorts selectors alphabetically): the
+/// cold-launch journey must run first so its first-use warmup stays attributable to it. It renders
+/// production views (the connected shell, `ChatScreen`, `PaseoSidebar`, the real terminal surface,
+/// the composer) with deterministic daemon payloads, drives them in small steps, and writes
 /// `report.md` / `report.json` to `HARNESS_OUT`.
 ///
 /// It is a measurement, not a pass/fail budget: it fails only when the harness itself cannot get a
 /// number (a view never appeared, a store never became ready). Every journey runs three times;
 /// frame pacing is a `CADisplayLink`, memory is sampled `phys_footprint`.
-///
-/// Re-run on CI:
-/// `gh workflow run transcript-harness.yml --ref <branch> -f only_testing=PaseoUITests/PerfBaselineHarnessTests`
-/// then `gh run download <run-id> -n transcript-harness -D <dir>` for report.md / report.json.
 @MainActor
 final class PerfBaselineHarnessTests: XCTestCase {
     private struct HarnessError: Error, CustomStringConvertible {
@@ -38,174 +41,175 @@ final class PerfBaselineHarnessTests: XCTestCase {
     private static let sidebarWorkspaceCount = 20
     private static let terminalFloodBytes = 2 * 1024 * 1024
 
-    private var notes: [String] = []
+    /// Details the journey writes while it runs (`cold run 2: ...`), merged into its report notes.
+    private var runtimeNotes: [String] = []
     private var harnessFailures: [String] = []
 
-    // MARK: Test
+    // MARK: Tests
 
-    func testPerfBaselineJourneys() async throws {
-        setenv("PASEO_PERF_FORCE", "1", 1)
-        let outDirectory =
-            ProcessInfo.processInfo.environment["HARNESS_OUT"]
-            ?? ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
-            ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("perf-baseline")
-        try FileManager.default.createDirectory(
-            atPath: outDirectory, withIntermediateDirectories: true)
-        if !PaseoPerf.enabled {
-            harnessFailures.append(
-                "PASEO_PERF_FORCE did not enable PaseoPerf; body counts and spans would be empty")
-        }
-        // Clear any body counts left by another harness in this process.
-        _ = PerfHarness.drainBodies()
-        UserDefaults.standard.removeObject(forKey: "paseo.turnHeights.v1")
-        UserDefaults.standard.removeObject(forKey: "paseo.sidebar.collapsedProjects")
-        UserDefaults.standard.removeObject(forKey: "paseo.sidebar.hiddenWorkspaces")
-        DraftStore.shared.remember(LastScreen())
-
-        var journeys: [PerfJourneyReport] = []
-        let simulator = UIDevice.current
-
-        /// Write whatever has been measured so far, so a later journey crashing the process still
-        /// leaves the earlier numbers in the artifact.
-        @MainActor func checkpoint() {
-            let note =
-                "Simulator \(simulator.model), iOS \(simulator.systemVersion), partial report. "
-                + "PaseoPerf enabled: \(PaseoPerf.enabled)."
-            try? PerfReportWriter.write(journeys, device: note, directory: outDirectory)
-        }
-
-        @MainActor func run(
-            _ name: String, latencyLabel: String, notes: [String],
-            _ body: (Int) async throws -> [String: Any]
-        ) async {
-            var runs: [[String: Any]] = []
-            for repetition in 0..<Self.repetitions {
-                do {
-                    runs.append(try await body(repetition))
-                } catch {
-                    harnessFailures.append("\(name) run \(repetition + 1): \(error)")
-                    break
-                }
-            }
-            if !runs.isEmpty {
-                journeys.append(
-                    PerfJourneyReport(
-                        name: name, notes: notes, runs: runs, latencyLabel: latencyLabel))
-            }
-        }
-
-        await run(
-            "Cold launch to interactive (fixture host)",
+    func test01ColdLaunch() async throws {
+        try await measure(
+            name: "Cold launch to interactive (fixture host)",
             latencyLabel: "interactiveMs",
-            notes: [
+            warmupRuns: 1,
+            journeyNotes: [
                 "A fresh HostSession and a fresh HostShellView; the remembered screen opens the "
                     + "conversation. This is the view-tree cold host, not process launch (dyld, "
                     + "AppModel and the unsigned-IPA launch are outside the package test host).",
                 "firstFrameMs is the first presented frame after the window is made key; "
                     + "interactiveMs adds the restored conversation's store load and composer mount.",
-                "ComposerWarmup.scheduleOnce() is once per process, so run 1 carries work runs 2-3 do not.",
+                "This method runs first in the process by design, so run 1 carries the one-time "
+                    + "ComposerWarmup and first-use code highlight. Run 1 is reported as a warmup "
+                    + "outlier; the summary median covers runs 2-3.",
+                "Fixture host: the restored timeline is decoded in-process, not fetched over a "
+                    + "WebSocket, so this number will move once a real host is attached.",
             ]
         ) { try await self.coldLaunchRun($0) }
-        checkpoint()
+    }
 
-        await run(
-            "Open a 2,000-entry conversation",
+    func test02LongConversation() async throws {
+        try await measure(
+            name: "Open a 2,000-entry conversation",
             latencyLabel: "settledMs",
-            notes: [
+            journeyNotes: [
                 "\(Self.longTurns) turns x \(Self.longEntriesPerTurn) entries = "
                     + "\(Self.longTurns * Self.longEntriesPerTurn) timeline entries, including tool "
                     + "calls, code blocks, tables, lists, quotes and local-image Markdown. The tail "
                     + "page carries all of it (the client's normal tail limit is 40; this is the "
                     + "worst case the turn builder and transcript layout can meet in one open).",
-                "The wire JSON is decoded inside the request, so settledMs includes it.",
+                "The wire JSON is decoded inside the request, so settledMs includes it. settledMs "
+                    + "is the timestamp of the last content-size/item change, not the end of the "
+                    + "300 ms quiet window.",
                 "CI cannot fetch workspace image bytes, so image blocks settle to their placeholder.",
             ]
         ) { try await self.longConversationRun($0) }
-        checkpoint()
+    }
 
-        await run(
-            "Switch between 10 agents",
+    func test03Switch() async throws {
+        try await measure(
+            name: "Switch between 10 agents",
             latencyLabel: "switchMedianMs",
-            notes: [
+            journeyNotes: [
                 "The same sequence the shell's `.id(agentId)` performs: open the conversation, "
                     + "build a fresh ChatScreen/ChatController, mount it in one window, settle. "
                     + "HostSession's retention limit (6) evicts older conversations during the pass.",
-                "switchMedianMs is one switch (the 10-switch median); memoryGrowthMB is the last "
-                    + "footprint minus the first, inside one 10-switch pass.",
+                "switchMedianMs is one switch (the 10-switch median), measured from the switch "
+                    + "start to the last content-size/item change, so it excludes the quiet wait. "
+                    + "memoryGrowthMB is the last footprint minus the first, inside one pass.",
             ]
         ) { try await self.agentSwitchRun($0) }
-        checkpoint()
+    }
 
-        await run(
-            "Sidebar: 300 agents / 20 workspaces",
-            latencyLabel: "firstFrameMs",
-            notes: [
+    func test04Sidebar() async throws {
+        try await measure(
+            name: "Sidebar: 300 agents / 20 workspaces",
+            latencyLabel: "hitchTimeRatioPct",
+            latencyUnit: "%",
+            journeyNotes: [
                 "The real PaseoSidebar over a 300-agent directory across \(Self.sidebarWorkspaceCount) "
                     + "workspaces and 20 projects. A second empty host turns on the All-hosts section, "
-                    + "so all 300 agents are real scrollable rows over the 20-workspace directory; live "
-                    + "agent updates arrive at ~13 Hz while the list scrolls, the worst realistic "
-                    + "invalidation load.",
-                "firstFrameMs is the first frame after hosting; the frame table covers the scroll.",
+                    + "so all 300 agents are real scrollable rows; live agent updates arrive at "
+                    + "~13 Hz while the list scrolls at 60 pt per 16 ms, the worst realistic "
+                    + "invalidation load. The headline is the hitch time ratio; p95 frame is the "
+                    + "other number to read.",
+                "firstFrameMs is the first frame after hosting. aggregatedAgents measures the "
+                    + "All-hosts derivation off the measured window.",
             ]
         ) { try await self.sidebarRun($0) }
-        checkpoint()
+    }
 
-        await run(
-            "Stream a long Markdown reply",
+    func test05Stream() async throws {
+        try await measure(
+            name: "Stream a long Markdown reply",
             latencyLabel: "applyP95Ms",
-            notes: [
+            journeyNotes: [
                 "A running turn receives 4-character assistant deltas at a 16 ms cadence (~60 "
-                    + "tokens/s), merged by the production TimelineState. applyP95Ms is the main-thread "
-                    + "time of `applyTimelineDeltas` per delta; the frame table covers the whole stream.",
+                    + "tokens/s), merged by the production TimelineState. applyP95Ms is the "
+                    + "main-thread time of `applyTimelineDeltas` per delta (the per-delta cost); "
+                    + "framesPerDelta is how many presented frames each delta spans.",
                 "drawnMoves counts existing cells whose content-space Y moved more than 0.5 pt while "
                     + "later text streamed (the streaming cell itself is excluded). It must be 0.",
             ]
         ) { try await self.streamRun($0) }
-        checkpoint()
+    }
 
-        await run(
-            "Terminal flood: 2 MB, then typing",
+    func test06Terminal() async throws {
+        try await measure(
+            name: "Terminal flood: 2 MB, then typing",
             latencyLabel: "inputP95Ms",
-            notes: [
+            journeyNotes: [
                 "The real PaseoTerminalView against a real TerminalsStore and a scripted daemon, "
                     + "fed \(Self.terminalFloodBytes / (1024 * 1024)) MB of coloured output in ~3.5 KB "
                     + "frames at a 2 ms cadence. inputP95Ms is keystroke-to-PTY after the flood "
-                    + "(TerminalInput reaching the scripted daemon); the echo path back needs a real "
-                    + "daemon and is not simulated.",
+                    + "(TerminalInput reaching the scripted daemon).",
+                "Fixture host: the echo path back from the daemon needs a real daemon and is not "
+                    + "simulated, so this number will move once a real host is attached.",
             ]
         ) { try await self.terminalRun($0) }
-        checkpoint()
+    }
 
-        await run(
-            "Composer typing with a long draft",
+    func test07Composer() async throws {
+        try await measure(
+            name: "Composer typing with a long draft",
             latencyLabel: "keystrokeP95Ms",
-            notes: [
+            journeyNotes: [
                 "The real ChatScreen composer with a ~4,000-character, 40-line draft. Each keystroke "
                     + "is a programmatic `UITextView.insertText` (what the keyboard calls), timed to "
                     + "the next presented frame. The test host has no hardware keyboard, so the "
                     + "keyboard-avoidance resize is not part of this number.",
             ]
         ) { try await self.composerRun($0) }
-        checkpoint()
+    }
 
-        let deviceNote =
-            "Simulator \(simulator.model), iOS \(simulator.systemVersion), window "
-            + "\(Int(PerfHarness.screen.width))x\(Int(PerfHarness.screen.height)), dark trait, "
-            + "Debug build (transcript-harness.yml uses -configuration Debug). "
-            + "\(Self.repetitions) repetitions per journey in one process. PaseoPerf enabled: "
-            + "\(PaseoPerf.enabled). Notes: " + notes.joined(separator: "; ") + "."
-        try PerfReportWriter.write(journeys, device: deviceNote, directory: outDirectory)
+    // MARK: Harness
 
-        let reportPath = (outDirectory as NSString).appendingPathComponent("report.md")
-        if let markdown = try? String(contentsOfFile: reportPath, encoding: .utf8) {
-            let attachment = XCTAttachment(string: markdown)
-            attachment.name = "report.md"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+    /// Runs one journey three times, records it and rewrites the report after every journey. A
+    /// failure is reported but does not throw, so later journeys (and the partial artifact) survive.
+    private func measure(
+        name: String, latencyLabel: String, latencyUnit: String = "ms",
+        warmupRuns: Int = 0, journeyNotes: [String],
+        _ body: @escaping (Int) async throws -> [String: Any]
+    ) async throws {
+        prepare()
+        runtimeNotes.removeAll()
+        var runs: [[String: Any]] = []
+        for repetition in 0..<Self.repetitions {
+            do {
+                runs.append(try await body(repetition))
+            } catch {
+                harnessFailures.append("\(name) run \(repetition + 1): \(error)")
+                break
+            }
+        }
+        if !runs.isEmpty {
+            PerfBaselineRecorder.shared.add(
+                PerfJourneyReport(
+                    name: name, notes: journeyNotes + runtimeNotes, runs: runs,
+                    latencyLabel: latencyLabel, latencyUnit: latencyUnit,
+                    warmupRuns: warmupRuns))
+        } else {
+            // Leave the artifact (and any earlier journeys) even when this one could not measure.
+            PerfBaselineRecorder.shared.write()
         }
         XCTAssertTrue(
             harnessFailures.isEmpty,
-            "the performance harness could not measure:\n" + harnessFailures.joined(separator: "\n"))
+            "the performance harness could not measure:\n"
+                + harnessFailures.joined(separator: "\n"))
+    }
+
+    /// Per-process state reset before a journey. `PASEO_PERF_FORCE` is read once by `PaseoPerf`;
+    /// setting it here, before the first access in this process, keeps the counters on.
+    private func prepare() {
+        setenv("PASEO_PERF_FORCE", "1", 1)
+        if !PaseoPerf.enabled {
+            harnessFailures.append(
+                "PASEO_PERF_FORCE did not enable PaseoPerf; body counts and spans would be empty")
+        }
+        _ = PerfHarness.drainBodies()
+        UserDefaults.standard.removeObject(forKey: "paseo.turnHeights.v1")
+        UserDefaults.standard.removeObject(forKey: "paseo.sidebar.collapsedProjects")
+        UserDefaults.standard.removeObject(forKey: "paseo.sidebar.hiddenWorkspaces")
+        DraftStore.shared.remember(LastScreen())
     }
 
     // MARK: Journeys
@@ -224,6 +228,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -254,19 +259,18 @@ final class PerfBaselineHarnessTests: XCTestCase {
             PerfHarness.tearDown(window)
             throw HarnessError(description: "the shell never mounted the restored conversation")
         }
-        let settled = await PerfHarness.waitUntilSettled(collectionView, engine: engine)
-        let settledMs = (CACurrentMediaTime() - startedAt) * 1000
-        try? await Task.sleep(for: .milliseconds(200))
+        let settle = await PerfHarness.waitUntilSettled(collectionView, engine: engine)
+        let settledMs = (settle.settledAt - startedAt) * 1000
+        await PerfHarness.waitForMainQueueIdle()
 
         let stats = probe.stop()
         let peakMB = memory.stop()
         let bodies = PerfHarness.drainBodies()
         let requestMs = client.firstTimelineRequest("cold-0").map { ($0 - startedAt) * 1000 } ?? -1
-        PerfHarness.tearDown(window)
+        await PerfHarness.release(window)
         DraftStore.shared.remember(LastScreen())
-        try? await Task.sleep(for: .milliseconds(300))
 
-        notes.append(
+        runtimeNotes.append(
             "cold run \(repetition + 1): first frame \(format(firstFrame ?? -1)) ms, interactive "
                 + "\(format(interactiveMs)) ms, settled \(format(settledMs)) ms, engine items "
                 + "\(engine.items.count)")
@@ -277,8 +281,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "timelineRequestMs": requestMs,
             "agents": session.agents.count,
             "turns": 80,
-            "settled": settled,
+            "settled": settle.settled,
             "frames": stats.json,
+            "memoryDeltaMB": peakMB - memoryStartMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -297,6 +302,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -326,19 +332,18 @@ final class PerfBaselineHarnessTests: XCTestCase {
             PerfHarness.tearDown(window)
             throw HarnessError(description: "the long conversation's transcript never appeared")
         }
-        _ = await PerfHarness.waitUntilSettled(
+        let settle = await PerfHarness.waitUntilSettled(
             collectionView, engine: engine, timeout: .seconds(60))
-        let settledMs = (CACurrentMediaTime() - startedAt) * 1000
-        try? await Task.sleep(for: .milliseconds(200))
+        let settledMs = (settle.settledAt - startedAt) * 1000
+        await PerfHarness.waitForMainQueueIdle()
 
         let stats = probe.stop()
         let peakMB = memory.stop()
         let bodies = PerfHarness.drainBodies()
         let entries = store.timeline.rows.count
-        PerfHarness.tearDown(window)
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.release(window)
 
-        notes.append(
+        runtimeNotes.append(
             "long run \(repetition + 1): \(entries) rows, \(store.turns.count) turns, first frame "
                 + "\(format(firstFrame ?? -1)) ms, settled \(format(settledMs)) ms, content "
                 + "\(Int(collectionView.contentSize.height)) pt")
@@ -349,6 +354,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "turns": store.turns.count,
             "contentHeight": Double(collectionView.contentSize.height),
             "frames": stats.json,
+            "memoryDeltaMB": peakMB - memoryStartMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -379,6 +385,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -414,26 +421,24 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 PerfHarness.tearDown(window)
                 throw HarnessError(description: "\(agentId)'s transcript never appeared")
             }
-            _ = await PerfHarness.waitUntilSettled(
+            let settle = await PerfHarness.waitUntilSettled(
                 collectionView, engine: engine, timeout: .seconds(15))
-            latencies.append((CACurrentMediaTime() - switchStartedAt) * 1000)
+            latencies.append((settle.settledAt - switchStartedAt) * 1000)
             footprints.append(PerfHarness.mb(PerfMemory.footprintBytes()))
             for (key, value) in PerfHarness.drainBodies() {
                 bodiesTotal[key, default: 0] += value
             }
             window.rootViewController = nil
             host.view.removeFromSuperview()
-            try? await Task.sleep(for: .milliseconds(40))
+            await PerfHarness.waitForMainQueueIdle()
         }
-        try? await Task.sleep(for: .milliseconds(200))
         let stats = probe.stop()
         let peakMB = memory.stop()
         let elapsedMs = (CACurrentMediaTime() - startedAt) * 1000
-        PerfHarness.tearDown(window)
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.release(window)
 
         let growth = (footprints.last ?? 0) - (footprints.first ?? 0)
-        notes.append(
+        runtimeNotes.append(
             "switch run \(repetition + 1): \(latencies.count) switches, median "
                 + "\(format(PerfHarness.median(latencies))) ms, p95 "
                 + "\(format(PerfHarness.percentile(latencies, 0.95))) ms, memory "
@@ -447,6 +452,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "agents": Self.switchAgentCount,
             "turnsPerAgent": Self.switchTurns,
             "frames": stats.json,
+            "memoryDeltaMB": peakMB - memoryStartMB,
             "peakMB": peakMB,
             "bodies": bodiesTotal,
         ]
@@ -510,6 +516,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -551,27 +558,29 @@ final class PerfBaselineHarnessTests: XCTestCase {
             let scrollStartedAt = CACurrentMediaTime()
             let step: CGFloat = 60
             var offset: CGFloat = 0
+            var scrollSteps = 0
             while offset < maximumOffset {
                 offset = min(offset + step, maximumOffset)
                 scrollView.contentOffset = CGPoint(x: 0, y: offset)
+                scrollSteps += 1
                 try? await Task.sleep(for: .milliseconds(16))
             }
             while offset > 0 {
                 offset = max(offset - step, 0)
                 scrollView.contentOffset = CGPoint(x: 0, y: offset)
+                scrollSteps += 1
                 try? await Task.sleep(for: .milliseconds(16))
             }
             await updates.value
             let scrollSeconds = CACurrentMediaTime() - scrollStartedAt
-            try? await Task.sleep(for: .milliseconds(300))
+            await PerfHarness.waitForMainQueueIdle()
 
             let stats = probe.stop()
             let peakMB = memory.stop()
             let bodies = PerfHarness.drainBodies()
-            PerfHarness.tearDown(window)
-            try? await Task.sleep(for: .milliseconds(300))
+            await PerfHarness.release(window)
 
-            notes.append(
+            runtimeNotes.append(
                 "sidebar run \(repetition + 1): \(session.agents.count) agents over \(fleet.hosts.count) hosts, "
                     + "\(session.workspaceDirectory.workspaces.count) workspaces, content "
                     + "\(Int(scrollView.contentSize.height)) pt, viewport "
@@ -581,11 +590,16 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 "firstFrameMs": firstFrame ?? -1,
                 "aggregationUs": aggregationUs,
                 "scrollSeconds": scrollSeconds,
+                "scrollSteps": scrollSteps,
+                "hitchTimeRatioPct": stats.hitchTimeRatio * 100,
+                "framesPerScrollStep": scrollSteps > 0
+                    ? Double(stats.frames) / Double(scrollSteps) : 0,
                 "contentHeight": Double(scrollView.contentSize.height),
                 "viewportHeight": Double(scrollView.bounds.height),
                 "agents": session.agents.count,
                 "workspaces": session.workspaceDirectory.workspaces.count,
                 "frames": stats.json,
+                "memoryDeltaMB": peakMB - memoryStartMB,
                 "peakMB": peakMB,
                 "bodies": bodies,
             ]
@@ -616,7 +630,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             throw HarnessError(description: "the streaming transcript never appeared")
         }
         _ = await PerfHarness.waitUntilSettled(collectionView, engine: engine)
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.waitForMainQueueIdle()
 
         var offsetWrites = 0
         var invalidations = 0
@@ -640,6 +654,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -692,21 +707,20 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     }
                 }
                 if currentCount == 0 {
-                    notes.append(
+                    runtimeNotes.append(
                         "stream run \(repetition + 1): no visible cells to compare at delta \(chunkCount)")
                 }
                 previousFrames = frames
             }
         }
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.waitForMainQueueIdle()
         let streamSeconds = CACurrentMediaTime() - startedAt
         let stats = probe.stop()
         let peakMB = memory.stop()
         let bodies = PerfHarness.drainBodies()
-        PerfHarness.tearDown(window)
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.release(window)
 
-        notes.append(
+        runtimeNotes.append(
             "stream run \(repetition + 1): \(chunkCount) deltas, \(characters.count) chars, apply "
                 + "p50 \(format(PerfHarness.median(applyTimes))) ms, p95 "
                 + "\(format(PerfHarness.percentile(applyTimes, 0.95))) ms, drawn moves \(drawnMoves)")
@@ -716,12 +730,14 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "applyMaxMs": applyTimes.max() ?? 0,
             "deltas": chunkCount,
             "replyChars": characters.count,
+            "framesPerDelta": chunkCount > 0 ? Double(stats.frames) / Double(chunkCount) : 0,
             "drawnMoves": drawnMoves,
             "drawnMaxPx": drawnMax,
             "offsetWrites": offsetWrites,
             "invalidations": invalidations,
             "streamSeconds": streamSeconds,
             "frames": stats.json,
+            "memoryDeltaMB": peakMB - memoryStartMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -754,12 +770,13 @@ final class PerfBaselineHarnessTests: XCTestCase {
             PerfHarness.tearDown(window)
             throw HarnessError(description: "the terminal never attached")
         }
-        try? await Task.sleep(for: .milliseconds(400))
+        await PerfHarness.waitForMainQueueIdle()
 
         let probe = PerfFrameProbe()
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -786,7 +803,9 @@ final class PerfBaselineHarnessTests: XCTestCase {
             surface.visibleRowsText(0..<200).joined(separator: "\n").contains("FLOOD-END")
         }
         let feedDrainMs = (CACurrentMediaTime() - drainStartedAt) * 1000
-        if !endMarkerSeen { notes.append("terminal run \(repetition + 1): flood end marker not visible") }
+        if !endMarkerSeen {
+            runtimeNotes.append("terminal run \(repetition + 1): flood end marker not visible")
+        }
 
         var inputLatencies: [Double] = []
         for index in 0..<20 {
@@ -801,13 +820,12 @@ final class PerfBaselineHarnessTests: XCTestCase {
             if arrived { inputLatencies.append((CACurrentMediaTime() - mark) * 1000) }
             if index % 4 == 0 { try? await Task.sleep(for: .milliseconds(20)) }
         }
-        try? await Task.sleep(for: .milliseconds(150))
+        await PerfHarness.waitForMainQueueIdle()
         let floodSeconds = CACurrentMediaTime() - startedAt
         let stats = probe.stop()
         let peakMB = memory.stop()
         let bodies = PerfHarness.drainBodies()
-        PerfHarness.tearDown(window)
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.release(window)
 
         if inputLatencies.count < 15 {
             harnessFailures.append(
@@ -815,7 +833,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     + "the PTY after the flood")
         }
 
-        notes.append(
+        runtimeNotes.append(
             "terminal run \(repetition + 1): \(sentBytes / 1024) KB in \(chunkIndex) frames, input "
                 + "p50 \(format(PerfHarness.median(inputLatencies))) ms, p95 "
                 + "\(format(PerfHarness.percentile(inputLatencies, 0.95))) ms, drain "
@@ -829,6 +847,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "chunks": chunkIndex,
             "feedDrainMs": feedDrainMs,
             "frames": stats.json,
+            "memoryDeltaMB": peakMB - memoryStartMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]
@@ -866,12 +885,13 @@ final class PerfBaselineHarnessTests: XCTestCase {
             throw HarnessError(description: "the composer never mounted")
         }
         _ = textView.becomeFirstResponder()
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.waitForMainQueueIdle()
 
         let probe = PerfFrameProbe()
         let memory = PerfMemoryProbe()
         probe.start()
         memory.start()
+        let memoryStartMB = memory.startMB
         defer {
             _ = probe.stop()
             _ = memory.stop()
@@ -886,13 +906,12 @@ final class PerfBaselineHarnessTests: XCTestCase {
                 latencies.append(latency * 1000)
             }
         }
-        try? await Task.sleep(for: .milliseconds(150))
+        await PerfHarness.waitForMainQueueIdle()
         let stats = probe.stop()
         let peakMB = memory.stop()
         let bodies = PerfHarness.drainBodies()
         let draftLengthAfter = store.draft.count
-        PerfHarness.tearDown(window)
-        try? await Task.sleep(for: .milliseconds(300))
+        await PerfHarness.release(window)
 
         if draftLengthAfter <= draftLengthBefore {
             harnessFailures.append(
@@ -903,7 +922,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             harnessFailures.append(
                 "composer run \(repetition + 1): only \(latencies.count) keystrokes produced a frame")
         }
-        notes.append(
+        runtimeNotes.append(
             "composer run \(repetition + 1): \(latencies.count) keystrokes, p50 "
                 + "\(format(PerfHarness.median(latencies))) ms, p95 "
                 + "\(format(PerfHarness.percentile(latencies, 0.95))) ms")
@@ -915,6 +934,7 @@ final class PerfBaselineHarnessTests: XCTestCase {
             "draftChars": draftLengthBefore,
             "draftGrew": draftLengthAfter > draftLengthBefore,
             "frames": stats.json,
+            "memoryDeltaMB": peakMB - memoryStartMB,
             "peakMB": peakMB,
             "bodies": bodies,
         ]

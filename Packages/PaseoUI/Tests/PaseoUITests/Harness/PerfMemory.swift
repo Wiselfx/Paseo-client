@@ -28,6 +28,7 @@ enum PerfMemory {
 final class PerfMemoryProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var peakStorage: UInt64 = 0
+    private var startStorage: UInt64 = 0
     private var task: Task<Void, Never>?
     private let interval: Duration
 
@@ -35,9 +36,16 @@ final class PerfMemoryProbe: @unchecked Sendable {
         self.interval = interval
     }
 
+    /// The footprint when the probe started; `stop() - startMB` is the journey's own growth.
+    var startMB: Double {
+        lock.withLock { PerfMemory.megabytes(startStorage) }
+    }
+
     func start() {
+        let now = PerfMemory.footprintBytes()
         lock.lock()
-        peakStorage = PerfMemory.footprintBytes()
+        peakStorage = now
+        startStorage = now
         lock.unlock()
         task?.cancel()
         task = Task.detached(priority: .utility) { [weak self] in
