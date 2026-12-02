@@ -1,6 +1,4 @@
 import Foundation
-import PaseoFixtures
-import PaseoKit
 import PaseoProtocol
 import Testing
 
@@ -55,6 +53,14 @@ struct ProviderSwitchStoreTests {
         try JSONDecoder().decode(
             AgentActionResponse.self,
             from: Data(#"{"requestId":"r","agentId":"agent-1","accepted":true,"error":null}"#.utf8))
+    }
+
+    private func turnStarted() throws -> AgentStreamPayload {
+        let json = """
+        {"agentId":"agent-1","timestamp":"2026-12-01T00:00:00.000Z",
+         "event":{"type":"turn_started","turnId":"t1"}}
+        """
+        return try JSONDecoder().decode(AgentStreamPayload.self, from: Data(json.utf8))
     }
 
     // MARK: Staging
@@ -174,6 +180,41 @@ struct ProviderSwitchStoreTests {
         #expect(store.timeline.rows.allSatisfy {
             if case .providerSwitch = $0.item { return false } else { return true }
         })
+    }
+
+    /// A switch made before a turn starts cannot ride behind it without the queue feature: the
+    /// send is held, the draft survives, and nothing optimistic is shown.
+    @Test func aMidTurnSwitchIsHeldWithoutTheQueueFeature() async throws {
+        let (store, client) = makeStore(
+            try snapshot(provider: "claude"),
+            try serverInfo(providerSwitching: true, agentMessageQueue: false))
+        await store.handleStream(try turnStarted())
+        #expect(store.isRunning)
+        store.providerSwitch.stage(StagedProviderSwitch(provider: "codex"), for: "agent-1")
+
+        await store.send("continue here")
+
+        #expect(client.requests(AgentProviderSwitchRequest.self).isEmpty)
+        #expect(client.requests(SendAgentMessageRequest.self).isEmpty)
+        #expect(store.actionError == "The provider can change once this turn finishes.")
+        #expect(store.providerSwitch.staged(for: "agent-1")?.provider == "codex")
+        #expect(store.timeline.rows.isEmpty)
+
+        // With `features.agentMessageQueue` the same send is queued behind the turn.
+        let (queued, queuedClient) = makeStore(
+            try snapshot(provider: "claude"),
+            try serverInfo(providerSwitching: true, agentMessageQueue: true))
+        await queued.handleStream(try turnStarted())
+        queued.providerSwitch.stage(StagedProviderSwitch(provider: "codex"), for: "agent-1")
+        queuedClient.on(AgentProviderSwitchRequest.self) { request in
+            AgentProviderSwitchRequest.Response(
+                requestId: request.requestId, agentId: request.agentId,
+                accepted: true, agent: nil, error: nil)
+        }
+
+        await queued.send("continue here")
+        #expect(queuedClient.requests(AgentProviderSwitchRequest.self).count == 1)
+        #expect(queued.providerSwitch.staged(for: "agent-1") == nil)
     }
 
     @Test func withoutTheFeatureASendStaysAPlainMessage() async throws {

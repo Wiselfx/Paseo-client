@@ -1221,6 +1221,12 @@ public final class ConversationStore: Identifiable {
         guard let staged = providerSwitch.effective(for: agentId, liveProvider: agent?.provider),
             let client
         else { return nil }
+        // A switch can only be queued behind a running turn with `features.agentMessageQueue`;
+        // without it the picker is disabled mid-turn and a stale draft waits for the turn's end.
+        guard !isRunning || providerSwitch.supportsQueuedSwitch else {
+            actionError = "The provider can change once this turn finishes."
+            return false
+        }
 
         let fromProvider = agent?.provider ?? staged.provider
         let fromModel = agent?.model
