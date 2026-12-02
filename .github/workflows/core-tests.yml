@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 30
     env:
       FILTER: ${{ inputs.filter || 'HostFleetTests' }}
+      VOICE_WIRE_OUT: ${{ runner.temp }}/voice-wire
     steps:
       - uses: actions/checkout@v4
 
@@ -59,3 +60,13 @@ jobs:
         run: |
           grep -E "error:|failed|XCTAssert|Expectation failed" "$RUNNER_TEMP/core-tests.log" \
             | sort -u | head -300 || true
+
+      # The rig validates these with the daemon's own zod schemas and replays the dictation
+      # frames against the real host. `if: always()` keeps them after a failing assertion.
+      - name: Upload voice wire frames
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-wire
+          path: ${{ runner.temp }}/voice-wire
+          if-no-files-found: warn

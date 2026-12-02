@@ -79,7 +79,7 @@ Status values: **done** (implemented and merged), **partial** (merged, with the 
 | ID | Status | Note |
 |---|---|---|
 | DV28 | done | Voice: keep the screen awake for the whole session |
-| DV24 | done | AEC warm-up: 2.0 s dropped from the first reply chunk while capture is live. |
+| DV24 | done | AEC warm-up: 2.0 s dropped from the first reply chunk while capture is live; capture start never discards (upstream parity). |
 | DV23 | done | Barge-in: capture stays live through waiting and replay; only the lane ending stops it. |
 | DV4 | done | Dictation: wire the speech-provider settings into dictation |
 | DV2 | done | Dictation: daemon speech-to-text stream |
@@ -91,6 +91,7 @@ Status values: **done** (implemented and merged), **partial** (merged, with the 
 | DV21 | done | Voice: speaking indicator from server VAD |
 | DV13 | done | Dictation: voice-processing capture |
 | DV10 | skipped | Skipped — N/A on iOS: upstream emits the paused state only on Android. |
+| 87427c2aa1 | covered | Voice: `stop()` releases the microphone and lands at `.disabled` even when the `set_voice_mode` send fails; test only, behaviour already matched. |
 
 ### Sessions, agents, workspaces
 

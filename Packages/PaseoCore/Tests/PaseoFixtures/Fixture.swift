@@ -25,6 +25,24 @@ public enum Fixture {
         return try Data(contentsOf: url)
     }
 
+    /// A non-JSON fixture (raw PCM, etc.) inside one area directory.
+    public static func rawData(_ name: String, extension ext: String, in area: String) throws -> Data {
+        guard
+            let url = Bundle.module.url(
+                forResource: name, withExtension: ext, subdirectory: "Fixtures/" + area)
+        else {
+            throw FixtureError.missing("\(area)/\(name).\(ext)")
+        }
+        return try Data(contentsOf: url)
+    }
+
+    /// The speech fixture used by the wire and capture tests: raw PCM16 LE mono at 16 kHz,
+    /// 61,486 samples (the sentence "Testing paceo dictation, the quick brown fox jumps over
+    /// the lazy dog.").
+    public static func voicePCM() throws -> Data {
+        try rawData("fixture", extension: "pcm", in: "voice")
+    }
+
     /// Every `agent_stream` frame of one turn, in arrival order.
     public static func streamFrames() throws -> [Data] {
         guard let dir = Bundle.module.url(forResource: "stream", withExtension: nil, subdirectory: "Fixtures") else {

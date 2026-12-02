@@ -18,8 +18,8 @@ import XCTest
 /// - The wiring's capture policy per lane phase (`VoicePhaseCapture.action`): whether a
 ///   phase transition stops the mic.
 /// - The real capture pipeline's AEC warm-up window (`VoiceCapturePipeline`), fed synthetic
-///   16 kHz buffers: how long mic input is dropped after a reply PCM, and whether a later
-///   reply in the same capture session arms it again.
+///   16 kHz buffers: capture start discards nothing, how long mic input is dropped after a
+///   reply PCM, and whether a later reply in the same capture session arms it again.
 ///
 /// It does not start `AVAudioEngine` capture: a simulator test host has no microphone
 /// usage description, so touching the input would abort the test host. Echo, AEC and
@@ -253,8 +253,9 @@ final class VoiceStartupHarnessTests: XCTestCase {
         var didSame = false
         var didRestart = false
 
-        // 6 s of 16 kHz input at 16 ms: long enough for the first 2 s window, a later
-        // reply arm in the same capture (no reset), and a later reply after a restart
+        // 6 s of 16 kHz input at 16 ms: capture start has no window, the first reply arm
+        // runs from t0, a later reply arm in the same capture (no reset), and a later reply
+        // after a restart.
         // (armed at 3.4 s, so its window ends at 5.4 s; keep feeding past it).
         let end = t0 + 6.0
         while Date.now.timeIntervalSince1970 < end {
@@ -292,6 +293,10 @@ final class VoiceStartupHarnessTests: XCTestCase {
         }
 
         var measurements: [Measurement] = []
+        measurements.append(Measurement(
+            scenario: "voice-warmup", metric: "bytes delivered",
+            value: "\(samples.reduce(0) { $0 + $1.bytes }) bytes",
+            note: "delivered bytes, not delivery count"))
         if let firstArm = arms.first, let first = firstDelivery(after: firstArm) {
             measurements.append(Measurement(
                 scenario: "voice-warmup", metric: "first reply: mic dropped",
@@ -307,13 +312,13 @@ final class VoiceStartupHarnessTests: XCTestCase {
             measurements.append(Measurement(
                 scenario: "voice-warmup", metric: "later reply, same capture: mic dropped",
                 value: String(format: "%.2f s", next - arm),
-                note: "a second discardInput after the previous window ended arms a fresh window (startup then reply)"))
+                note: "a second discardInput after the previous window ended arms a fresh reply window"))
         }
         if let arm = restartArm, let next = firstDelivery(after: arm) {
             measurements.append(Measurement(
                 scenario: "voice-warmup", metric: "later reply after capture restart: mic dropped",
                 value: String(format: "%.2f s", next - arm),
-                note: "resetWarmupWindow arms a fresh 2 s hole; the phase policy avoids this restart"))
+                note: "resetWarmupWindow clears the window; a reply after it arms a fresh 2 s hole"))
         }
         measurements.append(Measurement(
             scenario: "voice-warmup", metric: "warm-up windows armed", value: "\(arms.count)",

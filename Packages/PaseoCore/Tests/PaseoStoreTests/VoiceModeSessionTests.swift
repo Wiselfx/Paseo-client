@@ -415,4 +415,54 @@ struct VoiceModeSessionTests {
         await waitForSent("VoiceAudioChunk", in: client)
         #expect(client.messages.compactMap { $0 as? VoiceAudioChunk }.count == 1)
     }
+
+    @Test func stopSendFailureStillReleasesTheLane() async throws {
+        let client = FakeDaemonClient()
+        let session = try makeSession(client)
+        startable(client)
+        await session.start(agentId: "agent-1")
+        #expect(session.isVoiceMode)
+
+        // Upstream 87427c2aa1: the microphone is released even when the daemon cannot be told.
+        client.onSend(SetVoiceModeRequest.self) { _ in
+            throw FakeDaemonClient.FakeError.noHandler("set_voice_mode")
+        }
+        let stopped = await session.stop()
+
+        #expect(!stopped)
+        #expect(session.phase == .disabled)
+        #expect(!session.isVoiceMode)
+        #expect(session.activeAgentId == nil)
+    }
+
+    @Test func captureChunksKeepCaptureOrderAndDropBeforeTransportReady() async throws {
+        let client = FakeDaemonClient()
+        let session = try makeSession(client)
+        startable(client)
+        let expected = (0..<24).map { Data([UInt8($0)]) }
+
+        session.handleCapturePCM(Data([0xFF]))
+        #expect(session.droppedChunkCount == 1)
+
+        await session.start(agentId: "agent-1")
+        for data in expected {
+            session.handleCapturePCM(data)
+        }
+        for _ in 0..<200 {
+            if client.messages.compactMap({ $0 as? VoiceAudioChunk }).count == expected.count {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+
+        let chunks = client.messages.compactMap { $0 as? VoiceAudioChunk }
+        #expect(chunks.count == expected.count)
+        #expect(chunks.map { Data(base64Encoded: $0.audio) ?? Data() } == expected)
+        #expect(session.sentChunkCount == expected.count)
+
+        await session.stop()
+        session.handleCapturePCM(Data([0x7F]))
+        #expect(client.messages.compactMap { $0 as? VoiceAudioChunk }.count == expected.count)
+    }
 }
