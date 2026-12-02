@@ -49,6 +49,37 @@ final class UsageReportClockTests: XCTestCase {
         XCTAssertNotEqual(
             first, second,
             "the card's drawn pixels did not change when the clock moved five minutes")
+
+        try Self.writeReport(
+            early: UsageModel.resolve(report, now: early).messages.joined(separator: " / "),
+            later: UsageModel.resolve(report, now: later).messages.joined(separator: " / "),
+            firstBytes: first.count, secondBytes: second.count)
+    }
+
+    /// The harness workflow requires the run to leave something in `HARNESS_OUT`.
+    private static func writeReport(
+        early: String, later: String, firstBytes: Int, secondBytes: Int
+    ) throws {
+        let markdown = """
+            # Usage retry countdown clock
+
+            Real `UsageReportCardBody` rendered at two injected dates; the retry sentence and the
+            drawn pixels must both change.
+
+            | clock | message | PNG bytes |
+            |---|---|---|
+            | t + 0 | \(early) | \(firstBytes) |
+            | t + 5m | \(later) | \(secondBytes) |
+
+            """
+        let directory =
+            ProcessInfo.processInfo.environment["HARNESS_OUT"]
+            ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("usage-clock-harness")
+        try FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true)
+        try markdown.write(
+            toFile: (directory as NSString).appendingPathComponent("report.md"),
+            atomically: true, encoding: .utf8)
     }
 
     private static func card(report: UsageReportEntry, now: Date) -> some View {
