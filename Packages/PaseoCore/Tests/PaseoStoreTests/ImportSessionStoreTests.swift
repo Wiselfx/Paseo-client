@@ -111,6 +111,43 @@ struct ImportSessionStoreTests {
         #expect(!store.isLoading)
     }
 
+    @Test func aDifferentRequestWhileLoadingSupersedesTheOlderLoad() async throws {
+        let client = FakeDaemonClient()
+        let store = ImportSessionStore(client: client)
+        store.serverInfoChanged(
+            try serverInfo(features: ["importSessionSearch": .bool(true)]))
+        let response = try listResponse()
+        let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+        client.onSend(FetchRecentProviderSessionsRequest.self) { request in
+            if request.query == "first" {
+                for await _ in gate { break }
+                return response
+            }
+            // The user typed a new query while the first listing was still running.
+            var narrowed = response
+            narrowed.entries = [response.entries[0]]
+            return narrowed
+        }
+
+        let first = Task { await store.load(providers: ["pi"], cwd: nil, query: "first") }
+        for _ in 0..<200
+        where client.requests(FetchRecentProviderSessionsRequest.self).count < 1 {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(store.phase == .loading)
+
+        // A changed query is not a Refresh: it must run, not be dropped, and its results win.
+        await store.load(providers: ["pi"], cwd: nil, query: "second")
+        #expect(store.entries.count == 1)
+        #expect(!store.isLoading)
+
+        // Release the older request; its late answer must not replace the newer query's.
+        gateContinuation.yield()
+        await first.value
+        #expect(store.entries.count == 1, "the superseded load's results were discarded")
+        #expect(client.requests(FetchRecentProviderSessionsRequest.self).count == 2)
+    }
+
     @Test func fullPageMeansHasMoreUntilTheCeiling() async throws {
         let client = FakeDaemonClient()
         let store = ImportSessionStore(client: client)
