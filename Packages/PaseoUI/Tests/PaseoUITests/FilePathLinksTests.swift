@@ -117,5 +117,33 @@ final class FilePathLinksTests: XCTestCase {
         XCTAssertEqual(target.path, "src/app.ts")
         XCTAssertEqual(target.line, FileLineTarget(start: 12))
     }
+
+    // MARK: - 3abb0cb18e: unexpanded Windows variable paths
+
+    func testWindowsVariablePathsAreNotLinked() {
+        XCTAssertTrue(FilePathLinks.matches(in: "%TEMP%\\debug.md").isEmpty)
+        XCTAssertTrue(FilePathLinks.matches(in: "%LOCALAPPDATA%/debug.md:3").isEmpty)
+        XCTAssertTrue(FilePathLinks.matches(in: "cd %USERPROFILE%\\notes\\a.txt").isEmpty)
+        XCTAssertTrue(FilePathLinks.matches(in: "cd %USERPROFILE%/notes/a.txt").isEmpty)
+    }
+
+    /// Today's behaviour for a real Windows path is pinned: the scanner still links the tail
+    /// segment (upstream's full Windows path parsing is a separate change).
+    func testRealWindowsPathBehaviourIsPinned() {
+        XCTAssertEqual(FilePathLinks.matches(in: "C:\\Temp\\debug.md").map(\.path), ["debug.md"])
+    }
+
+    /// A literal `%` directory that does not start the token still leaves its tail linked.
+    func testLiteralPercentDirectoryStillLinksTail() {
+        XCTAssertEqual(FilePathLinks.matches(in: "/abs/%TEMP%/notes.md").map(\.path), ["notes.md"])
+    }
+
+    /// An authored markdown link is untouched: a literal `%TEMP%` directory is a path.
+    func testAuthoredLinkWithLiteralPercentDirectoryIsUnchanged() throws {
+        let context = MarkdownInlineContext(home: "/home/agent")
+        let urlString = context.destination("%TEMP%/notes.md")
+        let url = try XCTUnwrap(URL(string: urlString))
+        XCTAssertEqual(FilePathLinks.target(from: url)?.path, "/home/agent/%TEMP%/notes.md")
+    }
 }
 #endif

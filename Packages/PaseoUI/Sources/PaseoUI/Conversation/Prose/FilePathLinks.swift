@@ -46,11 +46,34 @@ enum FilePathLinks {
         let ns = text as NSString
         return pathRegex
             .matches(in: text, range: NSRange(location: 0, length: ns.length))
-            .map { result in
+            .compactMap { result in
+                // A tail segment after an unexpanded cmd.exe variable (`%TEMP%\debug.md`) is
+                // not a file the opener can resolve, so it stays plain text (3abb0cb18e).
+                guard !startsAfterVariable(text, at: result.range.location) else { return nil }
                 let raw = ns.substring(with: result.range)
                 let (path, line) = split(raw)
                 return Match(range: result.range, path: path, line: line)
             }
+    }
+
+    /// A candidate whose whitespace-delimited token starts with `%VAR%\` or `%VAR%/` is not a
+    /// link: the variable is a shell expression the file opener cannot expand. A literal `%`
+    /// directory (`/abs/%TEMP%/notes.md`) does not start the token and still links.
+    private static let variablePrefix = try? NSRegularExpression(pattern: #"%[^%\\/\s]+%[\\/]"#)
+
+    private static func startsAfterVariable(_ text: String, at location: Int) -> Bool {
+        guard location > 0, let variablePrefix else { return false }
+        let ns = text as NSString
+        let before = ns.substring(to: location)
+        let tokenPrefix =
+            before.split(whereSeparator: { $0.isWhitespace }).last.map(String.init) ?? ""
+        guard !tokenPrefix.isEmpty else { return false }
+        let tokenNS = tokenPrefix as NSString
+        guard
+            let match = variablePrefix.firstMatch(
+                in: tokenPrefix, range: NSRange(location: 0, length: tokenNS.length))
+        else { return false }
+        return match.range.location == 0
     }
 
     static func url(forPath path: String, line: FileLineTarget? = nil) -> URL? {
@@ -155,6 +178,7 @@ enum FilePathLinks {
         var cursor = 0
         for match in pathRegex.matches(in: markdown, range: full) {
             if match.range.location < cursor { continue }
+            if startsAfterVariable(markdown, at: match.range.location) { continue }
             if protected.contains(where: { NSIntersectionRange($0, match.range).length != 0 }) {
                 continue
             }
