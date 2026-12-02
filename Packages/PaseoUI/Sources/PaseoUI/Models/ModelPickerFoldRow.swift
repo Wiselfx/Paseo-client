@@ -33,7 +33,7 @@ struct ModelPickerFoldRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.paseoRow)
-            .accessibilityLabel("Older models")
+            .accessibilityLabel("Older models (\(count))")
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("model.olderModels")
         }

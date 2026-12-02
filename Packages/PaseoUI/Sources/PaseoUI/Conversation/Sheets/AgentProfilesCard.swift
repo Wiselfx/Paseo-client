@@ -35,7 +35,7 @@ struct AgentProfilesCard: View {
                     header
                 }
                 .buttonStyle(.paseoRow)
-                .accessibilityLabel("Profiles")
+                .accessibilityLabel("Profiles, \(summary)")
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 .accessibilityIdentifier("agentProfiles.card")
             }
