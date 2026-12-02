@@ -142,6 +142,21 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
         public var enabled: Bool
     }
 
+    /// `MutableDaemonToolsConfigSchema` (`daemon.tools`, daemon v0.18.2). Optional while older
+    /// daemons omit it; the legacy `mcp.injectIntoAgents` and `browserTools.enabled` still apply.
+    public struct Tools: Decodable, Sendable, Hashable {
+        /// Per-group switches. Unknown groups are ignored, so a newer daemon stays readable.
+        public struct Groups: Decodable, Sendable, Hashable {
+            public var orchestration: Bool?
+            public var schedules: Bool?
+            public var changeRequests: Bool?
+            public var browser: Bool?
+        }
+
+        public var enabled: Bool?
+        public var groups: Groups?
+    }
+
     public struct StructuredGenerationProvider: Codable, Sendable, Hashable {
         public var provider: String
         public var model: String?
@@ -171,6 +186,7 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
 
     public var relay: Relay?
     public var mcp: MCP?
+    public var tools: Tools?
     public var usage: Usage?
     public var browserTools: BrowserTools?
     public var providers: [String: DaemonProviderConfig]
@@ -199,7 +215,7 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
     public var envOverrides: [String: String]?
 
     private enum K: String, CodingKey {
-        case relay, mcp, usage, browserTools, providers, metadataGeneration
+        case relay, mcp, tools, usage, browserTools, providers, metadataGeneration
         case autoArchiveAfterMerge, enableTerminalAgentHooks, idleRuntimeCleanup
         case resumeOnStartup, resumePrompt, appendSystemPrompt, terminalProfiles
         case agentProfiles, pluginsEnabled
@@ -210,6 +226,7 @@ public struct DaemonConfig: Decodable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: K.self)
         relay = try? c.decodeIfPresent(Relay.self, forKey: .relay)
         mcp = try? c.decodeIfPresent(MCP.self, forKey: .mcp)
+        tools = try? c.decodeIfPresent(Tools.self, forKey: .tools)
         usage = try? c.decodeIfPresent(Usage.self, forKey: .usage)
         browserTools = try? c.decodeIfPresent(BrowserTools.self, forKey: .browserTools)
         providers = (try? c.decodeIfPresent([String: DaemonProviderConfig].self, forKey: .providers)) ?? [:]
@@ -276,6 +293,36 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
         }
     }
 
+    /// `MutableDaemonToolsConfigPatchSchema` (`daemon.tools`). Nil fields stay out of the frame,
+    /// so the master switch never rewrites the host's groups and a group switch never rewrites
+    /// the master.
+    public struct Tools: Encodable, Sendable, Equatable {
+        public struct Groups: Encodable, Sendable, Equatable {
+            public var orchestration: Bool?
+            public var schedules: Bool?
+            public var changeRequests: Bool?
+            public var browser: Bool?
+
+            public init(
+                orchestration: Bool? = nil, schedules: Bool? = nil,
+                changeRequests: Bool? = nil, browser: Bool? = nil
+            ) {
+                self.orchestration = orchestration
+                self.schedules = schedules
+                self.changeRequests = changeRequests
+                self.browser = browser
+            }
+        }
+
+        public var enabled: Bool?
+        public var groups: Groups?
+
+        public init(enabled: Bool? = nil, groups: Groups? = nil) {
+            self.enabled = enabled
+            self.groups = groups
+        }
+    }
+
     public struct Provider: Encodable, Sendable, Equatable {
         public var enabled: Bool?
         public var additionalModels: [DaemonProviderModel]?
@@ -330,6 +377,7 @@ public struct DaemonConfigPatch: Encodable, Sendable, Equatable {
 
     public var relay: Relay?
     public var mcp: MCP?
+    public var tools: Tools?
     public var usage: Usage?
     public var browserTools: BrowserTools?
     public var providers: [String: Provider]?

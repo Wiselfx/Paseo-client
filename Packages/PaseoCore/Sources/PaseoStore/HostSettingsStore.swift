@@ -60,6 +60,10 @@ public final class HostSettingsStore {
     public private(set) var supportsIdleRuntimeCleanup = false
     /// `features.resumeOnStartupSetting`: same for `resumeOnStartup`/`resumePrompt` (v0.14.0).
     public private(set) var supportsResumeOnStartup = false
+    /// `features.daemonToolsConfig` (daemon v0.18.2): the host understands `daemon.tools` and its
+    /// tool groups. Absent hosts keep the legacy `mcp.injectIntoAgents` / `browserTools.enabled`
+    /// switches (upstream 95cc11ab7b).
+    public private(set) var supportsDaemonToolsConfig = false
     /// `features.metadataGenerationInstructions`: only capable daemons keep a host-wide
     /// instructions field. An older daemon drops it on patch, so the editor stays hidden
     /// rather than showing a no-op (COMPAT, daemon v0.18.0).
@@ -1044,6 +1048,7 @@ public final class HostSettingsStore {
         supportsProviderInstallation = info?.hasFeature("providerInstallation") ?? false
         supportsIdleRuntimeCleanup = info?.hasFeature("idleRuntimeCleanupSetting") ?? false
         supportsResumeOnStartup = info?.hasFeature("resumeOnStartupSetting") ?? false
+        supportsDaemonToolsConfig = info?.hasFeature("daemonToolsConfig") ?? false
         supportsMetadataInstructions = info?.hasFeature("metadataGenerationInstructions") ?? false
         supportsConfigReload = info?.hasFeature("daemonConfigReload") ?? false
         terminalsSurviveRestart = info?.hasFeature("terminalsSurviveRestart") ?? false
