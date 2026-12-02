@@ -180,7 +180,8 @@ struct AgentQueueProtocolTests {
         let args = try #require(message["args"] as? [String: Any])
         #expect(args["agentId"] as? String == "agent-1")
         #expect(message["agentId"] == nil, "args are nested; a flat agentId is refused")
-        #expect(message["subscribe"] is [String: Any], "subscribe: {} opens the subscription")
+        let subscribe = message["subscribe"] as? [String: Any]
+        #expect(subscribe != nil, "subscribe: {} opens the subscription")
         let sync = try #require(message["sync"] as? [String: Any])
         #expect(sync["epoch"] as? String == "epoch-1")
         #expect(sync["afterSeq"] as? Int == 2)

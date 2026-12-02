@@ -27,8 +27,8 @@ final class SyntheticDaemonClient: DaemonClient, @unchecked Sendable {
     }
 
     func send<R: PaseoRequest>(_ request: R, timeout: Duration) async throws -> R.Response {
-        if request is AgentQueueSyncRequest, let agentQueue as? R.Response {
-            return agentQueue
+        if request is AgentQueueSyncRequest, let queue = agentQueue as? R.Response {
+            return queue
         }
         if let request = request as? SendAgentMessageRequest, let handler = onSendAgentMessage,
             let typed = handler(request) as? R.Response

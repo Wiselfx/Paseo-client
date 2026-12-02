@@ -67,8 +67,9 @@ final class QueueStackHarnessTests: XCTestCase {
                 controller: controller, focused: .constant(true), sendBehavior: .steer))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
         window.rootViewController = host
-        window.makeKeyAndVisible()
+        window.traitOverrides.horizontalSizeClass = .compact
         host.traitOverrides.horizontalSizeClass = .compact
+        window.makeKeyAndVisible()
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))

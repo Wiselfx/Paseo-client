@@ -275,6 +275,7 @@ public final class AgentQueueStore {
                 queues[agentId] = latest
                 return .withdrawn(response.item ?? row)
             }
+            if let error = response.error, !error.isEmpty { return .failed(error) }
             return .notWithdrawn(reason: response.reason)
         } catch {
             return .failed(paseoStoreErrorText(error))
@@ -306,6 +307,7 @@ public final class AgentQueueStore {
                     agentId: agentId, messageId: messageId,
                     activeTurnBehavior: activeTurnBehavior))
             if response.promoted { return .promoted }
+            if let error = response.error, !error.isEmpty { return .failed(error) }
             return .notPromoted(reason: response.reason)
         } catch {
             return .failed(paseoStoreErrorText(error))

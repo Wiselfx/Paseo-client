@@ -249,7 +249,7 @@ struct AgentQueueStoreTests {
 
         let outcome = await store.withdraw(agentId: "a1", messageId: "m1")
 
-        guard case .withdrawn(let item) = outcome else {
+        guard case .withdrawn(let item)? = outcome else {
             Issue.record("expected a confirmed withdrawal, got \(String(describing: outcome))")
             return
         }
@@ -290,14 +290,14 @@ struct AgentQueueStoreTests {
         client.on(AgentQueueSyncRequest.self) { _ in response }
         await store.activate(agentId: "a1")
         client.on(AgentQueueWithdrawRequest.self) { request in
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(200))
             return AgentQueueWithdrawRequest.Response(
                 requestId: request.requestId, agentId: request.agentId,
                 messageId: request.messageId, withdrawn: true, item: nil, reason: nil, error: nil)
         }
 
         let first = Task { await store.withdraw(agentId: "a1", messageId: "m1") }
-        try await Task.sleep(for: .milliseconds(10))
+        try await Task.sleep(for: .milliseconds(50))
 
         #expect(store.queue(for: "a1").busy.contains("m1"))
         let second = await store.withdraw(agentId: "a1", messageId: "m1")
