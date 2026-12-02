@@ -47,9 +47,14 @@ public enum ConnectionURI {
             return .invalid("Start with tcp://, ws:// or wss://.")
         }
 
-        guard var components = URLComponents(string: trimmed), let host = components.host else {
+        guard var components = URLComponents(string: trimmed), let rawHost = components.host else {
             return .invalid("That doesn't look like a host address.")
         }
+        // `URLComponents` keeps an IPv6 host's brackets on this SDK; the display label and the
+        // saved-host label are the bare address.
+        let host =
+            rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
+            ? String(rawHost.dropFirst().dropLast()) : rawHost
         let displayHost = host
         guard !displayHost.isEmpty else {
             return .invalid("The URI needs a host, e.g. tcp://example.com:6767?ssl=true.")
