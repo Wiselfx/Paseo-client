@@ -29,14 +29,13 @@ struct PluginOverviewMarkdown: View {
             document: .cached(source), theme: theme,
             imageContent: { image in
                 if let url = Self.httpsURL(image.source) {
-                    AnyView(RichRemoteImage(urlString: url.absoluteString, alt: image.alt))
-                } else {
-                    // No local or host image is read; its alt text stands in.
-                    AnyView(
-                        Text(image.alt)
-                            .font(.paseo(.footnote))
-                            .foregroundStyle(Palette.secondaryInk))
+                    return AnyView(RichRemoteImage(urlString: url.absoluteString, alt: image.alt))
                 }
+                // No local or host image is read; its alt text stands in.
+                return AnyView(
+                    Text(image.alt)
+                        .font(.paseo(.footnote))
+                        .foregroundStyle(Palette.secondaryInk))
             },
             onAction: { action in
                 switch action {
