@@ -31,7 +31,7 @@ struct ScheduleHostFilter: View {
                         HostStatusIcon(
                             appearance: entry.appearance,
                             detectedMachineKind: entry.detectedMachineKind,
-                            status: entry.connectionStatus, knockout: Palette.chip)
+                            status: entry.connectionStatus, knockout: Palette.background)
                     }
                     .tag(Optional<String>.some(entry.id))
                 }
