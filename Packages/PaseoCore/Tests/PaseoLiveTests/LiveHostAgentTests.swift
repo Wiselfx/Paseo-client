@@ -54,10 +54,15 @@ extension LiveHostSuite {
                 !store.isRunning
             }
 
+            try await liveHostWait(for: "an assistant reply", timeout: .seconds(15)) {
+                !liveHostAssistantText(store.turns).isEmpty
+            }
+            try await liveHostWait(for: "the completed turn row", timeout: .seconds(15)) {
+                store.turns.contains { $0.phase == .completed }
+            }
             let reply = liveHostAssistantText(store.turns)
             #expect(store.turns.count >= 1, "the conversation reported no turns")
             #expect(!reply.isEmpty, "no assistant text in \(store.turns.count) turns")
-            #expect(store.turns.contains { $0.phase == .completed }, "no turn completed")
 
             let archived = await host.session.agentLifecycle.archive(agentId: agentId)
             #expect(archived, "archive failed: \(host.session.agentLifecycle.actionError ?? "no reason")")
