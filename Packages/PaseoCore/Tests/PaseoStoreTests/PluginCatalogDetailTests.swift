@@ -9,7 +9,8 @@ import Testing
 /// The catalog's cache and in-flight set make that exactly one `plugin.registry.get`.
 @Suite @MainActor
 struct PluginCatalogDetailTests {
-    private static let detailJSON = Data(
+    /// Decoded inside `FakeDaemonClient`'s nonisolated handler, so it must not be actor-isolated.
+    private nonisolated static let detailJSON = Data(
         """
         {
           "requestId": "",
