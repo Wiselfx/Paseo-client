@@ -148,7 +148,11 @@ public enum DirectConnectionInput: Equatable, Sendable {
         guard !address.host.isEmpty else {
             return Form(host: "", port: defaultPort, useTLS: false, password: "")
         }
-        let tls = address.query.first { $0.name == "ssl" }?.value == "true"
+        // This client also accepts the `ws(s)://` form it stores on saved hosts, so the scheme
+        // can select TLS even though upstream's tcp-only form uses `ssl=true`.
+        let secureScheme = uri.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .hasPrefix("wss://")
+        let tls = secureScheme || address.query.first { $0.name == "ssl" }?.value == "true"
         let password = address.query.first { $0.name == "password" }?.value ?? ""
         return Form(
             host: address.host, port: address.port ?? defaultPort, useTLS: tls, password: password)

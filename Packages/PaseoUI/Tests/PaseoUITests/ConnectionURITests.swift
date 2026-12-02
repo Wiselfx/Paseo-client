@@ -209,6 +209,16 @@ struct ConnectionURITests {
         }
     }
 
+    @Test func aStoredSecureWebSocketKeepsTLSWhenSwitchingToForm() {
+        // This client stores `ws(s)://` on saved hosts; the scheme selects TLS in the form.
+        #expect(
+            uri("wss://host:6767/ws").switching(to: .form)
+                == form(host: "host", port: "6767", useTLS: true))
+        #expect(
+            uri("ws://host:6767/ws").switching(to: .form)
+                == form(host: "host", port: "6767"))
+    }
+
     @Test func aPairingLinkCannotSwitchToForm() {
         let relay = uri("relay://relay.paseo.test:443/srv_abc?key=daemon-key&ssl=true")
         #expect(!relay.canSwitchToForm)
