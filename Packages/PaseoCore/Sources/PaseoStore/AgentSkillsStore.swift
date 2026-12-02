@@ -127,6 +127,9 @@ public final class AgentSkillsStore {
     internal func reloadAfterReconnect() async {
         guard supportsSkillManagement, !isWorking, phase != .loading else { return }
         guard loadRequested || phase == .ready || isFailed else { return }
+        // Nothing can be reloaded until the host is back, and waiting here would block the caller
+        // that is about to bring it back. The resync hook runs on `.connected`.
+        guard connection?.isConnected ?? true else { return }
         if let connection, connection.isConnected,
             lastAttemptGeneration == connection.connectedGeneration
         {
