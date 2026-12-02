@@ -33,11 +33,16 @@ struct UsageReportCard: View {
                 onRefresh: onRefresh,
                 now: context.date)
         }
+        // Re-read the clock when the report itself changes: a retry time that appears between
+        // ticks must show its true countdown now, not up to a minute stale (upstream re-reads the
+        // time when ticking starts, 5adfd4961c).
+        .id(report)
     }
 }
 
-/// The card's content for one reading of the clock.
-private struct UsageReportCardBody: View {
+/// The card's content for one reading of the clock. `internal` so the clock test can draw it at
+/// two fixed dates; production only reaches it through `TimelineView`.
+struct UsageReportCardBody: View {
     let report: UsageReportEntry
     let displayAs: UsageDisplayAs
     let pinnedWindowIds: Set<String>
