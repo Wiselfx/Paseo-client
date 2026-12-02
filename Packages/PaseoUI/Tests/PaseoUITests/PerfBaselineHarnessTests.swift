@@ -307,9 +307,12 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let firstFrame = await PerfHarness.firstFrame(probe, since: startedAt)
 
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(60)) {
-                store.phase == .ready && store.turns.count == Self.longTurns
-            }
+            await PerfHarness.waitUntil(
+                timeout: .seconds(60),
+                {
+                    store.phase == .ready && store.turns.count == Self.longTurns
+                }
+            )
         else {
             PerfHarness.tearDown(window)
             throw HarnessError(
@@ -363,9 +366,12 @@ final class PerfBaselineHarnessTests: XCTestCase {
             pageData: pageData)
         let session = try await startSession(client)
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(10)) {
-                session.agents.count == Self.switchAgentCount
-            }
+            await PerfHarness.waitUntil(
+                timeout: .seconds(10),
+                {
+                    session.agents.count == Self.switchAgentCount
+                }
+            )
         else { throw HarnessError(description: "the switch directory never loaded") }
 
         let (window, _) = PerfHarness.makeWindow(AnyView(Palette.background.ignoresSafeArea()))
@@ -391,9 +397,12 @@ final class PerfBaselineHarnessTests: XCTestCase {
             host.view.frame = window.bounds
             window.layoutIfNeeded()
             guard
-                await PerfHarness.waitUntil(timeout: .seconds(20)) {
-                    store.phase == .ready && store.turns.count == Self.switchTurns
-                }
+                await PerfHarness.waitUntil(
+                    timeout: .seconds(20),
+                    {
+                        store.phase == .ready && store.turns.count == Self.switchTurns
+                    }
+                )
             else {
                 PerfHarness.tearDown(window)
                 throw HarnessError(description: "\(agentId) never became ready: \(store.phase)")
@@ -451,11 +460,14 @@ final class PerfBaselineHarnessTests: XCTestCase {
             host: "sb", agents: Self.sidebarAgentCount, workspaces: Self.sidebarWorkspaceCount)
         let session = try await startSession(client)
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(15)) {
-                session.agents.count == Self.sidebarAgentCount
-                    && session.workspaceDirectory.workspaces.count == Self.sidebarWorkspaceCount
-                    && session.workspaceDirectory.hasLoaded
-            }
+            await PerfHarness.waitUntil(
+                timeout: .seconds(15),
+                {
+                    session.agents.count == Self.sidebarAgentCount
+                        && session.workspaceDirectory.workspaces.count == Self.sidebarWorkspaceCount
+                        && session.workspaceDirectory.hasLoaded
+                }
+            )
         else {
             throw HarnessError(
                 description: "the sidebar directory loaded \(session.agents.count) agents / "
@@ -506,11 +518,14 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let (window, _) = PerfHarness.makeWindow(sidebar)
         let firstFrame = await PerfHarness.firstFrame(probe, since: startedAt)
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(10)) {
-                PerfHarness.all(UIScrollView.self, in: window).contains {
-                    $0.contentSize.height > $0.bounds.height + 100
+            await PerfHarness.waitUntil(
+                timeout: .seconds(10),
+                {
+                    PerfHarness.all(UIScrollView.self, in: window).contains {
+                        $0.contentSize.height > $0.bounds.height + 100
+                    }
                 }
-            },
+            ),
             let scrollView = PerfHarness.all(UIScrollView.self, in: window)
                 .max(by: { $0.contentSize.height < $1.contentSize.height })
         else {
@@ -528,65 +543,68 @@ final class PerfBaselineHarnessTests: XCTestCase {
                     workspaceId: "ws-\(index % Self.sidebarWorkspaceCount)",
                     running: index % 3 == 0, index: index)
                 {
-                    client.pushEvent(.agentUpdate(update))
+                        client.pushEvent(.agentUpdate(update))
+                    }
+                    try? await Task.sleep(for: .milliseconds(75))
                 }
-                try? await Task.sleep(for: .milliseconds(75))
             }
-        }
-        let scrollStartedAt = CACurrentMediaTime()
-        let step: CGFloat = 60
-        var offset: CGFloat = 0
-        while offset < maximumOffset {
-            offset = min(offset + step, maximumOffset)
-            scrollView.contentOffset = CGPoint(x: 0, y: offset)
-            try? await Task.sleep(for: .milliseconds(16))
-        }
-        while offset > 0 {
-            offset = max(offset - step, 0)
-            scrollView.contentOffset = CGPoint(x: 0, y: offset)
-            try? await Task.sleep(for: .milliseconds(16))
-        }
-        await updates.value
-        let scrollSeconds = CACurrentMediaTime() - scrollStartedAt
-        try? await Task.sleep(for: .milliseconds(300))
-
-        let stats = probe.stop()
-        let peakMB = memory.stop()
-        let bodies = PerfHarness.drainBodies()
-        PerfHarness.tearDown(window)
-        try? await Task.sleep(for: .milliseconds(300))
-
-        notes.append(
-            "sidebar run \(repetition + 1): \(session.agents.count) agents over \(fleet.hosts.count) hosts, "
-                + "\(session.workspaceDirectory.workspaces.count) workspaces, content "
-                + "\(Int(scrollView.contentSize.height)) pt, viewport "
-                + "\(Int(scrollView.bounds.height)) pt, first frame "
-                + "\(format(firstFrame ?? -1)) ms")
-        return [
-            "firstFrameMs": firstFrame ?? -1,
-            "aggregationUs": aggregationUs,
-            "scrollSeconds": scrollSeconds,
-            "contentHeight": Double(scrollView.contentSize.height),
-            "viewportHeight": Double(scrollView.bounds.height),
-            "agents": session.agents.count,
-            "workspaces": session.workspaceDirectory.workspaces.count,
-            "frames": stats.json,
-            "peakMB": peakMB,
-            "bodies": bodies,
-        ]
-    }
-
-    private func streamRun(_ repetition: Int) async throws -> [String: Any] {
-        _ = PerfHarness.drainBodies()
-        let page = try SyntheticHistory.page(turns: 6, runningTail: true)
-        let client = try makeClient(
-            host: "agent", agents: 1, workspaces: 1, pages: ["agent-1": page])
-        let session = try await startSession(client)
-        let store = session.conversation(for: "agent-1")
-        guard
-            await PerfHarness.waitUntil(timeout: .seconds(10)) {
-                store.phase == .ready && store.turns.count == 6
+            let scrollStartedAt = CACurrentMediaTime()
+            let step: CGFloat = 60
+            var offset: CGFloat = 0
+            while offset < maximumOffset {
+                offset = min(offset + step, maximumOffset)
+                scrollView.contentOffset = CGPoint(x: 0, y: offset)
+                try? await Task.sleep(for: .milliseconds(16))
             }
+            while offset > 0 {
+                offset = max(offset - step, 0)
+                scrollView.contentOffset = CGPoint(x: 0, y: offset)
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            await updates.value
+            let scrollSeconds = CACurrentMediaTime() - scrollStartedAt
+            try? await Task.sleep(for: .milliseconds(300))
+
+            let stats = probe.stop()
+            let peakMB = memory.stop()
+            let bodies = PerfHarness.drainBodies()
+            PerfHarness.tearDown(window)
+            try? await Task.sleep(for: .milliseconds(300))
+
+            notes.append(
+                "sidebar run \(repetition + 1): \(session.agents.count) agents over \(fleet.hosts.count) hosts, "
+                    + "\(session.workspaceDirectory.workspaces.count) workspaces, content "
+                    + "\(Int(scrollView.contentSize.height)) pt, viewport "
+                    + "\(Int(scrollView.bounds.height)) pt, first frame "
+                    + "\(format(firstFrame ?? -1)) ms")
+            return [
+                "firstFrameMs": firstFrame ?? -1,
+                "aggregationUs": aggregationUs,
+                "scrollSeconds": scrollSeconds,
+                "contentHeight": Double(scrollView.contentSize.height),
+                "viewportHeight": Double(scrollView.bounds.height),
+                "agents": session.agents.count,
+                "workspaces": session.workspaceDirectory.workspaces.count,
+                "frames": stats.json,
+                "peakMB": peakMB,
+                "bodies": bodies,
+            ]
+        }
+
+        private func streamRun(_ repetition: Int) async throws -> [String: Any] {
+            _ = PerfHarness.drainBodies()
+            let page = try SyntheticHistory.page(turns: 6, runningTail: true)
+            let client = try makeClient(
+                host: "agent", agents: 1, workspaces: 1, pages: ["agent-1": page])
+            let session = try await startSession(client)
+            let store = session.conversation(for: "agent-1")
+            guard
+                await PerfHarness.waitUntil(
+                    timeout: .seconds(10),
+                    {
+                    store.phase == .ready && store.turns.count == 6
+                }
+            )
         else { throw HarnessError(description: "the streaming store never became ready") }
 
         let (window, _) = PerfHarness.makeWindow(ChatScreen(session: session, store: store))
@@ -723,10 +741,13 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let (window, _) = PerfHarness.makeWindow(
             HarnessTerminalStageScreen(store: store, selection: selection, terminalIds: ["t1"]))
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(10)) {
-                client.slot(for: "t1") != nil
-                    && PerfHarness.find(PaseoTerminalSurface.self, in: window) != nil
-            },
+            await PerfHarness.waitUntil(
+                timeout: .seconds(10),
+                {
+                    client.slot(for: "t1") != nil
+                        && PerfHarness.find(PaseoTerminalSurface.self, in: window) != nil
+                }
+            ),
             let slot = client.slot(for: "t1"),
             let surface = PerfHarness.find(PaseoTerminalSurface.self, in: window)
         else {
@@ -821,18 +842,24 @@ final class PerfBaselineHarnessTests: XCTestCase {
         let session = try await startSession(client)
         let store = session.conversation(for: "comp-0")
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(10)) {
-                store.phase == .ready
-            }
+            await PerfHarness.waitUntil(
+                timeout: .seconds(10),
+                {
+                    store.phase == .ready
+                }
+            )
         else { throw HarnessError(description: "the composer conversation never became ready") }
         let draft = longDraft()
         store.draft = draft
 
         let (window, _) = PerfHarness.makeWindow(ChatScreen(session: session, store: store))
         guard
-            await PerfHarness.waitUntil(timeout: .seconds(10)) {
-                PerfHarness.find(ComposerUITextView.self, in: window) != nil
-            },
+            await PerfHarness.waitUntil(
+                timeout: .seconds(10),
+                {
+                    PerfHarness.find(ComposerUITextView.self, in: window) != nil
+                }
+            ),
             let textView = PerfHarness.find(ComposerUITextView.self, in: window)
         else {
             PerfHarness.tearDown(window)
