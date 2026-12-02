@@ -27,10 +27,15 @@ struct ConnectedClientsCard: View {
     private struct LoadKey: Equatable {
         let active: Bool
         let online: Bool
+        /// Learned from `server_info`; the first frame renders before it arrives.
+        let supported: Bool
+        let canView: Bool
     }
 
     private var loadKey: LoadKey {
-        LoadKey(active: scenePhase == .active, online: isOnline)
+        LoadKey(
+            active: scenePhase == .active, online: isOnline,
+            supported: store.isSupported, canView: store.canViewClients)
     }
 
     var body: some View {
