@@ -11,7 +11,7 @@ import UIKit
 struct FileLinkProseRenderTests {
     private func height<V: View>(_ view: V, typeSize: DynamicTypeSize) -> CGFloat {
         UIHostingController(rootView: view.environment(\.dynamicTypeSize, typeSize))
-            .sizeThatFits(in: CGSize(width: 320, height: .greatestFiniteMagnitude))
+            .sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
             .height
     }
 

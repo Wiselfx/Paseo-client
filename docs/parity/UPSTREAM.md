@@ -73,10 +73,11 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
   Follow-up: route `MarkdownTableCell` through `FileLinkMenuModel` once the cell can select a
   single file target.
 - `d131b54230` (warm plugin overview): the listing page puts Details above the overview. This is
-  an owner decision, not part of the upstream change: a README can be many screens tall, so no
-  fixed placeholder can hold its slot, and growth below Details cannot move what the reader is
-  looking at. The loaded overview keeps its floor so a short README does not shrink the page's
-  end. The "Overview" headers that had been added to the error and loading placeholders are gone.
+  a lane decision, pending owner confirmation, not part of the upstream change: a README can be
+  many screens tall, so no fixed placeholder can hold its slot, and growth below Details cannot
+  move what the reader is looking at. The loaded overview keeps its floor so a short README does
+  not shrink the page's end. The "Overview" headers that had been added to the error and loading
+  placeholders are gone.
 
 ## Archive
 
