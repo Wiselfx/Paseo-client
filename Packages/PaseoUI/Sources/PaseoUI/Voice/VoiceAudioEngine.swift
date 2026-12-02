@@ -684,7 +684,9 @@ final class VoiceAudioEngine {
     /// stopped must not consume the window. Capture start never arms it (upstream does not
     /// discard at capture start either).
     private func armInputWarmupIfNeeded() {
-        guard isCapturing, !hasArmedReplyWarmup else { return }
+        guard isCapturing, !hasArmedReplyWarmup,
+            VoiceWarmupPolicy.shouldArm(on: .firstReplyChunk)
+        else { return }
         hasArmedReplyWarmup = true
         VoiceLog.log.info(
             "capture: AEC warm-up window armed by the first reply — dropping mic for \(VoiceCapturePipeline.warmupDiscardSeconds) s")

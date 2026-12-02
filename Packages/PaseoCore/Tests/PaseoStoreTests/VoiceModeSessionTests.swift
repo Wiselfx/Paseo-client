@@ -328,7 +328,7 @@ struct VoiceModeSessionTests {
         client.onSend(SetVoiceModeRequest.self) { request in
             if request.enabled {
                 // Hold the enable response until the test's stop() has run.
-                try? await Task.sleep(for: .milliseconds(80))
+                try? await Task.sleep(for: .milliseconds(500))
             }
             return try! JSONDecoder().decode(
                 SetVoiceModeRequest.Response.self,

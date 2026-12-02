@@ -118,7 +118,7 @@ final class VoiceCheck {
         pipeline?.flushPending()
         stats = pipeline?.statsSnapshot() ?? VoiceCapturePipeline.Stats()
         relay?.finish()
-        _ = await pump?.value
+        if let pump { await pump.value }
         let hadHost = hostConnected
 
         var transcript: String?

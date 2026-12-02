@@ -187,6 +187,7 @@ final class VoiceCaptureFixtureTests: XCTestCase {
                                  "capture start must not hold audio")
         XCTAssertEqual(Double(live.samples.count), Double(Self.fixtureSamples),
                        accuracy: Double(Self.fixtureSamples) * 0.005)
+        XCTAssertEqual(live.stats.discardedSeconds, 0, "capture start discards nothing")
 
         // Reply window armed at 1.0 s for 2.0 s: exactly that speech is missing.
         clock.set(0)
