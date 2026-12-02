@@ -113,13 +113,29 @@ struct ConnectedClientsStoreTests {
     @Test func anAccessDeniedErrorBecomesThePermissionState() async throws {
         let client = FakeDaemonClient()
         client.on(DaemonClientsListRequest.self) { _ in
-            throw ConnectionError.protocolViolation("permission denied: access.manage required")
+            // The daemon's `rpc_error` shape for a missing `access.manage`.
+            throw ConnectionError.protocolViolation(
+                "access_denied: Session is not authorized for daemon.clients.list.request")
         }
         let store = ConnectedClientsStore(client: client)
         store.update(serverInfo: try serverInfo(features: ["connectedClients": true]))
 
         await store.load()
         #expect(store.phase == .permissionRequired)
+    }
+
+    @Test func aTransportFailureThatMentionsAccessIsNotADenial() async throws {
+        let client = FakeDaemonClient()
+        client.on(DaemonClientsListRequest.self) { _ in
+            throw ConnectionError.transport("Cannot access socket")
+        }
+        let store = ConnectedClientsStore(client: client)
+        store.update(serverInfo: try serverInfo(features: ["connectedClients": true]))
+
+        await store.load()
+        if case .failed = store.phase {} else {
+            Issue.record("expected .failed, got \(store.phase)")
+        }
     }
 
     // MARK: Scope summary and duration (scope-summary.ts)
@@ -132,6 +148,12 @@ struct ConnectedClientsStoreTests {
         #expect(
             ConnectedClientsFormat.summarize([.hubExecute, .workspaceRead]) == .count(2))
         #expect(ConnectedClientsFormat.summarize([]) == .count(0))
+        // A newer daemon's unknown scope is not one of the nine known permissions: eight known
+        // plus one unknown must not read as full access.
+        #expect(
+            ConnectedClientsFormat.summarize(
+                Array(DaemonPermission.all.dropLast()) + [.unknown("future.scope")])
+                == .count(9))
 
         #expect(ConnectedClientsFormat.scopeLabel(.full) == "Full access")
         #expect(ConnectedClientsFormat.scopeLabel(.readOnly) == "Read-only")

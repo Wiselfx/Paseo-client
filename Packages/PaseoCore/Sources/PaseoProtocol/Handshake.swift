@@ -134,14 +134,16 @@ public struct Hello: Encodable, Sendable {
         public var token: String?
     }
 
+    /// - Parameter clientName: the device name shown in another client's connected-clients card
+    ///   (upstream sends `Constants.deviceName` as `clientInfo.name`).
     public init(
         clientId: String, appVersion: String?, credential: Credential?,
-        clientInfo: HelloClientInfo? = HelloClientInfo(platform: "ios"),
+        clientInfo: HelloClientInfo? = nil, clientName: String? = nil,
         capabilities: [String: Bool] = ClientCapabilities.implemented
     ) {
         self.clientId = clientId
         self.appVersion = Self.wireAppVersion(appVersion)
-        self.clientInfo = clientInfo
+        self.clientInfo = clientInfo ?? HelloClientInfo(name: clientName, platform: "ios")
         self.capabilities = capabilities
         switch credential {
         case .password(let p): auth = Auth(kind: "password", password: p)

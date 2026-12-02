@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PaseoStore
 import PaseoUI
+import UIKit
 import WidgetKit
 
 /// App-level state: which daemon, how to log in, and the live session once connected.
@@ -97,6 +98,12 @@ final class AppModel {
     /// when it resumes, even if its task could not be cancelled while awaiting the handshake.
     private var connectionGeneration = 0
     private let clientId: String
+    /// The device name another client's connected-clients card shows for this one (upstream sends
+    /// `Constants.deviceName` in `hello.clientInfo.name`).
+    private var deviceName: String? {
+        let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
     /// The saved-host entry this session is connected to (nil in legacy flows until a connect
     /// succeeds).
     private var currentHostID: UUID?
@@ -378,7 +385,8 @@ final class AppModel {
             directoryWatch?.cancel()
         }
         let connection = DaemonConnection(
-            endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion)
+            endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion,
+            clientName: deviceName)
         do {
             let serverInfo = try await connection.connect()
             // Before the upsert rewrites ids (a direct row can merge into its relay row), close
@@ -626,7 +634,8 @@ final class AppModel {
                 credential: savedPassword.isEmpty ? nil : Credential.password(savedPassword))
         }
         let connection = DaemonConnection(
-            endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion)
+            endpoint: endpoint, clientId: clientId, appVersion: Self.appVersion,
+            clientName: deviceName)
         do {
             _ = try await connection.connect()
         } catch {
@@ -960,7 +969,8 @@ final class AppModel {
             return
         }
         let connection = DaemonConnection(
-            endpoint: prepared.endpoint, clientId: clientId, appVersion: Self.appVersion)
+            endpoint: prepared.endpoint, clientId: clientId, appVersion: Self.appVersion,
+            clientName: deviceName)
         do {
             let serverInfo = try await connection.connect()
             // The await is the race window: the user may have disconnected, removed the host,

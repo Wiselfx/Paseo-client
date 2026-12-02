@@ -5,21 +5,6 @@ import PaseoProtocol
 // `packages/app/src/devices/scope-summary.ts` and the label helpers in
 // `connected-devices-view.tsx` (914143e8b0).
 
-/// How many permissions a session holds, as the pill reads it.
-public enum ConnectedPermissionSummary: Sendable, Hashable {
-    case full
-    case readOnly
-    case count(Int)
-}
-
-/// How long a session has been connected.
-public enum ConnectedDuration: Sendable, Hashable {
-    case justNow
-    case minutes(Int)
-    case hours(Int)
-    case days(Int)
-}
-
 public enum ConnectedClientsFormat {
     private static let readOnlyPermissions: Set<String> = ["daemon.read", "workspace.read"]
 
@@ -28,9 +13,14 @@ public enum ConnectedClientsFormat {
     public static func summarize(_ permissions: [DaemonPermission])
         -> ConnectedPermissionSummary
     {
-        let unique = Set(permissions.map(\.wireValue))
-        if unique.count >= DaemonPermission.all.count { return .full }
-        if !unique.isEmpty && unique.isSubset(of: readOnlyPermissions) { return .readOnly }
+        let unique = Set(permissions)
+        // A newer daemon's unknown scope must not stand in for a permission this build knows:
+        // eight known permissions plus one unknown is not full access.
+        if Set(DaemonPermission.all).isSubset(of: unique) { return .full }
+        let wireValues = Set(unique.map(\.wireValue))
+        if !wireValues.isEmpty && wireValues.isSubset(of: readOnlyPermissions) {
+            return .readOnly
+        }
         return .count(unique.count)
     }
 

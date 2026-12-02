@@ -76,6 +76,15 @@ struct DaemonClientsWireTests {
         #expect(name.count == 128)
     }
 
+    @Test func helloCarriesTheDeviceName() throws {
+        let hello = Hello(
+            clientId: "c", appVersion: "1.0.0", credential: nil, clientName: "Alex's iPhone")
+        let value = try JSONDecoder().decode(
+            JSONValue.self, from: JSONEncoder().encode(hello))
+        #expect(value["clientInfo"]?["platform"] == .string("ios"))
+        #expect(value["clientInfo"]?["name"] == .string("Alex's iPhone"))
+    }
+
     @Test func helloDefaultsToIOSClientInfo() throws {
         let hello = Hello(clientId: "c", appVersion: "1.0.0", credential: nil)
         let value = try JSONDecoder().decode(

@@ -90,7 +90,11 @@ public final class ConnectedClientsStore {
             apply(response.sessions)
             phase = .ready
         } catch {
-            if Self.isAccessDenied(error) {
+            if error is CancellationError || Task.isCancelled {
+                // The card went away or its connection key changed mid-load; the next trigger
+                // must be able to ask again instead of showing an error the user never caused.
+                phase = .idle
+            } else if Self.isAccessDenied(error) {
                 phase = .permissionRequired
             } else {
                 phase = .failed(hostConnectedClientsErrorText(error))
@@ -126,9 +130,18 @@ public final class ConnectedClientsStore {
         if sessions != next { sessions = next }
     }
 
+    /// The daemon refuses a request without `access.manage` with `rpc_error` carrying
+    /// `code: "access_denied"` and the sentence "Session is not authorized for
+    /// daemon.clients.list.request" (`session.ts`). Only those known shapes count: a transport
+    /// failure that merely mentions access (e.g. "Cannot access socket") is an ordinary error.
     private static func isAccessDenied(_ error: Error) -> Bool {
-        let text = String(describing: error).lowercased()
-        return text.contains("access") || text.contains("permission") || text.contains("forbidden")
+        guard let connectionError = error as? ConnectionError,
+            case .protocolViolation(let message) = connectionError
+        else { return false }
+        let text = message.lowercased()
+        return text.contains("access_denied")
+            || text.contains("permission_denied")
+            || text.contains("not authorized for daemon.clients.list.request")
     }
 }
 
