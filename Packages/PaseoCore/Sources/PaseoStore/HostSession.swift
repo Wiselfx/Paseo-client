@@ -1166,7 +1166,7 @@ public final class ConversationStore: Identifiable {
         // plain path below is the fallback when no different provider is staged.
         if await sendStagedProviderSwitch(
             text: trimmed, images: [], attachments: [], clientId: clientId,
-            restoringDraftOnFailure: true)
+            restoringDraftOnFailure: true) != nil
         {
             return
         }
@@ -1207,8 +1207,9 @@ public final class ConversationStore: Identifiable {
         }
     }
 
-    /// Sends a prompt through a staged provider switch. Returns true when a switch was staged and
-    /// handled (accepted, rejected or failed); false to let the caller use `send_agent_message`.
+    /// Sends a prompt through a staged provider switch. Returns nil when no switch is staged (the
+    /// caller then uses `send_agent_message`), true when the daemon accepted it, and false when it
+    /// was staged but rejected or failed (both rows are rolled back).
     ///
     /// The optimistic rows are the switch marker and the user bubble, in that order. Acceptance
     /// applies the returned snapshot and clears the staged draft; rejection rolls both rows back
@@ -1216,10 +1217,10 @@ public final class ConversationStore: Identifiable {
     internal func sendStagedProviderSwitch(
         text trimmed: String, images: [ImageAttachment], attachments: [AgentAttachment],
         clientId: String, restoringDraftOnFailure: Bool
-    ) async -> Bool {
+    ) async -> Bool? {
         guard let staged = providerSwitch.effective(for: agentId, liveProvider: agent?.provider),
             let client
-        else { return false }
+        else { return nil }
 
         let fromProvider = agent?.provider ?? staged.provider
         let fromModel = agent?.model
@@ -1250,13 +1251,13 @@ public final class ConversationStore: Identifiable {
                     if let snapshot = response.agent { applyAgent(snapshot) }
                     providerSwitch.settle(staged, for: agentId)
                     actionError = nil
-                } else {
-                    // The draft stays staged so the next send retries the same switch.
-                    rollBackSend(
-                        clientId: clientId, text: trimmed,
-                        error: response.error ?? "The daemon rejected the provider switch.",
-                        restoringDraft: restoringDraftOnFailure)
+                    return true
                 }
+                // The draft stays staged so the next send retries the same switch.
+                rollBackSend(
+                    clientId: clientId, text: trimmed,
+                    error: response.error ?? "The daemon rejected the provider switch.",
+                    restoringDraft: restoringDraftOnFailure)
             } catch {
                 if (error as? ConnectionError)?.outcomeUnknown == true {
                     markSendOutcomeUnknown(error: error)
@@ -1271,7 +1272,7 @@ public final class ConversationStore: Identifiable {
                 clientId: clientId, text: trimmed, error: errorText(error),
                 restoringDraft: restoringDraftOnFailure)
         }
-        return true
+        return false
     }
 
     /// Stops the running turn (`CancelAgentRequest`).

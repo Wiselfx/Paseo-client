@@ -31,11 +31,11 @@ extension ConversationStore {
         let clientId = clientId ?? UUID().uuidString
         // A staged provider switch routes the prompt (and its images/attachments) through
         // `agent.provider.switch.request`; the plain send below is the no-switch fallback.
-        if await sendStagedProviderSwitch(
+        if let accepted = await sendStagedProviderSwitch(
             text: trimmed, images: images, attachments: attachments, clientId: clientId,
             restoringDraftOnFailure: restoringDraftOnFailure)
         {
-            return clientId
+            return accepted ? clientId : nil
         }
         showPendingSend(
             text: trimmed, clientId: clientId, timestamp: Self.nowTimestamp())

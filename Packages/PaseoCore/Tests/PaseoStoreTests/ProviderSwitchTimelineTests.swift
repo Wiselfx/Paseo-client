@@ -63,7 +63,7 @@ import Testing
         // The marker is a notice segment, not a user/prose message.
         let turns = TurnBuilder.turns(from: state.rows, activeTurnId: nil)
         #expect(turns.count == 2)
-        guard case .notice(let markerRow) = turns[1].segments.first else {
+        guard case .notice(let markerRow)? = turns[1].segments.first else {
             Issue.record("expected the marker as the second turn's first notice")
             return
         }
@@ -82,15 +82,16 @@ import Testing
         """
         var state = TimelineState()
         state.applyPage(try page(entries: entries, nextSeq: 3))
-        #expect(state.applyStream(try stream(seq: 3, item: switchItem, turnId: "t2")) == .applied)
+        let markerPayload = try stream(seq: 3, item: switchItem, turnId: "t2")
+        #expect(state.applyStream(markerPayload) == .applied)
 
         #expect(state.rows.map(\.seqStart) == [1, 2, 3])
-        guard case .providerSwitch = state.rows.last?.item else {
+        guard case .providerSwitch? = state.rows.last?.item else {
             Issue.record("expected the live marker at the tail")
             return
         }
         let turns = TurnBuilder.turns(from: state.rows, activeTurnId: nil)
-        guard case .notice(let markerRow) = turns.last?.segments.last else {
+        guard case .notice(let markerRow)? = turns.last?.segments.last else {
             Issue.record("expected the marker as the last notice")
             return
         }
@@ -114,7 +115,8 @@ import Testing
         #expect(state.rows[0].isPending)
         #expect(state.rows[1].id == "local:msg-1")
 
-        #expect(state.applyStream(try stream(seq: 1, item: switchItem, turnId: "t2")) == .applied)
+        let committed = try stream(seq: 1, item: switchItem, turnId: "t2")
+        #expect(state.applyStream(committed) == .applied)
         #expect(state.rows.count == 2, "the committed marker replaces the pending one in place")
         #expect(state.rows[0].id == "switch:msg-1", "the mounted row keeps its identity")
         #expect(!state.rows[0].isPending)

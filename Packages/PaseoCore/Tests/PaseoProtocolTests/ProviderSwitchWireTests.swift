@@ -120,7 +120,7 @@ import Testing
         let model = try messageJSON(
             SetAgentModelRequest(agentId: "a", modelId: nil, expectedProvider: "claude"))
         #expect(model["expectedProvider"] as? String == "claude")
-        #expect(model["modelId"] is NSNull, "the nullable model key stays present")
+        #expect(model["modelId"] as? NSNull != nil, "the nullable model key stays present")
 
         let thinking = try messageJSON(
             SetAgentThinkingRequest(agentId: "a", thinkingOptionId: "high", expectedProvider: "codex"))

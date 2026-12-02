@@ -34,7 +34,8 @@ struct ProviderSwitchStoreTests {
           "model": \(modelJSON),
           "createdAt": "2026-11-01T00:00:00.000Z", "updatedAt": "\(updatedAt)",
           "status": "idle", "activeTurn": null, "currentModeId": "build",
-          "availableModes": [], "pendingPermissions": [], "labels": {}
+          "availableModes": [], "pendingPermissions": [], "labels": {},
+          "features": [{"type":"toggle","id":"fast_mode","label":"Fast","value":false}]
         }
         """
         return try JSONDecoder().decode(AgentSnapshot.self, from: Data(json.utf8))
@@ -202,14 +203,17 @@ struct ProviderSwitchStoreTests {
         client.on(SetAgentModeRequest.self) { _ in try Self.actionResponse() }
         client.on(SetAgentModelRequest.self) { _ in try Self.actionResponse() }
         client.on(SetAgentThinkingRequest.self) { _ in try Self.actionResponse() }
+        client.on(SetAgentFeatureRequest.self) { _ in try Self.actionResponse() }
 
         await store.setMode("plan")
         await store.setModel("claude-sonnet-4")
         await store.setThinking("high")
+        await store.setFeatureToggle(featureId: "fast_mode", value: true)
 
         #expect(client.requests(SetAgentModeRequest.self).last?.expectedProvider == "claude")
         #expect(client.requests(SetAgentModelRequest.self).last?.expectedProvider == "claude")
         #expect(client.requests(SetAgentThinkingRequest.self).last?.expectedProvider == "claude")
+        #expect(client.requests(SetAgentFeatureRequest.self).last?.expectedProvider == "claude")
 
         let (legacy, legacyClient) = makeStore(
             try snapshot(provider: "claude"),
