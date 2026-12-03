@@ -16,6 +16,8 @@ struct WorkspaceDiffSplitCellView: View {
     let onAction: (DiffLineAction, LineAnchor?) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    /// Matches `WorkspaceDiffLineRow`: the sign column follows the code ramp.
+    @ScaledMetric(relativeTo: .footnote) private var signWidth: CGFloat = 13
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -23,11 +25,11 @@ struct WorkspaceDiffSplitCellView: View {
                 .font(.paseo(.codeCaption))
                 .foregroundStyle(Palette.tertiaryInk)
                 .frame(width: gutterWidth, alignment: .trailing)
-                .padding(.trailing, 4)
+                .padding(.trailing, Space.xs)
             Text(sign)
                 .font(.paseo(.code))
                 .foregroundStyle(DiffRowStyle.signTint(kind))
-                .frame(width: 13, alignment: .leading)
+                .frame(width: signWidth, alignment: .leading)
             content
                 .font(.paseo(.code))
                 .lineLimit(wrap ? nil : 1)
@@ -46,6 +48,10 @@ struct WorkspaceDiffSplitCellView: View {
                 ? Palette.warning.opacity(0.16) : DiffRowStyle.rowFill(kind))
         .contentShape(.rect)
         .onTapGesture {
+            guard let anchor = cell?.anchor else { return }
+            onAction(.tap, anchor)
+        }
+        .accessibilityAction(.default) {
             guard let anchor = cell?.anchor else { return }
             onAction(.tap, anchor)
         }

@@ -116,8 +116,21 @@ struct DiffSplitModelTests {
         #expect(prefix.reduce(0) { $0 + $1.sourceLineCount } == 40)
     }
 
-    // MARK: Helpers
+    @Test func gutterIsSizedFromTheMeasuredCaptionAdvance() throws {
+        // Two-digit line numbers: the gutter is digits * caption advance plus the x-small gap,
+        // not a fixed 8 pt per digit, so it follows the text at accessibility sizes.
+        let file = try makeFile([
+            ("header", "@@ -10,1 +10,1 @@"),
+            ("context", "same line"),
+        ])
+        let render = DiffModel.render(
+            file: file, hideWhitespace: false, unitWidth: 10, captionAdvance: 6, layout: .split)
+        #expect(render.gutterWidth == 2 * 6 + Space.xs)
+        // Two chars of slack over the widest line survive in the column width.
+        #expect(render.splitLeftWidth >= render.gutterWidth)
+    }
 
+    // MARK: Helpers
     /// A one-hunk file decoded through the production response type, so the test never depends
     /// on memberwise inits that live outside the module.
     private func makeFile(

@@ -329,12 +329,8 @@ struct WorkspaceFileViewer: View {
 
     /// Back or Cancel while the buffer has unsaved edits asks first.
     private func requestExit(_ action: ExitAction) {
-        if isDirty {
-            pendingExit = action
-        } else {
-            pendingExit = action
-            performExit()
-        }
+        pendingExit = action
+        if !isDirty { performExit() }
     }
 
     private func performExit() {
@@ -402,6 +398,7 @@ struct WorkspaceFileViewer: View {
 
     /// The user chose Overwrite: save with the current on-disk version as the expectation.
     private func overwriteForConflict() async {
+        guard !isSaving else { return }
         guard !conflictModifiedAt.isEmpty else {
             saveFailure = "The host didn't report the file's current version. Reload to see the latest, then re-apply your edits."
             return

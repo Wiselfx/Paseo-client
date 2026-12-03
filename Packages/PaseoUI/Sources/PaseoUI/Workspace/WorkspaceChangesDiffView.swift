@@ -28,6 +28,9 @@ struct WorkspaceChangesDiffView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.toast) private var toast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The diff's widths are measured at this size and rebuilt when either scale changes.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.codeSizeStep) private var codeSizeStep
 
     @State private var confirmDiscard = false
     @State private var discardError: String?
@@ -126,6 +129,8 @@ struct WorkspaceChangesDiffView: View {
             .padding(.trailing, Space.lg)
             .padding(.bottom, Space.md)
             .transition(reduceMotion ? .identity : .opacity)
+            .animation(
+                Motion.fade.resolved(reduceMotion: reduceMotion), value: selectionAnchor != nil)
         }
     }
 
@@ -153,10 +158,8 @@ struct WorkspaceChangesDiffView: View {
 
     private func handleRowTap(_ anchor: LineAnchor?) {
         guard reviewEnabled, let anchor, selectionAnchor != nil else { return }
-        guard anchor.side == selectionAnchor?.side else {
-            Haptics.failure()
-            return
-        }
+        // Tapping a line on the other side of the selection is a no-op, not a failure to buzz.
+        guard anchor.side == selectionAnchor?.side else { return }
         selectionEnd = anchor
         Haptics.selection()
     }
@@ -219,10 +222,10 @@ struct WorkspaceChangesDiffView: View {
                 chooseFile(chosen)
             }
         }
-        .task(id: diffKey) {
-            await build(diffKey)
+        .task(id: renderKey) {
+            await build(renderKey)
         }
-        .navigationTitle((activeFile.path as NSString).lastPathComponent)
+        .navigationTitle(URL(filePath: activeFile.path).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if showsJumpToFile {
@@ -269,15 +272,19 @@ struct WorkspaceChangesDiffView: View {
         }
         .paseoFeedback(.selection, trigger: selectionAnchor) { _, new in new != nil }
         .paseoFeedback(.selection, trigger: splitLayout)
-        .paseoFeedback(.selection, trigger: expandedLongHunks)
-        .paseoFeedback(.selection, trigger: collapsedHunks)
-        .paseoFeedback(.selection, trigger: expandedHunks)
     }
 
     // MARK: Build
 
     /// Everything that changes the rendered rows. The file carries no revision, so a cheap
-    /// content signature stands in for one.
+    /// content signature stands in for one. The text scale is part of the key: the built widths
+    /// are measured from it, so a Dynamic Type or Code size change must rebuild them.
+    private struct RenderKey: Hashable {
+        let diffKey: DiffKey
+        let dynamicTypeSize: DynamicTypeSize
+        let codeSizeStep: Int
+    }
+
     private var diffKey: DiffKey {
         let file = activeFile
         let signature = file.hunks
@@ -291,35 +298,80 @@ struct WorkspaceChangesDiffView: View {
             codeFontFamily: ClaudeCodeFont.sanitized(storedCodeFont) ?? "")
     }
 
-    private func build(_ key: DiffKey) async {
+    private var renderKey: RenderKey {
+        RenderKey(diffKey: diffKey, dynamicTypeSize: dynamicTypeSize, codeSizeStep: codeSizeStep)
+    }
+
+    private func build(_ key: RenderKey) async {
         let file = self.activeFile
         let hide = self.hideWhitespace
-        let unitWidth = Self.characterWidth()
+        let advances = Self.advances(
+            dynamicTypeSize: key.dynamicTypeSize, codeSizeStep: key.codeSizeStep)
         let lineCount = file.hunks.reduce(0) { $0 + $1.lines.count }
         let built: DiffRender
         if lineCount > 500 {
             built = await DiffModel.renderOffMain(
-                file: file, hideWhitespace: hide, unitWidth: unitWidth, layout: key.layout)
+                file: file, hideWhitespace: hide, unitWidth: advances.code,
+                captionAdvance: advances.caption, layout: key.diffKey.layout)
         } else {
             built = DiffModel.render(
-                file: file, hideWhitespace: hide, unitWidth: unitWidth, layout: key.layout)
+                file: file, hideWhitespace: hide, unitWidth: advances.code,
+                captionAdvance: advances.caption, layout: key.diffKey.layout)
         }
-        guard !Task.isCancelled, diffKey == key else { return }
+        guard !Task.isCancelled, renderKey == key else { return }
         render = built
     }
 
-    /// The mono advance width, measured once on the main actor (UIKit fonts never cross into the
-    /// off-main build).
-    private static func characterWidth() -> CGFloat {
-        // The measured advance must match the face the code roles draw with. Code text is
-        // absolute: Interface size scales only the interface ramp, Code size shifts it through
-        // `.codeTypeScale()`, and Code font can replace the system mono family.
-        let size = TextRole.code.size
+    /// The mono advances for the `.code` and `.codeCaption` roles at the effective content size.
+    /// Code text is absolute from Interface size but still scales with Dynamic Type; the container
+    /// `.codeTypeScale()` shifts the size by the Code step. Measured once on the main actor
+    /// (UIKit fonts never cross into the off-main build).
+    private static func advances(
+        dynamicTypeSize: DynamicTypeSize, codeSizeStep: Int
+    ) -> (code: CGFloat, caption: CGFloat) {
+        let category = uiContentSizeCategory(
+            for: dynamicTypeSize.shifted(by: codeSizeStep))
+        let traits = UITraitCollection(preferredContentSizeCategory: category)
         let family = ClaudeCodeFont.current()
-        let custom: UIFont? = family.isEmpty ? nil : UIFont(name: family, size: size)
-        let font =
-            custom ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        return ("M" as NSString).size(withAttributes: [.font: font]).width
+
+        func advance(_ role: TextRole, relativeTo style: UIFont.TextStyle) -> CGFloat {
+            let size = role.size
+            let base: UIFont
+            if !family.isEmpty, let custom = UIFont(name: family, size: size) {
+                base = custom
+            } else {
+                base = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+            }
+            let scaled = UIFontMetrics(forTextStyle: style)
+                .scaledFont(for: base, compatibleWith: traits)
+            return ("M" as NSString).size(withAttributes: [.font: scaled]).width
+        }
+        return (
+            advance(.code, relativeTo: .footnote),
+            advance(.codeCaption, relativeTo: .caption2)
+        )
+    }
+
+    /// SwiftUI's `DynamicTypeSize` has no public `UIContentSizeCategory`; `UIFontMetrics` needs
+    /// one. The ladder maps one-to-one from `.xSmall`/`.extraSmall` through the accessibility sizes.
+    private static func uiContentSizeCategory(
+        for size: DynamicTypeSize
+    ) -> UIContentSizeCategory {
+        switch size {
+        case .xSmall: return .extraSmall
+        case .small: return .small
+        case .medium: return .medium
+        case .large: return .large
+        case .xLarge: return .extraLarge
+        case .xxLarge: return .extraExtraLarge
+        case .xxxLarge: return .extraExtraExtraLarge
+        case .accessibility1: return .accessibilityMedium
+        case .accessibility2: return .accessibilityLarge
+        case .accessibility3: return .accessibilityExtraLarge
+        case .accessibility4: return .accessibilityExtraExtraLarge
+        case .accessibility5: return .accessibilityExtraExtraExtraLarge
+        @unknown default: return .large
+        }
     }
 
     // MARK: Review comment sheet
@@ -349,7 +401,7 @@ struct WorkspaceChangesDiffView: View {
     }
 
     private func targetLabel(_ target: CommentSheetTarget) -> String {
-        let fileName = (activeFile.path as NSString).lastPathComponent
+        let fileName = URL(filePath: activeFile.path).lastPathComponent
         switch target {
         case .new(let anchor):
             if let range = selectionLineRange, selectionAnchor?.side == anchor.side {
@@ -387,10 +439,28 @@ struct WorkspaceChangesDiffView: View {
 
     private func deleteComment(_ target: CommentSheetTarget) {
         if case .edit(let draft) = target {
-            WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
-            Haptics.light()
+            deleteDraft(draft)
         }
         commentTarget = nil
+    }
+
+    /// One delete path for the card and the sheet: remove the typed comment, buzz once, and offer
+    /// a 4 s undo that recreates it with the same fields. Restoring makes a new id, so an open
+    /// editor for the deleted draft closes.
+    private func deleteDraft(_ draft: WorkspaceReviewDraftComment) {
+        guard WorkspaceReviewDrafts.shared.comments(for: reviewKey).contains(where: {
+            $0.id == draft.id
+        }) else { return }
+        if case .edit(let editing)? = commentTarget, editing.id == draft.id {
+            commentTarget = nil
+        }
+        WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
+        Haptics.light()
+        toast?.show("Comment deleted", undo: {
+            WorkspaceReviewDrafts.shared.add(
+                key: reviewKey, filePath: draft.filePath, side: draft.side,
+                startLine: draft.startLine, endLine: draft.endLine, body: draft.body)
+        })
     }
 
     // MARK: Body
@@ -541,12 +611,12 @@ struct WorkspaceChangesDiffView: View {
                             ) { action in
                                 handle(action, at: row.anchor)
                             }
+                            .equatable()
                             ForEach(row.anchor.flatMap { drafts[$0] } ?? []) { draft in
                                 DiffDraftCard(draft: draft) {
                                     commentTarget = .edit(draft)
                                 } onDelete: {
-                                    WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
-                                    Haptics.light()
+                                    deleteDraft(draft)
                                 }
                             }
                         }
@@ -591,12 +661,12 @@ struct WorkspaceChangesDiffView: View {
                             ) { action, anchor in
                                 handle(action, at: anchor)
                             }
+                            .equatable()
                             ForEach(splitDrafts(row, drafts)) { draft in
                                 DiffDraftCard(draft: draft) {
                                     commentTarget = .edit(draft)
                                 } onDelete: {
-                                    WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
-                                    Haptics.light()
+                                    deleteDraft(draft)
                                 }
                             }
                         }

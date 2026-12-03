@@ -64,14 +64,14 @@ struct WorkspaceDiffFilePicker: View {
         .onAppear { collapsed = [] }
     }
 
-    /// The left inset of a row at `depth`. The depth-0 slot sits at the sheet's content inset.
+    /// The left inset of a row at `depth`, capped so a deep path keeps room for its name.
     static func leadingInset(depth: Int) -> CGFloat {
-        Space.lg + CGFloat(depth) * Space.lg
+        Space.lg + CGFloat(min(depth, DiffFileTree.maxIndentDepth)) * Space.lg
     }
 
     private func toggle(_ folder: Tree.Folder) {
-        Haptics.selection()
-        withAnimation(reduceMotion ? nil : Motion.disclosure.animation) {
+        // Disclosures are silent: the visible change is the feedback.
+        withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
             if collapsed.contains(folder.path) {
                 collapsed.remove(folder.path)
             } else {
@@ -81,7 +81,6 @@ struct WorkspaceDiffFilePicker: View {
     }
 
     private func choose(_ file: ParsedDiffFile) {
-        Haptics.selection()
         dismiss()
         onSelect(file)
     }
@@ -287,7 +286,7 @@ extension WorkspaceDiffFilePicker {
                 .padding(.vertical, 11)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoRow)
             .accessibilityLabel(
                 "\(folder.name), plus \(folder.additions), minus \(folder.deletions)")
             .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
@@ -310,7 +309,7 @@ extension WorkspaceDiffFilePicker {
                         .foregroundStyle(style.tint)
                         .frame(width: 22, height: 22)
                         .background(style.tint.opacity(0.16), in: .rect(cornerRadius: Radius.sm))
-                    Text((file.path as NSString).lastPathComponent)
+                    Text(URL(filePath: file.path).lastPathComponent)
                         .font(.paseo(.codeSmall))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
@@ -327,7 +326,7 @@ extension WorkspaceDiffFilePicker {
                 .contentShape(.rect)
                 .background(isSelected ? Palette.chip : Color.clear)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoRow)
             .accessibilityLabel(
                 "\(style.word) \(file.path), plus \(file.additions), minus \(file.deletions)")
             .accessibilityAddTraits(isSelected ? .isSelected : [])

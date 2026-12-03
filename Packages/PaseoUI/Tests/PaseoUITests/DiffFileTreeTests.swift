@@ -157,5 +157,17 @@ struct DiffFileTreeTests {
         let tree = try tree(["packages/app/a.ts", "packages/server/b.ts"])
         #expect(tree.folderPaths.sorted() == ["packages", "packages/app", "packages/server"])
     }
+
+    @Test func indentationStopsBudgetingForDepthPastTheCap() throws {
+        let capped =
+            DiffFileTree.rowLeadingPadding
+            + CGFloat(DiffFileTree.maxIndentDepth) * DiffFileTree.indentPerLevel
+        #expect(DiffFileTree.leadingInset(depth: DiffFileTree.maxIndentDepth) == capped)
+        #expect(DiffFileTree.leadingInset(depth: DiffFileTree.maxIndentDepth + 14) == capped)
+        #expect(DiffFileTree.leadingInset(depth: 0) == DiffFileTree.rowLeadingPadding)
+        #expect(
+            DiffFileTree.dividerInset(depth: 40)
+                == capped + DiffFileTree.leadingGlyphWidth + Space.md)
+    }
 }
 #endif

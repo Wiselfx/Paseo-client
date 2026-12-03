@@ -18,14 +18,21 @@ struct ChangesSendFeedbackBar: View {
     let baseRef: String?
 
     @Environment(\.toast) private var toast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var feedbackError: String?
+    /// One send per batch: a second tap while the first is in flight would rebuild the same
+    /// review attachment from the same comments and send it again.
+    @State private var isSending = false
+    @State private var confirmClearStale = false
+    /// Rebuilt only when the drafts or the diff change, not on every body evaluation.
+    @State private var stale: [WorkspaceReviewDraftComment] = []
 
     var body: some View {
         let draftCount = WorkspaceReviewDrafts.shared.count(for: reviewKey)
         Group {
             if draftCount > 0 {
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: Space.sm) {
                         if let defaultRecipient {
                             sendButton(to: defaultRecipient, draftCount: draftCount)
                         } else {
@@ -40,10 +47,9 @@ struct ChangesSendFeedbackBar: View {
                                 .lineLimit(2)
                         }
                     }
-                    .padding(.top, 2)
-                    // One `buildAll` per evaluation: the stale set feeds the text, the label and
-                    // Clear.
-                    let stale = staleDrafts
+                    .padding(.top, Space.xs)
+                    // The stale set is computed in `.task(id: reviewSync)`, never in body: the
+                    // builder walks every draft and the diff files.
                     if !stale.isEmpty {
                         HStack(spacing: 6) {
                             Text(
@@ -52,27 +58,36 @@ struct ChangesSendFeedbackBar: View {
                             .font(.paseo(.caption))
                             .foregroundStyle(Palette.secondaryInk)
                             Button("Clear") {
-                                Haptics.light()
-                                for draft in stale {
-                                    WorkspaceReviewDrafts.shared.delete(
-                                        key: reviewKey, id: draft.id)
-                                }
+                                confirmClearStale = true
                             }
                             .font(.paseo(.caption, weight: .medium))
-                            .buttonStyle(.plain)
+                            .buttonStyle(.paseoPress)
+                            .frame(minHeight: Metrics.hitSize)
+                            .contentShape(.rect)
                             .accessibilityLabel("Clear stale comments")
                             .accessibilityIdentifier("changes.staleDrafts.clear")
+                            .confirmationDialog(
+                                "Delete stale comments?",
+                                isPresented: $confirmClearStale,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Delete", role: .destructive) { clearStale() }
+                                Button("Keep", role: .cancel) {}
+                            } message: {
+                                Text("These comments no longer match the diff.")
+                            }
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(
-                            Text(
-                                "^[\(stale.count) comment](inflect: true) no longer matching this diff"
-                            ))
                     }
                 }
+                .transition(.opacity)
             }
         }
-        .task(id: reviewSync) { publishReviewPill() }
+        .animation(
+            Motion.fade.resolved(reduceMotion: reduceMotion), value: draftCount > 0)
+        .task(id: reviewSync) {
+            stale = staleDrafts
+            publishReviewPill()
+        }
     }
 
     /// What a mounted Changes page publishes into the workspace's composers: the review drafts
@@ -159,17 +174,22 @@ struct ChangesSendFeedbackBar: View {
                 Task { await sendFeedback(to: defaultRecipient) }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "paperplane")
-                        .font(.glyph(.small, weight: .medium))
+                    if isSending {
+                        InlineProgress()
+                    } else {
+                        Image(systemName: "paperplane")
+                            .font(.glyph(.small, weight: .medium))
+                    }
                     Text("Send feedback (\(PaseoFormat.integer(draftCount)))")
                         .font(.paseo(.footnote, weight: .semibold))
                 }
                 .foregroundStyle(Palette.background)
-                .padding(.leading, 14)
+                .padding(.leading, Space.lg)
                 .padding(.trailing, Space.md)
                 .frame(minHeight: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoPress)
+            .disabled(isSending)
             .accessibilityLabel(
                 Text(
                     "Send feedback to \(agentTitle(defaultRecipient)), ^[\(draftCount) comment](inflect: true)"
@@ -192,13 +212,15 @@ struct ChangesSendFeedbackBar: View {
                         .labelStyle(.iconOnly)
                         .font(.glyph(.small, weight: .semibold))
                         .foregroundStyle(Palette.background)
-                        .padding(.trailing, 10)
+                        .padding(.trailing, Space.sm)
                         .frame(minHeight: 44)
                         .contentShape(.rect)
                 }
+                .disabled(isSending)
             }
         }
         .background(Palette.ink, in: .capsule)
+        .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: isSending)
     }
 
     /// The agents in this workspace; the open chat's agent is the default recipient.
@@ -226,6 +248,13 @@ struct ChangesSendFeedbackBar: View {
         return scoped.filter { !sentIds.contains($0.id) }
     }
 
+    private func clearStale() {
+        for draft in stale {
+            WorkspaceReviewDrafts.shared.delete(key: reviewKey, id: draft.id)
+        }
+        stale = []
+    }
+
     private func agentTitle(_ agent: AgentSnapshot) -> String {
         let title = agent.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         return title.map { $0.isEmpty ? "Agent" : $0 } ?? "Agent"
@@ -234,6 +263,9 @@ struct ChangesSendFeedbackBar: View {
     /// Sends the current diff's drafts as one `review` attachment on one prompt. Drafts that were
     /// attached are cleared only when the daemon accepts the message.
     private func sendFeedback(to agent: AgentSnapshot) async {
+        guard !isSending else { return }
+        isSending = true
+        defer { isSending = false }
         feedbackError = nil
         let scoped = WorkspaceReviewDrafts.shared.comments(for: reviewKey)
         guard !scoped.isEmpty else { return }
@@ -256,7 +288,7 @@ struct ChangesSendFeedbackBar: View {
         }
         WorkspaceReviewDrafts.shared.clearSent(key: reviewKey, comments: sent)
         feedbackError = nil
-        Haptics.success()
+        Haptics.send()
         toast?.show("Feedback sent to \(agentTitle(agent))")
     }
 }

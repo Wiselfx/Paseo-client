@@ -2,11 +2,12 @@
 import PaseoStore
 import SwiftUI
 
-/// The header's PR badge: number and state, with a checks dot while open. Opens the PR.
+/// The header's PR badge: number and state, with a checks glyph while open. Opens the PR.
 struct ChangesPRChip: View {
     let badge: PullRequestBadge
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let tint = self.tint
@@ -15,23 +16,26 @@ struct ChangesPRChip: View {
                 openURL(url)
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: Space.xs) {
                 if badge.isOpen {
-                    Circle().fill(checksTint).frame(width: 7, height: 7)
+                    // Glyph, not colour alone: the checks outcome reads without colour.
+                    Image(systemName: checksSymbol)
+                        .font(.glyph(.small, weight: .semibold))
+                        .foregroundStyle(checksTint)
                 }
                 Text(label)
                     .font(.paseo(.caption, weight: .semibold))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Space.sm)
             .padding(.vertical, Space.xs)
             .foregroundStyle(tint)
             .background(tint.opacity(0.14), in: .capsule)
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Pull request \(label)")
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
+        .accessibilityLabel(accessibilityLabel)
     }
 
     private var tint: Color {
@@ -47,6 +51,27 @@ struct ChangesPRChip: View {
         case .failing: Palette.failureInk
         case .pending: Palette.warning
         case .none, .unknown: Palette.secondaryInk
+        }
+    }
+
+    private var checksSymbol: String {
+        switch badge.checks {
+        case .passing: "checkmark.circle.fill"
+        case .failing: "xmark.circle.fill"
+        case .pending: "clock.fill"
+        case .none, .unknown: "circle"
+        }
+    }
+
+    /// The visible number plus the checks outcome, so VoiceOver hears what the colour says.
+    private var accessibilityLabel: String {
+        let base = "Pull request \(label)"
+        guard badge.isOpen else { return base }
+        switch badge.checks {
+        case .passing: return "\(base), checks passing"
+        case .failing: return "\(base), checks failing"
+        case .pending: return "\(base), checks pending"
+        case .none, .unknown: return base
         }
     }
 

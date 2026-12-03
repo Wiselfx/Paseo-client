@@ -59,7 +59,9 @@ enum WorkspaceFileWebDocument {
     /// Puts the sandbox head into the document's own `<head>` when it has one, under `<html>`
     /// when it has that, and wraps a bare fragment otherwise.
     private static func injecting(head: String, into source: String) -> String {
-        if let headStart = source.range(of: "<head", options: .caseInsensitive),
+        // A tag boundary, so `<header>` never matches: only `<head>`, `<head `, `<head/>`.
+        if let headStart = source.range(
+            of: #"<head(?=\s|/|>)"#, options: [.regularExpression, .caseInsensitive]),
             let headEnd = source.range(of: ">", range: headStart.upperBound..<source.endIndex)
         {
             var copy = source

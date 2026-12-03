@@ -38,8 +38,10 @@ struct ChangesConflictBanner: View {
                         .frame(minHeight: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityLabel("Mention the conflicted files in chat")
+                // Voice Control users say the visible words, so keep them as an input label.
+                .accessibilityInputLabels([Text("Ask the agent")])
             }
         }
         .padding(.horizontal, 14)
