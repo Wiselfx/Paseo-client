@@ -9,6 +9,8 @@ public final class SoundCuePlayer {
 
     private var engine: AVAudioEngine?
     private var node: AVAudioPlayerNode?
+    /// True once the ambient session was configured for cues; voice capture can delay this.
+    private var sessionConfigured = false
     private var pending: SoundCueKind?
     private var flushTask: Task<Void, Never>?
 
@@ -47,26 +49,26 @@ public final class SoundCuePlayer {
             self.flushTask = nil
             guard let kind = self.pending else { return }
             self.pending = nil
-            self.play(kind)
+            await self.play(kind)
         }
     }
 
-    private func play(_ kind: SoundCueKind) {
-        guard let (engine, node) = attachIfNeeded() else { return }
+    /// Plays one cue: the session is prepared once, off the main actor, and skipped while realtime
+    /// voice capture owns it (the cue then rides the existing record session).
+    private func play(_ kind: SoundCueKind) async {
+        guard let buffer = Self.buffer(for: kind) else { return }
+        let (engine, node) = attachEngineIfNeeded()
+        await configureSessionIfNeeded()
         node.volume = SoundCueLevel.current().gain * Self.headroom
-        node.scheduleBuffer(Self.buffer(for: kind))
+        node.scheduleBuffer(buffer, completionHandler: nil)
         if !engine.isRunning {
             try? engine.start()
         }
     }
 
-    /// The engine + node, created once. The session is ambient (silent switch respected)
-    /// and mixes with other audio (nothing is interrupted).
-    private func attachIfNeeded() -> (AVAudioEngine, AVAudioPlayerNode)? {
+    /// The engine + node, created once. The session is configured separately, off main.
+    private func attachEngineIfNeeded() -> (AVAudioEngine, AVAudioPlayerNode) {
         if let engine, let node { return (engine, node) }
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.ambient, options: [.mixWithOthers])
-        try? session.setActive(true)
         let engine = AVAudioEngine()
         let node = AVAudioPlayerNode()
         engine.attach(node)
@@ -76,13 +78,31 @@ public final class SoundCuePlayer {
         return (engine, node)
     }
 
+    /// The ambient, mixing session, configured once and off the main actor: `setCategory` and
+    /// `setActive` wait on the audio server, which is the documented main-actor hang risk. While
+    /// realtime voice captures, the category belongs to the mic, so a cue plays on it untouched.
+    private func configureSessionIfNeeded() async {
+        guard !MicrophoneSessionOwner.voiceCaptureActive else { return }
+        guard !sessionConfigured else { return }
+        sessionConfigured = await Task.detached(priority: .userInitiated) {
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
+                return true
+            } catch {
+                return false
+            }
+        }.value
+    }
+
     // MARK: Voices (DSH synth.ts, at DSH's gain headroom)
 
     /// The two system files peak near a third of full scale; both voices sit under that.
     private static let headroom: Float = 0.55
     private static let sampleRate = 44_100.0
 
-    private static func buffer(for kind: SoundCueKind) -> AVAudioPCMBuffer {
+    static func buffer(for kind: SoundCueKind) -> AVAudioPCMBuffer? {
         switch kind {
         case .permission:
             // Pop: blips at 0/0.07/0.145 s from 560/500/470 Hz, weights 1/0.55/0.3.
@@ -100,7 +120,7 @@ public final class SoundCuePlayer {
     /// DSH's `voice(start, end, attack, decay, peak)` with attack 2-4 ms.
     private static func render(
         voices: [(offset: Double, start: Double, end: Double, peak: Double)]
-    ) -> AVAudioPCMBuffer {
+    ) -> AVAudioPCMBuffer? {
         let synthesisRate = sampleRate
         let duration = (voices.map(\.offset).max() ?? 0) + 0.2
         let frameCount = AVAudioFrameCount(duration * synthesisRate)
@@ -108,9 +128,13 @@ public final class SoundCuePlayer {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
             let channels = buffer.floatChannelData
         else {
-            fatalError("SoundCuePlayer: could not allocate a mono float buffer at \(synthesisRate) Hz")
+            // An optional cue is not worth crashing the app for; skip it.
+            return nil
         }
         buffer.frameLength = frameCount
+        // Voice samples accumulate into a zeroed channel, so the tail past the last voice is
+        // silent rather than whatever the allocation happened to hold.
+        channels[0].update(repeating: 0, count: Int(frameCount))
         for voice in voices {
             let attack = 0.003 * synthesisRate
             let decay = 0.09 * synthesisRate

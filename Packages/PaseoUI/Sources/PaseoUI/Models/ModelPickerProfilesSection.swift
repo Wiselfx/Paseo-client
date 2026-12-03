@@ -25,7 +25,11 @@ struct ModelPickerProfilesSection: View {
                         Button("Edit", action: onEditProfiles)
                             .font(.paseo(.callout))
                             .foregroundStyle(Palette.accentInk)
-                            .buttonStyle(.plain)
+                            .buttonStyle(.paseoPress)
+                            // A 44 pt hit square that does not grow the header row.
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(.rect)
+                            .padding(.vertical, -Space.md)
                             .accessibilityLabel("Edit agent profiles")
                             .accessibilityIdentifier("model.profiles.edit")
                     }

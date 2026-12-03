@@ -313,6 +313,9 @@ struct ClaudeHistoryView: View {
             openAgent(on: targetHost, agentID: row.agent.id)
             return
         }
+        // The archived row stays on screen while it unarchives; a second tap must not start a
+        // second unarchive for the same agent (or another archived row mid-flight).
+        guard unarchivingRowID == nil else { return }
         unarchivingRowID = row.id
         Task {
             if await targetHost.session.agentLifecycle.unarchive(agentId: row.agent.id) {

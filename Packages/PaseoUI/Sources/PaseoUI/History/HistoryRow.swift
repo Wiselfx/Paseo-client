@@ -18,10 +18,16 @@ struct HistoryRow: View {
     let onDelete: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            ListRow(title: row.title, subtitle: row.subtitle, action: onOpen)
-            trailing
+        // The whole row is the hit target, trailing age/badges/spinner included: ListRow's own
+        // button wraps only its title column, so HistoryRow supplies one button around both.
+        Button(action: onOpen) {
+            HStack(spacing: 0) {
+                ListRow(title: row.title, subtitle: row.subtitle)
+                trailing
+            }
+            .contentShape(.rect)
         }
+        .buttonStyle(.paseoRow)
         .panelRow()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.archived ? "Archived agent, \(row.title)" : row.title)
