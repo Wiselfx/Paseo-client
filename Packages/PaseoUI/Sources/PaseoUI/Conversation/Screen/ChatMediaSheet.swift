@@ -16,40 +16,38 @@ import UIKit
 /// reads only `store.mediaIndex` (R-1); the jump verb arrives on `RichActions`.
 struct ChatMediaSheet: View {
     @Bindable var store: ConversationStore
-    @Environment(\.dismiss) private var dismiss
 
     @State private var tab = MediaSheetTab.media
 
     var body: some View {
         // Newest first (C15): what just arrived is what the reader is looking for.
         let items = store.mediaIndex.newestFirst
-        VStack(spacing: 0) {
-            SheetHeader(title: "Media in this chat", close: { dismiss() })
-            Picker("Sections", selection: $tab) {
-                ForEach(MediaSheetTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
+        SheetScaffold("Media in this chat", detents: .mediumLarge) {
+            VStack(spacing: 0) {
+                Picker("Sections", selection: $tab) {
+                    ForEach(MediaSheetTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
+                switch tab {
+                case .media:
+                    MediaSheetGrid(items: items.filter(\.isMedia))
+                case .links:
+                    MediaSheetList(
+                        items: items.filter { $0.kind == .link },
+                        emptySymbol: "link", emptyTitle: "No links yet",
+                        emptyMessage: "Links shared in this chat appear here.")
+                case .files:
+                    MediaSheetList(
+                        items: items.filter { $0.kind == .file },
+                        emptySymbol: "doc", emptyTitle: "No files yet",
+                        emptyMessage: "Files shared in this chat appear here.")
                 }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.sm)
-            switch tab {
-            case .media:
-                MediaSheetGrid(items: items.filter(\.isMedia))
-            case .links:
-                MediaSheetList(
-                    items: items.filter { $0.kind == .link },
-                    emptySymbol: "link", emptyTitle: "No links yet",
-                    emptyMessage: "Links shared in this chat appear here.")
-            case .files:
-                MediaSheetList(
-                    items: items.filter { $0.kind == .file },
-                    emptySymbol: "doc", emptyTitle: "No files yet",
-                    emptyMessage: "Files shared in this chat appear here.")
-            }
         }
-        .background(Palette.background)
-        .presentationDetents([.medium, .large])
     }
 }
 extension ConversationMediaItem {

@@ -97,92 +97,82 @@ struct DraftControlsSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
-            SheetHeader(
-                title: title, back: page != .root,
-                close: {
-                    if page == .root {
-                        dismiss()
-                    } else {
-                        page = .root
-                    }
-                })
-            switch page {
-            case .root:
-                // Scrolls so the last rows stay reachable at large text sizes.
-                ScrollView {
-                    VStack(spacing: Space.md) {
-                        if AgentProfilesCard.presentation(
-                            isDraft: true, hasProfiles: !profiles.isEmpty,
-                            featureOn: canManageProfiles).visible {
-                            AgentProfilesCard(
-                                profiles: profiles, catalog: catalog,
-                                expanded: $profilesExpanded,
-                                onApply: { applyProfile($0) },
-                                onEditProfiles: editProfilesAction)
-                        }
-                        RowGroup {
-                            ListRow(title: "Provider", accessory: .value(providerLabel)) {
-                                page = .providers
+        SheetScaffold(title, detents: .mediumLarge, onClose: { closePage() }) {
+            VStack(spacing: 18) {
+                switch page {
+                case .root:
+                    // Scrolls so the last rows stay reachable at large text sizes.
+                    ScrollView {
+                        VStack(spacing: Space.md) {
+                            if AgentProfilesCard.presentation(
+                                isDraft: true, hasProfiles: !profiles.isEmpty,
+                                featureOn: canManageProfiles).visible {
+                                AgentProfilesCard(
+                                    profiles: profiles, catalog: catalog,
+                                    expanded: $profilesExpanded,
+                                    onApply: { applyProfile($0) },
+                                    onEditProfiles: editProfilesAction)
                             }
-                            RowDivider()
-                            ListRow(title: "Model", accessory: .value(modelLabel)) { page = .models }
-                            RowDivider()
-                            ListRow(title: "Thinking", accessory: .value(thinkingLabel)) {
-                                page = .thinking
+                            RowGroup {
+                                ListRow(title: "Provider", accessory: .value(providerLabel)) {
+                                    page = .providers
+                                }
+                                RowDivider()
+                                ListRow(title: "Model", accessory: .value(modelLabel)) { page = .models }
+                                RowDivider()
+                                ListRow(title: "Thinking", accessory: .value(thinkingLabel)) {
+                                    page = .thinking
+                                }
+                                RowDivider()
+                                ListRow(title: "Mode", accessory: .value(modeLabel)) { page = .modes }
                             }
-                            RowDivider()
-                            ListRow(title: "Mode", accessory: .value(modeLabel)) { page = .modes }
+                            .padding(.horizontal, Space.lg)
                         }
-                        .padding(.horizontal, Space.lg)
                     }
+                case .providers:
+                    DraftProviderPage(
+                        providers: providers, selectedId: draft.providerId, phase: catalog.phase,
+                        onSelect: { provider in
+                            selectionCount += 1
+                            draft.selectProvider(provider.provider, catalog: catalog)
+                            page = .root
+                        })
+                case .models:
+                    DraftModelPage(
+                        models: models, selectedId: draft.modelId, isLoading: providerIsLoading,
+                        providerLabel: draft.providerId.map { catalog.provider($0)?.label ?? $0 },
+                        profiles: profiles, catalog: catalog,
+                        onSelect: { id in
+                            selectionCount += 1
+                            draft.selectModel(id, catalog: catalog)
+                            page = .root
+                        },
+                        onApplyProfile: { applyProfile($0) },
+                        onEditProfiles: editProfilesAction,
+                        onCreateProfileFromModel: createProfileAction,
+                        onEditProfileFromModel: editProfileAction)
+                case .thinking:
+                    DraftThinkingPage(
+                        options: thinkingOptions, selectedId: draft.thinkingOptionId,
+                        isLoading: providerIsLoading,
+                        onSelect: { id in
+                            selectionCount += 1
+                            draft.selectThinking(id)
+                            page = .root
+                        })
+                case .modes:
+                    DraftModePage(
+                        modes: modes, selectedId: draft.modeId,
+                        onSelect: { id in
+                            selectionCount += 1
+                            draft.selectMode(id)
+                            page = .root
+                        })
                 }
-            case .providers:
-                DraftProviderPage(
-                    providers: providers, selectedId: draft.providerId, phase: catalog.phase,
-                    onSelect: { provider in
-                        selectionCount += 1
-                        draft.selectProvider(provider.provider, catalog: catalog)
-                        page = .root
-                    })
-            case .models:
-                DraftModelPage(
-                    models: models, selectedId: draft.modelId, isLoading: providerIsLoading,
-                    providerLabel: draft.providerId.map { catalog.provider($0)?.label ?? $0 },
-                    profiles: profiles, catalog: catalog,
-                    onSelect: { id in
-                        selectionCount += 1
-                        draft.selectModel(id, catalog: catalog)
-                        page = .root
-                    },
-                    onApplyProfile: { applyProfile($0) },
-                    onEditProfiles: editProfilesAction,
-                    onCreateProfileFromModel: createProfileAction,
-                    onEditProfileFromModel: editProfileAction)
-            case .thinking:
-                DraftThinkingPage(
-                    options: thinkingOptions, selectedId: draft.thinkingOptionId,
-                    isLoading: providerIsLoading,
-                    onSelect: { id in
-                        selectionCount += 1
-                        draft.selectThinking(id)
-                        page = .root
-                    })
-            case .modes:
-                DraftModePage(
-                    modes: modes, selectedId: draft.modeId,
-                    onSelect: { id in
-                        selectionCount += 1
-                        draft.selectMode(id)
-                        page = .root
-                    })
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .foregroundStyle(Palette.ink)
         }
-        .background(Palette.background)
-        .foregroundStyle(Palette.ink)
-        .presentationDetents([.height(430), .large])
-        .presentationDragIndicator(.visible)
         .paseoFeedback(.selection, trigger: selectionCount)
         .sheet(item: $profileSheet) { sheet in
             profileSheetBody(sheet)
@@ -196,6 +186,15 @@ struct DraftControlsSheet: View {
                 let cwd = draft.cwd
                 await catalog.loadCatalog(cwd: cwd.isEmpty ? nil : cwd)
             }
+        }
+    }
+
+    /// A subpage's close control returns to the root page; only the root closes the sheet.
+    private func closePage() {
+        if page == .root {
+            dismiss()
+        } else {
+            page = .root
         }
     }
 

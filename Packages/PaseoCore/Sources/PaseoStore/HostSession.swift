@@ -1420,8 +1420,10 @@ public final class ConversationStore: Identifiable {
     // MARK: Agent settings
 
     /// Switches the agent's approval mode. A provider may stage the change for the next turn and
-    /// say so in `lastNotice`.
-    public func setMode(_ modeId: String) async {
+    /// say so in `lastNotice`. Optimistic: the snapshot changes before the round trip and rolls
+    /// back on rejection. Returns whether the daemon accepted it.
+    @discardableResult
+    public func setMode(_ modeId: String) async -> Bool {
         await perform(
             SetAgentModeRequest(
                 agentId: agentId, modeId: modeId,
@@ -1429,8 +1431,9 @@ public final class ConversationStore: Identifiable {
             change: .mode(modeId))
     }
 
-    /// Sets, or with `nil` clears, the model override.
-    public func setModel(_ modelId: String?) async {
+    /// Sets, or with `nil` clears, the model override. Optimistic, like `setMode`.
+    @discardableResult
+    public func setModel(_ modelId: String?) async -> Bool {
         await perform(
             SetAgentModelRequest(
                 agentId: agentId, modelId: modelId,
@@ -1438,8 +1441,9 @@ public final class ConversationStore: Identifiable {
             change: .model(modelId))
     }
 
-    /// Sets, or with `nil` clears, the thinking level.
-    public func setThinking(_ thinkingOptionId: String?) async {
+    /// Sets, or with `nil` clears, the thinking level. Optimistic, like `setMode`.
+    @discardableResult
+    public func setThinking(_ thinkingOptionId: String?) async -> Bool {
         await perform(
             SetAgentThinkingRequest(
                 agentId: agentId, thinkingOptionId: thinkingOptionId,
@@ -1684,36 +1688,50 @@ public final class ConversationStore: Identifiable {
         case rename(String)
     }
 
-    private func perform<R: PaseoRequest>(_ request: R, change: AgentChange) async
+    /// Applies one agent setting optimistically, then confirms it with the daemon. The value is
+    /// visible before the round trip, so a picker can close on the tap and still show the pick;
+    /// a rejection or a failed send restores the snapshot it replaced. Mirrors
+    /// `ConversationFeatures.setFeature`. Returns whether the daemon accepted the change.
+    @discardableResult
+    private func perform<R: PaseoRequest>(_ request: R, change: AgentChange) async -> Bool
     where R.Response == AgentActionResponse {
-        guard let client else { return }
+        guard let client, var snapshot = agent else { return false }
+        let before = snapshot
+        apply(change, to: &snapshot)
+        agent = snapshot
         do {
             let response = try await client.send(request)
             if let error = response.error {
+                agent = before
                 actionError = error
-                return
+                return false
             }
             guard response.accepted else {
+                agent = before
                 actionError = "The daemon rejected the change."
-                return
+                return false
             }
             actionError = nil
             lastNotice = response.notice
-            guard var snapshot = agent else { return }
-            switch change {
-            case .mode(let modeId):
-                snapshot.currentModeId = modeId
-            case .model(let modelId):
-                snapshot.model = modelId
-            case .thinking(let optionId):
-                snapshot.thinkingOptionId = optionId
-                snapshot.effectiveThinkingOptionId = optionId
-            case .rename(let title):
-                snapshot.title = title
-            }
-            agent = snapshot
+            return true
         } catch {
+            agent = before
             actionError = errorText(error)
+            return false
+        }
+    }
+
+    private func apply(_ change: AgentChange, to snapshot: inout AgentSnapshot) {
+        switch change {
+        case .mode(let modeId):
+            snapshot.currentModeId = modeId
+        case .model(let modelId):
+            snapshot.model = modelId
+        case .thinking(let optionId):
+            snapshot.thinkingOptionId = optionId
+            snapshot.effectiveThinkingOptionId = optionId
+        case .rename(let title):
+            snapshot.title = title
         }
     }
 

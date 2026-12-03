@@ -7,11 +7,9 @@ struct WelcomeAppearanceSheet: View {
     @AppStorage(ClaudeTextScale.contentStorageKey) private var contentTextSize = ClaudeTextScale.Content.medium.rawValue
     @AppStorage(ClaudeTextScale.codeStorageKey) private var codeFontSize = ClaudeTextScale.Code.medium.rawValue
 
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: "Appearance", close: { dismiss() })
+        // `.mediumLarge` so the sheet can grow to full height at accessibility text sizes.
+        SheetScaffold("Appearance", detents: .mediumLarge) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     AppearancePicker(identifierPrefix: "welcome.appearance")
@@ -21,13 +19,10 @@ struct WelcomeAppearanceSheet: View {
                              selection: $codeFontSize)
                 }
                 .padding(16)
+                .foregroundStyle(Palette.ink)
             }
             .scrollIndicators(.hidden)
         }
-        .background(Palette.background)
-        .foregroundStyle(Palette.ink)
-        .presentationDetents([.height(380)])
-        .presentationDragIndicator(.visible)
     }
 
 
