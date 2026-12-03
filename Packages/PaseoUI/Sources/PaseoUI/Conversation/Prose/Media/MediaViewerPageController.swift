@@ -39,6 +39,12 @@ final class MediaViewerPageController: UIViewController {
 
     private var fullTask: Task<Void, Never>?
     private var dismissPan: UIPanGestureRecognizer?
+    /// The running return-to-rest spring, so a new downward touch can grab the image
+    /// mid-return instead of the animator snapping it home under the finger.
+    private var settle: UIViewPropertyAnimator?
+    /// The image's offset when the current drag began: a drag that grabs a returning image
+    /// continues from where it is instead of jumping to zero.
+    private var dragBaseY: CGFloat = 0
     /// The last bounds the image was fitted to, and which bitmap: a layout pass mid-zoom
     /// (a chrome toggle repaints the status bar) must not re-fit and snap the zoom.
     private var lastFittedBounds: CGSize = .zero
@@ -206,9 +212,14 @@ final class MediaViewerPageController: UIViewController {
             updateMaxZoom(for: image)
         }
         if animated {
-            imageView.alpha = 0
-            imageView.image = image
-            UIView.animate(withDuration: Motion.uiFadeDuration) { self.imageView.alpha = 1 }
+            // Cross-dissolve over the thumbnail that is already on screen: assigning inside
+            // the transition snapshot means the page never dips through black.
+            UIView.transition(
+                with: imageView, duration: Motion.uiFadeDuration,
+                options: [.transitionCrossDissolve, .allowUserInteraction]
+            ) {
+                self.imageView.image = image
+            }
         } else {
             imageView.image = image
         }
@@ -292,12 +303,22 @@ final class MediaViewerPageController: UIViewController {
         let translation = recognizer.translation(in: view)
         let velocity = recognizer.velocity(in: view)
         switch recognizer.state {
+        case .began:
+            // Grab a running return: finish it at its current presentation value and drop it,
+            // then continue the drag from that offset (not from zero).
+            if let settle {
+                settle.stopAnimation(false)
+                settle.finishAnimation(at: .current)
+                self.settle = nil
+            }
+            dragBaseY = scrollView.transform.ty
         case .changed:
-            let dy = translation.y > 0 ? translation.y : translation.y / 3
+            let offset = dragBaseY + translation.y
+            let dy = offset > 0 ? offset : offset / 3
             scrollView.transform = CGAffineTransform(translationX: 0, y: dy)
-            backdrop?.alpha = 1 - min(max(translation.y, 0) / (view.bounds.height * 0.5), 0.6)
+            backdrop?.alpha = 1 - min(max(offset, 0) / (view.bounds.height * 0.5), 0.6)
         case .ended, .cancelled:
-            let distance = translation.y
+            let distance = dragBaseY + translation.y
             if recognizer.state == .ended
                 && (distance > Metrics.dismissDistance || velocity.y > Metrics.dismissVelocity)
             {
@@ -315,6 +336,14 @@ final class MediaViewerPageController: UIViewController {
     /// slow drag and a flick both settle without overshoot. The content is already gone
     /// when the cover dismisses, so no transition ever jumps.
     private func dismissWithVelocity(_ velocity: CGPoint) {
+        if reduceMotion {
+            // No slide under Reduce Motion: the page and its backdrop fade, then close.
+            UIView.animate(withDuration: Motion.uiFadeDuration) {
+                self.scrollView.alpha = 0
+                self.backdrop?.alpha = 0
+            } completion: { _ in self.onClose() }
+            return
+        }
         let remaining = max(view.bounds.height - scrollView.transform.ty, 1)
         let timing = UISpringTimingParameters(
             dampingRatio: 1,
@@ -331,6 +360,12 @@ final class MediaViewerPageController: UIViewController {
     }
 
     private func springHome(velocity: CGPoint) {
+        if reduceMotion {
+            // A cancelled drag snaps home without motion; the backdrop is restored at once.
+            scrollView.transform = .identity
+            backdrop?.alpha = 1
+            return
+        }
         let remaining = max(abs(scrollView.transform.ty), 1)
         let timing = UISpringTimingParameters(
             dampingRatio: 1,
@@ -341,6 +376,10 @@ final class MediaViewerPageController: UIViewController {
             self.scrollView.transform = .identity
             self.backdrop?.alpha = 1
         }
+        animator.addCompletion { [weak self, weak animator] _ in
+            if self?.settle === animator { self?.settle = nil }
+        }
+        settle = animator
         animator.startAnimation()
     }
 }

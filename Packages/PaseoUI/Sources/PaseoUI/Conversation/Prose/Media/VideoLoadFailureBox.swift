@@ -9,6 +9,8 @@ struct VideoLoadFailureBox: View {
     let heightCap: CGFloat
     let retry: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: retry) {
             Rectangle()
@@ -30,7 +32,7 @@ struct VideoLoadFailureBox: View {
                     .padding(.horizontal, Space.md)
                 }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .accessibilityLabel("Couldn't load video \(fileName)")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Retries loading the video")

@@ -16,7 +16,7 @@ struct ViewerChromeButton: View {
                 .frame(width: Metrics.viewerChromeButtonWidth, height: Metrics.hitSize)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .foregroundStyle(.white)
     }
 }

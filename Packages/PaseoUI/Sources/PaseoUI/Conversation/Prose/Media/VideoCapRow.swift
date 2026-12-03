@@ -30,7 +30,7 @@ struct VideoCapRow: View {
                 Button("Files") {
                     richActions?.openFile(filePath)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .font(.paseo(.caption, weight: .medium))
                 .foregroundStyle(Palette.ink)
                 .frame(minWidth: Metrics.hitSize, minHeight: Metrics.hitSize)
@@ -40,8 +40,6 @@ struct VideoCapRow: View {
         .padding(.horizontal, Space.md)
         .padding(.vertical, Space.sm)
         .frame(maxWidth: .infinity, minHeight: Metrics.rowCardMinHeight - Space.md * 2, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Video too large to preview, \(fileName)")
     }
 }
 #endif

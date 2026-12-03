@@ -31,10 +31,16 @@ struct AudioWaveform: View {
                         with: .color(playedBar ? Palette.ink : Palette.tertiaryInk))
                 }
             }
-            .gesture(SpatialTapGesture().onEnded { value in
-                guard proxy.size.width > 0 else { return }
-                onSeek(Double(min(max(value.location.x / proxy.size.width, 0), 1)))
-            })
+            .frame(height: Metrics.audioWaveformHeight)
+            // Draw at 28 pt, but answer touches across the full 44 pt minimum (DESIGN §2).
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .contentShape(.rect)
+            .gesture(
+                SpatialTapGesture().onEnded { value in
+                    guard proxy.size.width > 0 else { return }
+                    onSeek(Double(min(max(value.location.x / proxy.size.width, 0), 1)))
+                }
+            )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Audio waveform")
             .accessibilityAdjustableAction { direction in
@@ -42,7 +48,7 @@ struct AudioWaveform: View {
             }
             .accessibilityValue(valueText)
         }
-        .frame(height: Metrics.audioWaveformHeight)
+        .frame(height: Metrics.hitSize)
         .frame(maxWidth: .infinity)
     }
 }

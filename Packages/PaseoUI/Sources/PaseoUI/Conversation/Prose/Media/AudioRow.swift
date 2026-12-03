@@ -109,10 +109,11 @@ struct AudioRow: View {
                             .labelStyle(.iconOnly)
                             .font(.paseo(.body, weight: .semibold))
                             .foregroundStyle(Palette.ink)
+                            .contentTransition(.symbolEffect(.replace))
                             .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                             .contentShape(.circle)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.paseoPress)
                     .disabled(playUnavailable)
                     .accessibilityHint(playHint)
                     AudioWaveform(
@@ -194,6 +195,14 @@ struct AudioRow: View {
                             duration = total
                         }
                     } else {
+                        // The track ended (or an interruption stopped it): return to the
+                        // idle, finished state so the row offers Play and the next tap
+                        // restarts at 0:00 instead of calling pause again.
+                        pause()
+                        localPlayer?.currentTime = 0
+                        // In this async task the bare `seek(to:)` selects the async overload.
+                        await streamPlayer?.seek(to: .zero)
+                        elapsed = 0
                         break
                     }
                 }
@@ -368,7 +377,8 @@ struct AudioRow: View {
 
     /// `audioBarCount` RMS buckets over the whole file, read in chunks off main.
     /// A missing or unreadable file gets a flat line instead of an error state.
-    private nonisolated static func waveformBuckets(fileURL: URL) -> [CGFloat] {
+    /// Internal (not private) so the bar mapping can be tested over generated short clips.
+    nonisolated static func waveformBuckets(fileURL: URL) -> [CGFloat] {
         let barCount = Metrics.audioBarCount
         let flat = Array(repeating: CGFloat(0.05), count: barCount)
         guard let file = try? AVAudioFile(forReading: fileURL) else { return flat }
@@ -403,10 +413,15 @@ struct AudioRow: View {
             remaining -= AVAudioFramePosition(buffer.frameLength)
         }
         guard !buckets.isEmpty else { return flat }
-        let perBar = max(1, buckets.count / barCount)
+        // Map the bars proportionally across every bucket. The old fixed `perBar` stride left
+        // short clips with a slice whose lower bound passed its upper one (a 1 s clip has
+        // fewer than 48 chunks), which trapped in `Task.detached` on the tap. Every range
+        // here is non-empty and in bounds for any bucket count.
         return (0..<barCount).map { index in
-            let upper = min((index + 1) * perBar, buckets.count)
-            let peak = buckets[(index * perBar)..<upper].max() ?? 0
+            let lower = index * buckets.count / barCount
+            let upper = min(
+                max(lower + 1, (index + 1) * buckets.count / barCount), buckets.count)
+            let peak = buckets[lower..<upper].max() ?? 0
             return CGFloat(min(max(peak * 1.6, 0.05), 1.0))
         }
     }

@@ -12,6 +12,9 @@ struct VideoPosterStage: View {
     let slotWidth: CGFloat
     let heightCap: CGFloat
     let reduceMotion: Bool
+    /// A tap has started playback and nothing is playing yet: the badge shows a spinner in
+    /// the same 44 pt circle, so the tap is answered immediately and the box does not move.
+    var isLoading = false
     let action: () -> Void
 
     var body: some View {
@@ -26,11 +29,18 @@ struct VideoPosterStage: View {
                     .fill(Palette.mediaBadge)
                     .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                     .overlay {
-                        Image(systemName: "play.fill")
-                            .font(.paseo(.body, weight: .semibold))
-                            .foregroundStyle(Palette.onMediaBadge)
-                            .offset(x: 1)
-                            .accessibilityHidden(true)
+                        if isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(Palette.onMediaBadge)
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.paseo(.body, weight: .semibold))
+                                .foregroundStyle(Palette.onMediaBadge)
+                                .offset(x: 1)
+                                .accessibilityHidden(true)
+                        }
                     }
                 if let duration {
                     Text(VideoCard.timestamp(duration))
@@ -50,7 +60,7 @@ struct VideoPosterStage: View {
             .contentShape(.rect)
         }
         .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
-        .accessibilityLabel("Play video")
+        .accessibilityLabel(isLoading ? "Loading video" : "Play video")
     }
 }
 #endif

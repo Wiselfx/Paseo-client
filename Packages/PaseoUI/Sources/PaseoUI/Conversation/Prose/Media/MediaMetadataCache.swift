@@ -6,7 +6,8 @@ import Foundation
 
 // NOTE: RemoteImagePipeline/G2: durations join this cache in G11.
 // NOTE: MermaidCard (`shapeKey`) and RichWebCard (`contentKey`) key by `hashValue`, which changes
-// every launch: their rows persist but never match again, and they push live rows out at the cap.
+// every launch: their rows must use `rememberForSession` (memory only) so they still reserve
+// within a launch without pushing live rows out of the persisted table at the cap.
 
 /// The shape of every URL and daemon path the transcript has seen, by content identity.
 ///
@@ -52,6 +53,15 @@ enum MediaMetadataCache {
         let value = Double(aspectRatio)
         sizes.setObject(NSNumber(value: value), forKey: key as NSString)
         persisted.remember(value, for: key)
+    }
+
+    /// Remember a shape for this launch only. For keys that cannot be stable across launches
+    /// (a `hashValue`-derived mermaid or web key): they still reserve their box while the
+    /// process lives, but must not be written to the persisted table, where they would never
+    /// match again and would evict live image rows at the cap.
+    static func rememberForSession(_ aspectRatio: CGFloat, for key: String) {
+        guard aspectRatio.isFinite, aspectRatio > 0 else { return }
+        sizes.setObject(NSNumber(value: Double(aspectRatio)), forKey: key as NSString)
     }
 }
 #endif

@@ -36,7 +36,13 @@ enum MediaAudioSession {
     /// The category goes back to `.ambient` with it, so later UI sounds respect
     /// the silent switch again (H1 restores the same after voice sessions).
     static func deactivateAfterPlayback() async {
-        guard configuredForPlayback, !MicrophoneSessionOwner.voiceCaptureActive else { return }
+        // Only release the floor when no player owns it: pausing one card (or scrolling it
+        // away while another plays) must not switch the shared session to ambient and cut
+        // the other player off.
+        guard
+            configuredForPlayback, !MicrophoneSessionOwner.voiceCaptureActive,
+            MediaPlaybackCoordinator.shared.activeID == nil
+        else { return }
         let deactivated = await Task.detached(priority: .userInitiated) {
             do {
                 try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
