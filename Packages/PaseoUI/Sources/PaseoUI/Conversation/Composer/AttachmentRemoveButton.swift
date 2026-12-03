@@ -17,7 +17,8 @@ struct AttachmentRemoveButton: View {
             onRemove()
         } label: {
             Image(systemName: "xmark")
-                .font(.glyph(.small, weight: .bold))
+                // The 20 pt badge cannot grow with Dynamic Type, so its glyph must not either.
+                .font(.composerFixedGlyph(.small, weight: .bold))
                 .foregroundStyle(.white)
                 // A badge, not a row control: its painted disc is 20 pt, but its touch target is
                 // still the composer's 44 pt.
@@ -28,7 +29,7 @@ struct AttachmentRemoveButton: View {
                 .contentShape(.rect)
                 .composerControlProbe("composer.attachment.remove.hit")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .offset(x: 6, y: -6)
         .accessibilityLabel(label)
     }

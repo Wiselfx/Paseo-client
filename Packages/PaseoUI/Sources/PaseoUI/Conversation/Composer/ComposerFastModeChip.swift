@@ -11,10 +11,12 @@ struct ComposerFastModeChip: View {
     let onTurnOff: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Each tap is one selection tick; the feedback rides the state change, not the action.
+    @State private var turnOffRequests = 0
 
     var body: some View {
         Button {
-            Haptics.selection()
+            turnOffRequests += 1
             onTurnOff()
         } label: {
             Label {
@@ -25,7 +27,9 @@ struct ComposerFastModeChip: View {
                     .lineLimit(1)
             } icon: {
                 Image(systemName: "bolt.fill")
-                    .font(.glyph(ComposerMetrics.chipIconSize, weight: ComposerMetrics.iconWeight))
+                    .font(
+                        .composerFixedGlyph(
+                            ComposerMetrics.chipIconSize, weight: ComposerMetrics.iconWeight))
             }
             .labelStyle(.titleAndIcon)
             .foregroundStyle(Palette.ink)
@@ -33,6 +37,7 @@ struct ComposerFastModeChip: View {
             .composerChip(id: "composer.fast")
         }
         .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+        .paseoFeedback(.selection, trigger: turnOffRequests)
         // Share the model chip's priority: the two chips split the width the fixed-size controls
         // leave, instead of the model name taking all of it and collapsing Fast to a wrapped stack.
         .layoutPriority(1)

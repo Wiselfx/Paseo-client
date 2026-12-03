@@ -19,6 +19,8 @@ struct ComposerAttachmentTray: View {
     /// draft, whose review pill mirrors the same workspace scope.
     let onOpenReview: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
@@ -30,6 +32,12 @@ struct ComposerAttachmentTray: View {
                         onRetry: { onRetry(item.id) },
                         onTapImage: onTapImage,
                         onOpenReview: onOpenReview)
+                    // A pill lands and leaves in place: opacity, plus a small scale under full
+                    // motion. The card animates its height with `settle` in `ComposerView`.
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
                 }
             }
             .padding(.vertical, 2)

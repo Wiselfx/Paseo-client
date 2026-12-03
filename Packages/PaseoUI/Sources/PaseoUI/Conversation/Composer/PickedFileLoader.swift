@@ -28,28 +28,29 @@ enum PickedFileLoader {
         case tooLarge(byteCount: Int)
     }
 
+    /// `@concurrent`: the read runs off the caller's actor, inheriting cancellation, so a draft
+    /// that goes away stops the load instead of a detached task finishing into a dead tray.
+    @concurrent nonisolated
     static func load(_ url: URL, maxBytes: Int) async -> Result<Loaded, Failure> {
-        await Task.detached(priority: .userInitiated) { () -> Result<Loaded, Failure> in
-            // Not every URL needs a security scope: a temp copy handed over by a drop is already
-            // readable, and `startAccessingSecurityScopedResource` returns false for it. Attempt
-            // the read regardless and let it decide — a genuinely denied URL fails as
-            // `.unreadable`, the same way a dropped image's read does.
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            // A dataless iCloud file reports no usable size, so the read's own count is checked too.
-            if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                size > maxBytes
-            {
-                return .failure(.tooLarge(byteCount: size))
-            }
-            guard let data = try? Data(contentsOf: url) else { return .failure(.unreadable) }
-            guard data.count <= maxBytes else {
-                return .failure(.tooLarge(byteCount: data.count))
-            }
-            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-                ?? "application/octet-stream"
-            return .success(Loaded(data: data, mimeType: mimeType))
-        }.value
+        // Not every URL needs a security scope: a temp copy handed over by a drop is already
+        // readable, and `startAccessingSecurityScopedResource` returns false for it. Attempt
+        // the read regardless and let it decide — a genuinely denied URL fails as
+        // `.unreadable`, the same way a dropped image's read does.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // A dataless iCloud file reports no usable size, so the read's own count is checked too.
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            size > maxBytes
+        {
+            return .failure(.tooLarge(byteCount: size))
+        }
+        guard let data = try? Data(contentsOf: url) else { return .failure(.unreadable) }
+        guard data.count <= maxBytes else {
+            return .failure(.tooLarge(byteCount: data.count))
+        }
+        let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+            ?? "application/octet-stream"
+        return .success(Loaded(data: data, mimeType: mimeType))
     }
 }
 #endif

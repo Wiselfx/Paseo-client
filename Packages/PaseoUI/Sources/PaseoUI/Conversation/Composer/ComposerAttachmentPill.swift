@@ -34,6 +34,8 @@ struct ComposerAttachmentPill: View {
     /// The thumbnail tile's edge length (the file and forge pills are 56 pt tall).
     static let tileSize: CGFloat = 56
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             pill
@@ -53,7 +55,7 @@ struct ComposerAttachmentPill: View {
                 } label: {
                     AttachmentForgePill(item: item, attachment: attachment)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityLabel("Open review attachment")
             } else {
                 AttachmentForgePill(item: item, attachment: attachment)
@@ -70,11 +72,20 @@ struct ComposerAttachmentPill: View {
             } label: {
                 AttachmentThumbnailTile(thumbnail: thumbnail, phase: item.phase, uploads: uploads)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Image \(item.fileName)")
+            .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
+            // A failed image retries on tap; say so, or VoiceOver only reports the failure.
+            .accessibilityLabel(imageAccessibilityLabel)
         } else {
             AttachmentFilePill(item: item, uploads: uploads, onRetry: onRetry)
         }
+    }
+
+    /// The image tile's label: a failed tile's tap retries, so the tap has to be named.
+    private var imageAccessibilityLabel: String {
+        if case .failed = item.phase {
+            return "Image \(item.fileName), tap to retry"
+        }
+        return "Image \(item.fileName)"
     }
 
     /// What the pill itself says. The remove button says what it removes (`removeLabel`).

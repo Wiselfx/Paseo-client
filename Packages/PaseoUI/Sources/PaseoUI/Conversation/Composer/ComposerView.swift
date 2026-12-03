@@ -89,6 +89,9 @@ struct ComposerView: View {
     @State private var showFileImporter = false
     @State private var showForgePicker = false
     @State private var viewedImage: ViewedAttachmentImage?
+    /// A file or workspace row is hovering over the card. Drives the drop-target ring only; it
+    /// never changes the card's layout.
+    @State private var isDropTargeted = false
     /// Auto-attaches forge URLs typed into the field (CP14). Owned here so a manual removal and
     /// the host's lookup pass share one "removed" memory; the host view reads the text.
     @State private var forgeAutoAttach = ForgeAutoAttach()
@@ -526,6 +529,20 @@ struct ComposerView: View {
         // One card for the live conversation and the draft. It never renders read-only or
         // disabled, so the focus binding is the whole rule: focused shows the neutral step.
         .composerCardChrome(expanded: composerExpanded, focused: focused)
+        // The drop target answers the finger (or the drag) now: a single ring, no layout change.
+        .overlay {
+            RoundedRectangle(cornerRadius: composerExpanded ? Radius.composer : Radius.composerPill)
+                .stroke(Palette.accentInk, lineWidth: ComposerMetrics.hairline)
+                .opacity(isDropTargeted ? 1 : 0)
+                .allowsHitTesting(false)
+        }
+        .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: isDropTargeted)
+        // Attachments arrive and leave in place: the card settles rather than cutting to the new
+        // height. A count change is cheap; the tray's own pills carry their transitions.
+        .animation(Motion.settle.resolved(reduceMotion: reduceMotion), value: trayItems.count)
+        .animation(Motion.settle.resolved(reduceMotion: reduceMotion), value: errorText)
+        // A pill landed: the soft confirmation the design system reserves for "attachment added".
+        .paseoFeedback(.light, trigger: trayItems.count) { old, new in new > old }
         // Zero-size: it only observes the text, remote and tray and drives the auto-attach pass.
         .background(alignment: .topLeading) {
             ForgeAutoAttachHost(
@@ -573,6 +590,10 @@ struct ComposerView: View {
             FullScreenComposer(
                 draft: textBinding,
                 isRunning: store?.isRunning ?? false,
+                // The same rule the inline primary uses: no upload in flight, and something to
+                // send (text or a finished attachment). An attachments-only message sends here.
+                canSend: canSend,
+                placeholder: placeholder,
                 voiceControls: fullScreenVoiceControls,
                 onToggleModel: { exitFullScreen(.model) },
                 onCycleEffort: { exitFullScreen(.effort) },
@@ -605,6 +626,8 @@ struct ComposerView: View {
             guard !items.isEmpty, !hasUploadingAttachment else { return false }
             handleDrop(items)
             return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
         }
         // "Add to chat" from the panel: attach the workspace file here, close the panel and put
         // the caret back in the field. Also consumed on appear, for a request that landed before
@@ -1025,8 +1048,11 @@ struct ComposerView: View {
     }
 
     private func sendNow(behavior: String? = nil) {
+        // Both branches share the draft's guard: an upload in flight, or an empty draft with
+        // nothing attached, means there is nothing to send from the inline primary, the
+        // full-screen Send, Cmd-D or a dictation accept-and-send.
+        guard canSend else { return }
         if let draft = draftSession {
-            guard canSend else { return }
             draftDictation.stop(keepingDraft: true)
             draftTray.error = nil
             draft.clearError()
@@ -1286,18 +1312,6 @@ struct ComposerView: View {
             Task { await checkout.loadPrStatus() }
         }
         showForgePicker = true
-    }
-
-    /// The forge items already in the tray, by picker row id (kind:number).
-    private var selectedForgeIds: [String] {
-        trayItems.compactMap { item in
-            guard case .attached(let attachment) = item.phase else { return nil }
-            return switch attachment {
-            case .forgeChangeRequest(let forge): "change_request:\(forge.number)"
-            case .forgeIssue(let forge): "issue:\(forge.number)"
-            default: nil
-            }
-        }
     }
 
     /// Toggles one picker row into the tray: picking an attached row removes it.

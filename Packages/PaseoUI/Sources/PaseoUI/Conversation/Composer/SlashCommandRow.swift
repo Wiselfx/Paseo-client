@@ -41,12 +41,18 @@ struct SlashCommandRow: View {
             .frame(minHeight: 46)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            ["/\(command.name)", command.description]
-                .filter { !$0.isEmpty }
-                .joined(separator: ", "))
+        // The explicit label replaces the children's, so it has to name the skill mark too.
+        .accessibilityLabel(spokenLabel)
+    }
+
+    private var spokenLabel: String {
+        var parts = ["/\(command.name)"]
+        if !command.argumentHint.isEmpty { parts.append(command.argumentHint) }
+        if command.kind == .skill { parts.append("Skill") }
+        if !command.description.isEmpty { parts.append(command.description) }
+        return parts.joined(separator: ", ")
     }
 }
 #endif

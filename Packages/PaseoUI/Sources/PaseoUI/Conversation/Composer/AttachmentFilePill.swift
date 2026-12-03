@@ -52,7 +52,7 @@ struct AttachmentFilePill: View {
                         .frame(width: ComposerMetrics.hitSize, height: ComposerMetrics.hitSize)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 // A full 44 pt target that reaches into the tile's own padding, so the tile keeps
                 // its height.
                 .padding(.vertical, -7)

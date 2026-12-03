@@ -12,6 +12,8 @@ struct QueueRow: View {
     let onSendNow: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Each edit tap is one light tick; the feedback rides the state change, not the action.
+    @State private var editRequests = 0
 
     /// What the row says. A message queued with only attachments has no text, so the row names
     /// the first one instead of staying blank (upstream renders its `text` alone, which is empty
@@ -47,7 +49,7 @@ struct QueueRow: View {
             // touch, with the 36 pt slots (and their glyphs) one `controlSpacing` apart.
             HStack(spacing: ComposerMetrics.controlFrameSpacing) {
                 Button {
-                    Haptics.light()
+                    editRequests += 1
                     onEdit()
                 } label: {
                     Image(systemName: "pencil")
@@ -56,6 +58,7 @@ struct QueueRow: View {
                         .composerDisc(id: "composer.queue.edit", fill: .clear)
                 }
                 .buttonStyle(ComposerPressStyle(reduceMotion: reduceMotion))
+                .paseoFeedback(.light, trigger: editRequests)
                 .accessibilityLabel("Edit queued message")
                 Button {
                     onSendNow()

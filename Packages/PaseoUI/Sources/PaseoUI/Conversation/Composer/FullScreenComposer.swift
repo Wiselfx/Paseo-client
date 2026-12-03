@@ -29,6 +29,12 @@ struct FullScreenComposer: View {
 
     @Binding var draft: String
     let isRunning: Bool
+    /// The inline card's send rule: something to send (text or a finished attachment) and no
+    /// upload in flight. The cover sends through the same gate, so an attachments-only message
+    /// sends from here too.
+    let canSend: Bool
+    /// The inline field's placeholder, so the full-screen hint names the same commands.
+    let placeholder: String
     var voiceControls = VoiceControls()
     /// The composer's hardware chords (CP6), so they work while this cover is up. Each closes
     /// the cover first: upstream exits fullscreen before running the action
@@ -44,52 +50,61 @@ struct FullScreenComposer: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
 
-
-    private var trimmedEmpty: Bool {
-        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     var body: some View {
         // A system navigation bar, not a hand-built one: it takes Liquid Glass and the scroll-edge
         // treatment, moves with the window on iPhone Duo, and grows with Dynamic Type.
         NavigationStack {
-            TextEditor(text: $draft)
-                .font(.paseo(.body))
-                .foregroundStyle(Palette.ink)
-                .tint(Palette.accentInk)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-                .focused($focused)
-                .accessibilityIdentifier("composer.fullscreen.editor")
-                .background(Palette.background.ignoresSafeArea())
-                .navigationTitle("Message")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    // Done keeps the draft; Send sends it.
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done", systemImage: "checkmark", action: dismissKeepingDraft)
-                    }
-                    // The mic and the voice entry sit next to Send on the text rail's trailing
-                    // edge. They are toolbar items, not a hand-built row, so they survive the
-                    // keyboard, Dynamic Type and the window. The group keeps Send's confirming
-                    // role (`.confirmationAction`) while declaration order keeps it trailing and
-                    // adjacent; iPhone Duo's vertical bar arranges by role, not by side.
-                    ToolbarItemGroup(placement: .confirmationAction) {
-                        if voiceControls.showsMic {
-                            micButton
-                        }
-                        if voiceControls.showsVoiceEntry {
-                            voiceEntryButton
-                        }
-                        Button(
-                            isRunning ? "Send and steer" : "Send", systemImage: "arrow.up",
-                            action: sendAndDismiss
-                        )
-                        .disabled(trimmedEmpty)
-                        .accessibilityIdentifier("composer.fullscreen.send")
-                    }
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $draft)
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                    .tint(Palette.accentInk)
+                    .scrollContentBackground(.hidden)
+                    .focused($focused)
+                    .accessibilityLabel("Message")
+                    .accessibilityIdentifier("composer.fullscreen.editor")
+                // The inline field names itself with its placeholder; a TextEditor has none, so
+                // the same hint is drawn over it until the draft has text. It never takes a tap:
+                // the editor under it must own the first one.
+                if draft.isEmpty {
+                    Text(placeholder)
+                        .font(.paseo(.body))
+                        .foregroundStyle(Palette.secondaryInk)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .background(Palette.background.ignoresSafeArea())
+            .navigationTitle("Message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // Done keeps the draft, so it confirms rather than cancels.
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark", action: dismissKeepingDraft)
+                }
+                // The mic and the voice entry sit next to Send on the text rail's trailing
+                // edge. They are toolbar items, not a hand-built row, so they survive the
+                // keyboard, Dynamic Type and the window. The group keeps Send's confirming
+                // role (`.confirmationAction`) while declaration order keeps it trailing and
+                // adjacent; iPhone Duo's vertical bar arranges by role, not by side.
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    if voiceControls.showsMic {
+                        micButton
+                    }
+                    if voiceControls.showsVoiceEntry {
+                        voiceEntryButton
+                    }
+                    Button(
+                        isRunning ? "Send and steer" : "Send", systemImage: "arrow.up",
+                        action: sendAndDismiss
+                    )
+                    .disabled(!canSend)
+                    .accessibilityIdentifier("composer.fullscreen.send")
+                }
+            }
         }
         .foregroundStyle(Palette.ink)
         // Zero-size, invisible buttons: their only job is to register the chords with the

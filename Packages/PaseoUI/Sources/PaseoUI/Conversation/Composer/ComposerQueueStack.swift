@@ -12,6 +12,7 @@ struct ComposerQueueStack: View {
     let sendBehavior: DefaultSendBehavior
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if controller.supportsHostQueue {
@@ -29,8 +30,16 @@ struct ComposerQueueStack: View {
                                 if controller.editQueuedMessage(message) { focused = true }
                             },
                             onSendNow: { controller.sendQueuedNow(message) })
+                        // A row arrives and leaves at the bottom, in place, one disclosure.
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .move(edge: .bottom).combined(with: .opacity))
                     }
                 }
+                .animation(
+                    Motion.disclosure.resolved(reduceMotion: reduceMotion),
+                    value: queue.messages.count)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)

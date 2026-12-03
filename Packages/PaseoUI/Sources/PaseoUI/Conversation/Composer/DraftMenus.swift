@@ -30,6 +30,8 @@ final class DraftMenus {
     private var revealTask: Task<Void, Never>?
     private var mentionDebounce: Task<Void, Never>?
     private var indexedWorkspaceId: String?
+    /// One file walk at a time: a second query that lands mid-build must not start another.
+    private var isBuildingIndex = false
 
     // MARK: Slash
 
@@ -77,6 +79,8 @@ final class DraftMenus {
         commands = []
         commandError = nil
         phase = .loading
+        // A config change supersedes the request still in flight.
+        commandTask?.cancel()
         commandTask = Task { [weak self] in
             let loaded = await session.hostSettings.loadCommands(for: draftId, draft: config)
             // A newer config was asked for while this request ran: its answer owns the menu.
@@ -108,6 +112,8 @@ final class DraftMenus {
         let needsIndex = mentionIndex.rows.isEmpty
         mentionDebounce = Task { [weak self] in
             guard let self else { return }
+            // Re-read inside the task: a previous query's build may have finished since this
+            // query was scheduled, and the index is not built twice.
             if needsIndex { await self.buildIndex(session: session, workspaceId: workspaceId) }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
@@ -123,8 +129,10 @@ final class DraftMenus {
         // A task scheduled before a workspace change can start after the reset in
         // `handleMentionQuery`; it must not build the old workspace into the new index.
         guard indexedWorkspaceId == workspaceId else { return }
-        guard mentionIndex.rows.isEmpty else { return }
+        guard !isBuildingIndex, mentionIndex.rows.isEmpty else { return }
         guard let workspace = session.workspaceDirectory.workspace(id: workspaceId) else { return }
+        isBuildingIndex = true
+        defer { isBuildingIndex = false }
         await mentionIndex.build(using: session.checkout(for: workspace).files)
     }
 
@@ -133,19 +141,25 @@ final class DraftMenus {
     func handleMentionPick(_ row: MentionIndexRow, draft: DraftSession) {
         Haptics.selection()
         if row.isDirectory {
+            // Drill in: keep the popover open and the token filtering by path.
             replaceMentionToken(in: draft, with: row.path + "/")
         } else {
-            replaceMentionToken(in: draft, with: row.path + " ")
+            // Quote the path and drop the `@`, exactly as a conversation's pick does: a path
+            // with spaces must stay one token in the sent prompt.
+            replaceMentionToken(
+                in: draft, with: ChatMentions.quotedPath(row.path) + " ", keepingAt: false)
             recentMentions.removeAll { $0 == row.path }
             recentMentions.insert(row.path, at: 0)
             if recentMentions.count > 8 { recentMentions.removeLast() }
         }
     }
 
-    private func replaceMentionToken(in draft: DraftSession, with replacement: String) {
+    private func replaceMentionToken(
+        in draft: DraftSession, with replacement: String, keepingAt: Bool = true
+    ) {
         let text = draft.text
         guard let at = text.lastIndex(of: "@") else { return }
-        draft.text = String(text[..<at]) + "@" + replacement
+        draft.text = String(text[..<at]) + (keepingAt ? "@" : "") + replacement
     }
 }
 #endif

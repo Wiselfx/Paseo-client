@@ -48,14 +48,28 @@ extension View {
 }
 
 extension Font {
-    /// The glyph every control in the card uses. One size, one weight, every state.
+    /// The glyph every control in the card uses. One size, one weight, every state. Icons inside
+    /// a fixed 36 pt disc do not scale with Dynamic Type: the disc and its 44 pt target cannot
+    /// grow, so a scaled glyph would outgrow its circle and collide with its neighbour. Text
+    /// still scales; only icons in fixed controls are fixed. (Apple's toolbar icons behave the
+    /// same way.)
     static var composerControl: Font {
-        .glyph(ComposerMetrics.iconSize, weight: ComposerMetrics.iconWeight)
+        .composerFixedGlyph(ComposerMetrics.iconSize, weight: ComposerMetrics.iconWeight)
     }
 
     /// The glyph for the smaller actions in a secondary row, such as the queue's edit and send.
     static var composerSecondaryControl: Font {
-        .glyph(ComposerMetrics.secondaryIconSize, weight: ComposerMetrics.secondaryIconWeight)
+        .composerFixedGlyph(
+            ComposerMetrics.secondaryIconSize, weight: ComposerMetrics.secondaryIconWeight)
+    }
+
+    /// A glyph at a fixed point size, for an icon inside a control whose frame cannot grow with
+    /// Dynamic Type. Text never uses this. Named for the composer because `Typography`'s shared
+    /// `fixedGlyph` lands in the same wave; this file keeps the composer building without it.
+    static func composerFixedGlyph(
+        _ size: GlyphSize, weight: Font.Weight = .regular
+    ) -> Font {
+        .system(size: size.size, weight: weight)
     }
 }
 #endif

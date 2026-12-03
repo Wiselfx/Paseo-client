@@ -1,30 +1,30 @@
 #if canImport(UIKit)
-import Foundation
-import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
-import PaseoStore
 
-/// Minimal full-screen image viewer for attachment pills: dark canvas, a visible close button.
+/// The full-screen viewer for a tapped attachment. It is the app's one viewer — `MediaViewerView`
+/// — so an attachment zooms, pinches, swipes and shares exactly like a chat image, instead of a
+/// second, minimal black screen.
 struct AttachmentImageViewer: View {
     let image: UIImage
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var zoom
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityLabel("Attached image")
-            Button("Close", systemImage: "xmark") { dismiss() }
-                .labelStyle(.iconOnly)
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
-        }
+        MediaViewerView(
+            items: [
+                MediaViewerItem(
+                    id: "composer-attachment",
+                    thumbnail: image,
+                    fullSource: nil,
+                    fileName: "Attachment",
+                    alt: "Attached image",
+                    filePath: nil)
+            ],
+            sourceID: "composer-attachment",
+            namespace: zoom,
+            onClose: { dismiss() },
+            selection: .constant(0))
     }
 }
 #endif

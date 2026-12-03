@@ -8,21 +8,31 @@ import UniformTypeIdentifiers
 // MARK: - Shared composer pieces
 
 /// V5 §3: a long draft must never push the composer's controls under the keyboard. The field grows
-/// to this many lines and then scrolls inside itself — `TextField(axis: .vertical)` scrolls once it
-/// reaches its line limit.
+/// to a height budget and then scrolls inside itself.
 enum ComposerFieldLimit {
     /// The limit before the screen has been measured.
     static let unmeasured = 9
 
-    /// About 40 % of the space above the keyboard, in text lines of the 17 pt composer face
-    /// (≈ 8 lines on an iPhone in portrait). Clamped so an unmeasured pass still leaves a usable
-    /// field, and a tall screen can never take more than a third of the card.
-    static func lines(
-        availableHeight: CGFloat, fontSize: CGFloat = Typography.chatBodySize
-    ) -> Int {
+    /// The field may take this share of the space above the keyboard.
+    static let availableFraction: CGFloat = 0.4
+    /// A conservative point budget while the screen's height is unknown.
+    static let fallbackHeight: CGFloat = 200
+
+    /// The field's cap in points. Unlike a line count, points do not change meaning with
+    /// Dynamic Type: at accessibility sizes a fixed line budget reached ~1.7x the intended space.
+    static func maxHeight(availableHeight: CGFloat) -> CGFloat {
+        availableHeight > 0
+            ? (availableHeight * availableFraction).rounded(.down) : fallbackHeight
+    }
+
+    /// The cap as a line count for `ComposerUITextView.fittedSize`. Divides the point budget by
+    /// the field's **actual** scaled line height, so the height it produces stays within
+    /// `availableFraction` at every Dynamic Type size.
+    static func lines(availableHeight: CGFloat) -> Int {
         guard availableHeight > 0 else { return unmeasured }
-        let lineHeight = fontSize * 1.4
-        return min(10, max(3, Int((availableHeight * 0.4) / lineHeight)))
+        let lineHeight = Typography.uiFont(.body).lineHeight
+        guard lineHeight > 0 else { return unmeasured }
+        return min(10, max(3, Int(maxHeight(availableHeight: availableHeight) / lineHeight)))
     }
 }
 #endif
