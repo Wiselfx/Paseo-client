@@ -10,12 +10,16 @@ struct PaseoRowCard<Accessory: View>: View {
     let glyph: String
     let title: String
     let meta: String?
+    /// The title's line cap. Two by default; a row whose title is looked up after it is drawn
+    /// passes one so the lookup changes text, never the row's height.
+    let titleLines: Int
     let accessory: Accessory
 
-    init(glyph: String, title: String, meta: String? = nil, accessory: Accessory) {
+    init(glyph: String, title: String, meta: String? = nil, titleLines: Int = 2, accessory: Accessory) {
         self.glyph = glyph
         self.title = title
         self.meta = meta
+        self.titleLines = titleLines
         self.accessory = accessory
     }
 
@@ -31,7 +35,7 @@ struct PaseoRowCard<Accessory: View>: View {
                     Text(title)
                         .font(.paseo(.callout))
                         .foregroundStyle(Palette.ink)
-                        .lineLimit(2)
+                        .lineLimit(titleLines)
                     if let meta {
                         Text(meta)
                             .font(.paseo(.caption))
@@ -48,8 +52,10 @@ struct PaseoRowCard<Accessory: View>: View {
     }
 }
 extension PaseoRowCard where Accessory == EmptyView {
-    init(glyph: String, title: String, meta: String? = nil) {
-        self.init(glyph: glyph, title: title, meta: meta, accessory: EmptyView())
+    init(glyph: String, title: String, meta: String? = nil, titleLines: Int = 2) {
+        self.init(
+            glyph: glyph, title: title, meta: meta, titleLines: titleLines,
+            accessory: EmptyView())
     }
 }
 #endif

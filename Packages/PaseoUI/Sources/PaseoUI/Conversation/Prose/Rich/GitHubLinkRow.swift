@@ -21,9 +21,10 @@ struct GitHubLinkRow: View {
                 PaseoRowCard(
                     glyph: glyph, title: title,
                     meta: "\(slug) · \(stateLabel(state))",
+                    titleLines: 1,
                     accessory: StatePill(stateLabel(state), tone: stateTone(state)))
             } else {
-                PaseoRowCard(glyph: glyph, title: title, meta: "github.com")
+                PaseoRowCard(glyph: glyph, title: title, meta: "github.com", titleLines: 1)
             }
         }
         .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
@@ -45,7 +46,7 @@ struct GitHubLinkRow: View {
         case "closed": "Closed"
         case "merged": "Merged"
         case "draft": "Draft"
-        default: state
+        default: "Status unknown"
         }
     }
 

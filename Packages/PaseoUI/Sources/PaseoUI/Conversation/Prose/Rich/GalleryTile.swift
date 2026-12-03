@@ -27,6 +27,8 @@ struct GalleryTile: View {
     let onRetry: () -> Void
     let onShare: (UIImage) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: tap) {
             // The box decides the size; the picture is drawn over it and can never push the row
@@ -53,18 +55,18 @@ struct GalleryTile: View {
                 }
                 .overlay {
                     if let moreCount {
-                        Color.black.opacity(0.55)
+                        Palette.mediaScrim
                         Text("+\(moreCount)")
                             .font(.paseo(.headline))
                             .monospacedDigit()
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Palette.onMediaBadge)
                     }
                 }
                 .aspectRatio(aspect, contentMode: .fit)
                 .clipped()
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .matchedTransitionSource(id: sourceID, in: namespace)
         .paseoCardMenu(
             onShare: shareAction,

@@ -96,7 +96,7 @@ struct RichMapCard: View {
             if failed, resolvedSnapshot == nil {
                 Button("Try again", systemImage: "arrow.clockwise", action: retry)
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.paseoPress)
                     .font(.glyph(.small, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .frame(width: Metrics.hitSize, height: Metrics.hitSize)
@@ -133,7 +133,9 @@ struct RichMapCard: View {
         guard !Task.isCancelled else { return }
         if let rendered {
             RichMapSnapshotCache.store(rendered, for: reference)
-            snapshot = rendered
+            withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                snapshot = rendered
+            }
         } else {
             failed = true
         }
@@ -141,12 +143,14 @@ struct RichMapCard: View {
 
     private var caption: String {
         if let lat = reference.latitude, let lng = reference.longitude {
-            return "\(lat), \(lng)"
+            let latitude = lat.formatted(.number.precision(.fractionLength(4)))
+            let longitude = lng.formatted(.number.precision(.fractionLength(4)))
+            return "\(latitude), \(longitude)"
         }
         return RichContentDetector.displayURL(reference.url)
     }
 
-    /// One static render of a 300×180 region around the point. Calm, and cached.
+    /// One static render of a 600×360 region around the point. Calm, and cached.
     private static func snapshot(lat: Double, lng: Double) async -> UIImage? {
         let options = MKMapSnapshotter.Options()
         options.region = MKCoordinateRegion(

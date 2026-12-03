@@ -47,10 +47,6 @@ struct RichGitHubCard: View {
         }
     }
 
-    private var linkMeta: String {
-        "github.com · \(parsed.slug)\(kindSuffix)"
-    }
-
     private var glyph: String {
         switch parsed.kind {
         case .pull: "arrow.branch"
@@ -61,9 +57,10 @@ struct RichGitHubCard: View {
         }
     }
 
-    /// The row shape from the first frame: a GitHub URL never shows the generic
-    /// hero link card. The title and state fill in in place (same height) when the
-    /// lookup lands; the live PR card grows once, without animation, when it can be known.
+    /// The row shape from the first frame: a GitHub URL never shows the generic hero link
+    /// card. The lookup changes the text in place, not the height: the title is one line and
+    /// the meta one line, so a PR title landing cannot reflow the row. The live PR card grows
+    /// once, without animation, when it can be known.
     var body: some View {
         Group {
             if let matchedPR {

@@ -10,13 +10,14 @@ import WebKit
 
 /// Thumbnail card at 16:9, full width; tapping swaps it in place for an inline player. The web
 /// view is created by the tap, never for every card, and is destroyed when the card scrolls away.
-/// "Open in YouTube" in the context menu keeps the old external path.
+/// The card claims a pooled slot before the player exists and keeps the still over the player
+/// until the embed has painted, so the tap answers immediately and never shows a black box.
+/// "Open in YouTube" in the shared card menu keeps the old external path.
 struct YouTubeRichCard: View {
     let reference: YouTubeReference
     let full: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
     @Environment(\.displayScale) private var displayScale
     @Environment(\.richActions) private var richActions
 
@@ -25,8 +26,6 @@ struct YouTubeRichCard: View {
     /// an uncached system image view, the same defect the image cards had).
     @State private var still: UIImage?
     @State private var stillFailed = false
-    /// The card's real width, measured once per layout so the still is decoded at the size it
-    /// is drawn at (never a guessed 320/430 pt).
     /// The card's measured width. Until its first layout the card reads the prose column's width
     /// (it spans the column), so a reused cell sizes it right in its first pass instead of
     /// settling a frame later, which moved the text below while the transcript scrolled.
@@ -37,6 +36,10 @@ struct YouTubeRichCard: View {
     /// arrives (or when it fails) the strip shows the domain fallback, as before.
     @State private var videoTitle: String?
     @State private var videoChannel: String?
+    /// The pooled web-view slot this card holds while its player lives.
+    @State private var playerSlot = false
+    /// The embed finished and painted: the still may now fade away.
+    @State private var playerReady = false
 
     private let playback = MediaPlaybackCoordinator.shared
     private var isPlaying: Bool { playback.activeID == reference.id }
@@ -53,18 +56,20 @@ struct YouTubeRichCard: View {
         VStack(alignment: .leading, spacing: Space.sm) {
             ZStack {
                 if isPlaying {
-                    InlineYouTubePlayer(referenceID: reference.id)
-                        .accessibilityLabel(resolvedTitle ?? "YouTube video")
-                        .transition(.opacity)
+                    player
                 } else {
                     YouTubeThumbnail(
                         still: still,
                         failed: stillFailed,
                         accessibilityText: resolvedTitle.map { "Play \($0)" } ?? "Play YouTube video",
                         onPlay: play)
-                        .contextMenu {
-                            Button("Open in YouTube", systemImage: "play.rectangle") { openInYouTube() }
-                        }
+                        .paseoCardMenu(
+                            openTitle: "Play",
+                            onOpen: play,
+                            copyTitle: "Copy link",
+                            copyText: watchURL,
+                            externalTitle: "Open in YouTube",
+                            externalURL: URL(string: watchURL))
                         // The box is already reserved by the card's 16:9 frame, so the still can
                         // land whenever.
                         .task(id: stillKey) { await loadStill() }
@@ -80,32 +85,98 @@ struct YouTubeRichCard: View {
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
                     .strokeBorder(Palette.cardBorder, lineWidth: 0.5)
             }
+            .overlay(alignment: .topTrailing) {
+                if isPlaying { closeButton }
+            }
             .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: isPlaying)
             .onScrollVisibilityChange(threshold: 0.05) { visible in
                 // Far enough off screen: destroy the player rather than let audio keep running.
                 if !visible, isPlaying { playback.stop(reference.id) }
             }
+            .onChange(of: isPlaying) { _, playing in
+                if !playing { releasePlayerSlot() }
+            }
             if full {
                 YouTubeTitleStrip(
                     title: resolvedTitle,
                     channel: resolvedChannel,
-                    id: reference.id,
-                    isPlaying: isPlaying,
-                    onClose: stopPlayback
+                    id: reference.id
                 )
-                // Instant: the title row changes the cell's height in one step, never animated.
+                // Instant: the title row reserves its block and only a second title line grows it.
                 .task(id: reference.id) { await loadTitle() }
             }
         }
         .frame(maxWidth: full ? .infinity : 320, alignment: .leading)
+        .onDisappear {
+            if isPlaying { playback.stop(reference.id) }
+            releasePlayerSlot()
+        }
     }
 
+    /// The poster while the embed starts, the player underneath it once a slot is held.
+    @ViewBuilder private var player: some View {
+        ZStack {
+            if !playerReady {
+                if let still {
+                    Image(uiImage: still)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .clipped()
+                } else {
+                    Rectangle().fill(Palette.codeSurface)
+                }
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Palette.onMediaBadge)
+            }
+            if playerSlot {
+                InlineYouTubePlayer(referenceID: reference.id) {
+                    withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                        playerReady = true
+                    }
+                }
+                .opacity(playerReady ? 1 : 0)
+                .accessibilityLabel(resolvedTitle ?? "YouTube video")
+            }
+        }
+    }
+
+    /// The close control floats on the video, so the title strip's height never changes on play.
+    private var closeButton: some View {
+        Button("Close", action: stopPlayback)
+            .font(.paseo(.caption, weight: .medium))
+            .foregroundStyle(Palette.onMediaBadge)
+            .frame(width: Metrics.hitSize, height: Metrics.hitSize)
+            .background(Palette.mediaBadge, in: .circle)
+            .contentShape(.rect)
+            .buttonStyle(.paseoPress)
+            .padding(Space.xs)
+            .accessibilityHint("Stops the video")
+    }
+
+    private var watchURL: String {
+        RichContentDetector.youTubeWatchURL(id: reference.id)
+    }
+
+    /// Claim the slot before the player exists: a full pool keeps the still (and the menu's
+    /// Open in YouTube) instead of starting a web view that would compete for the budget.
     private func play() {
+        guard !isPlaying else { return }
+        guard WebViewSlotPool.shared.claim() else { return }
+        playerSlot = true
+        playerReady = false
         playback.play(reference.id)
     }
 
     private func stopPlayback() {
         playback.stop(reference.id)
+    }
+
+    private func releasePlayerSlot() {
+        playerReady = false
+        guard playerSlot else { return }
+        playerSlot = false
+        WebViewSlotPool.shared.release()
     }
 
     /// The card's inner width, measured on the frame it is actually drawn in. Published only
@@ -142,8 +213,7 @@ struct YouTubeRichCard: View {
         else { return }
         var components = URLComponents(string: "https://www.youtube.com/oembed")
         components?.queryItems = [
-            URLQueryItem(
-                name: "url", value: RichContentDetector.youTubeWatchURL(id: reference.id)),
+            URLQueryItem(name: "url", value: watchURL),
             URLQueryItem(name: "format", value: "json"),
         ]
         guard let endpoint = components?.url,
@@ -172,12 +242,6 @@ struct YouTubeRichCard: View {
         case .image(let payload): still = payload.image
         case .failure: stillFailed = true
         case .svg: stillFailed = true
-        }
-    }
-
-    private func openInYouTube() {
-        if let target = URL(string: RichContentDetector.youTubeWatchURL(id: reference.id)) {
-            openURL(target)
         }
     }
 }

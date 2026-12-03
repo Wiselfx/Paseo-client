@@ -20,7 +20,7 @@ struct RichCardSourceHeader: View {
             Spacer(minLength: Space.sm)
             Button(action: toggleSource) {
                 Text(showSource ? hideLabel : "View source")
-                    .font(.paseo(.codeCaption))
+                    .font(.paseo(.caption, weight: .medium))
                     .foregroundStyle(Palette.secondaryInk)
                     .padding(.vertical, Metrics.cardHeaderVPadding)
                     .padding(.horizontal, Metrics.cardHeaderHPadding)
@@ -28,8 +28,11 @@ struct RichCardSourceHeader: View {
                     .frame(minWidth: Metrics.hitSize, minHeight: Metrics.hitSize)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoPress)
         }
+        // A disclosure opening or closing is a value tick (Haptics §3), and every source toggle
+        // in the app now behaves the same way.
+        .paseoFeedback(.selection, trigger: showSource)
     }
 
     private func toggleSource() {

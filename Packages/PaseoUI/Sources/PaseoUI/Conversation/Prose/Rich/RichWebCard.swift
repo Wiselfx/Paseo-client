@@ -28,7 +28,7 @@ struct RichWebCard: View {
     init(code: String, kind: RichWebCardKind) {
         self.code = code
         self.kind = kind
-        self.contentKey = "\(kind.contentKey):\(code.hashValue)"
+        self.contentKey = "\(kind.contentKey):\(RichDigest.hexadecimal(code))"
     }
 
     @State private var showSource = false
@@ -65,6 +65,8 @@ struct RichWebCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.richActions) private var richActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.artifactZoomNamespace) private var artifactZoom
 
     private var dark: Bool { colorScheme == .dark }
 
@@ -125,6 +127,7 @@ struct RichWebCard: View {
                     .opacity(showSource ? 0 : 1)
                     .allowsHitTesting(!showSource)
                     .accessibilityHidden(showSource)
+                    .modifier(ArtifactZoomSource(id: artifactDocument.id, namespace: artifactZoom))
                 // Always offered: the page is whole and interactive there, and the long-press
                 // menu was the only other way in for a page that fits the card.
                 if !showSource {
@@ -133,6 +136,7 @@ struct RichWebCard: View {
                 }
             })
         .background { widthReader }
+        .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: showSource)
         .task { await loadRules() }
         .onAppear {
             if RichSnapshotCache.lastImage(for: contentKey, dark: dark) != nil {
@@ -288,7 +292,11 @@ struct RichWebCard: View {
             guard renderDark == dark else { return }
             // The card may have scrolled back and reclaimed a slot while this rendered:
             // its live view stays, and the image is only a cache for the next visit.
-            if snapshot == nil, !holdsSlot { snapshot = rendered }
+            if snapshot == nil, !holdsSlot {
+                withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                    snapshot = rendered
+                }
+            }
         }
     }
 
@@ -306,7 +314,9 @@ struct RichWebCard: View {
     private func captureSnapshotIfNeeded() async {
         guard let key = snapshotKey else { return }
         if let cached = RichSnapshotCache.image(for: key) {
-            snapshot = cached
+            withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                snapshot = cached
+            }
             return
         }
         let renderWidth = width
@@ -321,7 +331,9 @@ struct RichWebCard: View {
         // Scrolled back before the render landed: the live view is showing and keeps the
         // slot; the image waits in the cache for the next visit.
         guard !holdsSlot else { return }
-        snapshot = rendered
+        withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+            snapshot = rendered
+        }
         guard !measuredHeight, rendered.size.width > 1, rendered.size.height > 1 else {
             return
         }

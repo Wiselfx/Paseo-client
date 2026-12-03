@@ -23,6 +23,7 @@ struct MediaPlaceholder: View {
                 // Streaming with a known total: the determinate ring in the same frame.
                 if let progress {
                     ProgressView(value: progress)
+                        .progressViewStyle(.circular)
                         .controlSize(.small)
                         .tint(Palette.secondaryInk)
                 } else {

@@ -64,29 +64,21 @@ struct ArtifactPage: View {
                 onCopy: copySource,
                 onReload: reload,
                 onShare: share)
-            if showSource {
-                sourceView
-            } else if let html = liveHTML, holdsSlot, contentRulesReady {
-                SandboxedHTMLView(
-                    html: html, heightFloor: 0, heightCeiling: .greatestFiniteMagnitude,
-                    onHeightChange: { _ in }, fillsFrame: true,
-                    allowsScripts: allowsScripts,
-                    onExternalNavigation: previewFiles == nil ? nil : { sheet = .safari($0) },
-                    previewFiles: previewFiles,
-                    contentRuleList: contentRules,
-                    awaitContentRules: previewFiles == nil)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let fallback = document.shareImage {
-                Image(uiImage: fallback)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel(title)
-            } else {
-                ProgressView().controlSize(.small).tint(Palette.secondaryInk)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The stage stays mounted while the source shows (it is hidden, not removed): a
+            // rebuilt SandboxedHTMLView would reload the page into a blank box on the way back.
+            ZStack {
+                stage
+                    .opacity(showSource ? 0 : 1)
+                    .allowsHitTesting(!showSource)
+                    .accessibilityHidden(showSource)
+                if showSource {
+                    sourceView
+                        .background(Palette.background)
+                        .transition(.opacity)
+                }
             }
         }
+        .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: showSource)
         .background(Palette.background)
         .paseoFeedback(.light, trigger: copyTaps)
         .toolbarVisibility(.hidden, for: .navigationBar)
@@ -162,14 +154,45 @@ struct ArtifactPage: View {
         }
     }
 
-    private var sourceView: some View {
+    @ViewBuilder private var sourceView: some View {
+        let capped = RichSourcePanel.capped(document.sourceText)
         ScrollView {
-            Text(document.sourceText)
-                .font(.paseo(.codeSmall))
-                .foregroundStyle(Palette.ink)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Space.md)
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text(capped.text)
+                    .font(.paseo(.codeSmall))
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let note = capped.note {
+                    Text(note)
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.secondaryInk)
+                }
+            }
+            .padding(Space.md)
+        }
+    }
+
+    @ViewBuilder private var stage: some View {
+        if let html = liveHTML, holdsSlot, contentRulesReady {
+            SandboxedHTMLView(
+                html: html, heightFloor: 0, heightCeiling: .greatestFiniteMagnitude,
+                onHeightChange: { _ in }, fillsFrame: true,
+                allowsScripts: allowsScripts,
+                onExternalNavigation: previewFiles == nil ? nil : { sheet = .safari($0) },
+                previewFiles: previewFiles,
+                contentRuleList: contentRules,
+                awaitContentRules: previewFiles == nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let fallback = document.shareImage {
+            Image(uiImage: fallback)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(title)
+        } else {
+            ProgressView().controlSize(.small).tint(Palette.secondaryInk)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 

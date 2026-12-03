@@ -23,7 +23,7 @@ struct RichSVGCard: View {
 
     init(code: String) {
         self.code = code
-        self.contentKey = "svg:\(code.hashValue)"
+        self.contentKey = "svg:\(RichDigest.hexadecimal(code))"
         self.intrinsicAspectRatio = RichSVGIntrinsic.aspectRatio(of: code)
     }
 
@@ -43,6 +43,8 @@ struct RichSVGCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.richActions) private var richActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.artifactZoomNamespace) private var artifactZoom
 
     private var dark: Bool { colorScheme == .dark }
 
@@ -80,11 +82,7 @@ struct RichSVGCard: View {
             })
         .background { widthReader }
         .task(id: renderKey) { await render() }
-        .onChange(of: colorScheme) { _, _ in
-            // The snapshot bakes the scheme in; the cache lookup for the new scheme draws
-            // on the next pass and the width-keyed render replaces it.
-            image = nil
-        }
+        .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: showSource)
         .fullScreenCover(isPresented: $showViewer) {
             if let drawing = resolvedImage {
                 MediaViewerView(
@@ -114,7 +112,8 @@ struct RichSVGCard: View {
                     .frame(maxWidth: .infinity, maxHeight: heightCap)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
+            .modifier(ArtifactZoomSource(id: artifactDocument.id, namespace: artifactZoom))
             .matchedTransitionSource(id: contentKey, in: zoom)
             .accessibilityLabel("SVG drawing")
             .accessibilityHint("Opens the drawing full screen")
@@ -161,7 +160,9 @@ struct RichSVGCard: View {
         guard let key = renderKey else { return }
         renderFailed = false
         if let cached = RichSnapshotCache.image(for: key) {
-            image = cached
+            withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                image = cached
+            }
             return
         }
         let html = RichHTMLDocument.rawSVG(source: code, dark: dark)
@@ -173,18 +174,23 @@ struct RichSVGCard: View {
             return
         }
         RichSnapshotCache.store(rendered, for: key, content: contentKey, dark: dark)
-        image = rendered
+        withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+            image = rendered
+        }
     }
 
     private func openViewer() {
         showViewer = true
     }
 
-    /// The tall drawing's home: the artifact page shows the whole vector, at any width.
+    /// The drawing's home: the artifact page shows the whole vector, at any width.
+    private var artifactDocument: ArtifactDocument {
+        ArtifactDocument(kind: .svg(source: code), shareImage: resolvedImage)
+    }
+
     private func openArtifactPage() {
         if let richActions {
-            richActions.openArtifact(
-                ArtifactDocument(kind: .svg(source: code), shareImage: resolvedImage))
+            richActions.openArtifact(artifactDocument)
         }
     }
 }

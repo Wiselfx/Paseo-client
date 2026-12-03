@@ -14,6 +14,8 @@ struct MediaFailureContent: View {
     var webURL: URL?
     /// Names the destination in the Open link hint.
     var host: String?
+    /// True when the detail is a file path (monospaced); a sentence uses the prose caption.
+    var detailIsPath = false
     var title = "Couldn't load image"
     var symbol = "photo"
     var retryHint = "Tries loading the image again"
@@ -31,7 +33,7 @@ struct MediaFailureContent: View {
                     .font(.paseo(.caption, weight: .medium))
                     .foregroundStyle(Palette.ink)
                 Text(detail)
-                    .font(.paseo(.codeCaption))
+                    .font(.paseo(detailIsPath ? .codeCaption : .caption))
                     .foregroundStyle(Palette.secondaryInk)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -41,7 +43,7 @@ struct MediaFailureContent: View {
             // matches; the longer wording is a hint.
             if let onRetry {
                 Button("Try again", action: onRetry)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.paseoPress)
                     .font(.paseo(.caption, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .frame(minWidth: Metrics.hitSize, minHeight: Metrics.hitSize)
@@ -57,7 +59,7 @@ struct MediaFailureContent: View {
                         .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityLabel("Open link")
                 .accessibilityHint("Opens \(host ?? "the link") in Safari")
             }

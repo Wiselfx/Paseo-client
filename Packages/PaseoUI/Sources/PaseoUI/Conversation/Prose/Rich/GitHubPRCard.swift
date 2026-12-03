@@ -28,7 +28,12 @@ struct GitHubPRCard: View {
                                 .font(.paseo(.callout))
                                 .foregroundStyle(Palette.ink)
                                 .lineLimit(2)
-                            Text("#\(pr.number ?? 0) · \(pr.headRefName) → \(pr.baseRefName)")
+                            Text(headLine)
+                                .font(.paseo(.caption))
+                                .foregroundStyle(Palette.secondaryInk)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Text("→ \(pr.baseRefName)")
                                 .font(.paseo(.caption))
                                 .foregroundStyle(Palette.secondaryInk)
                                 .lineLimit(1)
@@ -37,9 +42,21 @@ struct GitHubPRCard: View {
                         StatePill(prStateLabel, tone: prStateTone)
                     }
                     HStack(spacing: Space.sm) {
-                        CheckDot(count: counts.passed, color: Palette.successInk)
-                        CheckDot(count: counts.failed, color: Palette.failureInk)
-                        CheckDot(count: counts.pending, color: Palette.tertiaryInk)
+                        if totalChecks(counts) == 0 {
+                            Text("No checks")
+                                .font(.paseo(.caption))
+                                .foregroundStyle(Palette.secondaryInk)
+                        } else {
+                            if counts.passed > 0 {
+                                CheckDot(count: counts.passed, color: Palette.successInk)
+                            }
+                            if counts.failed > 0 {
+                                CheckDot(count: counts.failed, color: Palette.failureInk)
+                            }
+                            if counts.pending > 0 {
+                                CheckDot(count: counts.pending, color: Palette.tertiaryInk)
+                            }
+                        }
                         if let resolution {
                             Text(resolution)
                                 .font(.paseo(.caption))
@@ -66,7 +83,7 @@ struct GitHubPRCard: View {
             externalURL: URL(string: url))
         .paseoCardAccessibility(
             kind: "Pull request", title: pr.title,
-            meta: "#\(pr.number ?? 0) \(prStateLabel)", isButton: true)
+            meta: pr.number.map { "#\($0) \(prStateLabel)" } ?? prStateLabel, isButton: true)
     }
 
     private struct CheckCounts: Equatable {
@@ -91,8 +108,21 @@ struct GitHubPRCard: View {
         return counts
     }
 
+    /// The branch line: the number is omitted when the status has none, never printed as `#0`.
+    private var headLine: String {
+        if let number = pr.number { return "#\(number) · \(pr.headRefName)" }
+        return pr.headRefName
+    }
+
+    private func totalChecks(_ counts: CheckCounts) -> Int {
+        counts.passed + counts.failed + counts.pending
+    }
+
     /// The spoken checks row, joined with the locale's list punctuation.
     private func checksSummary(_ counts: CheckCounts, resolution: String?) -> String {
+        if totalChecks(counts) == 0 {
+            return resolution ?? "No checks"
+        }
         var parts = ["\(counts.passed) passed", "\(counts.failed) failed", "\(counts.pending) pending"]
         if let resolution { parts.append(resolution) }
         return parts.formatted(.list(type: .and, width: .narrow))

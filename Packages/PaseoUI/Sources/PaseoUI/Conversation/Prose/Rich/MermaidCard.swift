@@ -19,10 +19,16 @@ struct MermaidCard: View {
     /// RC11: the source policy refuses diagrams that could fetch a resource while
     /// rendering. The card shows the source as code and never starts a render.
     private let unsafeSource: Bool
+    /// Content identity: a stable digest, so the persisted aspect table matches after a relaunch.
+    private let shapeKey: String
+    /// The artifact page's id, computed once so both sides of the zoom transition agree.
+    private let viewerSourceID: String
 
     init(code: String) {
         self.code = code
         unsafeSource = MermaidSourcePolicy.isUnsafe(code)
+        shapeKey = "mermaid:\(RichDigest.hexadecimal(code))"
+        viewerSourceID = "mermaid:\(code.hashValue)"
     }
 
     /// The render this card made. A reused cell reads the shared cache through `image` before
@@ -49,10 +55,6 @@ struct MermaidCard: View {
 
     private var dark: Bool { colorScheme == .dark }
 
-    /// Content identity: source plus scheme. The snapshot key adds the layout width;
-    /// the shape (one settle per source, forever) does not.
-    private var shapeKey: String { "mermaid:\(code.hashValue)" }
-
     /// The vector for the live view, keyed independently of layout width: one vector
     /// per source and scheme, whatever the card width.
     private var svgKey: String { shapeKey + "|" + (dark ? "d" : "l") }
@@ -70,7 +72,8 @@ struct MermaidCard: View {
         renderedAspect ?? MediaMetadataCache.aspectRatio(for: shapeKey)
     }
 
-    /// The ratio the box reserves: the diagram's own when known, else the 4:3 guess.
+    /// The ratio the box reserves: the diagram's own when known, else the 4:3 guess. The
+    /// render's arrival fades the picture in and snaps the ratio, like the image cards.
     private var reservedAspect: CGFloat { aspectRatio ?? 4.0 / 3.0 }
 
     private var heightCap: CGFloat { viewportHeight * 0.6 }
@@ -78,27 +81,6 @@ struct MermaidCard: View {
     /// The failure title, and the sentinel a `.unavailable` render stores in `errorMessage`: the
     /// renderer has no message of its own there, and printing this one twice is the J1 §2 bug.
     static let unavailable = "Couldn't render diagram"
-
-    /// What the card's box is doing, as one value: the one animated settle is the
-    /// placeholder → true ratio, once, and failures keep their box (§0).
-    private struct Layout: Equatable {
-        let aspectRatio: CGFloat
-        let stage: Int
-    }
-
-    private var layout: Layout {
-        var stage = 0
-        if image != nil {
-            stage = 2
-        } else if errorMessage != nil {
-            stage = 3
-        } else if showSource {
-            stage = 4
-        }
-        return Layout(aspectRatio: reservedAspect, stage: stage)
-    }
-
-    private var viewerSourceID: String { shapeKey }
 
     private var viewerDocument: ArtifactDocument {
         ArtifactDocument(
@@ -125,7 +107,9 @@ struct MermaidCard: View {
                 }
             })
         .background { widthReader }
-        .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: layout)
+        // The disclosure is the person's toggle, never the render landing: an async arrival
+        // animated here would run on a second clock behind a row already placed.
+        .animation(Motion.disclosure.resolved(reduceMotion: reduceMotion), value: showSource)
         .task(id: renderKey) { await render() }
     }
 
@@ -138,7 +122,7 @@ struct MermaidCard: View {
                     .frame(maxWidth: .infinity, maxHeight: heightCap)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
             .modifier(ArtifactZoomSource(id: viewerSourceID, namespace: artifactZoom))
             .accessibilityLabel("Diagram")
             .accessibilityHint("Opens the diagram full screen")
@@ -230,9 +214,12 @@ struct MermaidCard: View {
             RichSnapshotCache.store(rendered, for: key)
             MermaidSVGCache.store(renderedSVG, for: svgKey)
             MediaMetadataCache.remember(aspect, for: shapeKey)
-            renderedImage = rendered
+            // The ratio snaps; only the picture fades in over the reserved box.
             renderedAspect = aspect
             svg = renderedSVG
+            withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                renderedImage = rendered
+            }
         case .error(let message):
             errorMessage = message
         case .rejected:
