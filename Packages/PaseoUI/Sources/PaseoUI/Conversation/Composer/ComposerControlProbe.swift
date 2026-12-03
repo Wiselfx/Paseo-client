@@ -46,8 +46,13 @@ enum ComposerControlProbe {
         state.withLock { $0.textLine = frame }
     }
 
+    /// Clears the recorded frames. `active` is left as it is: tests set it around a measurement
+    /// and reset the frames between cases.
     static func reset() {
-        state.withLock { $0 = ProbeState() }
+        state.withLock {
+            $0.frames = [:]
+            $0.textLine = nil
+        }
     }
 }
 
