@@ -5,6 +5,10 @@ extension ButtonStyle where Self == PrimaryButtonStyle {
     static func paseoPrimary(isWorking: Bool = false) -> PrimaryButtonStyle {
         PrimaryButtonStyle(isWorking: isWorking)
     }
+    /// The same capsule for an irreversible action: red fill, white ink ("Replace host identity").
+    static func paseoDestructive(isWorking: Bool = false) -> PrimaryButtonStyle {
+        PrimaryButtonStyle(isWorking: isWorking, isDestructive: true)
+    }
 }
 extension ButtonStyle where Self == SecondaryButtonStyle {
     static var paseoSecondary: SecondaryButtonStyle { SecondaryButtonStyle() }

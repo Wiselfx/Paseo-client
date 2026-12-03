@@ -178,59 +178,68 @@ struct ImportSessionSheet: View {
     @ViewBuilder private var content: some View {
         if !store.supportsSnapshot {
             quietText("Update the host to import sessions.")
-        } else if store.phase == .loading, store.entries.isEmpty {
-            LoadingState("Loading recent sessions…")
-                .padding(.top, 24)
-        } else if providersToFetch.isEmpty, store.phase == .ready {
-            quietText("No importable providers are enabled.")
-        } else if case .failed = store.phase, store.entries.isEmpty {
-            VStack(alignment: .leading, spacing: Space.sm) {
-                InlineBanner(
-                    .failure, title: store.providerErrors.first?.message ?? "Could not load sessions."
-                )
-                refreshButton
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, Space.lg)
         } else {
-            // Filtered once: it feeds the empty check, the rows and the divider test.
-            let entries = visibleEntries
-            if !store.providerErrors.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(store.providerErrors, id: \.provider) { error in
-                        InlineBanner(
-                            .failure, title: "Could not load \(providerLabel(error.provider)) sessions"
-                        )
-                    }
-                    refreshButton
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if entries.isEmpty {
-                quietText(emptyText)
+            let presentation = ImportSessionPresentation(
+                phase: store.phase, sessionCount: store.entries.count,
+                errorCount: store.providerErrors.count)
+            if presentation.state == .firstLoad {
+                LoadingState("Loading recent sessions…")
+                    .padding(.top, 24)
+            } else if providersToFetch.isEmpty, store.phase == .ready {
+                quietText("No importable providers are enabled.")
             } else {
-                RowGroup {
-                    ForEach(entries.enumerated(), id: \.element.id) { index, entry in
-                        sessionRow(entry)
-                        if index < entries.count - 1 { RowDivider() }
-                    }
+                if presentation.showsProviderErrors {
+                    providerErrorRows(refreshDisabled: presentation.refreshDisabled)
                 }
-                if store.hasMore {
-                    Button {
-                        pageLimit = ImportSessionStore.nextPageLimit(pageLimit)
-                        Task { await reload() }
-                    } label: {
-                        Text("Load more")
-                            .font(.paseo(.callout, weight: .medium))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("importSession.loadMore")
+                if presentation.showsSessions {
+                    sessionRows
+                } else if presentation.showsEmptyText {
+                    quietText(emptyText)
+                }
+                if let error = store.actionError {
+                    InlineBanner(.failure, title: error)
                 }
             }
-            if let error = store.actionError {
-                InlineBanner(.failure, title: error)
+        }
+    }
+
+    /// One row per provider that failed. During a retry they stay up and the refresh control
+    /// is disabled with a spinner inside (bbdc3e326d).
+    private func providerErrorRows(refreshDisabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(store.providerErrors, id: \.provider) { error in
+                InlineBanner(
+                    .failure,
+                    title: "Could not load \(providerLabel(error.provider)) sessions",
+                    message: error.message)
+            }
+            refreshButton(disabled: refreshDisabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var sessionRows: some View {
+        // Filtered once: it feeds the rows and the divider test.
+        let entries = visibleEntries
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            RowGroup {
+                ForEach(entries.enumerated(), id: \.element.id) { index, entry in
+                    sessionRow(entry)
+                    if index < entries.count - 1 { RowDivider() }
+                }
+            }
+            if store.hasMore {
+                Button {
+                    pageLimit = ImportSessionStore.nextPageLimit(pageLimit)
+                    Task { await reload() }
+                } label: {
+                    Text("Load more")
+                        .font(.paseo(.callout, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("importSession.loadMore")
             }
         }
     }
@@ -252,14 +261,22 @@ struct ImportSessionSheet: View {
             .padding(.top, 24)
     }
 
-    private var refreshButton: some View {
+    private func refreshButton(disabled: Bool) -> some View {
         Button {
             Task { await reload() }
         } label: {
-            Label("Refresh sessions", systemImage: "arrow.clockwise")
-                .font(.paseo(.footnote, weight: .medium))
+            HStack(spacing: 6) {
+                if disabled {
+                    InlineProgress()
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+                Text("Refresh sessions")
+            }
+            .font(.paseo(.footnote, weight: .medium))
         }
         .buttonStyle(.bordered)
+        .disabled(disabled)
         .accessibilityIdentifier("importSession.refresh")
     }
 

@@ -99,6 +99,14 @@ public final class RelayHostPins: Sendable {
         store.pin(serverID: serverID)
     }
 
+    /// Whether connecting to this offer would replace a pin for a different daemon key. The
+    /// caller must not offer the old key's saved password to the new daemon during that attempt
+    /// (upstream `0b5b9b5111`); the pin itself is only replaced after a successful connect.
+    public func wouldChangeKey(for offer: ConnectionOffer) -> Bool {
+        guard let existing = store.pin(serverID: offer.serverID) else { return false }
+        return existing.daemonPublicKeyB64 != offer.daemonPublicKeyB64
+    }
+
     public func pins() -> [RelayPinnedHost] {
         store.pins()
     }
@@ -132,6 +140,15 @@ public final class RelayHostPins: Sendable {
         return change
     }
 
+    /// Replaces a host's daemon identity after the user approved a changed key: records the
+    /// new pin and clears the password saved for the old key, so the old password is never
+    /// offered to the daemon holding the new one (upstream c9ec9863ba / 0b5b9b5111
+    /// `identityReplaced`). A host holds one key: the previous pin is overwritten.
+    public func replaceIdentity(_ offer: ConnectionOffer, secrets: any RelaySecretStore) {
+        _ = record(offer)
+        secrets.savePassword("", serverID: offer.serverID)
+    }
+
     public func forget(serverID: String) {
         store.remove(serverID: serverID)
     }
@@ -152,13 +169,16 @@ public final class RelayHostPins: Sendable {
 extension ConnectionOffer {
     /// The endpoint for this offer. The credential is the offer's password, the typed
     /// override, or the one already in the secret store (in that order). An explicitly
-    /// typed password wins over the stored one, so a password prompt can resume.
+    /// typed password wins over the stored one, so a password prompt can resume. Pass
+    /// `useSavedPassword: false` for a changed-key attempt: the stored password belongs to the
+    /// old daemon and must never be offered to the new one.
     public func makeEndpoint(
-        secrets: any RelaySecretStore, pins: RelayHostPins, password: String? = nil
+        secrets: any RelaySecretStore, pins: RelayHostPins, password: String? = nil,
+        useSavedPassword: Bool = true
     ) throws -> DaemonEndpoint {
         let resolved = password.flatMap { $0.isEmpty ? nil : $0 }
             ?? self.password.flatMap { $0.isEmpty ? nil : $0 }
-            ?? secrets.password(serverID: serverID)
+            ?? (useSavedPassword ? secrets.password(serverID: serverID) : nil)
         let credential = resolved.flatMap { $0.isEmpty ? nil : Credential.password($0) }
         return try DaemonEndpoint(
             url: relayWebSocketURL(), credential: credential,

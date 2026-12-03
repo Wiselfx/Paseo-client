@@ -109,18 +109,23 @@ extension WorkspaceDirectory {
     ///
     /// The daemon may answer `canceled: true` (another undo won); the row is then kept (restored)
     /// and this returns false with `actionError` set to the daemon's reason.
+    ///
+    /// `force` asks the host to remove a worktree even with uncommitted changes; it is sent only
+    /// when the user confirmed the dirty-worktree warning (upstream c9ec9863ba). Both the undo
+    /// and the older no-undo path carry it.
     @discardableResult
-    public func archiveWorkspaceWithUndo(_ workspaceId: String) async -> Bool {
+    public func archiveWorkspaceWithUndo(_ workspaceId: String, force: Bool = false) async -> Bool {
         guard supportsWorkspaceArchiveUndo else {
             // Fallback: plain archive (send + remove on success).
-            return await archiveWorkspace(workspaceId)
+            return await archiveWorkspace(workspaceId, force: force)
         }
         guard let snapshot = snapshotAndRemoveWorkspace(id: workspaceId) else {
             setActionError("Workspace not found.")
             return false
         }
         do {
-            let response = try await client.send(ArchiveWorkspaceRequest(workspaceId: workspaceId))
+            let response = try await client.send(
+                ArchiveWorkspaceRequest(workspaceId: workspaceId, force: force ? true : nil))
             if response.canceled == true {
                 restoreWorkspace(snapshot)
                 lastArchiveSnapshot = nil

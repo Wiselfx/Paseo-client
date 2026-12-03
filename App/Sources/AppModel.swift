@@ -23,6 +23,22 @@ final class AppModel {
     var connectionURI: String {
         didSet { defaults.set(ConnectionURI.storable(connectionURI), forKey: Keys.connectionURI) }
     }
+    /// Which direct-connection input Connect reads (upstream 96fee23fbd). Persisted so the screen
+    /// reopens in the mode the user left it in.
+    var directConnectionMode: DirectConnectionInput.Mode {
+        didSet { defaults.set(directConnectionMode.rawValue, forKey: Keys.directConnectionMode) }
+    }
+    /// URI mode has no password field, so a password rejection opens an inline "Password for
+    /// {host}" prompt (upstream 96fee23fbd). Nil until a host asks; never persisted.
+    var uriPrompt: DirectConnectionInput.PasswordPrompt?
+    /// The prompt's secure-field text. A writable computed property so the field binds without a
+    /// closure binding; the prompt's host comes from `uriPromptHost` below.
+    var uriPromptPassword: String {
+        get { uriPrompt?.password ?? "" }
+        set { uriPrompt?.password = newValue }
+    }
+    /// Non-nil while the inline prompt is up; shows in URI mode only.
+    var uriPromptHost: String? { uriPrompt?.host }
     private(set) var phase: Phase = .setup(.idle)
 
     /// Saved daemons (labels, URLs; passwords live per-host in the Keychain).
@@ -117,6 +133,7 @@ final class AppModel {
         static let port = "daemon.port"
         static let useTLS = "daemon.useTLS"
         static let connectionURI = "daemon.connectionURI"
+        static let directConnectionMode = "daemon.directConnectionMode"
         static let clientId = "client.id"
         static let passwordAccount = "daemon-password"
         /// Set on the first successful connection; gates the first-run welcome screen.
@@ -134,6 +151,12 @@ final class AppModel {
         if cleanedURI != storedURI {
             defaults.set(cleanedURI, forKey: Keys.connectionURI)
         }
+        // Migration from the Advanced field: a stored URI means the user was using it. Otherwise
+        // Direct opens in Form mode, upstream's default.
+        directConnectionMode =
+            defaults.string(forKey: Keys.directConnectionMode)
+            .flatMap(DirectConnectionInput.Mode.init(rawValue:))
+            ?? (cleanedURI.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .form : .uri)
         // The Keychain read, the legacy-host migration, the host refresh and the first connect
         // are all deferred to `start()` (R11 §1): the first frame must not wait on them.
         password = ""
@@ -188,9 +211,11 @@ final class AppModel {
         case failure(String)
     }
 
+    /// Connect reads only the visible mode (upstream 96fee23fbd): the form fields in Form mode,
+    /// the URI field in URI mode. A hidden mode's leftover values are never dialed.
     private func directConnectPlan() -> DirectConnectPlan {
-        switch ConnectionURI.parse(connectionURI) {
-        case .empty:
+        switch directConnectionMode {
+        case .form:
             let credential = password.isEmpty ? nil : Credential.password(password)
             let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedHost.isEmpty,
@@ -200,20 +225,53 @@ final class AppModel {
                     host: trimmedHost, port: portNumber, useTLS: useTLS, credential: credential)
             else { return .failure("That host or port doesn't look right.") }
             return .endpoint(built, label: trimmedHost, passwordToSave: nil)
-        case .relay:
-            return .relay
-        case .invalid(let message):
-            return .failure(message)
-        case .valid(let parsed):
-            // A password in the URI overrides the field, the same way the URI overrides host,
-            // port and TLS while filled.
-            let effectivePassword = parsed.password ?? password
-            let credential =
-                effectivePassword.isEmpty ? nil : Credential.password(effectivePassword)
-            return .endpoint(
-                DaemonEndpoint(url: parsed.url, credential: credential),
-                label: parsed.displayHost, passwordToSave: parsed.password)
+        case .uri:
+            switch ConnectionURI.parse(connectionURI) {
+            case .empty:
+                return .failure("Connection URI is required.")
+            case .relay:
+                return .relay
+            case .invalid(let message):
+                return .failure(message)
+            case .valid(let parsed):
+                // The URI carries a password in `?password=`; a host that rejected it opens the
+                // inline prompt, and the password typed there overrides it on the next Connect.
+                let promptPassword = uriPrompt?.password
+                let override = (promptPassword?.isEmpty == false) ? promptPassword : nil
+                let resolvedPassword = override ?? parsed.password
+                let credential = resolvedPassword.map { Credential.password($0) }
+                // URI mode has no form password: "" records explicitly that there is none, so a
+                // stale Form-mode password is never saved for this host.
+                return .endpoint(
+                    DaemonEndpoint(url: parsed.url, credential: credential),
+                    label: parsed.displayHost, passwordToSave: resolvedPassword ?? "")
+            }
         }
+    }
+
+    /// A URI-mode rejection for a password opens the inline prompt, keeping any password the
+    /// user already typed there so they can correct it (upstream `promptForPassword` is
+    /// idempotent). Other failures are left to the ordinary inline error.
+    private func promptForURIPasswordIfRejected(_ failure: ConnectionError?) {
+        guard directConnectionMode == .uri, uriPrompt == nil, let failure,
+            case .rejected(let reason) = failure,
+            reason == "password_required" || reason == "incorrect_password"
+        else { return }
+        if let prompt = DirectConnectionInput.uri(.init(uri: connectionURI)).promptingForPassword()
+            .passwordPrompt
+        {
+            uriPrompt = prompt
+        }
+    }
+
+    /// A successful direct connect has no prompt left to show. The URI text is only cleared
+    /// when it itself carried the secret; a prompt-typed password leaves the address in place.
+    private func clearURIPromptAfterConnect(passwordToSave: String?) {
+        uriPrompt = nil
+        guard passwordToSave != nil, case .valid(let parsed) = ConnectionURI.parse(connectionURI),
+            parsed.password != nil
+        else { return }
+        connectionURI = ""
     }
 
     /// Direct form: host/port/TLS, or the Advanced URI when filled.
@@ -229,8 +287,11 @@ final class AppModel {
             let failure = await performConnect(
                 endpoint: endpoint, defaultLabel: defaultLabel, existingSavedID: nil,
                 passwordToSave: passwordToSave)
-            // A URI-carried secret does not stay on screen (or in a retry copy) once it worked.
-            if failure == nil, passwordToSave != nil { connectionURI = "" }
+            if failure == nil {
+                clearURIPromptAfterConnect(passwordToSave: passwordToSave)
+            } else {
+                promptForURIPasswordIfRejected(failure)
+            }
         }
     }
 
@@ -252,8 +313,9 @@ final class AppModel {
                 passwordToSave: passwordToSave, additive: true)
             if let failure {
                 addHostStatus = .failed(Self.describe(failure))
+                promptForURIPasswordIfRejected(failure)
             } else {
-                if passwordToSave != nil { connectionURI = "" }
+                clearURIPromptAfterConnect(passwordToSave: passwordToSave)
                 addHostStatus = .idle
                 addHostDirectRequested = false
             }
@@ -326,6 +388,11 @@ final class AppModel {
         case failed(String)
     }
 
+    /// Approving a changed daemon key is recorded only by a successful connect: `performConnect`
+    /// calls `pins.replaceIdentity` for a changed key (record + clear the password saved for the
+    /// old key, upstream 0b5b9b5111 `identityReplaced`). Nothing is replaced before the attempt,
+    /// so a failed connect or a cancelled password prompt leaves the saved host unchanged.
+    ///
     /// Pairs a scanned/pasted link: connects the relay endpoint for `offer`, optionally
     /// with a password the user just typed. On success the host is saved (keyed on daemon
     /// identity), the password kept in the Keychain, and the pin recorded. On a password
@@ -333,7 +400,13 @@ final class AppModel {
     func connectRelay(offer: ConnectionOffer, password: String?) async -> RelayConnectOutcome {
         let endpoint: DaemonEndpoint
         do {
-            endpoint = try offer.makeEndpoint(secrets: relaySecrets, pins: pins, password: password)
+            // A changed key is approved with "Replace host identity": the old key's saved
+            // password must not be offered to the daemon holding the new key. The pin and the
+            // saved password are replaced only after a successful connect (performConnect's
+            // `record`), so a failure or a cancelled password prompt leaves them untouched.
+            endpoint = try offer.makeEndpoint(
+                secrets: relaySecrets, pins: pins, password: password,
+                useSavedPassword: !pins.wouldChangeKey(for: offer))
         } catch {
             return .failed(Self.describeRelayFailure(error))
         }
@@ -390,9 +463,13 @@ final class AppModel {
             let savedID: UUID
             if let relayOffer {
                 // S4: a changed daemon key must not inherit the old key's password.
-                let change = pins.record(relayOffer)
-                if case .daemonKeyChanged = change {
-                    relaySecrets.savePassword("", serverID: relayOffer.serverID)
+                // `replaceIdentity` is the shipped path for an approved change: it records the
+                // new pin and clears the password saved for the old key. An unchanged key just
+                // refreshes the pin.
+                if pins.wouldChangeKey(for: relayOffer) {
+                    pins.replaceIdentity(relayOffer, secrets: relaySecrets)
+                } else {
+                    pins.record(relayOffer)
                 }
                 // Saved before the upsert: a direct row for this daemon merges into the relay
                 // row there and moves its password only into an account that has none, so the
@@ -429,7 +506,8 @@ final class AppModel {
             let session = HostSession(client: connection)
             fleet.attach(
                 session, id: savedID, label: savedHosts.host(savedID)?.label ?? defaultLabel,
-                serverID: serverInfo.serverId, asPrimary: true)
+                serverID: serverInfo.serverId, asPrimary: true,
+                appearance: savedHosts.host(savedID)?.appearance ?? .init())
             currentHostID = savedID
             reconcileFleet()
             refreshHostContext()
@@ -891,6 +969,11 @@ final class AppModel {
         let entries = savedHosts.entries(current: currentHostID, activeRouteID: liveRouteID)
         hostContext.update(hosts: entries)
         savedHostsSnapshot = entries
+        // Keep the fleet's host facts in step with Settings: a new label or appearance shows on
+        // the History and Schedules host pickers without reconnecting.
+        for saved in savedHosts.allHosts {
+            fleet.updateHost(id: saved.id, label: saved.label, appearance: saved.appearance)
+        }
     }
 
     /// The route the live socket uses (ST11). A direct connect to a daemon already paired
@@ -984,7 +1067,7 @@ final class AppModel {
             savedHosts.learnServerID(saved.id, serverID: serverInfo.serverId)
             fleet.attach(
                 session, id: saved.id, label: saved.label, serverID: serverInfo.serverId,
-                asPrimary: false)
+                asPrimary: false, appearance: saved.appearance)
             reconcileFleet()
             await session.start()
             // This host is not the rendered shell: give it its own attention drain and presence.

@@ -118,9 +118,20 @@ public final class DraftSession {
     /// The draft's record key in the store.
     public var key: String { DraftKey.draft(draftId) }
 
+    /// True once the draft's prompt became an agent. Leaving then never asks to discard.
+    public private(set) var isSent = false
+
     /// The agent exists now: the draft is spent, and its record is finished on disk.
     /// `Upstream: packages/app/src/composer/draft/workspace-tab.tsx:466`.
-    public func markSent() { drafts?.markSent(key) }
+    public func markSent() {
+        isSent = true
+        drafts?.markSent(key)
+    }
+
+    /// The user confirmed discarding this draft: its record is abandoned (input emptied,
+    /// metadata cleared) so the text can never reappear. A sent draft is left alone.
+    /// `Upstream: packages/app/src/workspace-tabs/close/internal/command.ts` (dc66f296da).
+    public func discard() { drafts?.abandon(key) }
 
     // MARK: Seeding
 

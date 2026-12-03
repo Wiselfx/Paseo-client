@@ -38,6 +38,11 @@ public final class ImportSessionStore {
     public private(set) var actionError: String?
     /// The entry being imported, by descriptor id; nil when idle.
     public private(set) var importingId: String?
+    /// A listing is in flight. Single flight per request: Refresh while this is true starts no
+    /// second identical request, and the previous `providerErrors` stay on screen until the
+    /// retry settles (upstream bbdc3e326d). A request with different inputs — a changed query,
+    /// Show all, a provider filter or Load more — supersedes it instead of being dropped.
+    public private(set) var isLoading = false
 
     /// `features.importSessionSearch`: only then is `query` sent.
     public private(set) var supportsSearch = false
@@ -48,6 +53,21 @@ public final class ImportSessionStore {
     public private(set) var supportsSnapshot = true
 
     private let client: any DaemonClient
+    /// The load currently running. A repeat of it is a no-op (Refresh); a different request
+    /// supersedes it, and only the newest generation may write results.
+    private var inFlightRequest: LoadRequest?
+    /// Bumped per load. A superseded load's late results are discarded instead of replacing a
+    /// newer request's (bbdc3e326d: a changed query must not be silently dropped).
+    private var loadGeneration = 0
+
+    /// One `load` call's inputs. Equal requests collapse into the running one; anything else
+    /// (query, scope, provider set, page limit) is a new request that takes over.
+    private struct LoadRequest: Equatable {
+        var providers: [String]
+        var cwd: String?
+        var query: String
+        var limit: Int
+    }
 
     public init(client: any DaemonClient) {
         self.client = client
@@ -65,6 +85,23 @@ public final class ImportSessionStore {
     /// `cwd` scopes to one directory ("This workspace"); nil lists the whole host.
     /// `query` is sent only when `supportsSearch`.
     public func load(providers: [String], cwd: String?, query: String = "", limit: Int = 15) async {
+        let request = LoadRequest(providers: providers, cwd: cwd, query: query, limit: limit)
+        // A repeat of the running request is a no-op: one request set, and the prior error rows
+        // stay up until the running load replaces them (bbdc3e326d). A *different* request is
+        // the user asking for something else — a changed query, Show all, another provider or
+        // Load more — so it supersedes the older load instead of being dropped.
+        guard inFlightRequest != request else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        inFlightRequest = request
+        isLoading = true
+        defer {
+            // A superseded load must not clear the newer one's spinner or request.
+            if generation == loadGeneration {
+                isLoading = false
+                inFlightRequest = nil
+            }
+        }
         phase = .loading
         let trimmedQuery = supportsSearch ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         var collected: [String: RecentProviderSessionDescriptor] = [:]
@@ -73,6 +110,8 @@ public final class ImportSessionStore {
         var more = false
         var failures = 0
         for provider in providers {
+            // Cancelled by a newer request: stop fanning out; its results can no longer land.
+            guard generation == loadGeneration else { return }
             do {
                 let response = try await client.send(
                     FetchRecentProviderSessionsRequest(
@@ -93,6 +132,8 @@ public final class ImportSessionStore {
                 errors.append(ProviderError(provider: provider, message: importErrorText(error)))
             }
         }
+        // A newer load started while this one was on the wire: its results are the answer.
+        guard generation == loadGeneration else { return }
         entries = collected.values.sorted { lhs, rhs in
             (PaseoDate.parse(lhs.lastActivityAt) ?? .distantPast)
                 > (PaseoDate.parse(rhs.lastActivityAt) ?? .distantPast)

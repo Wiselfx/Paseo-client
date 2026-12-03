@@ -38,6 +38,9 @@ struct ClaudeSchedulesView: View {
     @State private var editorRequest: EditorSeed?
     /// `nil` is "All hosts"; the filter is hidden while only one host is listed.
     @State private var selectedHostID: String?
+    /// Every connected daemon, injected by the app. With more than one live the sheet lists them
+    /// all, the same fleet the All-hosts sidebar reads; nil in previews and tests.
+    @Environment(\.hostFleet) private var hostFleet
 
     init(hosts: [SchedulesHost]) {
         self.hosts = hosts
@@ -48,10 +51,22 @@ struct ClaudeSchedulesView: View {
         self.init(hosts: [SchedulesHost(session: session)])
     }
 
+    /// The hosts the sheet lists: every live fleet host when more than one is connected, else
+    /// the one the caller passed (the single-host screen renders exactly as before).
+    private var listedHosts: [SchedulesHost] {
+        guard let hostFleet, hostFleet.hasMultipleHosts else { return hosts }
+        return hostFleet.orderedHosts.compactMap { host in
+            guard let session = hostFleet.session(for: host.id) else { return nil }
+            return SchedulesHost(
+                id: host.id.uuidString, label: host.label, session: session,
+                appearance: host.appearance)
+        }
+    }
+
     /// Hosts whose daemon granted `automation.manage`. The list and the New action use only
     /// these: opening the editor on a host that will reject the save is a dead end.
     private var activeHosts: [SchedulesHost] {
-        hosts.filter { $0.session.schedules.isSupported }
+        listedHosts.filter { $0.session.schedules.isSupported }
     }
 
     /// A new schedule belongs to the host the filter names, or the first host under "All hosts".
@@ -65,6 +80,9 @@ struct ClaudeSchedulesView: View {
     }
 
     var body: some View {
+        // One snapshot per body pass: the fleet lookup builds a fresh array, and the list, its
+        // route targets and the empty check all read the same hosts.
+        let hosts = listedHosts
         SheetScaffold("Schedules", detents: .large) {
             // Any connected host renders the list; with none supported it says so. Only the New
             // action and its target are gated on `activeHosts`.
@@ -113,7 +131,7 @@ struct ClaudeSchedulesView: View {
     }
 
     @ViewBuilder private func editorPage(_ seed: EditorSeed) -> some View {
-        if let host = hosts.first(where: { $0.id == seed.hostID }) {
+        if let host = listedHosts.first(where: { $0.id == seed.hostID }) {
             ScheduleEditorPage(session: host.session, seed: seed)
         } else {
             missingHostState

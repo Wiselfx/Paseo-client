@@ -88,7 +88,10 @@ struct RootView: View {
         ConnectView(
             host: $model.host, port: $model.port, password: $model.password,
             useTLS: $model.useTLS, connectionURI: $model.connectionURI,
+            directConnectionMode: $model.directConnectionMode,
             status: status, hosts: model.savedHostsSnapshot,
+            uriPromptHost: model.uriPromptHost, uriPromptPassword: $model.uriPromptPassword,
+            onSetURIPrompt: { model.uriPrompt = $0 },
             onConnect: { Task { await model.connect() } },
             onRelayLink: { payload in stagePairing(payload) },
             onConnectSaved: { id in Task { await model.connectToSaved(id) } },
@@ -210,12 +213,19 @@ struct RootView: View {
         // failure never replaces the shell.
         .sheet(
             isPresented: $model.addHostDirectRequested,
-            onDismiss: { model.addHostStatus = .idle }
+            onDismiss: {
+                model.addHostStatus = .idle
+                // A prompt belongs to the sheet's attempt, not the next one.
+                model.uriPrompt = nil
+            }
         ) {
             ConnectView(
                 host: $model.host, port: $model.port, password: $model.password,
                 useTLS: $model.useTLS, connectionURI: $model.connectionURI,
+                directConnectionMode: $model.directConnectionMode,
                 status: model.addHostStatus, hosts: model.savedHostsSnapshot,
+                uriPromptHost: model.uriPromptHost, uriPromptPassword: $model.uriPromptPassword,
+                onSetURIPrompt: { model.uriPrompt = $0 },
                 onConnect: { Task { await model.connectAddedHost() } },
                 onRelayLink: { payload in
                     model.addHostDirectRequested = false

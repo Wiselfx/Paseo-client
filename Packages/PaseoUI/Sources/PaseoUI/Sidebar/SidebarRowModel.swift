@@ -19,6 +19,9 @@ struct SidebarRowModel: Equatable {
     let hidden: Bool
     /// The most recently active agent of the workspace; a tap opens it.
     let firstAgentId: String?
+    /// An archive is waiting on the host's worktree check: the row shows its quiet pending style
+    /// and ignores presses (upstream 7454db9b0d).
+    let isArchivePending: Bool
     /// Agents whose turn is running: the row's `Stop agent` action cancels them.
     let runningAgentIds: [String]
     let branchText: String

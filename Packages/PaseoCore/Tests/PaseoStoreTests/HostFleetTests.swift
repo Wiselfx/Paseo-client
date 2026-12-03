@@ -100,6 +100,26 @@ struct HostFleetTests {
         #expect(fleet.aggregatedAgents.map(\.agentID) == ["solo"])
     }
 
+    /// b6220fd9c6: the host pickers read the saved appearance and any rename from the fleet, so a
+    /// Settings change shows without a reconnect.
+    @Test func theFleetCarriesEachHostsSavedAppearanceAndUpdatesIt() async throws {
+        let hostID = UUID()
+        let fleet = HostFleet()
+        let appearance = HostAppearance(color: .teal, icon: "laptop")
+        fleet.attach(
+            try await session(
+                agentID: "a", title: "On A", running: false,
+                updatedAt: "2026-01-01T00:00:00.000Z"),
+            id: hostID, label: "Studio", serverID: "srv-a", asPrimary: true,
+            appearance: appearance)
+
+        #expect(fleet.host(for: hostID)?.appearance == appearance)
+        let renamed = HostAppearance(color: .violet, icon: nil)
+        fleet.updateHost(id: hostID, label: "Studio Mac", appearance: renamed)
+        #expect(fleet.host(for: hostID)?.label == "Studio Mac")
+        #expect(fleet.host(for: hostID)?.appearance == renamed)
+    }
+
     @Test func aSecondHostForTheSameDaemonReplacesTheFirst() async throws {
         let hostA = UUID()
         let hostB = UUID()

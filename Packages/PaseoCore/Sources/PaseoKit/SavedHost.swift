@@ -227,26 +227,40 @@ public enum SavedHostDuplicates {
 // MARK: - Host confirmation (upstream runtime/host-confirmation.ts)
 
 /// Whether a pairing link asks anything at all, and which body it shows. Upstream asks
-/// before a new host or a changed key/relay/TLS setting; an exact match asks nothing.
+/// before a new host, a new route to a saved host, or a replaced daemon key; an exact match
+/// asks nothing.
 public enum HostConfirmationKind: Sendable, Equatable {
     case newHost
-    case changedConnection
+    /// A saved host reached through another relay endpoint or TLS setting, with its key
+    /// either unchanged or not saved yet. Carries the saved label for the "Saved host" row.
+    case changedConnection(savedLabel: String)
+    /// A saved host whose daemon key differs. Approving replaces the key and clears the
+    /// saved password; the sheet shows both fingerprints.
+    case keyChanged(savedLabel: String, savedKeyFingerprint: String)
 }
 
 public enum HostConfirmation {
     /// The confirmation for this offer against the saved hosts, or nil when the link
     /// matches a saved host exactly (upstream `confirmLink` → resolve true without asking).
+    ///
+    /// A different daemon key is checked before the route: it is the security case and must
+    /// never read as an ordinary changed connection (upstream c9ec9863ba's `describeLink`).
     public static func confirmationKind(
         offer: ConnectionOffer, savedHosts: [SavedHost]
     ) -> HostConfirmationKind? {
         guard let saved = savedHosts.first(where: { $0.serverID == offer.serverID }) else {
             return .newHost
         }
+        if let savedKey = saved.daemonPublicKeyB64, savedKey != offer.daemonPublicKeyB64 {
+            return .keyChanged(
+                savedLabel: saved.label,
+                savedKeyFingerprint: keyFingerprint(savedKey))
+        }
         let exact =
             saved.daemonPublicKeyB64 == offer.daemonPublicKeyB64
             && saved.relayEndpoint == offer.relayEndpoint
             && saved.relayUseTLS == offer.relayUseTLS
-        return exact ? nil : .changedConnection
+        return exact ? nil : .changedConnection(savedLabel: saved.label)
     }
 
     /// Upstream `formatDaemonKeyFingerprint` verbatim: strip non-alphanumerics from the key

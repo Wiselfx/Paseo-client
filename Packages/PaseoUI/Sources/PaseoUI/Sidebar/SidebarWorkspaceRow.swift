@@ -32,24 +32,32 @@ struct SidebarWorkspaceRow: View, Equatable {
             }
         } label: {
             HStack(spacing: 8) {
-                if model.isSelectionMode {
-                    Image(systemName: model.bulkSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.glyph(.small, weight: .semibold))
-                        .foregroundStyle(
-                            model.bulkSelected ? Palette.selection : Palette.tertiaryInk
-                        )
-                        .accessibilityHidden(true)
-                } else {
-                    StatusDot(model.statusKind)
+                // The leading status stays put while archiving; only the content dims.
+                Group {
+                    if model.isSelectionMode {
+                        Image(systemName: model.bulkSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.glyph(.small, weight: .semibold))
+                            .foregroundStyle(
+                                model.bulkSelected ? Palette.selection : Palette.tertiaryInk
+                            )
+                            .accessibilityHidden(true)
+                    } else {
+                        StatusDot(model.statusKind)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.title)
+                            .font(.paseo(.callout, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        SidebarRowMetaLine(model: model)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.title)
-                        .font(.paseo(.callout, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    SidebarRowMetaLine(model: model)
-                }
+                .opacity(model.isArchivePending ? 0.55 : 1)
                 Spacer(minLength: 0)
+                if model.isArchivePending {
+                    // Exists only while pending: no task or state on ordinary rows.
+                    SidebarArchiveSpinner()
+                }
                 if model.attention {
                     StatusDot(.unread)
                 }
@@ -60,6 +68,7 @@ struct SidebarWorkspaceRow: View, Equatable {
             .background(highlighted ? Palette.chip : Color.clear, in: .rect(cornerRadius: Radius.sm))
         }
         .buttonStyle(.plain)
+        .disabled(model.isArchivePending)
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenValue)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
@@ -123,8 +132,10 @@ struct SidebarWorkspaceRow: View, Equatable {
             model.manuallyUnread
             ? String(localized: "Manually marked unread", bundle: #bundle)
             : (model.attention ? String(localized: "Needs attention", bundle: #bundle) : nil)
+        let archiving = model.isArchivePending ? String(localized: "Archiving", bundle: #bundle) : nil
         return [
             statusSpokenName, flag, pullRequestSpokenState, checkSpokenState, serviceSpokenState,
+            archiving,
         ].compactMap { $0 }.formatted()
     }
 
@@ -200,6 +211,7 @@ extension PaseoSidebar {
             manuallyUnread: manuallyUnread,
             hidden: isHiddenFromSidebar(workspace),
             firstAgentId: rowAgents.first?.id,
+            isArchivePending: archive.pendingConfirmationIds.contains(workspace.id),
             runningAgentIds: rowAgents.filter { $0.activeTurn != nil || $0.status == .running }
                 .map(\.id),
             branchText: workspace.branch ?? workspaceKindLabel(workspace),

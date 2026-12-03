@@ -297,6 +297,52 @@ struct WorkspaceMutationsTests {
         #expect(directory.actionError == nil)
     }
 
+    /// c9ec9863ba: `force` is additive and every other archive path must look unchanged.
+    @Test func archiveWithUndoSendsForceOnlyWhenRequested() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: [
+            "workspaceArchiveUndo": true,
+        ]))
+        let clean = try Load.sandboxWorkspace()
+        var dirty = clean
+        dirty.id = "wks_dirty"
+        directory.apply(.upsert(clean, seq: nil))
+        directory.apply(.upsert(dirty, seq: nil))
+
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+        _ = await directory.archiveWorkspaceWithUndo(clean.id)
+        _ = await directory.archiveWorkspaceWithUndo(dirty.id, force: true)
+
+        let requests = client.requests(ArchiveWorkspaceRequest.self)
+        #expect(requests.first { $0.workspaceId == clean.id }?.force == nil)
+        #expect(requests.first { $0.workspaceId == dirty.id }?.force == true)
+    }
+
+    @Test func plainArchiveSendsForceToo() async throws {
+        let (directory, client) = try makeDirectory(features: false)
+        let workspace = try Load.sandboxWorkspace()
+        directory.apply(.upsert(workspace, seq: nil))
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+
+        let archived = await directory.archiveWorkspace(workspace.id, force: true)
+        #expect(archived)
+        #expect(client.requests(ArchiveWorkspaceRequest.self).first?.force == true)
+    }
+
     @Test func canceledArchiveKeepsTheRow() async throws {
         let (directory, client) = try makeDirectory()
         directory.update(serverInfo: try serverInfo(features: [
@@ -439,6 +485,35 @@ struct WorkspaceMutationsTests {
         #expect(failures.isEmpty)
         #expect(directory.workspace(id: first.id) != nil)
         #expect(directory.workspace(id: second.id) != nil)
+    }
+
+    /// Only the dirty worktrees the user confirmed carry `force` (upstream's `dirtyWorktrees`).
+    @Test func archiveBatchForcesOnlyTheConfirmedDirtyWorktrees() async throws {
+        let (directory, client) = try makeDirectory()
+        directory.update(serverInfo: try serverInfo(features: [
+            "workspaceArchiveUndo": true,
+        ]))
+        let first = try Load.sandboxWorkspace()
+        var second = first
+        second.id = "wks_second"
+        second.name = "second"
+        directory.apply(.upsert(first, seq: nil))
+        directory.apply(.upsert(second, seq: nil))
+
+        client.on(ArchiveWorkspaceRequest.self) { request in
+            ArchiveWorkspaceRequest.Response(
+                requestId: request.requestId,
+                workspaceId: request.workspaceId,
+                archivedAt: "2026-11-09T07:00:00.000Z",
+                error: nil,
+                canceled: nil)
+        }
+        _ = await directory.archiveWorkspacesWithUndo(
+            [first.id, second.id], forceIds: [second.id])
+
+        let requests = client.requests(ArchiveWorkspaceRequest.self)
+        #expect(requests.first { $0.workspaceId == first.id }?.force == nil)
+        #expect(requests.first { $0.workspaceId == second.id }?.force == true)
     }
 
     @Test func archiveBatchRestoresOnlyTheRowThatFailed() async throws {

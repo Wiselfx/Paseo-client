@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Where is your daemon, and what's its password. The app does the connecting; this view only
 /// collects the details and shows the outcome. Saved hosts come first (tap to connect, swipe to
-/// forget, rename), then the direct form (host / port / password / TLS / Advanced URI).
+/// forget, rename), then the direct form in Form or URI mode.
 public struct ConnectView: View {
     public enum Status: Equatable {
         case idle
@@ -16,9 +16,18 @@ public struct ConnectView: View {
     @Binding var password: String
     @Binding var useTLS: Bool
     @Binding var connectionURI: String
+    /// Which input Connect reads: the form fields or the URI field. The hidden mode keeps no
+    /// values (upstream 96fee23fbd).
+    @Binding var directConnectionMode: DirectConnectionInput.Mode
     var status: Status
     /// Every saved daemon, most recent first. Provided by the app.
     var hosts: [HostSwitchEntry]
+    /// URI mode has no password field, so a host that rejects the connection asks here. Nil
+    /// until then (upstream 96fee23fbd); the app owns the prompt so Connect can use it.
+    var uriPromptHost: String?
+    @Binding var uriPromptPassword: String
+    /// Mode edits (and a switch back to Form) replace or clear the app's prompt.
+    var onSetURIPrompt: (DirectConnectionInput.PasswordPrompt?) -> Void
     var onConnect: () -> Void
     /// The Advanced field holds a pairing link (`relay://…`, or a URL carrying `#connect=` /
     /// `#offer=`): hand it to the pairing flow, which owns confirmation and the password prompt.
@@ -28,7 +37,6 @@ public struct ConnectView: View {
     var onRenameSaved: (UUID, String) -> Void
 
     @State private var showAddForm: Bool
-    @State private var showAdvanced = false
     @State private var renameTarget: HostSwitchEntry?
     @State private var renameText = ""
     /// Bumped when a rename is saved; drives the confirmation haptic.
@@ -38,8 +46,12 @@ public struct ConnectView: View {
 
     public init(
         host: Binding<String>, port: Binding<String>, password: Binding<String>,
-        useTLS: Binding<Bool>, connectionURI: Binding<String>, status: Status,
-        hosts: [HostSwitchEntry], onConnect: @escaping () -> Void,
+        useTLS: Binding<Bool>, connectionURI: Binding<String>,
+        directConnectionMode: Binding<DirectConnectionInput.Mode>, status: Status,
+        hosts: [HostSwitchEntry], uriPromptHost: String? = nil,
+        uriPromptPassword: Binding<String> = .constant(""),
+        onSetURIPrompt: @escaping (DirectConnectionInput.PasswordPrompt?) -> Void = { _ in },
+        onConnect: @escaping () -> Void,
         onRelayLink: @escaping (String) -> Void,
         onConnectSaved: @escaping (UUID) -> Void,
         onForgetSaved: @escaping (UUID) -> Void,
@@ -53,8 +65,12 @@ public struct ConnectView: View {
         _password = password
         _useTLS = useTLS
         _connectionURI = connectionURI
+        _directConnectionMode = directConnectionMode
         self.status = status
         self.hosts = hosts
+        self.uriPromptHost = uriPromptHost
+        _uriPromptPassword = uriPromptPassword
+        self.onSetURIPrompt = onSetURIPrompt
         self.onConnect = onConnect
         self.onRelayLink = onRelayLink
         self.onConnectSaved = onConnectSaved
@@ -84,13 +100,31 @@ public struct ConnectView: View {
     private var hostError: String? {
         trimmedHost.contains(" ") ? "The host can't contain spaces." : nil
     }
+    /// The visible mode's input. The hidden mode contributes nothing.
+    private var directInput: DirectConnectionInput {
+        switch directConnectionMode {
+        case .form:
+            .form(
+                .init(host: host, port: port, useTLS: useTLS, password: password))
+        case .uri:
+            .uri(
+                .init(
+                    uri: connectionURI,
+                    prompt: uriPromptHost.map {
+                        .init(host: $0, password: uriPromptPassword)
+                    }))
+        }
+    }
     private var canConnect: Bool {
         guard !connecting else { return false }
-        switch uriState {
-        case .valid, .relay: return true
-        case .invalid: return false
-        case .empty:
+        switch directConnectionMode {
+        case .form:
             return !trimmedHost.isEmpty && hostError == nil && portNumber != nil
+        case .uri:
+            switch uriState {
+            case .valid, .relay: return true
+            case .invalid, .empty: return false
+            }
         }
     }
 
@@ -111,8 +145,11 @@ public struct ConnectView: View {
                         Group {
                             if showAddForm || hosts.isEmpty {
                                 ConnectDirectForm(
-                                    host: $host, port: $port, password: $password, useTLS: $useTLS,
-                                    connectionURI: $connectionURI, showAdvanced: $showAdvanced,
+                                    host: hostFieldBinding, port: $port, password: $password,
+                                    useTLS: $useTLS, connectionURI: uriFieldBinding,
+                                    mode: modeBinding,
+                                    promptHost: uriPromptHost,
+                                    promptPassword: $uriPromptPassword,
                                     showsBackButton: !hosts.isEmpty,
                                     portError: portError, hostError: hostError, uriError: uriError,
                                     canConnect: canConnect,
@@ -192,10 +229,73 @@ public struct ConnectView: View {
         }
     }
 
-    /// Connect, unless the Advanced field holds a pairing link: that one goes to the pairing
-    /// sheet (confirmation, password prompt), never to the direct dialer.
+    // MARK: Direct connection modes
+
+    // These three bindings are deliberate (`Binding(get:set:)`, not `$` projections). Each edit
+    // must be transformed *before* it is written: a pasted URI in Host switches the screen to URI
+    // mode and drops the form's values, and a mode switch converts the other mode's storage —
+    // including clearing the hidden mode, as upstream's hidden mode keeps none. An `onChange`
+    // would see the raw value already stored, and `.switching(to:)` in particular needs the old
+    // mode to convert from, so it cannot be expressed as a change handler.
+
+    /// Typing or pasting a URI or pairing link into Host switches to URI mode.
+    private var hostFieldBinding: Binding<String> {
+        Binding(
+            get: { host },
+            set: { text in
+                switch directInput.editingHost(text) {
+                case .form(let form):
+                    host = form.host
+                case .uri(let input):
+                    apply(.uri(input))
+                }
+            })
+    }
+
+    private var uriFieldBinding: Binding<String> {
+        Binding(
+            get: { connectionURI },
+            set: { text in
+                if case .uri(let input) = directInput.editingURI(text) {
+                    apply(.uri(input))
+                }
+            })
+    }
+
+    private var modeBinding: Binding<DirectConnectionInput.Mode> {
+        Binding(
+            get: { directConnectionMode },
+            set: { mode in
+                guard mode != directConnectionMode else { return }
+                apply(directInput.switching(to: mode))
+            })
+    }
+
+    /// Writes one mode's values into the screen's storage; the other mode's values are dropped,
+    /// as upstream's hidden mode keeps none.
+    private func apply(_ input: DirectConnectionInput) {
+        switch input {
+        case .form(let form):
+            directConnectionMode = .form
+            host = form.host
+            port = form.port
+            useTLS = form.useTLS
+            password = form.password
+            connectionURI = ""
+            onSetURIPrompt(nil)
+        case .uri(let uri):
+            directConnectionMode = .uri
+            connectionURI = uri.uri
+            // A host change drops the previous target's prompt; an edit to the same address
+            // keeps it (and its typed password) for the retry.
+            onSetURIPrompt(uri.prompt)
+        }
+    }
+
+    /// Connect, unless URI mode holds a pairing link: that one goes to the pairing sheet
+    /// (confirmation, password prompt), never to the direct dialer.
     private func submit() {
-        if case .relay = uriState {
+        if directConnectionMode == .uri, case .relay = uriState {
             onRelayLink(connectionURI.trimmingCharacters(in: .whitespacesAndNewlines))
         } else {
             onConnect()

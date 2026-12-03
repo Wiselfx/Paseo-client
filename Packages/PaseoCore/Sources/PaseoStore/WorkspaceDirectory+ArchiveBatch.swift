@@ -36,9 +36,12 @@ extension WorkspaceDirectory {
     ///
     /// A newer archive — single or batch — replaces the previous undo window, matching upstream's
     /// single sidebar toast: only the latest batch can be undone.
+    ///
+    /// `forceIds` are the worktrees the user confirmed with uncommitted changes; only those
+    /// requests carry `force: true` (upstream c9ec9863ba's `dirtyWorktrees` set).
     @discardableResult
     public func archiveWorkspacesWithUndo(
-        _ workspaceIds: [String]
+        _ workspaceIds: [String], forceIds: Set<String> = []
     ) async -> WorkspaceArchiveBatchResult {
         var seen = Set<String>()
         let ids = workspaceIds.filter { seen.insert($0).inserted }
@@ -46,7 +49,7 @@ extension WorkspaceDirectory {
         guard supportsWorkspaceArchiveUndo else {
             var failures: [WorkspaceArchiveBatchFailure] = []
             for id in ids {
-                if await archiveWorkspace(id) { continue }
+                if await archiveWorkspace(id, force: forceIds.contains(id)) { continue }
                 failures.append(
                     WorkspaceArchiveBatchFailure(
                         workspaceId: id,
@@ -71,7 +74,9 @@ extension WorkspaceDirectory {
         for snapshot in snapshots {
             do {
                 let response = try await client.send(
-                    ArchiveWorkspaceRequest(workspaceId: snapshot.id))
+                    ArchiveWorkspaceRequest(
+                        workspaceId: snapshot.id,
+                        force: forceIds.contains(snapshot.id) ? true : nil))
                 if response.canceled == true {
                     restoreWorkspace(snapshot)
                     failures.append(

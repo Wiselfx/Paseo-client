@@ -2,12 +2,14 @@
 import Foundation
 import PaseoStore
 
-/// One worktree in a bulk archive that would lose work, with the row's name and its risk line.
+/// One worktree in a bulk archive that would lose work, with the row's name, its risk line and
+/// whether a confirmed archive may force-remove it (only a dirty worktree does).
 struct BulkArchiveRisk: Identifiable {
     /// The workspace id, also the risk's identity.
     let id: String
     let name: String
     let reason: String
+    let force: Bool
 }
 
 /// The bulk archive confirmation's payload (SA15): the total selected and the worktrees that

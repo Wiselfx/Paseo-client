@@ -16,6 +16,13 @@ final class WorkspaceArchiveActions {
     var pendingWarning: WorktreeArchiveWarning?
     /// Set when a batch contains worktrees with uncommitted or unpushed changes.
     var pendingBulkWarning: BulkArchiveWarning?
+    /// Worktrees whose archive is waiting on the host's checkout check. The row shows its quiet
+    /// pending style until the answer (warning shown, archive starts, or the read fails); a
+    /// repeat request for the same workspace is ignored meanwhile (upstream 7454db9b0d).
+    private(set) var pendingConfirmationIds: Set<String> = []
+    /// Test seam: how a worktree's risk is read. Nil uses the live checkout and git stores.
+    @ObservationIgnored var worktreeRiskCheck:
+        ((WorkspaceDescriptor, HostSession) async -> WorktreeArchiveRisk?)?
     /// True while the bulk flow runs: the selection bar's two buttons stay disabled.
     private(set) var isBulkArchiving = false
     /// Called after a successful archive. The workspace panel closes itself through it; the
@@ -28,22 +35,38 @@ final class WorkspaceArchiveActions {
             continueFlow(workspace, session: session, toast: toast)
             return
         }
+        // One check per workspace at a time: a slow host must not turn repeat taps into reads.
+        let id = workspace.id
+        guard pendingConfirmationIds.insert(id).inserted else { return }
         Task { @MainActor in
-            switch await Self.worktreeRisk(workspace, session: session) {
-            case .clean:
+            let check =
+                worktreeRiskCheck ?? { workspace, session in
+                    await Self.worktreeRisk(workspace, session: session)
+                }
+            let risk = await check(workspace, session)
+            pendingConfirmationIds.remove(id)
+            if let risk {
+                pendingWarning = WorktreeArchiveWarning(workspace: workspace, risk: risk)
+            } else {
                 continueFlow(workspace, session: session, toast: toast)
-            case .risky(let message):
-                pendingWarning = WorktreeArchiveWarning(
-                    workspace: workspace, message: message)
             }
         }
     }
 
-    /// The destructive button of the "Archive worktree?" confirmation.
+    /// The user dismissed a worktree warning without archiving: the row is interactive again.
+    func cancelWarning() {
+        guard let warning = pendingWarning else { return }
+        pendingWarning = nil
+        pendingConfirmationIds.remove(warning.workspace.id)
+    }
+
+    /// The destructive button of the "Archive worktree?" confirmation. A confirmed dirty
+    /// worktree asks the host to force-remove; any other warning archives without force.
     func confirmWarning(session: HostSession, toast: ToastCenter?) {
         guard let warning = pendingWarning else { return }
         pendingWarning = nil
-        archive(warning.workspace, session: session, toast: toast)
+        archive(
+            warning.workspace, force: warning.risk.isDirty, session: session, toast: toast)
     }
 
     /// The destructive button of the "Archive workspace?" confirmation.
@@ -67,10 +90,11 @@ final class WorkspaceArchiveActions {
         Task { @MainActor in
             var risks: [BulkArchiveRisk] = []
             for workspace in workspaces where workspace.workspaceKind == .worktree {
-                if case .risky(let reason) = await Self.worktreeRisk(workspace, session: session) {
+                if let risk = await Self.worktreeRisk(workspace, session: session) {
                     risks.append(
                         BulkArchiveRisk(
-                            id: workspace.id, name: Self.title(workspace), reason: reason))
+                            id: workspace.id, name: Self.title(workspace),
+                            reason: risk.message, force: risk.isDirty))
                 }
             }
             guard risks.isEmpty else {
@@ -95,9 +119,11 @@ final class WorkspaceArchiveActions {
         // then closes select mode at `archiveBatch`'s start, like upstream's `onArchiveStarted`.
         isBulkArchiving = true
         selection?.setArchiving(true)
+        let forceIds = Set(warning.risks.filter(\.force).map(\.id))
         Task { @MainActor in
             await archiveBatch(
-                warning.workspaces, session: session, toast: toast, selection: selection)
+                warning.workspaces, forceIds: forceIds, session: session, toast: toast,
+                selection: selection)
         }
     }
 
@@ -124,16 +150,17 @@ final class WorkspaceArchiveActions {
     }
 
     /// Archives the workspace and surfaces the outcome: an Undo toast when the host can undo,
-    /// the plain confirmation otherwise.
+    /// the plain confirmation otherwise. `force` is set only for a confirmed dirty worktree.
     private func archive(
-        _ workspace: WorkspaceDescriptor, session: HostSession, toast: ToastCenter?
+        _ workspace: WorkspaceDescriptor, force: Bool = false, session: HostSession,
+        toast: ToastCenter?
     ) {
         let directory = session.workspaceDirectory
         let supportsUndo = directory.supportsWorkspaceArchiveUndo
         let workspaceId = workspace.id
         let name = Self.title(workspace)
         Task {
-            let archived = await directory.archiveWorkspaceWithUndo(workspaceId)
+            let archived = await directory.archiveWorkspaceWithUndo(workspaceId, force: force)
             guard archived else {
                 toast?.show(directory.actionError ?? "Couldn't archive the workspace.")
                 return
@@ -157,14 +184,14 @@ final class WorkspaceArchiveActions {
     /// every success, or the first failure when nothing archived. Select mode closes before the
     /// rows hide, like upstream's `onArchiveStarted`.
     private func archiveBatch(
-        _ workspaces: [WorkspaceDescriptor], session: HostSession, toast: ToastCenter?,
-        selection: WorkspaceSelection?
+        _ workspaces: [WorkspaceDescriptor], forceIds: Set<String> = [],
+        session: HostSession, toast: ToastCenter?, selection: WorkspaceSelection?
     ) async {
         isBulkArchiving = true
         selection?.exit()
         let directory = session.workspaceDirectory
         let workspaceIds = workspaces.map(\.id)
-        let result = await directory.archiveWorkspacesWithUndo(workspaceIds)
+        let result = await directory.archiveWorkspacesWithUndo(workspaceIds, forceIds: forceIds)
         isBulkArchiving = false
 
         let failures = result.failures
@@ -221,40 +248,33 @@ final class WorkspaceArchiveActions {
 
     // MARK: Worktree risk
 
-    /// Whether a worktree archive needs a warning, and what it should say.
-    private enum WorktreeRisk {
-        case clean
-        case risky(String)
-    }
-
-    /// The risk line for archiving a worktree, or clean.
+    /// The warning for archiving a worktree, or nil when it is safe and no confirmation is due.
     ///
     /// Reads checkout status (T11). Fails closed: an unreadable status warns with a generic
-    /// line rather than archiving silently. Unpushed commits are `aheadOfOrigin` (vs the
-    /// upstream ref), falling back to `aheadBehind` (vs the base ref) when the branch has no
-    /// upstream — otherwise a never-pushed branch would look clean. The file count is the
-    /// working-tree diff's (T11); when it can't be loaded the line is "Uncommitted changes".
+    /// line rather than archiving silently, but never forces — only a confirmed dirty checkout
+    /// does. Unpushed commits are `aheadOfOrigin` (vs the upstream ref), falling back to
+    /// `aheadBehind` (vs the base ref) when the branch has no upstream — otherwise a
+    /// never-pushed branch would look clean. The file count is the working-tree diff's (T11);
+    /// when it can't be loaded the line is "Uncommitted changes". The mapping lives in
+    /// `WorktreeArchiveRisk` so the force decision is unit-testable.
     private static func worktreeRisk(
         _ workspace: WorkspaceDescriptor, session: HostSession
-    ) async -> WorktreeRisk {
+    ) async -> WorktreeArchiveRisk? {
         let checkout = session.checkout(for: workspace)
         await checkout.loadStatus()
         guard let status = checkout.status else {
-            return .risky("This worktree's status could not be read.")
+            return WorktreeArchiveRisk(kind: workspace.workspaceKind, status: nil)
         }
-        var parts: [String] = []
-        if status.isDirty == true {
-            if let files = await uncommittedFileCount(checkout: checkout, session: session) {
-                parts.append(files == 1 ? "1 uncommitted file" : "\(files) uncommitted files")
-            } else {
-                parts.append("Uncommitted changes")
-            }
-        }
-        let unpushed = status.aheadOfOrigin ?? status.aheadBehind?.ahead ?? 0
-        if unpushed > 0 {
-            parts.append(unpushed == 1 ? "1 unpushed commit" : "\(unpushed) unpushed commits")
-        }
-        return parts.isEmpty ? .clean : .risky(parts.joined(separator: " · "))
+        let files =
+            status.isDirty == true
+            ? await uncommittedFileCount(checkout: checkout, session: session) : nil
+        return WorktreeArchiveRisk(
+            kind: workspace.workspaceKind,
+            status: WorktreeArchiveRisk.Status(
+                isDirty: status.isDirty,
+                aheadOfOrigin: status.aheadOfOrigin,
+                aheadBehind: status.aheadBehind?.ahead,
+                uncommittedFiles: files))
     }
 
     /// The working-tree diff's file count (T11), or nil when it can't be determined.

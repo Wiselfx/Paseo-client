@@ -67,8 +67,15 @@ public struct DraftRecord: Codable, Hashable, Sendable {
 /// because it shows several hosts at once; this client has one live host and its unsent text has
 /// always been keyed by agent id alone (`paseo.draft.<agentId>`), so keys keep that shape.
 public enum DraftKey {
+    private static let draftPrefix = "draft:"
     public static func agent(_ agentId: String) -> String { "agent:\(agentId)" }
-    public static func draft(_ draftId: String) -> String { "draft:\(draftId)" }
+    public static func draft(_ draftId: String) -> String { draftPrefix + draftId }
+    /// Whether this key belongs to a New Agent draft tab (not an unsent conversation draft).
+    public static func isDraft(_ key: String) -> Bool { key.hasPrefix(draftPrefix) }
+    /// The draft id inside a draft key, or nil for an agent key.
+    public static func draftId(of key: String) -> String? {
+        isDraft(key) ? String(key.dropFirst(draftPrefix.count)) : nil
+    }
 }
 
 /// The choices a new-session draft opens with, remembered per provider so the next draft starts
@@ -260,6 +267,41 @@ public final class DraftStore {
     public func markSent(_ key: String) {
         clear(key, lifecycle: .sent)
     }
+
+    /// Abandons an active draft the user chose to discard (upstream `clearDraftInput`
+    /// lifecycle `"abandoned"`): its input is emptied and the record waits out the TTL, so a
+    /// later merge can still see that it ended. A record that is already sent (or otherwise
+    /// finalised) is left alone.
+    /// `Upstream: packages/app/src/stores/draft-store/index.ts:406-418`.
+    public func abandon(_ key: String) {
+        guard records[key]?.lifecycle == .active else { return }
+        clear(key, lifecycle: .abandoned)
+    }
+
+    /// The draft ids the saved launch screen still references: this client's one draft slot.
+    public var referencedDraftIds: Set<String> {
+        guard let draftId = lastScreen?.draftId else { return [] }
+        return [draftId]
+    }
+
+    /// Abandons every active New Agent draft the saved screen does not reference, once per
+    /// install (upstream `sweep-orphaned-drafts.ts`, dc66f296da). Returns the keys it abandoned.
+    /// A launch with no saved draft reference keeps none: every active draft tab is orphaned.
+    @discardableResult
+    public func sweepOrphanedDrafts(
+        referencedDraftIds: Set<String>? = nil, defaults: UserDefaults = .standard
+    ) -> [String] {
+        guard !defaults.bool(forKey: Self.orphanedDraftsSweptKey) else { return [] }
+        let referenced = referencedDraftIds ?? self.referencedDraftIds
+        let keys = DraftSweep.orphanedKeys(records: records, referencedDraftIds: referenced)
+        for key in keys { abandon(key) }
+        if !keys.isEmpty { flush() }
+        defaults.set(true, forKey: Self.orphanedDraftsSweptKey)
+        return keys
+    }
+
+    /// Set when the launch sweep has run, so it never runs a second time.
+    public static let orphanedDraftsSweptKey = "paseo.drafts.orphanedSweepCompleted"
 
     /// Clears a draft. A lifecycle keeps the record (briefly) for another device's merge; no
     /// lifecycle drops it at once (an agent the daemon has deleted).

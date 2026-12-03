@@ -14,11 +14,17 @@ struct ClaudeHistoryView: View {
     /// Tap row → the sidebar dismisses this sheet and selects the agent on its own host.
     let onOpenAgent: (_ hostID: String, _ agentID: String) -> Void
     /// Tap row whose workspace is archived or gone → the shell inspects workspace recovery
-    /// instead of opening a conversation the missing workspace cannot show. The app connects one
-    /// host at a time, so the callback carries the workspace id and the shell recovers on it.
+    /// instead of opening a conversation the missing workspace cannot show. The shell renders one
+    /// host at a time (the primary), so the callback carries the workspace id and the shell
+    /// recovers on the host it is showing.
     let onRecoverWorkspace: (String) -> Void
 
     @Environment(\.toast) private var toast
+    /// Every connected daemon, injected by the app. When more than one is connected the screen
+    /// lists them all (the same fleet the All-hosts sidebar reads); nil in previews and tests.
+    @Environment(\.hostFleet) private var hostFleet
+    /// Routes a row from a non-primary host: switch that host primary, then open the agent.
+    @Environment(\.hostSwitch) private var hostSwitch
 
     @State private var model = HistoryModel()
     @State private var searchText = ""
@@ -64,6 +70,9 @@ struct ClaudeHistoryView: View {
     }
 
     var body: some View {
+        // One snapshot per body pass: the fleet lookup builds a fresh array, and the filter,
+        // task key and change key all read the same hosts.
+        let hosts = listedHosts
         SheetScaffold("History", detents: .large, onClose: onClose) {
             VStack(spacing: 0) {
                 HistorySearchField(text: $searchText)
@@ -147,11 +156,27 @@ struct ClaudeHistoryView: View {
 
     // MARK: Host state
 
+    /// The hosts the screen lists. The shell connects a background session per saved host, so
+    /// with more than one live the picker and per-row host labels come from the fleet (appearance,
+    /// live status and detected machine kind included). With one host the screen renders exactly
+    /// the passed single-host entry, as before.
+    private var usesFleetHosts: Bool { hostFleet?.hasMultipleHosts == true }
+
+    private var listedHosts: [HistoryHost] {
+        guard let hostFleet, hostFleet.hasMultipleHosts else { return hosts }
+        return hostFleet.orderedHosts.compactMap { host in
+            guard let session = hostFleet.session(for: host.id) else { return nil }
+            return HistoryHost(
+                id: host.id.uuidString, label: host.label, session: session,
+                appearance: host.appearance)
+        }
+    }
+
     /// The hosts the current filter answers for. With one host selected, a failure on it is the
     /// whole answer, exactly as upstream scopes its query to `serverId`.
     private var visibleHosts: [HistoryHost] {
-        guard let selectedHostID else { return hosts }
-        return hosts.filter { $0.id == selectedHostID }
+        guard let selectedHostID else { return listedHosts }
+        return listedHosts.filter { $0.id == selectedHostID }
     }
 
     /// A host counts as failed when its first page failed, or when a later page failed while the
@@ -285,7 +310,7 @@ struct ClaudeHistoryView: View {
             return
         }
         guard row.archived else {
-            onOpenAgent(targetHost.id, row.agent.id)
+            openAgent(on: targetHost, agentID: row.agent.id)
             return
         }
         unarchivingRowID = row.id
@@ -298,13 +323,25 @@ struct ClaudeHistoryView: View {
                 if let workspaceId = recoverableWorkspaceId(row.agent.workspaceId, on: targetHost) {
                     onRecoverWorkspace(workspaceId)
                 } else {
-                    onOpenAgent(targetHost.id, row.agent.id)
+                    openAgent(on: targetHost, agentID: row.agent.id)
                 }
             } else {
                 unarchivingRowID = nil
                 toast?.show(targetHost.session.agentLifecycle.actionError ?? "Couldn't open the agent.")
             }
         }
+    }
+
+    /// Opens a row's agent on its own host. A fleet row on another host switches that host
+    /// primary first (the shell routes the agent link); the single-host case keeps the closure
+    /// the app passes, exactly as before.
+    private func openAgent(on host: HistoryHost, agentID: String) {
+        guard usesFleetHosts, let id = UUID(uuidString: host.id), let hostSwitch else {
+            onOpenAgent(host.id, agentID)
+            return
+        }
+        onClose()
+        hostSwitch.openAgent(id, agentID)
     }
 
     /// The workspace id to inspect recovery for, when the host's hydrated directory no longer
@@ -396,25 +433,26 @@ struct ClaudeHistoryView: View {
     // MARK: Loading
 
     private func host(withID id: String) -> HistoryHost? {
-        hosts.first { $0.id == id }
+        listedHosts.first { $0.id == id }
     }
 
     /// A selection that no longer names a connected host falls back to All hosts.
     private func resetMissingHostFilter() {
-        guard let selectedHostID, !hosts.contains(where: { $0.id == selectedHostID }) else { return }
+        guard let selectedHostID, !listedHosts.contains(where: { $0.id == selectedHostID })
+        else { return }
         self.selectedHostID = nil
         model.setHostFilter(nil)
     }
 
     private func loadIdleHosts() async {
-        let lifecycles = hosts.map { $0.session.agentLifecycle }.filter { $0.phase == .idle }
+        let lifecycles = listedHosts.map { $0.session.agentLifecycle }.filter { $0.phase == .idle }
         await loadInParallel(lifecycles)
         rebuild()
     }
 
     private func reloadAll() async {
         // One slow or offline host must not hold the others' first page back.
-        await loadInParallel(hosts.map { $0.session.agentLifecycle })
+        await loadInParallel(listedHosts.map { $0.session.agentLifecycle })
         rebuild()
     }
 
@@ -433,7 +471,7 @@ struct ClaudeHistoryView: View {
 
     /// Feeds the model the values it needs; it does the parsing and grouping once.
     private func rebuild() {
-        let inputs = hosts.map { host -> HistoryModel.HostInput in
+        let inputs = listedHosts.map { host -> HistoryModel.HostInput in
             var workspaceTitles: [String: String] = [:]
             for workspace in host.session.workspaceDirectory.workspaces {
                 let title = workspace.title?.trimmingCharacters(in: .whitespacesAndNewlines)
