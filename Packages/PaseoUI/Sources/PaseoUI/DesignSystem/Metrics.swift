@@ -8,6 +8,8 @@ enum Metrics {
     static let hitSize: CGFloat = 44
     /// The card press depth (G1 §1.2): content settles to 98 % while held.
     static let cardPressScale: CGFloat = 0.98
+    /// The text and icon control press (`PaseoPressStyle`): the label dims to 60 % while held.
+    static let pressedOpacity: Double = 0.6
     /// The row card's floor (G1 §1.1): 56 pt including the card's own padding.
     static let rowCardMinHeight: CGFloat = 56
     /// The animated-badge capsule insets (G3 §4.6: the GIF bugle on a photo).

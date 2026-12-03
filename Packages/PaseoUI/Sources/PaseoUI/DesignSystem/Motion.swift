@@ -21,6 +21,11 @@ enum Motion: CaseIterable {
     /// The transcript header leaving and returning (H2 §3): interruptible, so a reversal
     /// retargets from wherever the bar is.
     case header
+    /// A finger-driven surface released with velocity: the only place a little overshoot is
+    /// allowed, because the finger supplied the momentum.
+    case momentum
+    /// A cancelled drag springing home: critically damped, no overshoot.
+    case returnToRest
 
     var animation: Animation {
         switch self {
@@ -34,6 +39,8 @@ enum Motion: CaseIterable {
         case .bubbleEnter: Motion.ocuOut(0.2)
         case .swap: Motion.ocuOut(0.24)
         case .header: .smooth(duration: 0.26)
+        case .momentum: .spring(response: 0.32, dampingFraction: 0.82)
+        case .returnToRest: .spring(response: 0.32, dampingFraction: 1.0)
         }
     }
 
@@ -53,7 +60,9 @@ enum Motion: CaseIterable {
         switch self {
         case .fade: return animation
         case .settle: return .easeOut(duration: 0.2)
-        case .feedback, .disclosure, .glide, .bubbleEnter, .swap, .header: return nil
+        case .feedback, .disclosure, .glide, .bubbleEnter, .swap, .header, .momentum,
+            .returnToRest:
+            return nil
         }
     }
 }
