@@ -22,10 +22,13 @@ struct DiffFileTree {
     static let rowLeadingPadding: CGFloat = 14
     /// The width reserved for a row's leading glyph (status letter or folder chevron).
     static let leadingGlyphWidth: CGFloat = 22
+    /// The deepest indentation drawn: six steps. Deeper paths stay readable (the full path is in
+    /// the context menu) instead of squeezing their name to zero width.
+    static let maxIndentDepth = 6
 
     /// Leading padding for a row at `depth`, so a child lines up one step under its folder.
     static func leadingInset(depth: Int) -> CGFloat {
-        rowLeadingPadding + CGFloat(depth) * indentPerLevel
+        rowLeadingPadding + CGFloat(min(depth, maxIndentDepth)) * indentPerLevel
     }
 
     /// Leading padding for the divider under a row: the glyph plus its label gap.

@@ -41,12 +41,14 @@ struct WorkspaceChangesCommitSheet: View {
                                 .padding(.horizontal, Space.md)
                                 .padding(.vertical, 13)
                                 .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         }
                         TextEditor(text: $message)
                             .font(.paseo(.callout))
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 120, maxHeight: 180)
                             .focused($focused)
+                            .accessibilityLabel("Commit message")
                             .accessibilityIdentifier("changes.commit.message")
                     }
                 }

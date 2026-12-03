@@ -44,15 +44,24 @@ enum DiffModel {
     /// calling task, so cancelling the build (leaving the screen, toggling Hide whitespace)
     /// stops it instead of leaving it to run to completion.
     @concurrent nonisolated static func renderOffMain(
-        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat, layout: DiffLayout
+        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat,
+        captionAdvance: CGFloat, layout: DiffLayout
     ) async -> DiffRender {
-        render(file: file, hideWhitespace: hideWhitespace, unitWidth: unitWidth, layout: layout)
+        render(
+            file: file, hideWhitespace: hideWhitespace, unitWidth: unitWidth,
+            captionAdvance: captionAdvance, layout: layout)
     }
 
     /// Builds the sections and the width once. Non-isolated, so `renderOffMain` can run it off
     /// the main actor.
+    ///
+    /// `unitWidth` is the `.code` advance and `captionAdvance` the `.codeCaption` advance, both
+    /// measured at the effective Dynamic Type and Code size. The line-number gutter is sized from
+    /// the caption advance (the face the numbers draw in), and the sign column from the code
+    /// advance, so neither truncates when the text grows.
     nonisolated static func render(
-        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat, layout: DiffLayout
+        file: ParsedDiffFile, hideWhitespace: Bool, unitWidth: CGFloat,
+        captionAdvance: CGFloat = 7, layout: DiffLayout
     ) -> DiffRender {
         var sections: [DiffSection] = []
         var nextId = 0
@@ -125,10 +134,13 @@ enum DiffModel {
         }
 
         let digits = max(2, String(max(maxLine, 1)).count)
-        let gutter = CGFloat(digits) * 8 + 4
+        // Measured, not guessed: the number draws in `.codeCaption` and the sign in `.code`, so
+        // both columns follow Dynamic Type and the Code size step instead of clipping.
+        let gutter = CGFloat(digits) * captionAdvance + Space.xs
+        let signWidth = unitWidth + Space.xs
         switch layout {
         case .unified:
-            let gutters: CGFloat = gutter * 2 + 10 + 13 + Space.lg * 2
+            let gutters: CGFloat = gutter * 2 + Space.sm + signWidth + Space.lg * 2
             let totalWidth = max(280, gutters + unitWidth * CGFloat(longest))
             return DiffRender(
                 layout: .unified, sections: sections, splitSections: [],
@@ -138,7 +150,7 @@ enum DiffModel {
             let split = splitSections(from: sections)
             // One line-number gutter, the sign column and padding per side. Two characters of
             // slack keep a line that just fits from truncating.
-            let splitGutters = gutter + 13 + 4 + Space.sm * 2
+            let splitGutters = gutter + signWidth + Space.xs + Space.sm * 2
             let leftWidth = max(
                 170, splitGutters + unitWidth * CGFloat(max(split.leftLongest + 2, 1)))
             let rightWidth = max(

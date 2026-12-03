@@ -28,6 +28,9 @@ struct WorkspaceDiffLineRow: View, Equatable {
     let onAction: (DiffLineAction) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    /// The sign column follows the code ramp: `.code` is relative to `.footnote`, and
+    /// `.codeTypeScale()` shifts the Dynamic Type size this metric reads.
+    @ScaledMetric(relativeTo: .footnote) private var signWidth: CGFloat = 13
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.row == rhs.row && lhs.gutterWidth == rhs.gutterWidth && lhs.totalWidth == rhs.totalWidth
@@ -45,11 +48,11 @@ struct WorkspaceDiffLineRow: View, Equatable {
                 .font(.paseo(.codeCaption))
                 .foregroundStyle(Palette.tertiaryInk)
                 .frame(width: gutterWidth, alignment: .trailing)
-                .padding(.trailing, 10)
+                .padding(.trailing, Space.sm)
             Text(row.sign)
                 .font(.paseo(.code))
                 .foregroundStyle(DiffRowStyle.signTint(row.kind))
-                .frame(width: 13, alignment: .leading)
+                .frame(width: signWidth, alignment: .leading)
             content
                 .font(.paseo(.code))
                 .lineLimit(wrap ? nil : 1)
@@ -63,6 +66,7 @@ struct WorkspaceDiffLineRow: View, Equatable {
         .background(isSelected ? Palette.warning.opacity(0.16) : DiffRowStyle.rowFill(row.kind))
         .contentShape(.rect)
         .onTapGesture { onAction(.tap) }
+        .accessibilityAction(.default) { onAction(.tap) }
         .contextMenu {
             Button("Copy line", systemImage: "doc.on.doc") {
                 Clipboard.copy(row.text)
