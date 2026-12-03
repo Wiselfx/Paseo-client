@@ -2,7 +2,8 @@
 import SwiftUI
 
 /// A standard list row: an optional leading glyph, title and subtitle, and one trailing
-/// accessory. Rows with an action get a `PressableRowStyle` button.
+/// accessory. Rows with an action get a `PressableRowStyle` button; a toggle row without an
+/// action is one `Toggle` over the whole row, as in Settings.
 struct ListRow: View {
     enum Accessory {
         case none
@@ -16,6 +17,8 @@ struct ListRow: View {
         /// older model) and, when it is the current selection, checked.
         case checkmarkAndBadge(Bool, String)
         case value(String)
+        /// A path or URL: one line, truncated in the middle so the file name stays visible.
+        case path(String)
         case toggle(Binding<Bool>)
         case badge(String)
         case progress
@@ -25,6 +28,11 @@ struct ListRow: View {
     private let subtitle: String?
     private let systemImage: String?
     private let accessory: Accessory
+    private let titleLines: Int?
+    private let subtitleLines: Int?
+    private let subtitleTruncation: Text.TruncationMode
+    /// An extra trailing control (an info button, say) kept inside the row's button label.
+    private let trailing: AnyView?
     private let action: (() -> Void)?
 
     init(
@@ -32,12 +40,41 @@ struct ListRow: View {
         subtitle: String? = nil,
         systemImage: String? = nil,
         accessory: Accessory = .none,
+        titleLines: Int? = nil,
+        subtitleLines: Int? = nil,
+        subtitleTruncation: Text.TruncationMode = .tail,
         action: (() -> Void)? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
         self.accessory = accessory
+        self.titleLines = titleLines
+        self.subtitleLines = subtitleLines
+        self.subtitleTruncation = subtitleTruncation
+        self.trailing = nil
+        self.action = action
+    }
+
+    init<Trailing: View>(
+        title: String,
+        subtitle: String? = nil,
+        systemImage: String? = nil,
+        accessory: Accessory = .none,
+        titleLines: Int? = nil,
+        subtitleLines: Int? = nil,
+        subtitleTruncation: Text.TruncationMode = .tail,
+        @ViewBuilder trailing: () -> Trailing,
+        action: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.accessory = accessory
+        self.titleLines = titleLines
+        self.subtitleLines = subtitleLines
+        self.subtitleTruncation = subtitleTruncation
+        self.trailing = AnyView(trailing())
         self.action = action
     }
 
@@ -50,12 +87,36 @@ struct ListRow: View {
             .accessibilityElement(children: .combine)
             // The checkmark is hidden from VoiceOver, so the selected state is announced instead.
             .accessibilityAddTraits(isChecked ? .isSelected : [])
+        } else if case .toggle(let isOn) = accessory {
+            // The whole row is the switch, so VoiceOver reads one labelled element and a tap
+            // anywhere on the row flips it, as a Settings row does.
+            Toggle(isOn: isOn) {
+                content(includeAccessory: false)
+                    .padding(.leading, Space.lg)
+                    .padding(.vertical, Space.md)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .toggleStyle(.switch)
+            .tint(Palette.toggleTint)
+            .padding(.trailing, Space.lg)
+            .alignmentGuide(.listRowSeparatorLeading) { [titleLeading] _ in titleLeading }
         } else {
             row
         }
     }
 
     private var row: some View {
+        content(includeAccessory: true)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+            // The separator starts under the title, not under the icon (D3 §2).
+            .alignmentGuide(.listRowSeparatorLeading) { [titleLeading] _ in titleLeading }
+    }
+
+    private func content(includeAccessory: Bool) -> some View {
         HStack(spacing: Space.md) {
             if let systemImage {
                 Image(systemName: systemImage)
@@ -69,22 +130,24 @@ struct ListRow: View {
                     .font(.paseo(.body))
                     .foregroundStyle(Palette.ink)
                     .multilineTextAlignment(.leading)
+                    .lineLimit(titleLines)
                 if let subtitle {
                     Text(subtitle)
                         .font(.paseo(.footnote))
                         .foregroundStyle(Palette.secondaryInk)
                         .multilineTextAlignment(.leading)
+                        .lineLimit(subtitleLines)
+                        .truncationMode(subtitleTruncation)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            ListRowAccessoryView(accessory: accessory)
+            if let trailing {
+                trailing
+            }
+            if includeAccessory {
+                ListRowAccessoryView(accessory: accessory)
+            }
         }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.md)
-        .frame(minHeight: 44)
-        .contentShape(.rect)
-        // The separator starts under the title, not under the icon (D3 §2).
-        .alignmentGuide(.listRowSeparatorLeading) { [titleLeading] _ in titleLeading }
     }
 
     private var isChecked: Bool {
@@ -107,6 +170,7 @@ struct ListRow: View {
         ListRow(title: "Disclosure", systemImage: "folder", accessory: .disclosure("Light"), action: {})
         ListRow(title: "Checkmark", accessory: .checkmark(true), action: {})
         ListRow(title: "Value", accessory: .value("12 KB"), action: {})
+        ListRow(title: "Path", accessory: .path("~/dev/Paseo-client/Packages/PaseoUI"))
         ListRow(title: "Badge", accessory: .badge("3"))
         ListRow(title: "Working", accessory: .progress)
         ListRow(title: "Toggle", accessory: .toggle(.constant(true)))
@@ -121,6 +185,7 @@ struct ListRow: View {
         ListRow(title: "Title", subtitle: "Subtitle line", systemImage: "person")
         ListRow(title: "Chevron row", systemImage: "folder", accessory: .chevron, action: {})
         ListRow(title: "Toggle", accessory: .toggle(.constant(true)))
+        ListRow(title: "Path", accessory: .path("~/dev/Paseo-client/Packages/PaseoUI"))
     }
     .background(Palette.background)
     .preferredColorScheme(.dark)

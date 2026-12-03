@@ -49,6 +49,12 @@ struct ListRowAccessoryView: View {
                 .font(.paseo(.callout))
                 .foregroundStyle(Palette.secondaryInk)
                 .lineLimit(1)
+        case .path(let text):
+            Text(text)
+                .font(.paseo(.callout))
+                .foregroundStyle(Palette.secondaryInk)
+                .lineLimit(1)
+                .truncationMode(.middle)
         case .toggle(let isOn):
             Toggle("", isOn: isOn)
                 .labelsHidden()
