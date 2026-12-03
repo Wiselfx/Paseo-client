@@ -15,6 +15,22 @@ struct ProjectIconGroup: View {
     let loadError: String?
 
     var body: some View {
+        // Built here on the main actor: PhotosPicker's label closure is nonisolated.
+        let photosLabel = ProjectChip {
+            Label("Photos", systemImage: "photo")
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(Palette.ink)
+        }
+        let filesLabel = ProjectChip {
+            Label("Files", systemImage: "doc")
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(Palette.ink)
+        }
+        let resetLabel = ProjectChip {
+            Text("Reset")
+                .font(.paseo(.footnote, weight: .medium))
+                .foregroundStyle(Palette.secondaryInk)
+        }
         VStack(alignment: .leading, spacing: 6) {
             SettingsSectionLabel(title: "Icon", tucksIntoGroup: false)
             RowGroup {
@@ -35,63 +51,27 @@ struct ProjectIconGroup: View {
                 .padding(.horizontal, Space.lg)
                 .frame(minHeight: 51)
                 RowDivider()
-                HStack(spacing: Space.sm) {
-                    // Built here on the main actor: PhotosPicker's label closure is nonisolated.
-                    let photosLabel = ProjectChip {
-                        Label("Photos", systemImage: "photo")
-                            .font(.paseo(.footnote, weight: .medium))
-                            .foregroundStyle(Palette.ink)
+                // Three chips fit side by side on a phone; at accessibility sizes they stack,
+                // so none is clipped off the trailing edge.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.sm) {
+                        photosChip(photosLabel)
+                        filesChip(filesLabel)
+                        if hasCustomIcon { resetChip(resetLabel) }
+                        Spacer(minLength: 0)
                     }
-                    PhotosPicker(selection: $photoItem, matching: .images) {
-                        photosLabel
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        photosChip(photosLabel)
+                        filesChip(filesLabel)
+                        if hasCustomIcon { resetChip(resetLabel) }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!icons.supportsCustomIcon)
-                    .opacity(icons.supportsCustomIcon ? 1 : 0.45)
-                    .accessibilityLabel("Choose a photo for the project icon")
-                    Button {
-                        pickingFile = true
-                    } label: {
-                        ProjectChip {
-                            Label("Files", systemImage: "doc")
-                                .font(.paseo(.footnote, weight: .medium))
-                                .foregroundStyle(Palette.ink)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!icons.supportsCustomIcon)
-                    .opacity(icons.supportsCustomIcon ? 1 : 0.45)
-                    .accessibilityLabel("Choose a file for the project icon")
-                    if hasCustomIcon {
-                        Button {
-                            Task {
-                                let ok = await icons.reset(projectId: projectId)
-                                if ok {
-                                    hasCustomIcon = false
-                                    Haptics.success()
-                                } else {
-                                    Haptics.failure()
-                                }
-                            }
-                        } label: {
-                            ProjectChip {
-                                Text("Reset")
-                                    .font(.paseo(.footnote, weight: .medium))
-                                    .foregroundStyle(Palette.secondaryInk)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!icons.supportsCustomIcon)
-                        .accessibilityLabel("Reset the project icon to automatic")
-                    }
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, Space.lg)
                 .frame(minHeight: 51)
                 if !icons.supportsCustomIcon {
                     Text("This host can't set project icons.")
                         .font(.paseo(.caption))
-                        .foregroundStyle(Palette.tertiaryInk)
+                        .foregroundStyle(Palette.secondaryInk)
                         .padding(.horizontal, Space.lg)
                         .padding(.bottom, Space.md)
                 }
@@ -111,6 +91,47 @@ struct ProjectIconGroup: View {
                 }
             }
         }
+    }
+
+    private func photosChip(_ label: some View) -> some View {
+        PhotosPicker(selection: $photoItem, matching: .images) {
+            label
+        }
+        .buttonStyle(.paseoPress)
+        .disabled(!icons.supportsCustomIcon)
+        .opacity(icons.supportsCustomIcon ? 1 : 0.45)
+        .accessibilityLabel("Photos, choose a project icon")
+    }
+
+    private func filesChip(_ label: some View) -> some View {
+        Button {
+            pickingFile = true
+        } label: {
+            label
+        }
+        .buttonStyle(.paseoPress)
+        .disabled(!icons.supportsCustomIcon)
+        .opacity(icons.supportsCustomIcon ? 1 : 0.45)
+        .accessibilityLabel("Files, choose a project icon")
+    }
+
+    private func resetChip(_ label: some View) -> some View {
+        Button {
+            Task {
+                let ok = await icons.reset(projectId: projectId)
+                if ok {
+                    hasCustomIcon = false
+                    Haptics.success()
+                } else {
+                    Haptics.failure()
+                }
+            }
+        } label: {
+            label
+        }
+        .buttonStyle(.paseoPress)
+        .disabled(!icons.supportsCustomIcon)
+        .accessibilityLabel("Reset the project icon to automatic")
     }
 }
 #endif

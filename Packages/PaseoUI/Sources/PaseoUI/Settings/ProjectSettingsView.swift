@@ -166,13 +166,11 @@ struct ProjectSettingsView: View {
                         onSave: { Task { await save() } },
                         onReload: { Task { await reloadFromHost() } }
                     )
-                    HStack {
-                        if let error = session.workspaceDirectory.actionError {
-                            Text(error)
-                                .font(.paseo(.footnote))
-                                .foregroundStyle(Palette.failureInk)
-                                .padding(.leading, Space.lg)
-                        }
+                    if let error = session.workspaceDirectory.actionError {
+                        Text(error)
+                            .font(.paseo(.footnote))
+                            .foregroundStyle(Palette.failureInk)
+                            .padding(.leading, Space.lg)
                     }
                     ProjectRemoveButton { confirmRemove = true }
                         // On the trigger, not the page, so the dialog animates from the button.
@@ -259,6 +257,7 @@ struct ProjectSettingsView: View {
             scripts: scripts)
         if ok {
             savedPulse = true
+            AccessibilityNotification.Announcement("Project settings saved").post()
             seed()
             try? await Task.sleep(for: .seconds(1.5))
             savedPulse = false
