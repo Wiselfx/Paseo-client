@@ -11,6 +11,7 @@ struct ChatOpenURLWiring: ViewModifier {
     let controller: ChatController
     @Environment(\.openURL) private var openURL
     @Environment(\.toast) private var toast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -18,7 +19,9 @@ struct ChatOpenURLWiring: ViewModifier {
             .onAppear {
                 controller.openURLFromEnvironment = { url in openURL(url) }
                 controller.toastCenter = toast
+                controller.reduceMotion = reduceMotion
             }
+            .onChange(of: reduceMotion) { _, value in controller.reduceMotion = value }
             .onChange(of: toast.map(ObjectIdentifier.init)) { _, _ in controller.toastCenter = toast }
     }
 }

@@ -944,6 +944,11 @@ extension EnvironmentValues {
 
     // MARK: Environment
 
+    /// The system's Reduce Motion, injected by `ChatOpenURLWiring`. Still a mirror because
+    /// `TranscriptEngine` (UIKit scroll compensation) has no environment: its animation choice
+    /// reads this value. Views use their own `@Environment(\.accessibilityReduceMotion)`.
+    var reduceMotion = false
+
     /// The intercepted openURL action: `paseo-file` links open the workspace file viewer
     /// (absolute paths made workspace-relative); everything else falls through to the host.
     func fileLinkAction(host: OpenURLAction) -> OpenURLAction {

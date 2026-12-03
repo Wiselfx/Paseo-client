@@ -47,10 +47,10 @@ struct MediaSheetRow: View, Equatable {
         }
         .buttonStyle(.paseoPress)
         // The subtitle tells two similar links apart, so VoiceOver hears it too.
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(spokenLabel)
     }
 
-    private var accessibilityLabel: String {
+    private var spokenLabel: String {
         let base = "\(item.kind.accessibilityNoun), \(item.title)"
         guard let subtitle else { return base }
         return "\(base), \(subtitle)"
