@@ -6,6 +6,8 @@ import SwiftUI
 /// like upstream's `FileFilterField` (`clearOnEscape`).
 struct WorkspaceFileFilterField: View {
     @Binding var text: String
+    /// Owned by the page so opening a match can give the keyboard up.
+    @FocusState.Binding var isFocused: Bool
 
     var body: some View {
         HStack(spacing: Space.sm) {
@@ -21,6 +23,7 @@ struct WorkspaceFileFilterField: View {
                     text = ""
                     return .handled
                 }
+                .focused($isFocused)
                 .accessibilityLabel("Search files")
                 .accessibilityIdentifier("files.filter")
             if !text.isEmpty {

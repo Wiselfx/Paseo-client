@@ -45,6 +45,7 @@ final class FakeDaemonClient: DaemonClient, @unchecked Sendable {
 
     private let lock = NSLock()
     private var recorded: [any PaseoRequest] = []
+    private var recordedTimeouts: [String: [Duration]] = [:]
     private var recordedMessages: [any PaseoOutboundMessage] = []
     private var sentBinary: [Data] = []
     /// Test hook invoked right before a binary frame is recorded. Lets a test block the
@@ -180,6 +181,11 @@ final class FakeDaemonClient: DaemonClient, @unchecked Sendable {
         requests.compactMap { $0 as? R }
     }
 
+    /// The client-side timeout each request of this wire type was sent with, in order.
+    func timeouts<R: PaseoRequest>(_ type: R.Type) -> [Duration] {
+        locked { recordedTimeouts[R.type] ?? [] }
+    }
+
     // MARK: DaemonClient
 
     var canReceiveBinaryFrames: Bool { locked { receiveBinaryFrames } }
@@ -192,7 +198,10 @@ final class FakeDaemonClient: DaemonClient, @unchecked Sendable {
         let requestId = request.requestId.isEmpty ? UUID().uuidString : request.requestId
         var copy = request
         copy.requestId = requestId
-        locked { recorded.append(copy) }
+        locked {
+            recorded.append(copy)
+            recordedTimeouts[R.type, default: []].append(timeout)
+        }
         let sent = copy
 
         return InitiatedResponse(requestId: requestId) { [self] in

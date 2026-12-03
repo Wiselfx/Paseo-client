@@ -72,11 +72,17 @@ public final class WorkspaceDirectory {
 
     // internal so WorkspaceDirectory+Mutations.swift (same module) can send RPCs.
     internal let client: any DaemonClient
+    /// The host connection, when this store belongs to a `HostSession`.
+    private let connection: ConnectionGate?
     private var subscriptionId: String?
     private var eventSubscriptionId: String?
 
-    internal init(client: any DaemonClient) {
+    /// Bumped whenever the host reconnects; the folder browser keys its load task on it.
+    public var connectionGeneration: Int { connection?.connectedGeneration ?? 0 }
+
+    internal init(client: any DaemonClient, connection: ConnectionGate? = nil) {
         self.client = client
+        self.connection = connection
     }
 
     /// Projects with their workspaces, pinned/active first. Projects whose last workspace was
@@ -227,6 +233,11 @@ public final class WorkspaceDirectory {
             throw WorkspaceDirectoryListError("Enter a folder path.")
         }
         do {
+            // Add project's browser can be open while the host is still connecting; wait instead
+            // of reporting Disconnected. and leaving the folder list empty.
+            if let connection, !connection.isConnected {
+                try await connection.waitUntilConnected()
+            }
             let response = try await client.send(
                 FileExplorerRequest(cwd: target, mode: .list, path: "."))
             guard let directory = response.directory else {

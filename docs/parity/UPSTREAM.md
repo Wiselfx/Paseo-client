@@ -34,14 +34,14 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | eae885fba4 | fix(app): hold back a closing code fence while it is still being typed (#7006) | While a reply streams, the one or two backticks of a code block's closing fence no longer flash as a line of code before the block closes. | S |
 | 0d215ecf29 | fix(app): keep the composer's focus border neutral (#11272) | The composer card shows a neutral gray border while you type in it; ours keeps the same hairline border focused or not. | S |
 | 08298dcc10 | Show an agent's thinking level when its model does not list it (#10937) | An agent whose thinking level is missing from its model's list shows no level in the composer and no check in the picker; it should show and check that level. | S |
-| 27e35a198d | fix(app): close the keyboard when opening a file from the Files tree (#11320) | check: on a device, focus the Files filter, tap a match, and confirm the keyboard closes over the opened file; if it stays up, resign the field's focus in `WorkspaceFilesDirectoryList.open(_:)`. | S |
 | 3abb0cb18e | Leave unexpanded Windows variable paths unlinked in chat (#11228) | A Windows path with an unexpanded variable such as `%USERPROFILE%\notes\a.txt` turns its last segment into a link to a file that is not there; it should stay plain text. | S |
+| 96fee23fbd | Switch Direct connection between Form and URI modes (#11402) | The direct connection form can switch between separate host and port fields and one pasted address, carrying the text across; ours has an Advanced URI field that does not convert. | S |
 | 839d45103b | Reconnect promptly when the app returns to a stalled handshake (#10348) | Returning to the app while a connect attempt started in the background is stuck on Connecting waits out the 15 s handshake timeout instead of retrying at once. | S |
 | bd20e3fe98 | fix(app): keep Markdown table <br> line breaks inside their cells (#9587) | A `<br>` inside a Markdown table cell, or anywhere in a reply, shows as literal text instead of a line break. | S |
 | 5140065373 | fix(app): send with hardware-keyboard Return on iPhone (#11537) | With a hardware keyboard, Return inserts a newline in the composer and only Command-Return sends; upstream sends on Return on iPad and iPhone. | S |
+| b6220fd9c6 | Show the host icon with a status dot on host selectors (#11568) | Host pickers in Schedules and History show a generic dot or just the name; they should show each host's icon in its colour with a connection-status dot. | S |
 | 753947a118 | fix: 协调 Codex 启动与消息发送的超时期限 (#11547) | Sending a message to an agent that is slow to start (Codex) fails with a timeout after 30 s, while the host waits up to 120 s; upstream now allows 150 s. | S |
 | 9815d68f3b | Redesign model selection across desktop, phones, and provider settings (#11186) | Model pickers list older Claude releases that the host marks legacy among the current models; they should fold under an "Older models" row. Shown-first ordering is already in place. | S |
-| d9497fb1e4 | fix(terminal): report active light/dark palette for OSC, COLORFGBG, and live DEC 2031 theme switches (#11163) | Terminal programs see a dark palette whatever the app theme, because we never send the terminal's colours; send them on create and on theme change so OSC colour queries, COLORFGBG and light/dark switches match. | M |
 | c026b27639 | Polish model picker stability, rails, and Agent settings profiles (#11280) | Agent settings Home has no Profiles card; add one above Model, open for a new chat and collapsed for a running agent, instead of profiles living only inside the Model page. | M |
 | 95cc11ab7b | Put agent tools behind one Enable tools setting with tool groups (#11189) | The Agents settings page still shows the old Enable Paseo tools and Browser tools switches; a current host uses one Enable tools switch with orchestration, schedules, change request and browser groups, so ours may change nothing. | M |
 | 82ef763fc2 | fix(markdown): stabilize incomplete Markdown while streaming (#11572) | A reply that is still streaming shows half-formed emphasis, links, headings, list markers and tables as raw text before they snap into place; hold or close them until they complete. | M |
@@ -50,6 +50,19 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | af36a85a8f | Share workspace services through tunnel providers and remove the service proxy (#11490) | A running workspace service can be shared at a public link from the Scripts menu through a tunnel provider and closed again; the old proxy addresses are gone, so today the phone only gets a localhost address it cannot reach. | L |
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
 | 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
+
+## Landed
+
+These upstream changes are implemented in the Swift client. An entry stays here only while its
+device or host check is outstanding; delete it once verified.
+
+| Upstream | What landed | Check |
+|---|---|---|
+| ab5e1d6fcb | Files, the file viewer, Skills and the add-project folder browser wait while the host reconnects, then reload once per connection with no tap. | Device: open Files with the host away, bring it back, and confirm the listing appears. |
+| 839d45103b | A foreground replaces a handshake stalled for 3 s; the replacement stays under the reconnect loop, so a retryable failure keeps backing off instead of parking in Failed. | Device: background the app during a stalled connect, foreground it, and confirm it keeps retrying. |
+| 753947a118 | Sends wait 150 s, matching the host's run-start budget; every other request keeps 30 s. | Device: message a Codex agent that is slow to start. |
+| d9497fb1e4 | The terminal reports the palette it actually paints on create, theme change and focus. The live `palette` input is gated on `terminal-palette-ownership`, so it needs daemon 0.18; daemon 0.17.4 still receives the additive `defaultColors` create field and strips it. | Device: switch light/dark with a terminal open; OSC 10/11/12 and COLORFGBG should follow. |
+| 27e35a198d | The Files name filter gives up focus before opening a match, so the keyboard closes over the opened file (`WorkspaceFilesDirectoryList.open(_:)`). | Device: focus the Files filter, tap a match, and confirm the keyboard closes over the opened file. |
 
 ## Archive
 

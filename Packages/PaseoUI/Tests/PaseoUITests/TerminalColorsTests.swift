@@ -52,5 +52,48 @@ struct TerminalColorsTests {
         #expect(PaseoTerminalPalette.dark.count == 16)
         #expect(PaseoTerminalPalette.light[3] != PaseoTerminalPalette.dark[3])
     }
+
+    /// The palette reported to the host (OSC 10/11/12, COLORFGBG) is exactly the one the pane
+    /// paints, for light, dark and pure black: one source of truth (d9497fb1e4).
+    @Test func reportedPaletteMatchesThePaintedColours() {
+        for (style, pureBlack) in [
+            (UIUserInterfaceStyle.light, false), (.dark, false), (.dark, true),
+        ] {
+            let view = PaseoTerminalSurface(
+                frame: CGRect(x: 0, y: 0, width: 320, height: 240),
+                font: PaseoTerminalFont.current())
+            view.traitOverrides.userInterfaceStyle = style
+            view.traitOverrides[PureBlackTrait.self] = pureBlack
+            view.updateTraitsIfNeeded()
+            let coordinator = PaseoTerminalCoordinator()
+
+            PaseoTerminalBackground.apply(to: view, coordinator: coordinator)
+            let reported = PaseoTerminalBackground.defaultColors(for: view.traitCollection)
+
+            #expect(hex(view.nativeForegroundColor) == reported.foreground)
+            #expect(hex(view.nativeBackgroundColor) == reported.background)
+            // The caret is painted from the foreground when no explicit cursor colour is set.
+            #expect(reported.cursor == reported.foreground)
+        }
+    }
+
+    @Test func pureBlackResolvesItsOwnPanel() {
+        let pureBlack = PaseoTerminalBackground.defaultColors(
+            style: .dark, pureBlack: true, themeChoice: .system)
+        let dark = PaseoTerminalBackground.defaultColors(
+            style: .dark, pureBlack: false, themeChoice: .system)
+        #expect(pureBlack.background != dark.background)
+    }
+
+    private func hex(_ color: UIColor) -> String {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func channel(_ value: CGFloat) -> Int {
+            Int((min(max(value, 0), 1) * 255).rounded())
+        }
+        let packed = (channel(red) << 16) | (channel(green) << 8) | channel(blue)
+        let digits = String(packed, radix: 16, uppercase: true)
+        return "#" + String(repeating: "0", count: max(0, 6 - digits.count)) + digits
+    }
 }
 #endif

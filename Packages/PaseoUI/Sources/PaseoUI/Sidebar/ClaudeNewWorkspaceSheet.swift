@@ -29,6 +29,9 @@ struct ClaudeNewWorkspaceSheet: View {
     /// terminal launch, plus a toast line for partial failures.
     var onCreated: (NewWorkspaceResult) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.pureBlack) private var pureBlack
+    @Environment(\.themeChoice) private var themeChoice
     @State private var projectId: String?
     @State private var name = ""
     @State private var isolation: Isolation = .worktree
@@ -812,7 +815,10 @@ struct ClaudeNewWorkspaceSheet: View {
     ) async -> TerminalInfo? {
         guard
             let terminal = await session.terminals.createTerminal(
-                in: workspace.id, cwd: workspace.cwd)
+                in: workspace.id, cwd: workspace.cwd,
+                defaultColors: PaseoTerminalBackground.defaultColors(
+                    style: colorScheme == .dark ? .dark : .light, pureBlack: pureBlack,
+                    themeChoice: themeChoice))
         else { return nil }
         if !command.isEmpty {
             session.terminals.sendInput(command + "\r", to: terminal.id)

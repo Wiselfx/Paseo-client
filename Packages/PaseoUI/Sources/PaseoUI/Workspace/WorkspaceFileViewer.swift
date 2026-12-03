@@ -220,7 +220,9 @@ struct WorkspaceFileViewer: View {
         .onAppear {
             if lineTarget != nil { previewAsSource = true }
         }
-        .task {
+        // Keyed on the connection: a read that failed while the host was away retries when it
+        // returns, and one started while connecting waits in the store.
+        .task(id: checkout.connectionGeneration) {
             if let gitExtras { await gitExtras.watchFile(relativePath) }
             guard !Task.isCancelled else { return }
             await files.read(relativePath)
@@ -229,7 +231,7 @@ struct WorkspaceFileViewer: View {
         // view's identity is stable across re-reads, so the offset survives).
         .onChange(of: gitExtras?.watchedFile) { _, version in
             guard version != nil else { return }
-            Task { await files.read(relativePath) }
+            Task { await files.read(relativePath, force: true) }
         }
         .onDisappear {
             guard let gitExtras else { return }
@@ -363,7 +365,7 @@ struct WorkspaceFileViewer: View {
             isDirty = false
             saveFailure = nil
             savedFlash = true
-            await files.read(relativePath)
+            await files.read(relativePath, force: true)
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
                 savedFlash = false
@@ -376,7 +378,7 @@ struct WorkspaceFileViewer: View {
                 // expectation (the wire forbids blind writes), so re-read to learn the
                 // current version before asking. If that still yields nothing, Overwrite
                 // explains instead of looping back into another conflict.
-                await files.read(relativePath)
+                await files.read(relativePath, force: true)
                 conflictModifiedAt = files.file?.modifiedAt ?? ""
             }
             showConflict = true
@@ -387,7 +389,7 @@ struct WorkspaceFileViewer: View {
 
     /// The user chose Reload: throw away their edits and read the on-disk version.
     private func reloadForConflict() async {
-        await files.read(relativePath)
+        await files.read(relativePath, force: true)
         guard let file = files.file, file.kind == .text, let text = file.textContent else {
             saveFailure = files.error ?? "The file could not be reloaded."
             return
@@ -465,7 +467,10 @@ struct WorkspaceFileViewer: View {
         } else if case .failed(let message) = files.phase {
             EmptyState(
                 systemImage: "exclamationmark.triangle", title: message,
-                action: (title: "Try again", run: { Task { await files.read(relativePath) } }))
+                action: (
+                    title: "Try again",
+                    run: { Task { await files.read(relativePath, force: true) } }
+                ))
                 .padding(.horizontal, Space.xxxl)
         } else {
             LoadingState()

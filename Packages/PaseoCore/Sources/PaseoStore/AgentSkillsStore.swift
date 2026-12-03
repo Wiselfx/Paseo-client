@@ -34,9 +34,22 @@ public final class AgentSkillsStore {
     public private(set) var supportsSkillManagement = false
 
     private let client: any DaemonClient
+    /// The host connection, when this store belongs to a `HostSession`.
+    private let connection: ConnectionGate?
+    /// Set when someone asked for the status. A page opened while the host was still connecting
+    /// asks once; the connection hook then performs the load when the capability is known.
+    @ObservationIgnored private var loadRequested = false
+    /// The connection generation of the last completed status request.
+    @ObservationIgnored private var lastAttemptGeneration: Int?
+    /// Bumped for every status request. A load that a reconnect superseded drops its answer
+    /// instead of overwriting the fresh status.
+    @ObservationIgnored private var loadToken = 0
+    /// The connection generation the in-flight status request belongs to. Nil when none runs.
+    @ObservationIgnored private var inFlightGeneration: Int?
 
-    public init(client: any DaemonClient) {
+    public init(client: any DaemonClient, connection: ConnectionGate? = nil) {
         self.client = client
+        self.connection = connection
     }
 
     // MARK: Derived state
@@ -108,29 +121,80 @@ public final class AgentSkillsStore {
     // MARK: HostSession handoff
 
     /// Called once per `server_info`; the capability flag is read here and nowhere else. A later
-    /// call means the daemon reconnected, and the page's pull-to-refresh re-reads the status.
+    /// call means the daemon reconnected, and the connection hook reloads a status that had been
+    /// read (or asked for) before.
     internal func serverInfoChanged(_ info: ServerInfo?) {
         supportsSkillManagement = info?.hasFeature("skillManagement") ?? false
     }
 
+    /// Reloads after a reconnect, once per connection. A page that is already open does not get
+    /// another `.task`, so the session tells this store the host returned. A load still waiting
+    /// from the old connection is superseded, not skipped: `load` starts the new one.
+    internal func reloadAfterReconnect() async {
+        guard supportsSkillManagement, !isWorking else { return }
+        guard loadRequested || phase == .ready || phase == .loading || isFailed else { return }
+        // Nothing can be reloaded until the host is back, and waiting here would block the caller
+        // that is about to bring it back. The resync hook runs on `.connected`.
+        guard connection?.isConnected ?? true else { return }
+        if let connection, connection.isConnected,
+            lastAttemptGeneration == connection.connectedGeneration
+        {
+            return
+        }
+        await load()
+    }
+
+    private var isFailed: Bool {
+        if case .failed = phase { return true }
+        return false
+    }
+
     // MARK: Actions
 
-    /// Reads the status. Safe to call again (pull to refresh, or after a reconnect).
+    /// Reads the status. Safe to call again (pull to refresh, or after a reconnect). A call made
+    /// while the host is connecting waits for it instead of failing with `Disconnected.`.
     public func load() async {
+        loadRequested = true
         // A read that overlapped a mutation could store a pre-mutation status, so a mutation
         // wins and the next appearance refreshes.
         guard supportsSkillManagement, !isWorking else { return }
+        let generation = connection?.connectedGeneration
+        // A request already running on this connection is the answer. A reconnect changes the
+        // generation, and the new call below supersedes the old request instead of sharing it.
+        if phase == .loading, inFlightGeneration == generation { return }
+
+        loadToken &+= 1
+        let token = loadToken
+        inFlightGeneration = generation
         phase = .loading
+        var didStartRequest = false
         do {
+            if let connection, !connection.isConnected {
+                try await connection.waitUntilConnected()
+            }
+            guard token == loadToken else { return }
+            let attemptGeneration = connection?.connectedGeneration
+            lastAttemptGeneration = attemptGeneration
+            inFlightGeneration = attemptGeneration
+            didStartRequest = true
             let response = try await client.send(AgentSkillsGetStatusRequest())
+            guard token == loadToken else { return }
             apply(response.status)
             phase = .ready
             error = nil
+        } catch is CancellationError {
+            guard token == loadToken else { return }
+            if phase == .loading { phase = .idle }
         } catch {
+            guard token == loadToken else { return }
             let message = skillsErrorText(error)
             phase = .failed(message)
             self.error = message
+            if !didStartRequest {
+                lastAttemptGeneration = connection?.connectedGeneration
+            }
         }
+        if token == loadToken { inFlightGeneration = nil }
     }
 
     /// Installs missing skills and updates changed ones. Returns whether the host ends with the

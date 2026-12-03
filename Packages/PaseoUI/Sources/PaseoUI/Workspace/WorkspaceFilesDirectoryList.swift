@@ -2,7 +2,6 @@
 import PaseoStore
 import SwiftUI
 import UniformTypeIdentifiers
-import UIKit
 
 /// One directory's rows: the back row when nested, then folders first and files after (the store
 /// sorts), pull-to-refresh, and calm loading / empty / error states.
@@ -51,6 +50,8 @@ struct WorkspaceFilesDirectoryList: View {
     @State private var revealedRow: String?
     @State private var revealHandled: String?
     @State private var listMemo = FileListMemo()
+    /// The filter field's focus. Opening a match gives the keyboard up over the file preview.
+    @FocusState private var filterFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.toast) private var toast
 
@@ -60,7 +61,7 @@ struct WorkspaceFilesDirectoryList: View {
         VStack(spacing: 0) {
             header
             ClaudeDivider()
-            WorkspaceFileFilterField(text: $filter.query)
+            WorkspaceFileFilterField(text: $filter.query, isFocused: $filterFocused)
             if filter.isActive {
                 filterResults
             } else {
@@ -73,7 +74,10 @@ struct WorkspaceFilesDirectoryList: View {
         // The page owns the canvas too: a NavigationStack's own background must never be what
         // shows in dark or pure black (E2 §5).
         .background(Palette.panel)
-        .task { await refresh() }
+        // Keyed on the connection: a page opened while the host was away retries once it returns,
+        // without the user tapping Try again. The store also waits rather than failing while the
+        // host is still connecting.
+        .task(id: checkout.connectionGeneration) { await refresh() }
         .onChange(of: listing) { _, _ in syncReveal() }
         .onChange(of: revealTarget) { _, _ in syncReveal() }
         .alert(namePromptTitle, item: $namePrompt) { prompt in
@@ -196,8 +200,8 @@ struct WorkspaceFilesDirectoryList: View {
         return WorkspaceFileFormat.lastComponent(parent)
     }
 
-    private func refresh() async {
-        let token = await files.list(relPath.isEmpty ? nil : relPath)
+    private func refresh(force: Bool = false) async {
+        let token = await files.list(relPath.isEmpty ? nil : relPath, force: force)
         // A newer listing on this store (a sibling page, or a faster pull-to-refresh) owns the
         // listing now; showing anything from it here would paint the wrong directory. The token is
         // the store's own, so another workspace's refresh never invalidates this page.
@@ -222,7 +226,7 @@ struct WorkspaceFilesDirectoryList: View {
         case .failure(let message):
             InlineBanner(
                 .failure, title: message,
-                action: ("Try again", { Task { await refresh() } })
+                action: ("Try again", { Task { await refresh(force: true) } })
             )
             .padding(.horizontal, Space.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -304,6 +308,9 @@ struct WorkspaceFilesDirectoryList: View {
     /// A match opens like a tree row: a file in the viewer, a folder in the tree (leaving the
     /// search), exactly upstream's `handleMatchPress`.
     private func open(_ match: WorkspaceFileFilter.Match) {
+        // The preview opens over this page without taking input, so the filter must give up the
+        // keyboard or it covers the bottom of the file (upstream `Keyboard.dismiss()`).
+        filterFocused = false
         filter.clear()
         if match.isDirectory {
             onOpenDirectory(match.path)
@@ -392,7 +399,7 @@ struct WorkspaceFilesDirectoryList: View {
                 WorkspaceFilesLocation.setTopRow(
                     row, folder: relPath, in: checkout.workspaceId)
             }
-            .refreshable { await refresh() }
+            .refreshable { await refresh(force: true) }
             .onChange(of: revealedRow) { _, target in
                 guard let target else { return }
                 if reduceMotion {
@@ -507,7 +514,7 @@ struct WorkspaceFilesDirectoryList: View {
 
     /// The page's listing and, while a search is up, its matches both answer to the same files.
     private func refreshAfterMutation() async {
-        await refresh()
+        await refresh(force: true)
         if filter.isActive {
             await filter.search(using: files, debounce: false)
         }

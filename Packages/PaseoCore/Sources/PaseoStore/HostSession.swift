@@ -12,6 +12,9 @@ import PaseoProtocol
 @MainActor @Observable
 public final class HostSession {
     public private(set) var connection: ConnectionState = .idle
+    /// The same state, shared with stores that wait for the host (Files, Skills, folder browser)
+    /// and with views that key a load task on `connectedGeneration`.
+    public let connectionGate: ConnectionGate
     /// True from the moment a reconnect is answered until every open conversation has caught up
     /// with the daemon. A reconnected chat is not current until that catch-up lands, so the shell's
     /// standing status keeps reporting progress across the hand-off from `Reconnecting` to
@@ -137,11 +140,13 @@ public final class HostSession {
     public func reconnectNow() {
         guard let connection = client as? DaemonConnection else { return }
         switch self.connection {
-        case .reconnecting:
+        case .reconnecting, .connecting:
+            // `.connecting` is forwarded too: a handshake stalled while the app was away is
+            // replaced at once instead of waiting out its timeout (839d45103b).
             connection.reconnectNow()
         case .failed:
             Task { _ = try? await connection.connect() }
-        case .idle, .connecting, .connected:
+        case .idle, .connected:
             break
         }
     }
@@ -228,6 +233,8 @@ public final class HostSession {
     /// `client` should already be connected (the app calls `DaemonConnection.connect()` first,
     /// so it can show login errors before this exists).
     public init(client: any DaemonClient) {
+        let connectionGate = ConnectionGate()
+        self.connectionGate = connectionGate
         self.client = client
         self.dictationStreams = DictationStreamDispatcher()
         self.binaryFileReads = BinaryFileReads()
@@ -241,7 +248,7 @@ public final class HostSession {
         self.pluginInstall = PluginInstallStore(client: client, hostSettings: hostSettings)
         self.tailscale = TailscaleStore(client: client)
         self.pluginLogs = PluginLogsStore(client: client)
-        self.workspaceDirectory = WorkspaceDirectory(client: client)
+        self.workspaceDirectory = WorkspaceDirectory(client: client, connection: connectionGate)
         self.gitExtras = GitExtrasStore(client: client)
         self.setupObservation = WorkspaceSetupObservationStore(client: client)
         self.ownedEvents = OwnedEventSubscription(client: client)
@@ -256,7 +263,7 @@ public final class HostSession {
         self.importSession = ImportSessionStore(client: client)
         self.forgeSearch = ForgeSearchStore(client: client)
         self.voiceSettings = VoiceSettingsStore(client: client, hostSettings: hostSettings)
-        self.agentSkills = AgentSkillsStore(client: client)
+        self.agentSkills = AgentSkillsStore(client: client, connection: connectionGate)
         self.voiceSession = VoiceModeSession(client: client)
         self.labels.workspaceDirectory = self.workspaceDirectory
     }
@@ -357,7 +364,8 @@ public final class HostSession {
             return existing
         }
         let store = CheckoutStore(
-            workspace: workspace, client: client, binaryFileReads: binaryFileReads)
+            workspace: workspace, client: client, binaryFileReads: binaryFileReads,
+            connection: connectionGate)
         store.update(serverInfo: serverInfo)
         checkouts[workspace.id] = store
         Task { await store.load() }
@@ -481,6 +489,7 @@ public final class HostSession {
             isResyncing = false
         }
         connection = state
+        connectionGate.update(state)
         if case .connected = state {
             dictationStreams.connectionChanged(isConnected: true)
         } else {
@@ -523,6 +532,9 @@ public final class HostSession {
             } else {
                 await workspaceDirectory.reload()
                 await labels.load()
+                // A Skills page mounted while the host was still connecting asked for a status
+                // before the capability was known; load it now that `server_info` is here.
+                await agentSkills.reloadAfterReconnect()
             }
         case .reconnecting:
             sawReconnect = true
@@ -566,6 +578,7 @@ public final class HostSession {
         labels.prepareForReconnect()
         await labels.load()
         await setupObservation.resubscribe()
+        await agentSkills.reloadAfterReconnect()
         let openCheckouts = Array(checkouts.values)
         for store in openCheckouts {
             await store.resubscribe()
@@ -1173,7 +1186,8 @@ public final class ConversationStore: Identifiable {
         do {
             // `initiate` returns once the frame is on the socket; `value()` waits for the answer.
             // Split so a written frame whose answer was lost is not mistaken for nothing sent.
-            let initiated = try await client.initiate(request, timeout: .seconds(30))
+            let initiated = try await client.initiate(
+                request, timeout: SendAgentMessageRequest.timeout)
             do {
                 let response = try await initiated.value()
                 if response.accepted {

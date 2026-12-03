@@ -65,6 +65,9 @@ struct WorkspaceTerminalsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.shellDrawer) private var shellDrawer
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.pureBlack) private var pureBlack
+    @Environment(\.themeChoice) private var themeChoice
 
     /// Upstream keeps the four most recently used terminals' streams alive: "The retained-panel
     /// LRU bounds the number of live streams" (`terminal-performance.md`).
@@ -497,7 +500,11 @@ struct WorkspaceTerminalsView: View {
         guard !isCreating else { return }
         isCreating = true
         Task {
-            let created = await store.createTerminal(in: workspaceId, cwd: workspace.cwd)
+            let created = await store.createTerminal(
+                in: workspaceId, cwd: workspace.cwd,
+                defaultColors: PaseoTerminalBackground.defaultColors(
+                    style: colorScheme == .dark ? .dark : .light, pureBlack: pureBlack,
+                    themeChoice: themeChoice))
             isCreating = false
             if let created { select(created.id) }
         }

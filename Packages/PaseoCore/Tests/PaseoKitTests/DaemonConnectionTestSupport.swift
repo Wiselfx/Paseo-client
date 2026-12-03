@@ -192,7 +192,8 @@ func testConfiguration(
     pingInterval: Duration = .seconds(10),
     idleTimeout: Duration = .seconds(10),
     reconnectBaseDelay: Duration = .milliseconds(20),
-    reconnectMaxDelay: Duration = .milliseconds(80)
+    reconnectMaxDelay: Duration = .milliseconds(80),
+    foregroundStaleConnect: Duration = .seconds(3)
 ) -> DaemonConnection.Configuration {
     var configuration = DaemonConnection.Configuration()
     configuration.helloTimeout = helloTimeout
@@ -200,6 +201,7 @@ func testConfiguration(
     configuration.idleTimeout = idleTimeout
     configuration.reconnectBaseDelay = reconnectBaseDelay
     configuration.reconnectMaxDelay = reconnectMaxDelay
+    configuration.foregroundStaleConnect = foregroundStaleConnect
     return configuration
 }
 

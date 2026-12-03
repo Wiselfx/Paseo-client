@@ -224,6 +224,9 @@ public enum AgentUpdate: Sendable, Decodable {
 public struct SendAgentMessageRequest: PaseoRequest {
     public static let type = "send_agent_message_request"
     public static let responseType = "send_agent_message_response"
+    /// Allow the host's 120 s run-start wait to finish and return its result or error.
+    /// Source: `SEND_AGENT_MESSAGE_TIMEOUT_MS` (daemon-client-core.ts, 753947a118).
+    public static let timeout: Duration = .seconds(150)
     public var requestId = ""
     public var agentId: String
     public var text: String

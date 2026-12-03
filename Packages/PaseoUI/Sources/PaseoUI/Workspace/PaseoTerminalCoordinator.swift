@@ -64,6 +64,11 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     private var resizeTask: Task<Void, Never>?
     /// When the last size went to the PTY, for the resize throttle.
     private var lastResizeSent: CFTimeInterval = 0
+    /// The palette ownership state for this pane; see `TerminalPaletteSync`.
+    private var paletteSync = TerminalPaletteSync.empty
+    /// The app is in the foreground. A terminal that was covered while the app was hidden claims
+    /// the palette again when it comes back.
+    private var isAppActive = true
     /// Parses live output off the main thread, in arrival order. SwiftTerm's `feed` is
     /// nonisolated and parses on the calling thread under the terminal lock; its own frame driver
     /// draws at the display's cadence. Parsing a TUI's frames on the main thread, behind a
@@ -122,6 +127,43 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         keyBar?.setUpload(snapshot)
     }
 
+    /// The app came to or left the foreground. Coming back re-claims the palette, so a
+    /// light/dark switch made while hidden reaches the PTY (upstream `syncTerminalPalette` on
+    /// foreground).
+    func setAppActive(_ active: Bool) {
+        let becameActive = active && !isAppActive
+        isAppActive = active
+        if becameActive { syncPalette(forceClaim: true) }
+    }
+
+    /// The emulator repainted for a new theme; report the palette if it changed.
+    func paletteDidChange() {
+        syncPalette()
+    }
+
+    /// Sends the active palette when ownership or the colours changed. Deduped by
+    /// `fg|bg|cursor`, so focus and visibility events do not chatter.
+    private func syncPalette(forceClaim: Bool = false) {
+        guard let store, let terminalId, let view, attachedId == terminalId else { return }
+        let colors = PaseoTerminalBackground.defaultColors(for: view.traitCollection)
+        let step = TerminalPaletteSync.resolve(
+            state: paletteSync,
+            terminalKey: terminalId,
+            paletteKey: colors.key,
+            forceClaim: forceClaim,
+            supportsTerminalPaletteOwnership: store.capabilities.paletteOwnership,
+            readiness: TerminalPaletteSync.Readiness(
+                isWorkspaceFocused: isVisible,
+                isPaneFocused: isVisible,
+                isAppActivelyVisible: isAppActive,
+                isClientReady: true,
+                isConnected: store.isConnected))
+        paletteSync = step.state
+        if step.shouldSend {
+            store.sendPalette(colors, intent: step.intent, to: terminalId)
+        }
+    }
+
     func makeKeyBar(for view: TerminalView) -> PaseoTerminalKeyBar {
         let bar = PaseoTerminalKeyBar(terminalView: view) { [weak self] text in
             guard let self, let store = self.store, let terminalId = self.terminalId else { return }
@@ -176,6 +218,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
             attachedSize = size
             pendingResize = nil
         }
+        syncPalette(forceClaim: true)
         Self.scheduleKeyboardHandoff()
     }
 
@@ -218,6 +261,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         isAttaching = false
         endReplay()
         pendingResize = nil
+        paletteSync = TerminalPaletteSync.empty
         scrollAnimator.cancel()
         writeScrollState { $0.reset() }
         if Self.visibleTerminal === self { Self.visibleTerminal = nil }
@@ -340,6 +384,7 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
             } else {
                 self.pendingResize = nil
             }
+            self.syncPalette()
             self.consume(stream, for: terminalId)
         }
     }
@@ -468,7 +513,12 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
         let intent: TerminalResizeIntent = isVisible && !claimed ? .claim : .update
         store.resize(terminalId, to: size, intent: intent)
         lastResizeSent = CACurrentMediaTime()
-        if intent == .claim { claimed = true }
+        if intent == .claim {
+            claimed = true
+            // Taking the size on focus is the moment upstream also claims palette ownership. The
+            // key dedupes it, so the claim made at attach is not repeated here.
+            syncPalette()
+        }
         attachedSize = size
         pendingResize = nil
     }
