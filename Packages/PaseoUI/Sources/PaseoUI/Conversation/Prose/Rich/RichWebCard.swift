@@ -24,11 +24,14 @@ struct RichWebCard: View {
     /// `code.hashValue` once per value, not once per `body` read: every cache key and the
     /// viewer identity use it.
     private let contentKey: String
+    /// The artifact page's id, hashed once, so the zoom source matches its destination.
+    private let zoomID: String
 
     init(code: String, kind: RichWebCardKind) {
         self.code = code
         self.kind = kind
         self.contentKey = "\(kind.contentKey):\(RichDigest.hexadecimal(code))"
+        self.zoomID = ArtifactDocument(kind: .html(source: code, fileName: nil), shareImage: nil).id
     }
 
     @State private var showSource = false
@@ -127,7 +130,7 @@ struct RichWebCard: View {
                     .opacity(showSource ? 0 : 1)
                     .allowsHitTesting(!showSource)
                     .accessibilityHidden(showSource)
-                    .modifier(ArtifactZoomSource(id: contentKey, namespace: artifactZoom))
+                    .modifier(ArtifactZoomSource(id: zoomID, namespace: artifactZoom))
                 // Always offered: the page is whole and interactive there, and the long-press
                 // menu was the only other way in for a page that fits the card.
                 if !showSource {

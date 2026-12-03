@@ -19,11 +19,14 @@ struct RichSVGCard: View {
     /// read from `body` (cache key, reserved height, viewer identity) and neither may scan
     /// the source per layout pass (R-1).
     private let contentKey: String
+    /// The artifact page's id, hashed once, so the zoom source matches its destination.
+    private let zoomID: String
     private let intrinsicAspectRatio: CGFloat?
 
     init(code: String) {
         self.code = code
         self.contentKey = "svg:\(RichDigest.hexadecimal(code))"
+        self.zoomID = ArtifactDocument(kind: .svg(source: code), shareImage: nil).id
         self.intrinsicAspectRatio = RichSVGIntrinsic.aspectRatio(of: code)
     }
 
@@ -113,7 +116,7 @@ struct RichSVGCard: View {
                     .contentShape(.rect)
             }
             .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
-            .modifier(ArtifactZoomSource(id: contentKey, namespace: artifactZoom))
+            .modifier(ArtifactZoomSource(id: zoomID, namespace: artifactZoom))
             .matchedTransitionSource(id: contentKey, in: zoom)
             .accessibilityLabel("SVG drawing")
             .accessibilityHint("Opens the drawing full screen")
