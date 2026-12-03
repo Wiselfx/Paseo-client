@@ -116,6 +116,12 @@ public final class DictationStreamSender {
 
     private var drainContinuation: CheckedContinuation<Bool, Never>?
     private var drainTimeoutTask: Task<Void, Never>?
+    /// Identifies the waiter the live timeout task belongs to. Cancelling the task is not
+    /// enough: a cancelled `Task.sleep` returns at once, and if the next waiter has already
+    /// installed its continuation, an unguarded timeout task resolves *that* waiter as a
+    /// timeout. The live daemon test caught this as a burst of chunk acks followed by an
+    /// immediate `deliveryTimedOut`.
+    private var drainGeneration = 0
 
     private enum FinishSignal {
         case final(String)
@@ -126,6 +132,8 @@ public final class DictationStreamSender {
     private var isFinishing = false
     private var finishContinuation: CheckedContinuation<FinishSignal?, Never>?
     private var finishTimeoutTask: Task<Void, Never>?
+    /// Identifies the waiter `finishTimeoutTask` belongs to; see `drainGeneration`.
+    private var finishWaiterGeneration = 0
     private var pendingFinishSignals: [FinishSignal] = []
 
     init(
@@ -484,17 +492,24 @@ public final class DictationStreamSender {
     }
 
     private func waitForDrainSignal() async -> Bool {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        drainGeneration += 1
+        let generation = drainGeneration
+        return await withCheckedContinuation {
+            (continuation: CheckedContinuation<Bool, Never>) in
             drainContinuation = continuation
             drainTimeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: DictationWire.drainIdleTimeout)
-                guard let self, self.drainContinuation != nil else { return }
+                guard let self, self.drainGeneration == generation,
+                    self.drainContinuation != nil
+                else { return }
                 self.resolveDrain(timedOut: true)
             }
         }
     }
 
     private func resolveDrain(timedOut: Bool) {
+        // Invalidate the waiter's timeout task before it can observe a newer continuation.
+        drainGeneration += 1
         drainTimeoutTask?.cancel()
         drainTimeoutTask = nil
         let continuation = drainContinuation
@@ -575,19 +590,26 @@ public final class DictationStreamSender {
 
     private func nextFinishSignal(timeout: Duration?) async -> FinishSignal? {
         if !pendingFinishSignals.isEmpty { return pendingFinishSignals.removeFirst() }
+        finishWaiterGeneration += 1
+        let generation = finishWaiterGeneration
         return await withCheckedContinuation {
             (continuation: CheckedContinuation<FinishSignal?, Never>) in
             finishContinuation = continuation
             guard let timeout else { return }
             finishTimeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: timeout)
-                guard let self, self.finishContinuation != nil else { return }
+                // A cancelled sleep returns at once; without this guard it can resolve the
+                // next waiter (e.g. the final-outcome wait) as a timeout.
+                guard let self, self.finishWaiterGeneration == generation,
+                    self.finishContinuation != nil
+                else { return }
                 self.resumeFinish(nil)
             }
         }
     }
 
     private func deliverFinishSignal(_ signal: FinishSignal) {
+        finishWaiterGeneration += 1
         if let continuation = finishContinuation {
             finishContinuation = nil
             finishTimeoutTask?.cancel()
@@ -599,6 +621,7 @@ public final class DictationStreamSender {
     }
 
     private func resumeFinish(_ signal: FinishSignal?) {
+        finishWaiterGeneration += 1
         finishTimeoutTask?.cancel()
         finishTimeoutTask = nil
         let continuation = finishContinuation
