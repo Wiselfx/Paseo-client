@@ -141,7 +141,6 @@ struct PluginListingPage: View {
                     // Irreversible and potentially large: failure ink with white text, and the
                     // button holds its progress from the confirmation until the removal settles.
                     .buttonStyle(.paseoDestructive(isWorking: install.isRemoving(installed.id)))
-                    .disabled(install.isRemoving(installed.id))
                     .accessibilityLabel("Uninstall \(installed.displayName)")
                     .confirmationDialog(
                         "Remove \(installed.displayName)?",

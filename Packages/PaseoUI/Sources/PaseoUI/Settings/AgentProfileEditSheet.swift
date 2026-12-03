@@ -323,7 +323,7 @@ struct AgentProfileEditSheet: View {
                         }
                     }
                     .disabled(featuresLoading)
-                    .opacity(featuresLoading ? 0.6 : 1)
+                    .opacity(featuresLoading ? 0.4 : 1)
                 }
             }
         }

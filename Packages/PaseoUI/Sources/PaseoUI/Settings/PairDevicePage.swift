@@ -161,7 +161,6 @@ struct PairDevicePage: View {
                 .foregroundStyle(Palette.secondaryInk)
         }
         .task(id: url) {
-            qr = .pending
             let image = Self.qrImage(for: url)
             qr = image.map(QRState.image) ?? .unavailable
         }
@@ -182,7 +181,6 @@ struct PairDevicePage: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.paseoPrimary(isWorking: session.hostSettings.isSaving))
-                .disabled(session.hostSettings.isSaving)
                 .accessibilityIdentifier("pairDevice.enableRelay")
                 // On the trigger, not the page, so the dialog animates from the button.
                 .confirmationDialog(
