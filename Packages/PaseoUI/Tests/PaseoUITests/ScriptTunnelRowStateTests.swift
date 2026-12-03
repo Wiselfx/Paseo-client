@@ -6,8 +6,8 @@ import XCTest
 
 /// The tunnel row's state mapping, copied from upstream's `ServiceTunnelRows`: when the row
 /// appears, and which short line and actions each tunnel state gets. Also checks the link row:
-/// a gated daemon's link is only the Direct `localhost:<port>` target even though its legacy
-/// proxy fields carry the ready tunnel URL, while 0.17.4 keeps its proxy routes.
+/// a daemon with tunnels exposes no Direct `localhost:<port>` target (that URL is the phone, not
+/// the coding host), while 0.17.4 keeps its proxy routes.
 ///
 /// This is a report, not a pass/fail harness: it writes `report.md` / `report.json` to
 /// `HARNESS_OUT` so the simulator workflow keeps its numbers, and fails only when the mapping
@@ -197,8 +197,8 @@ final class ScriptTunnelRowStateTests: XCTestCase {
 
             The row appears only for a running service with a port, on a host with
             `features.workspaceScriptTunnels`. The link row is the service's loopback address;
-            the tunnel row below it is the state machine. A host with no proxy URLs shows only
-            the Direct `http://localhost:<port>` target.
+            the tunnel row below it is the state machine. A host with no tunnels shows its
+            proxy routes, never a Direct `http://localhost:<port>` target.
 
             | tunnel state | row | label | stop | temporary URL |
             |---|---|---|---|---|
