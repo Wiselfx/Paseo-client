@@ -15,12 +15,15 @@ struct TurnTodoCard: View, Equatable {
     let state: TurnTodoState
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded: Bool
+    /// The person's own choice; until they make one, the card follows the work: open while the
+    /// list is still running, collapsed once it completes.
+    @State private var userExpanded: Bool? = nil
 
     init(state: TurnTodoState) {
         self.state = state
-        _expanded = State(initialValue: !state.isComplete)
     }
+
+    private var expanded: Bool { userExpanded ?? !state.isComplete }
 
     /// Compared for `==`; interaction state is not part of identity (the TurnRow
     /// pattern: the row's inputs decide re-renders, not its disclosure).
@@ -54,7 +57,7 @@ struct TurnTodoCard: View, Equatable {
             } else {
                 Button {
                     withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
-                        expanded = true
+                        userExpanded = true
                     }
                 } label: {
                     PaseoCard(content:
@@ -76,12 +79,11 @@ struct TurnTodoCard: View, Equatable {
                                 .foregroundStyle(Palette.secondaryInk)
                                 .accessibilityHidden(true)
                         }
-                        .frame(minHeight: Metrics.rowCardMinHeight - Space.md * 2)
+                        .frame(minHeight: Metrics.hitSize)
                         .contentShape(.rect))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(summaryText)
-                .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Expands the task list")
             }
         }
@@ -98,7 +100,7 @@ struct TurnTodoCard: View, Equatable {
             }
             Button {
                 withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
-                    expanded = false
+                    userExpanded = false
                 }
             } label: {
                 Text("Show less")

@@ -247,61 +247,66 @@ public enum AnsiText {
     /// does); it does not add a line.
     public static func plainTail(_ input: String, maxLines: Int) -> String {
         guard maxLines > 0, !input.isEmpty else { return "" }
-        let bytes = Array(input.utf8)
-        var end = bytes.count
-        if end > 0, bytes[end - 1] == 0x0A { end -= 1 }
-        var start = 0
+        // Walk the UTF-8 view by index. Copying it into an Array first would read the whole
+        // megabyte; the indices let the scan touch only the tail and the ESC pass only the kept
+        // slice.
+        let bytes = input.utf8
+        let fullEnd = bytes.endIndex
+        var end = fullEnd
+        if let last = bytes.last, last == 0x0A { end = bytes.index(before: end) }
+        var start = bytes.startIndex
         var lines = 0
-        var index = end - 1
-        while index >= 0 {
+        var index = end
+        while index > bytes.startIndex {
+            index = bytes.index(before: index)
             if bytes[index] == 0x0A {
                 lines += 1
                 if lines >= maxLines {
-                    start = index + 1
+                    start = bytes.index(after: index)
                     break
                 }
             }
-            index -= 1
         }
         var out = [UInt8]()
-        out.reserveCapacity(bytes.count - start)
+        out.reserveCapacity(bytes.distance(from: start, to: fullEnd))
         var cursor = start
-        while cursor < bytes.count {
+        while cursor < fullEnd {
             let byte = bytes[cursor]
             guard byte == 0x1B else {
                 out.append(byte)
-                cursor += 1
+                cursor = bytes.index(after: cursor)
                 continue
             }
-            cursor += 1
-            guard cursor < bytes.count else { break }
+            cursor = bytes.index(after: cursor)
+            guard cursor < fullEnd else { break }
             if bytes[cursor] == 0x5B {
                 // CSI: `ESC [ params… final` — the final byte is 0x40…0x7E.
-                cursor += 1
-                while cursor < bytes.count,
+                cursor = bytes.index(after: cursor)
+                while cursor < fullEnd,
                     !(bytes[cursor] >= 0x40 && bytes[cursor] <= 0x7E)
                 {
-                    cursor += 1
+                    cursor = bytes.index(after: cursor)
                 }
-                cursor += 1
+                if cursor < fullEnd { cursor = bytes.index(after: cursor) }
             } else if bytes[cursor] == 0x5D {
                 // OSC: `ESC ] … BEL` or `… ESC \`.
-                cursor += 1
-                while cursor < bytes.count {
+                cursor = bytes.index(after: cursor)
+                while cursor < fullEnd {
                     if bytes[cursor] == 0x07 {
-                        cursor += 1
+                        cursor = bytes.index(after: cursor)
                         break
                     }
-                    if bytes[cursor] == 0x1B, cursor + 1 < bytes.count,
-                        bytes[cursor + 1] == 0x5C
-                    {
-                        cursor += 2
-                        break
+                    if bytes[cursor] == 0x1B {
+                        let next = bytes.index(after: cursor)
+                        if next < fullEnd, bytes[next] == 0x5C {
+                            cursor = bytes.index(after: next)
+                            break
+                        }
                     }
-                    cursor += 1
+                    cursor = bytes.index(after: cursor)
                 }
             } else {
-                cursor += 1
+                cursor = bytes.index(after: cursor)
             }
         }
         return String(decoding: out, as: UTF8.self)

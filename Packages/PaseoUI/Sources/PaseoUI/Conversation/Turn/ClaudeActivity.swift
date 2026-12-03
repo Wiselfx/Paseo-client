@@ -115,16 +115,24 @@ extension Turn {
 
     private func claudeTextLength(_ item: TimelineItem) -> Int {
         switch item {
-        case .reasoning(let reasoning): reasoning.text.count
-        case .assistantMessage(let message): message.text.count
-        case .toolCall(let call): call.status.isTerminal ? 1 : 0
-        case .todo(let list): list.items.count
-        case .error(let message): message.count
-        case .notification(_, let message): message.count
-        case .compaction(let status, _, _): status.count
-        case .providerSwitch(let marker): marker.toProvider.count
-        case .unknown(let type, _): type.count
-        case .userMessage(let message): message.text.count
+        // UTF-8 length is O(1) on native strings; the grapheme count walks the whole text and
+        // would run on every streamed chunk.
+        case .reasoning(let reasoning): return reasoning.text.utf8.count
+        case .assistantMessage(let message): return message.text.utf8.count
+        case .toolCall(let call):
+            // A running command's output is new content too: its growth keeps the silence clock
+            // from declaring "No response yet" while the tool is plainly working.
+            if call.status == .running, case .shell(_, _, let output, _) = call.detail {
+                return output?.utf8.count ?? 0
+            }
+            return call.status.isTerminal ? 1 : 0
+        case .todo(let list): return list.items.count
+        case .error(let message): return message.count
+        case .notification(_, let message): return message.count
+        case .compaction(let status, _, _): return status.count
+        case .providerSwitch(let marker): return marker.toProvider.count
+        case .unknown(let type, _): return type.count
+        case .userMessage(let message): return message.text.utf8.count
         }
     }
 }

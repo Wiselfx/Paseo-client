@@ -12,26 +12,28 @@ struct TurnMetricRow: View {
             Text(metric.label)
                 .font(.paseo(.callout))
                 .foregroundStyle(Palette.secondaryInk)
-                .lineLimit(1)
             Spacer(minLength: Space.lg)
             Text(metric.value)
                 .font(.paseo(.callout))
                 .monospacedDigit()
                 .foregroundStyle(valueInk)
-                .lineLimit(1)
                 .multilineTextAlignment(.trailing)
+                // The value is the thing this sheet exists to show: it wraps in full at
+                // accessibility sizes instead of ellipsizing, and keeps its width.
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
         }
         .padding(.horizontal, Space.lg)
         // `minHeight`, not `height`: at the largest Dynamic Type sizes the row grows with its
         // text instead of clipping the value.
-        .frame(minHeight: 44)
+        .frame(minHeight: Metrics.hitSize)
         .accessibilityElement(children: .combine)
     }
 
     private var valueInk: Color {
         switch metric.tone {
         case .ok: Palette.successInk
-        case .warning: Palette.warning
+        case .warning: Palette.admonitionWarningInk
         case .danger: Palette.failureInk
         default: Palette.ink
         }

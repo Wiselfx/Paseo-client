@@ -58,12 +58,11 @@ struct TurnChangesHeader: View {
                     .rotationEffect(.degrees(expanded ? 180 : 0))
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: Metrics.rowCardMinHeight - Space.md * 2)
+            .frame(minHeight: Metrics.hitSize)
             .contentShape(.rect)
         }
         .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .accessibilityLabel("\(fileCountLabel). \(metaText ?? "")")
-        .accessibilityAddTraits(.isButton)
         .accessibilityHint(expanded ? "Collapses the file list" : "Expands the file list")
     }
 }

@@ -8,13 +8,12 @@ import SwiftUI
 struct ClaudeToolCallDetail: View {
     let call: ToolCall
 
-    private var status: ToolCallPresentation.Status { ToolCallPresentation(call).status }
-    private var planOutcome: PlanOutcome? { ToolCallPresentation(call).planOutcome }
-
     var body: some View {
+        // One presentation per body pass, not one per property read.
+        let presentation = ToolCallPresentation(call)
         VStack(alignment: .leading, spacing: 8) {
-            content
-            if status == .failed, let error = call.error {
+            content(presentation: presentation)
+            if presentation.status == .failed, let error = call.error {
                 Text(Self.describe(error))
                     .font(.paseo(.codeSmall))
                     .foregroundStyle(Palette.failureInk)
@@ -23,12 +22,12 @@ struct ClaudeToolCallDetail: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(presentation: ToolCallPresentation) -> some View {
         switch call.detail {
         case .shell(let command, let cwd, let output, let exitCode):
             ClaudeCodeBlock(
                 title: cwd.map(Self.lastPathComponent), command: command, output: output,
-                status: status, terminal: true, exitCode: exitCode)
+                status: presentation.status, terminal: true, exitCode: exitCode)
         case .read(let path, let content):
             ClaudeCodeBlock(title: path, output: content)
         case .write(let path, let content):
@@ -43,7 +42,7 @@ struct ClaudeToolCallDetail: View {
                 if let link = URL(string: url) {
                     Link(url, destination: link)
                         .font(.paseo(.footnote))
-                        .foregroundStyle(Palette.orange)
+                        .foregroundStyle(Palette.proseLink)
                         .lineLimit(1)
                 }
                 if let result, !result.isEmpty { ClaudeCodeBlock(output: result) }
@@ -56,7 +55,7 @@ struct ClaudeToolCallDetail: View {
                     .textSelection(.enabled)
             }
         case .plan(let text):
-            PlanCard(text: text, outcome: planOutcome)
+            PlanCard(text: text, outcome: presentation.planOutcome)
         case .worktreeSetup(_, _, let log):
             ClaudeCodeBlock(output: log)
         case .unknown(_, let raw):

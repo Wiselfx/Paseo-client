@@ -22,6 +22,7 @@ struct ClaudePermissionCard: View {
     /// The last answer was not confirmed, so the buttons are live again. The question
     /// card shows the reason above them; answering again clears it.
     @State private var responseError: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var answering: Bool { pendingAnswer != nil }
 
@@ -50,8 +51,12 @@ struct ClaudePermissionCard: View {
                     }
             }
         }
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .transition(
+            reduceMotion
+                ? .opacity
+                : .opacity.combined(with: .move(edge: .bottom)))
         .paseoFeedback(.selection, trigger: pendingAnswer) { _, new in new != nil }
+        .paseoFeedback(.failure, trigger: responseError) { _, new in new != nil }
     }
 
     /// The chosen button carries the pending state; the rest dim and disable.

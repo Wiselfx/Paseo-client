@@ -4,8 +4,8 @@ import SwiftUI
 import UIKit
 
 /// What you said: the ClaudeUI bubble, trailing, with a pending state while the daemon confirms it.
-/// A message sent this session grows into place (scale 0.96 + fade, DSH chat-send);
-/// Reduce Motion fades. History bubbles never animate.
+/// A message sent this session rises 10 pt and fades into place (OCU §12.20); Reduce Motion fades.
+/// History bubbles never animate.
 ///
 /// Long-press → "Rewind to this message" appears only once the provider acknowledged the message
 /// (`rewindChoices` non-empty). The actual rewind confirm lives in the transcript.
@@ -189,6 +189,8 @@ struct ClaudeUserBubble: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        // The pending state is a colour change only; speak it.
+        .accessibilityValue(isPending ? "Waiting for confirmation" : "")
     }
 
     /// A sent message rises 10 pt into place (fade-up, OCU §12.20).

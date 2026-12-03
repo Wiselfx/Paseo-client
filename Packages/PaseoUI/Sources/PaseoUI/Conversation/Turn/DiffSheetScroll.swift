@@ -10,15 +10,14 @@ struct DiffSheetScroll: View {
     let wrap: Bool
 
     var body: some View {
-        if wrap {
-            ScrollView(.vertical) { DiffLazyLineStack(lines: lines, wrap: true) }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: .infinity)
-        } else {
-            ScrollView([.vertical, .horizontal]) { DiffLazyLineStack(lines: lines, wrap: false) }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: .infinity)
+        // One scroll view, so flipping Wrap keeps the reader's offset instead of rebuilding a
+        // second identity at the top. Switch the axes by value; the content follows the same flag.
+        let axes: Axis.Set = wrap ? .vertical : [.vertical, .horizontal]
+        ScrollView(axes) {
+            DiffLazyLineStack(lines: lines, wrap: wrap)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: .infinity)
     }
 }
 #endif

@@ -65,32 +65,41 @@ struct PermissionToolCard: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol)
-                .font(.glyph(.small, weight: .medium))
-                .foregroundStyle(Palette.secondaryInk)
-            Text(title)
-                .font(.paseo(.callout, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if answering { ProgressView().controlSize(.mini) }
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.glyph(.small, weight: .medium))
+                    .foregroundStyle(Palette.secondaryInk)
+                Text(title)
+                    .font(.paseo(.callout, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if answering { ProgressView().controlSize(.mini) }
+            }
+            if let description = request.description, !description.isEmpty {
+                Text(description)
+                    .font(.paseo(.callout))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            PermissionRequestPreview(detail: request.detail, input: request.input)
+            // Keep the familiar row when every title fits; fall back to a column so a long
+            // daemon-supplied label wraps instead of truncating.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.sm) { buttons }
+                VStack(spacing: Space.sm) { buttons }
+            }
         }
-        if let description = request.description, !description.isEmpty {
-            Text(description)
-                .font(.paseo(.callout))
-                .foregroundStyle(Palette.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        PermissionRequestPreview(detail: request.detail, input: request.input)
-        HStack(spacing: 8) {
-            ForEach(actionButtons) { spec in
-                PermissionAnswerButton(
-                    title: spec.title, variant: spec.variant,
-                    isPending: pendingAnswer == .action(spec.id), answering: answering
-                ) {
-                    onAnswer(.action(spec.id), spec.title, spec.response)
-                }
+    }
+
+    private var buttons: some View {
+        ForEach(actionButtons) { spec in
+            PermissionAnswerButton(
+                title: spec.title, variant: spec.variant,
+                isPending: pendingAnswer == .action(spec.id), answering: answering
+            ) {
+                onAnswer(.action(spec.id), spec.title, spec.response)
             }
         }
     }
