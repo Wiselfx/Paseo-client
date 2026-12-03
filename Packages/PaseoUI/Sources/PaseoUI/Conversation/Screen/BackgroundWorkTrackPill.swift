@@ -8,6 +8,8 @@ struct BackgroundWorkTrackPill: View {
     let count: Int
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// "1 background task" / "2 background tasks", inflected by the system.
     private var label: Text {
         Text("^[\(count) background task](inflect: true)")
@@ -16,14 +18,15 @@ struct BackgroundWorkTrackPill: View {
     var body: some View {
         Button(action: action) {
             ComposerTrackChip(content:
-                HStack(spacing: 7) {
+                HStack(spacing: Space.sm) {
                     Image(systemName: "terminal")
                         .font(.glyph(.small, weight: .medium))
                         .accessibilityHidden(true)
                     label.lineLimit(1)
                 })
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
+        .transition(.opacity)
         .accessibilityIdentifier("composer.backgroundWork")
         .accessibilityLabel(label)
         .accessibilityHint("Shows background work")

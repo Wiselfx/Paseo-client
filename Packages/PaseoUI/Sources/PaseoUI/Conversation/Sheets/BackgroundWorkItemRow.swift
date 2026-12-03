@@ -30,17 +30,21 @@ struct BackgroundWorkItemRow: View {
                 .font(.paseo(.codeCaption))
                 .foregroundStyle(Palette.tertiaryInk)
             }
+            // One spoken element instead of five fragments.
+            .accessibilityElement(children: .combine)
             Spacer(minLength: Space.sm)
             if canStop && item.canStop == true, item.stopToken != nil {
                 Button("Stop", action: onStop)
                     .font(.paseo(.footnote, weight: .medium))
                     .foregroundStyle(Palette.failureInk)
                     .padding(.horizontal, Space.lg)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: ComposerTrackMetrics.pillHeight)
                     .background(Palette.adaptive(light: 0.96, dark: 0.18), in: .capsule)
                     .padding(.vertical, Space.xs)
                     .contentShape(.rect)
-                    .buttonStyle(.plain)
+                    // Every Stop names its item, so a list of them can be told apart.
+                    .accessibilityLabel("Stop, \(title)")
+                    .buttonStyle(.paseoPress)
             }
         }
         .padding(.horizontal, Space.lg)

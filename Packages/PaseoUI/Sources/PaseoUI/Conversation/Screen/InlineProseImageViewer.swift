@@ -7,9 +7,10 @@ import UIKit
 /// the image cards use, so zoom, share and the chrome look identical everywhere.
 struct InlineProseImageViewer: View {
     let item: InlineProseImage
+    /// The screen's one transition namespace, shared with the sheets and the cards that can
+    /// register a source (`ChatSheets.artifactZoom`).
+    let namespace: Namespace.ID
     let onClose: () -> Void
-
-    @Namespace private var zoom
 
     private var source: String {
         item.markdown.source.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -29,21 +30,29 @@ struct InlineProseImageViewer: View {
     }
 
     var body: some View {
-        MediaViewerView(
-            items: [
-                MediaViewerItem(
-                    id: "inline:\(source)",
-                    thumbnail: item.uiImage,
-                    fullSource: isRemote
-                        ? MediaPipeline.target(for: source).map(MediaSource.remote) : nil,
-                    fileName: fileName,
-                    alt: item.markdown.alt.isEmpty ? fileName : item.markdown.alt,
-                    filePath: isRemote ? nil : source)
-            ],
-            sourceID: "inline:\(source)",
-            namespace: zoom,
-            onClose: onClose,
-            selection: .constant(0))
+        ZStack {
+            MediaViewerView(
+                items: [
+                    MediaViewerItem(
+                        id: "inline:\(source)",
+                        thumbnail: item.uiImage,
+                        fullSource: isRemote
+                            ? MediaPipeline.target(for: source).map(MediaSource.remote) : nil,
+                        fileName: fileName,
+                        alt: item.markdown.alt.isEmpty ? fileName : item.markdown.alt,
+                        filePath: isRemote ? nil : source)
+                ],
+                sourceID: "inline:\(source)",
+                namespace: namespace,
+                onClose: onClose,
+                selection: .constant(0))
+            // A workspace image now presents before its read lands; this covers the gap. It
+            // waits 0.3 s, so a cache hit (pixels set on the first frame) never flashes.
+            if item.uiImage == nil, !isRemote {
+                LoadingState()
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 #endif

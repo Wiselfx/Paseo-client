@@ -14,6 +14,7 @@ struct MediaSheetTile: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.richActions) private var richActions
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var thumb: UIImage?
     @State private var showViewer = false
     /// The tile's measured width in points, bucketed to 40 so a resize does not reload the
@@ -26,8 +27,8 @@ struct MediaSheetTile: View, Equatable {
     }
 
     var body: some View {
-        // Opening the viewer ticks here; the jump for every other tile is the controller's
-        // `openMediaItem`, which plays its own haptic.
+        // Navigation plays no haptic (Haptics §3): opening the viewer and jumping the transcript
+        // are navigation, not a value tick.
         Button {
             if isRemoteImage {
                 showViewer = true
@@ -35,10 +36,11 @@ struct MediaSheetTile: View, Equatable {
                 richActions?.openMediaItem(item)
             }
         } label: {
-            tileContent
+            MediaTileArt(thumb: thumb, kind: item.kind, showsPlayBadge: showsPlayBadge)
+                // The viewer's zoom leaves from this exact tile.
+                .matchedTransitionSource(id: item.ref, in: zoom)
         }
-        .buttonStyle(.plain)
-        .paseoFeedback(.selection, trigger: showViewer) { _, new in new }
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .accessibilityLabel("\(item.kind.accessibilityNoun), \(item.title)")
         .onGeometryChange(for: CGFloat.self) {
             ($0.size.width / 40).rounded(.up) * 40
@@ -76,35 +78,6 @@ struct MediaSheetTile: View, Equatable {
 
     private var thumbKey: String {
         "\(item.id)-\(colorScheme == .dark ? "dark" : "light")"
-    }
-
-    @ViewBuilder
-    private var tileContent: some View {
-        // The square is the layout; the image is an overlay, so a `.fill` thumbnail that is
-        // wider than the square is clipped instead of widening the tile past its column.
-        Rectangle()
-            .fill(Palette.codeSurface)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let thumb {
-                    Image(uiImage: thumb)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: item.kind.glyphName)
-                        .font(.glyph(.large, weight: .light))
-                        .foregroundStyle(Palette.secondaryInk)
-                }
-            }
-            .clipShape(.rect(cornerRadius: Radius.md))
-            .overlay {
-                if showsPlayBadge {
-                    Image(systemName: "play.circle.fill")
-                        .font(.glyph(.large, weight: .regular))
-                        .foregroundStyle(.white)
-                        .shadow(radius: 2)
-                }
-            }
     }
 
     private var showsPlayBadge: Bool {

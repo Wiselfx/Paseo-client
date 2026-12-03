@@ -15,6 +15,8 @@ struct SubagentTrackPill: View {
     var managed: [AgentSnapshot] = []
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var running: Int {
         items.count(where: { $0.status == .running }) + managed.count(where: { $0.status == .running })
     }
@@ -48,7 +50,7 @@ struct SubagentTrackPill: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: Space.sm) {
                 Image(systemName: "person.2")
                     .font(.glyph(.small, weight: .medium))
                 text
@@ -59,13 +61,15 @@ struct SubagentTrackPill: View {
                     .foregroundStyle(Palette.tertiaryInk)
             }
             .foregroundStyle(failed > 0 ? Palette.failureInk : Palette.secondaryInk)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
+            .font(.paseo(.footnote))
+            .monospacedDigit()
+            .padding(.horizontal, Space.md)
+            .frame(minHeight: ComposerTrackMetrics.pillHeight)
             .background(Palette.chip, in: .capsule)
             .padding(.vertical, Space.xs)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .accessibilityIdentifier("transcript.subagents")
         .accessibilityLabel(Text("Subagents: \(accessibilityText)"))
     }

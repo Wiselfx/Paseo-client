@@ -18,9 +18,12 @@ struct ComposerTracksBar: View {
     @Bindable var store: ConversationStore
     let controller: ChatController
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let diffStat = workspaceDiffStat
         let tasks = store.currentTasks
+        let signature = pillSignature(diffStat: diffStat, tasks: tasks)
         ScrollView(.horizontal) {
             HStack(spacing: Space.sm) {
                 if store.backgroundWork.hasRunningItems {
@@ -40,8 +43,12 @@ struct ComposerTracksBar: View {
                     }
                 }
             }
+            // A pill arriving or leaving reflows the strip as one disclosure, keyed to a plain
+            // Int bitmask of the four conditions; the strip's fixed height keeps the inset still.
+            .animation(
+                Motion.disclosure.resolved(reduceMotion: reduceMotion), value: signature)
             // One pill's height (36 + 2 × Space.xs), empty or not, so the inset never changes.
-            .frame(minHeight: 44)
+            .frame(minHeight: Metrics.hitSize)
             // "Back to the end" clears the pills when there are any (zero width when there are none).
             .anchorPreference(key: BackToEndAnchorKey.self, value: .bounds) {
                 BackToEndAnchors(pills: $0)
@@ -53,6 +60,27 @@ struct ComposerTracksBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("composer.tracks")
         .composerControlProbe("composer.tracks")
+    }
+
+    /// A plain bitmask of which pills are present, so the strip animates one disclosure when the
+    /// set changes and nothing when a pill's contents merely update.
+    private func pillSignature(
+        diffStat: WorkspaceDiffStat?, tasks: [TimelineItem.TodoList.Todo]?
+    ) -> Int {
+        var signature = 0
+        if store.backgroundWork.hasRunningItems { signature |= 1 }
+        if let tasks, !tasks.isEmpty { signature |= 2 }
+        if hasSubagents { signature |= 4 }
+        if diffStat != nil { signature |= 8 }
+        return signature
+    }
+
+    private var hasSubagents: Bool {
+        let managed = controller.session.subagents(of: store.agentId)
+        let visible = store.subagents.items.filter {
+            !controller.hiddenSubagentIds.contains($0.id)
+        }
+        return !visible.isEmpty || !managed.isEmpty
     }
 
     /// The working tree's stat from the workspace directory's live row summary, not the panel's

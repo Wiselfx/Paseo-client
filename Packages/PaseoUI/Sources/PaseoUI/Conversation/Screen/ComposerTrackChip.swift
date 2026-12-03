@@ -14,12 +14,14 @@ struct ComposerTrackChip<Content: View>: View {
     var body: some View {
         content
             .font(.paseo(.footnote))
+            // Counts ("3/7 tasks") change in place; tabular digits keep every pill after this one
+            // from shifting by a glyph width at each count change.
+            .monospacedDigit()
             .foregroundStyle(Palette.secondaryInk)
             .lineLimit(1)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 36)
+            .padding(.horizontal, Space.md)
+            .frame(minHeight: ComposerTrackMetrics.pillHeight)
             .background(Palette.chip, in: .capsule)
-            // 36 + 8 = 44 pt hit area, as SubagentTrackPill does.
             .padding(.vertical, Space.xs)
             .contentShape(.capsule)
     }

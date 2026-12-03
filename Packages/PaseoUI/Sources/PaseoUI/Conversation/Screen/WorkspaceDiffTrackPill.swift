@@ -8,17 +8,21 @@ struct WorkspaceDiffTrackPill: View {
     let deletions: Int
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: action) {
             ComposerTrackChip(content:
-                HStack(spacing: 7) {
+                HStack(spacing: Space.sm) {
                     Image(systemName: "plus.forwardslash.minus")
                         .font(.glyph(.small, weight: .medium))
                         .accessibilityHidden(true)
-                    DiffStat(added: additions, removed: deletions)
+                    // Compact counts: "+133,900 −18,800" would widen the pill and push the strip.
+                    DiffStat(added: additions, removed: deletions, compact: true)
                 })
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
+        .transition(.opacity)
         .accessibilityIdentifier("composer.diffStat")
         .accessibilityLabel("Workspace changes: \(additions) added, \(deletions) removed")
         .accessibilityHint("Opens the Changes page")

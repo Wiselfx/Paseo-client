@@ -10,6 +10,7 @@ struct AgentTaskTrackPill: View {
     let tasks: [TimelineItem.TodoList.Todo]
 
     @State private var showPanel = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var completed: Int { tasks.count { $0.isCompleted } }
     /// "3/7 tasks", the header's wording upstream (`message.todo.tasksProgress`).
@@ -23,16 +24,22 @@ struct AgentTaskTrackPill: View {
             showPanel = true
         } label: {
             ComposerTrackChip(content:
-                HStack(spacing: 7) {
+                HStack(spacing: Space.sm) {
                     Image(systemName: allDone ? "checkmark.circle.fill" : "circle.dotted")
                         .font(.glyph(.small, weight: .medium))
                         .foregroundStyle(allDone ? Palette.successInk : Palette.secondaryInk)
                         .accessibilityHidden(true)
                     Text(label)
                         .lineLimit(1)
+                        // The one numeric count that changes without typing (a task completes):
+                        // roll the digits. Tabular digits hold the pill's width meanwhile.
+                        .contentTransition(.numericText(value: Double(completed)))
+                        .animation(
+                            Motion.swap.resolved(reduceMotion: reduceMotion), value: completed)
                 })
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
+        .transition(.opacity)
         .accessibilityIdentifier("composer.tasks")
         .accessibilityLabel("Tasks: \(completed) of \(tasks.count) done")
         .accessibilityHint("Shows the task list")

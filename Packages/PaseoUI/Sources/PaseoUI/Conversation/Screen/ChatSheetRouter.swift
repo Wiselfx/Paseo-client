@@ -32,7 +32,8 @@ struct ChatSheetRouter: View {
                 store: store, items: controller.outlineItems,
                 activeSeq: store.promptOutline.activeSeq
             ) { seq in
-                controller.sheet = nil
+                // `jumpToPrompt` closes the sheet only once the jump has landed, so a failed
+                // fetch keeps the reader's place in the list.
                 controller.jumpToPrompt(seq)
             }
         }

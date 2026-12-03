@@ -68,7 +68,7 @@ public struct ChatScreen: View {
         TranscriptView(store: store, controller: controller)
             // Maximum chat area: no bar anywhere. A short fade keeps the status bar readable, and a
             // blur strip sits under the composer card only (user directive; upstream: none).
-            .overlay(alignment: .top) { statusBarFade }
+            .overlay(alignment: .top) { ChatStatusBarFade() }
             // Plain safe-area insets, not `safeAreaBar`: a bar hosted the composer twice (two live
             // text views, both updated per keystroke). The blur under the composer is
             // `ComposerUnderBlur`; the transcript draws no system edge of its own.
@@ -133,23 +133,6 @@ public struct ChatScreen: View {
     }
 
     // MARK: Chrome
-
-    /// A short fade from the page colour to clear over the status bar, so the clock never sits on
-    /// running text. It ends just above the header buttons: the chat keeps the rest of the screen.
-    private var statusBarFade: some View {
-        LinearGradient(
-            stops: [
-                .init(color: Palette.background, location: 0),
-                .init(color: Palette.background, location: 0.55),
-                .init(color: Palette.background.opacity(0), location: 1),
-            ],
-            startPoint: .top, endPoint: .bottom
-        )
-        .frame(height: 72)
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
 
     /// The top bar: two glass buttons and the centred title. No band, and the find bar joins it
     /// when find is open; content dissolves under them through the scroll edge effect (D1 §1).

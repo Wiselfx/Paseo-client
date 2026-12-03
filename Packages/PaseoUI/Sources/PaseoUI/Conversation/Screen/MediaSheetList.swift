@@ -17,7 +17,7 @@ struct MediaSheetList: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(items) { item in
-                        MediaSheetRow(item: item)
+                        MediaSheetRow(item: item).equatable()
                     }
                 }
                 .padding(.vertical, Space.sm)
