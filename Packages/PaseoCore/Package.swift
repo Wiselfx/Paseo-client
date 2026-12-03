@@ -38,5 +38,12 @@ let package = Package(
             ]),
         .testTarget(
             name: "PaseoStoreTests", dependencies: ["PaseoStore", "PaseoKit", "PaseoProtocol", "PaseoFixtures"]),
+        // Live host: runs only when a real daemon endpoint and credential are in the
+        // environment (see docs/testing/LIVE-HOST.md). The suite is disabled otherwise, so a
+        // plain `swift test` in core-tests skips it.
+        .testTarget(
+            name: "PaseoLiveTests",
+            dependencies: ["PaseoStore", "PaseoKit", "PaseoProtocol"],
+            resources: [.copy("Fixtures")]),
     ]
 )

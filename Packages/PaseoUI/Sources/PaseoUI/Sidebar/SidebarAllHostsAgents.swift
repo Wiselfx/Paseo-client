@@ -17,6 +17,7 @@ struct SidebarAllHostsAgents: View {
     @Environment(\.hostSwitch) private var hostSwitch
 
     var body: some View {
+        let _ = PaseoPerf.body("SidebarAllHostsAgents")
         // A failed background host has no session, so `hasMultipleHosts` stays false while it is
         // the only thing to report; the section still has to show its status row. Agent rows,
         // though, need more than one connected host: with one session they are already in the
