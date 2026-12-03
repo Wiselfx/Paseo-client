@@ -15,5 +15,16 @@ struct MarkdownRenderContext {
     let unsupportedContent: ((MarkdownUnsupportedKind, String) -> AnyView)?
     /// The document's table content versions, by table path (`MarkdownDocumentModel.tableVersions`).
     let tableVersions: [String: Int]
+
+    /// The same context with streaming off, for a block that can no longer arrive: a block with a
+    /// later sibling is closed (an open fence runs to the end of its container), as is a list item
+    /// with a later sibling. Only code blocks read the flag, so a closed fence highlights as soon as
+    /// it closes instead of waiting for the whole turn to end.
+    func settled() -> MarkdownRenderContext {
+        MarkdownRenderContext(
+            theme: theme, isStreaming: false, onAction: onAction, imageContent: imageContent,
+            codeContent: codeContent, unsupportedContent: unsupportedContent,
+            tableVersions: tableVersions)
+    }
 }
 #endif

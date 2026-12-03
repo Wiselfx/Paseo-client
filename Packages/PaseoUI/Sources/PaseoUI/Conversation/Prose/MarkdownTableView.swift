@@ -18,6 +18,7 @@ struct MarkdownTableView: View, Equatable {
     nonisolated static func == (lhs: MarkdownTableView, rhs: MarkdownTableView) -> Bool {
         // Statements, not one `&&` chain: `theme` is main-actor isolated and an autoclosure is not.
         guard lhs.path == rhs.path, lhs.contentVersion == rhs.contentVersion else { return false }
+        guard lhs.typeSize == rhs.typeSize else { return false }
         guard lhs.theme == rhs.theme else { return false }
         guard lhs.alignments == rhs.alignments, lhs.header == rhs.header else { return false }
         return lhs.rows == rhs.rows
@@ -32,6 +33,9 @@ struct MarkdownTableView: View, Equatable {
     /// The table's content version from `MarkdownDocumentModel.tableVersions`.
     let contentVersion: Int
     let theme: ClaudeMarkdownTheme
+    /// The effective text size. Part of the plan key and of `==`: a Dynamic Type change must
+    /// re-measure the columns and row heights, or cells overlap at larger sizes.
+    let typeSize: DynamicTypeSize
     /// Opens a web link from a cell's long-press menu (CH30). Not part of `==`: the closure is a
     /// stable action, like `ClaudeMarkdownView`'s.
     var onOpenLink: ((URL) -> Void)? = nil
@@ -84,7 +88,7 @@ struct MarkdownTableView: View, Equatable {
             SheetScaffold("Table", detents: .large) {
                 ScrollView([.vertical, .horizontal]) {
                     ClaudeMarkdownTableLayout(
-                        columns: columns, availableWidth: .greatestFiniteMagnitude,
+                        columns: columns, availableWidth: .infinity,
                         maximumColumnWidth: max(50, theme.tableColumnWidth) + 24,
                         cacheKey: key + "|full", contentVersion: contentVersion
                     ) {
@@ -97,10 +101,12 @@ struct MarkdownTableView: View, Equatable {
     }
 
     /// The plan key: the table's path (same-header tables stay apart), its header text (stable
-    /// while rows stream in) and the viewport bucket (rotation re-plans).
+    /// while rows stream in), the text size (a Dynamic Type change re-measures) and the viewport
+    /// bucket (rotation re-plans).
     private var planKey: String {
         MarkdownTablePlan.cacheKey(
-            headerText: path + "|" + header.flatMap { $0.map(\.plainText) }.joined(separator: "|"),
+            headerText: path + "|" + header.flatMap { $0.map(\.plainText) }.joined(separator: "|")
+                + "|" + String(describing: typeSize),
             tableIndex: 0,
             viewportBucket: MarkdownTablePlan.viewportBucket(for: Double(max(viewport, 0))))
     }
@@ -143,6 +149,9 @@ struct MarkdownTableView: View, Equatable {
                         ],
                         startPoint: .leading, endPoint: .trailing)
                         .frame(width: Metrics.tableFadeWidth)
+                        // The fade draws 24 pt wide; the hit area is the system minimum.
+                        .frame(width: Metrics.hitSize, alignment: .trailing)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open table full screen")
@@ -162,7 +171,8 @@ struct MarkdownTableView: View, Equatable {
                     MarkdownTableCell(
                         cell: row.first ?? [], isHeader: isHeader,
                         alignment: alignments.first ?? .left, rowIndex: index,
-                        rowsCount: rows.count, theme: theme, onExpand: expander(isHeader),
+                        rowsCount: rows.count, theme: theme, columnHeader: headerLabel(0),
+                        onExpand: expander(isHeader),
                         onOpenLink: onOpenLink)
                     .frame(
                         width: plan.widths[0], height: plan.heights[index],
@@ -184,6 +194,7 @@ struct MarkdownTableView: View, Equatable {
                             MarkdownTableCell(
                                 cell: cell, isHeader: isHeader, alignment: alignment,
                                 rowIndex: index, rowsCount: rows.count, theme: theme,
+                                columnHeader: headerLabel(column),
                                 onExpand: expander(isHeader), onOpenLink: onOpenLink)
                         }
                     }
@@ -209,9 +220,17 @@ struct MarkdownTableView: View, Equatable {
                 MarkdownTableCell(
                     cell: cell, isHeader: isHeader, alignment: alignment,
                     rowIndex: identified.index, rowsCount: rows.count, theme: theme,
+                    columnHeader: headerLabel(column),
                     onExpand: expander(headerTappable && isHeader), onOpenLink: onOpenLink)
             }
         }
+    }
+
+    /// The header of one column, for a body cell's VoiceOver label.
+    private func headerLabel(_ column: Int) -> String? {
+        guard column < header.count else { return nil }
+        let text = header[column].map(\.plainText).joined()
+        return text.isEmpty ? nil : text
     }
 
     /// The full-screen action of a tappable header cell; nil for every other cell.

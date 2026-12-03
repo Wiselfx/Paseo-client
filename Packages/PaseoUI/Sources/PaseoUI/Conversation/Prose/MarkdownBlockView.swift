@@ -5,7 +5,7 @@ import SwiftUI
 /// Renders one block. A named view per block kind (P5-B): type erasure hides the block type
 /// from SwiftUI's diff engine, so every prose re-render rebuilt the whole block subtree. The
 /// concrete type per branch lets unchanged blocks be skipped.
-struct MarkdownBlockView: View {
+struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     /// The block's document-unique path (`String.markdownChild`): nested tables are told apart by it.
     let path: String
@@ -19,6 +19,17 @@ struct MarkdownBlockView: View {
     @Environment(\.proseLinkRenderer) private var linkRenderer
 
     private var theme: ClaudeMarkdownTheme { context.theme }
+
+    /// Equal inputs skip `body`: every reveal tick re-runs the block stack and only the open
+    /// block changed, so settled blocks (and their `Text` trees) are rebuilt once, not 30 times a
+    /// second. The closures are stable host methods, not part of equality, like
+    /// `ClaudeMarkdownView` (R-2). Environment reads still invalidate normally.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.block == rhs.block, lhs.path == rhs.path else { return false }
+        guard lhs.context.isStreaming == rhs.context.isStreaming else { return false }
+        guard lhs.context.theme == rhs.context.theme else { return false }
+        return lhs.context.tableVersions[lhs.path] == rhs.context.tableVersions[rhs.path]
+    }
 
     var body: some View {
         // Captured by value so the copy closure is sendable; the view itself is not.
@@ -47,6 +58,7 @@ struct MarkdownBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 MarkdownInlineText(content: content, theme: theme)
+                    .equatable()
                     .markdownLinkMenu(
                         content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
             }
@@ -65,18 +77,19 @@ struct MarkdownBlockView: View {
                     onAction: context.onAction, onCopy: copyLink)
                     .equatable()
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityHeading(headingLevel(level))
             } else {
                 MarkdownInlineText(
                     content: content, theme: theme,
                     font: font
                 )
-                .accessibilityAddTraits(.isHeader)
+                .equatable()
+                .accessibilityHeading(headingLevel(level))
                 .markdownLinkMenu(
                     content.soleLinkTarget, onOpen: { context.onAction(.openLink($0)) })
             }
         case .rule:
-            Rectangle().fill(theme.rule).frame(height: 1).accessibilityLabel("Horizontal rule")
+            Rectangle().fill(theme.rule).frame(height: 1).accessibilityHidden(true)
         case .quote(let children):
             MarkdownBlockList(blocks: children, path: path, context: context)
                 .foregroundStyle(theme.secondary)
@@ -100,7 +113,9 @@ struct MarkdownBlockView: View {
                             theme: theme)
                         MarkdownBlockList(
                             blocks: identified.value.blocks,
-                            path: path.markdownChild(identified.index), context: context)
+                            path: path.markdownChild(identified.index),
+                            context: identified.index < items.count - 1
+                                ? context.settled() : context)
                     }
                 }
             }.accessibilityIdentifier("markdown.list")
@@ -114,6 +129,7 @@ struct MarkdownBlockView: View {
             MarkdownTableView(
                 header: header, rows: rows, alignments: alignments, path: path,
                 contentVersion: context.tableVersions[path] ?? 0, theme: theme,
+                typeSize: dynamicTypeSize,
                 onOpenLink: { context.onAction(.openLink($0)) }
             ).equatable()
         case .unsupported(let kind, let source):
@@ -124,6 +140,20 @@ struct MarkdownBlockView: View {
                     Button("Open content") { context.onAction(.unsupported(kind: kind, source: source)) }
                 }
             }
+        }
+    }
+
+    /// The heading level for VoiceOver's heading navigation, so it can step between h1 and h6 in a
+    /// long answer instead of reading every heading as one undifferentiated level.
+    private func headingLevel(_ level: Int) -> AccessibilityHeadingLevel {
+        switch level {
+        case 1: .h1
+        case 2: .h2
+        case 3: .h3
+        case 4: .h4
+        case 5: .h5
+        case 6: .h6
+        default: .unspecified
         }
     }
 }
