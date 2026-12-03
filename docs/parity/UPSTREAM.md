@@ -4,7 +4,7 @@ Tracks the changes getpaseo/paseo makes after the parity audit, so the Swift iOS
 Each upstream commit is triaged once, and the watermark below moves past it.
 Triage is cheap: read the subject, glance at the paths, decide, move on.
 
-Triaged through: e5edb6efd5 (2026-12-01)
+Triaged through: f4a6d7841c (2026-12-02)
 
 ## How to triage
 
@@ -30,25 +30,12 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 
 | Upstream | Subject | What it means for us | Size (S/M/L) |
 |---|---|---|---|
-| eae885fba4 | fix(app): hold back a closing code fence while it is still being typed (#7006) | While a reply streams, the one or two backticks of a code block's closing fence no longer flash as a line of code before the block closes. | S |
-| 0d215ecf29 | fix(app): keep the composer's focus border neutral (#11272) | The composer card shows a neutral gray border while you type in it; ours keeps the same hairline border focused or not. | S |
-| 08298dcc10 | Show an agent's thinking level when its model does not list it (#10937) | An agent whose thinking level is missing from its model's list shows no level in the composer and no check in the picker; it should show and check that level. | S |
-| 3abb0cb18e | Leave unexpanded Windows variable paths unlinked in chat (#11228) | A Windows path with an unexpanded variable such as `%USERPROFILE%\notes\a.txt` turns its last segment into a link to a file that is not there; it should stay plain text. | S |
-| 96fee23fbd | Switch Direct connection between Form and URI modes (#11402) | The direct connection form can switch between separate host and port fields and one pasted address, carrying the text across; ours has an Advanced URI field that does not convert. | S |
-| 839d45103b | Reconnect promptly when the app returns to a stalled handshake (#10348) | Returning to the app while a connect attempt started in the background is stuck on Connecting waits out the 15 s handshake timeout instead of retrying at once. | S |
-| bd20e3fe98 | fix(app): keep Markdown table <br> line breaks inside their cells (#9587) | A `<br>` inside a Markdown table cell, or anywhere in a reply, shows as literal text instead of a line break. | S |
-| 5140065373 | fix(app): send with hardware-keyboard Return on iPhone (#11537) | With a hardware keyboard, Return inserts a newline in the composer and only Command-Return sends; upstream sends on Return on iPad and iPhone. | S |
-| b6220fd9c6 | Show the host icon with a status dot on host selectors (#11568) | Host pickers in Schedules and History show a generic dot or just the name; they should show each host's icon in its colour with a connection-status dot. | S |
-| 753947a118 | fix: 协调 Codex 启动与消息发送的超时期限 (#11547) | Sending a message to an agent that is slow to start (Codex) fails with a timeout after 30 s, while the host waits up to 120 s; upstream now allows 150 s. | S |
-| 9815d68f3b | Redesign model selection across desktop, phones, and provider settings (#11186) | Model pickers list older Claude releases that the host marks legacy among the current models; they should fold under an "Older models" row. Shown-first ordering is already in place. | S |
-| c026b27639 | Polish model picker stability, rails, and Agent settings profiles (#11280) | Agent settings Home has no Profiles card; add one above Model, open for a new chat and collapsed for a running agent, instead of profiles living only inside the Model page. | M |
-| 0b5b9b5111 | Warn when a host's daemon key changes, and keep clients out of daemon state (#11452) | Opening a pairing link for a saved host whose daemon key changed shows the ordinary changed-connection sheet; it should warn "Host identity changed" with both fingerprints, and replacing the key should clear the saved password. | M |
-| 95cc11ab7b | Put agent tools behind one Enable tools setting with tool groups (#11189) | The Agents settings page still shows the old Enable Paseo tools and Browser tools switches; a current host uses one Enable tools switch with orchestration, schedules, change request and browser groups, so ours may change nothing. | M |
-| 82ef763fc2 | fix(markdown): stabilize incomplete Markdown while streaming (#11572) | A reply that is still streaming shows half-formed emphasis, links, headings, list markers and tables as raw text before they snap into place; hold or close them until they complete. | M |
-| cb5bcb5a60 | feat(app): act on files from chat links, file tabs, and a filterable Files tree (#11073) | Long-pressing a file link in chat offers nothing; it should offer the Files view's file actions (Reveal in Files, Copy path, Share), as Files rows do. | M |
-| af36a85a8f | Share workspace services through tunnel providers and remove the service proxy (#11490) | A running workspace service can be shared at a public link from the Scripts menu through a tunnel provider and closed again; the old proxy addresses are gone, so today the phone only gets a localhost address it cannot reach. | L |
-| 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
-| 6fffbb8c18 | feat: unify and persist agent message queues on the daemon (#11424) | Queued messages are kept on the host, so they survive an app restart and show on every device. | L |
+| 0b5b9b5111 | Warn when a host's daemon key changes, and keep clients out of daemon state (#11452) | Partial: the identity warning and password clearing ship; the daemon-side state guard is server code and never ported. | M |
+| 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | Partial: in-chat switching ships; `timeline_rewind_operations` is not advertised or implemented, so rewinds keep the derived-epoch path. | L |
+| e06218e9f4 | Stop status rings jumping when the sidebar slides in on Android (#11591) | Partial: the shared `IndicatorHoldClock` and the 15 Hz `StatusDot` ship; the `ComposerKnot` hold-elapsed-time part is deferred because that file is voice-owned. | S |
+| b34d4f5c3f | fix(daemon): clamp oversized images before they enter agent history (#5119) | Partial: the phone-side 2000 px / 4.5 MiB clamp ships; the daemon Photon clamp is server-only and absent from 0.17.4. | S |
+| 914143e8b0 | Show connected clients and hosts with scopes in Devices settings (#11209) | Partial: connected clients, inbound daemons and scopes ship; the outbound connected-hosts directory (`features.connectedHosts`) is not ported, a follow-up once a host offers it. | M |
+| d131b54230 | Fix Markdown collapse and layout shifts on plugin store navigation (#11691) | Partial: press-in warm-up, document-sized skeleton and a stable Details slot ship; the web WASM parse, first-frame estimate and Updates count are web-only or separate gaps. | M |
 | — | Surface a local queue hidden by the host queue | After a host starts advertising `agentMessageQueue`, rows in `composer-queues.json` written by an older build are hidden and cannot be edited or sent; show them as a local-only group. | S |
 
 ## Client notes
@@ -57,6 +44,9 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
   predates the host queue stays on disk after the host starts advertising `agentMessageQueue`, but
   it is hidden and never auto-uploaded (the host owns the queue). Follow-up: surface those rows as
   a local-only group so the reader can edit or send them again.
+- 87427c2aa1 (voice stop): already covered by the voice repair on main (2930092298). A refused
+  `setVoiceMode(false)` still reaches `.disabled`, which stops capture and lowers the keep-awake
+  lock; no follow-up.
 
 ## Landed
 
