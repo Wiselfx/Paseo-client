@@ -27,7 +27,9 @@ struct ComposerFastModeChip: View {
                     .lineLimit(1)
             } icon: {
                 Image(systemName: "bolt.fill")
-                    .font(.glyph(ComposerMetrics.chipIconSize, weight: ComposerMetrics.iconWeight))
+                    .font(
+                        .composerFixedGlyph(
+                            ComposerMetrics.chipIconSize, weight: ComposerMetrics.iconWeight))
             }
             .labelStyle(.titleAndIcon)
             .foregroundStyle(Palette.ink)

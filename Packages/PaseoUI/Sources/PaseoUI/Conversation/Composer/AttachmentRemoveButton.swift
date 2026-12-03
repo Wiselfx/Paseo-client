@@ -18,7 +18,7 @@ struct AttachmentRemoveButton: View {
         } label: {
             Image(systemName: "xmark")
                 // The 20 pt badge cannot grow with Dynamic Type, so its glyph must not either.
-                .font(.fixedGlyph(.small, weight: .bold))
+                .font(.composerFixedGlyph(.small, weight: .bold))
                 .foregroundStyle(.white)
                 // A badge, not a row control: its painted disc is 20 pt, but its touch target is
                 // still the composer's 44 pt.
