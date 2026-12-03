@@ -1,16 +1,9 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// Motion timings from the DSH motion table, in one place.
+/// The loader and status timings, in one place. Every other motion resolves through `Motion`
+/// (`DesignSystem/Motion.swift`); this enum never holds a curve or a press timing.
 enum ClaudeMotion {
-    /// `--dsh-claude-duration-feedback` / reveal / exit.
-    static let feedback: Double = 0.12
-    /// `--dsh-claude-duration-move`: the height roll on a disclosure.
-    static let move: Double = 0.20
-    /// The wording swap: the status line's enter/exit pair (OCU §12.22).
-    static let swap: Double = 0.24
-    /// `--dsh-claude-duration-open`: the overtime badge.
-    static let open: Double = 0.3
     /// `--dsh-claude-period-hold` / status sweep.
     static let statusPeriod: Double = 1.5
     /// `--dsh-claude-duration-host-sweep-delay`: the band waits this long after the words appear.

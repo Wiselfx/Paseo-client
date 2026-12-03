@@ -294,7 +294,7 @@ enum FilePathLinks {
                     ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))))
             }
             var linked = AttributedString(ns.substring(with: match.range))
-            linked.font = ClaudeTypography().mono(15)
+            linked.font = ProseFonts.mono(size: 15)
             linked.underlineStyle = .single
             linked.link = url(forPath: match.path, line: match.line)
             result.append(linked)
