@@ -41,6 +41,17 @@ struct FontSettingsSection: View {
                 "Content size scales prose and headings on top of Dynamic Type; code size scales code blocks, diffs and tool output. Applies live."
             )
         }
+        // The interface-size field uses a number pad, which has no Return key; this gives the
+        // keyboard one visible way out.
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    interfaceSizeFocused = false
+                    codeFontFocused = false
+                }
+            }
+        }
     }
 
     // MARK: Rows

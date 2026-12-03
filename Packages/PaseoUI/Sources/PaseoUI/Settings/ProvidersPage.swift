@@ -124,13 +124,17 @@ struct ProvidersPage: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: Space.sm)
+                    Image(systemName: "chevron.right")
+                        .font(.glyph(.small, weight: .semibold))
+                        .foregroundStyle(Palette.tertiaryInk)
+                        .accessibilityHidden(true)
                 }
                 .padding(.leading, Space.lg)
                 .padding(.vertical, Space.md)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoRow)
             .accessibilityIdentifier("settings.providers.open.\(provider.provider)")
             if hostSettings.config != nil {
                 Toggle(

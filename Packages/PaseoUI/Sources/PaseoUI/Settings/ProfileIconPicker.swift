@@ -6,6 +6,7 @@ import SwiftUI
 struct ProfileIconPicker: View {
     @Binding var selection: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let columns = Array(
         repeating: GridItem(.flexible(), spacing: Space.sm), count: 5)
@@ -44,12 +45,12 @@ struct ProfileIconPicker: View {
                     .font(.glyph(.large))
                 Text(label)
                     .font(.paseo(.caption2))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
             }
             .foregroundStyle(Palette.ink)
             .frame(maxWidth: .infinity)
-            .frame(height: 60)
+            .frame(minHeight: 60)
             .background(Palette.chip, in: .rect(cornerRadius: Radius.sm, style: .continuous))
             .overlay {
                 if selection == key {
@@ -58,7 +59,7 @@ struct ProfileIconPicker: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(label)
         .accessibilityAddTraits(selection == key ? .isSelected : [])
     }

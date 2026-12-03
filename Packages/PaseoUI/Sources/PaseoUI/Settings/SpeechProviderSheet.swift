@@ -128,7 +128,7 @@ struct SpeechProviderSheet: View {
                                 Text("OpenAI").tag(SpeechProvider.openai)
                             }
                             .pickerStyle(.segmented)
-                            .frame(width: 160)
+                            .frame(maxWidth: 180)
                         }
                         .padding(.horizontal, Space.lg)
                         .frame(minHeight: 60)
@@ -175,6 +175,7 @@ struct SpeechProviderSheet: View {
                     }
                 }
                 .padding(.bottom, Space.md)
+                .sheetDirty(isChanged)
             }
             .scrollIndicators(.hidden)
         }

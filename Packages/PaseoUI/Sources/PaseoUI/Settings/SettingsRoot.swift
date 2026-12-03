@@ -19,7 +19,8 @@ struct SettingsRoot: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.hostSwitch) private var hostSwitch
     @AppStorage(ClaudeAppearance.storageKey) private var appearance = ClaudeAppearance.system.rawValue
-    @AppStorage("paseo.terminal.scrollback") private var terminalScrollback = 2_000
+    @AppStorage(PaseoTerminalScrollback.storageKey) private var terminalScrollback =
+        PaseoTerminalScrollback.defaultValue
 
     @State private var confirmDisconnect = false
     /// The host chosen in the Settings picker. Nil follows the connected host, which is what a
@@ -436,10 +437,10 @@ struct SettingsRoot: View {
 
     private var scrollbackSummary: String {
         switch terminalScrollback {
-        case 1_000: "1k lines"
-        case 5_000: "5k lines"
-        case 10_000: "10k lines"
-        default: "2k lines"
+        case 1_000: "1,000 lines"
+        case 5_000: "5,000 lines"
+        case 10_000: "10,000 lines"
+        default: "2,000 lines"
         }
     }
 

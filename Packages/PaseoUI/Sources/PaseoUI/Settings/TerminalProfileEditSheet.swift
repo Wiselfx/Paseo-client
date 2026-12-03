@@ -20,6 +20,11 @@ struct TerminalProfileEditSheet: View {
     @State private var didSeed = false
     /// The values the sheet opened with, so it can tell an edit from a seed.
     @State private var seeded = Seeded(name: "", command: "", args: "")
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case name, command, args
+    }
 
     private struct Seeded: Equatable {
         var name: String
@@ -69,6 +74,12 @@ struct TerminalProfileEditSheet: View {
             .scrollIndicators(.hidden)
         }
         .onAppear(perform: seedIfNeeded)
+        .task {
+            // Focus the name field when creating, after the sheet has settled on screen.
+            guard target.mode == .create else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            focusedField = .name
+        }
     }
 
     // MARK: Fields
@@ -80,6 +91,8 @@ struct TerminalProfileEditSheet: View {
             .frame(minHeight: 52)
             .textInputAutocapitalization(.words)
             .submitLabel(.next)
+            .focused($focusedField, equals: .name)
+            .onSubmit { focusedField = .command }
             .accessibilityIdentifier("settings.terminalProfiles.name")
     }
 
@@ -91,6 +104,8 @@ struct TerminalProfileEditSheet: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.next)
+            .focused($focusedField, equals: .command)
+            .onSubmit { focusedField = .args }
             .accessibilityIdentifier("settings.terminalProfiles.command")
     }
 
@@ -102,6 +117,11 @@ struct TerminalProfileEditSheet: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.done)
+            .focused($focusedField, equals: .args)
+            .onSubmit {
+                focusedField = nil
+                save()
+            }
             .accessibilityIdentifier("settings.terminalProfiles.args")
     }
 

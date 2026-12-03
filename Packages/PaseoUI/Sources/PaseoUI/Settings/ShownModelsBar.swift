@@ -12,6 +12,7 @@ struct ShownModelsBar: View {
             Text(count > 0 ? "Shown (\(count))" : "All models shown")
                 .font(.paseo(.callout))
                 .foregroundStyle(Palette.secondaryInk)
+                .monospacedDigit()
             Spacer(minLength: Space.sm)
             Button("Reset") {
                 Haptics.light()
@@ -19,8 +20,11 @@ struct ShownModelsBar: View {
             }
             .font(.paseo(.callout, weight: .semibold))
             .foregroundStyle(count > 0 ? Palette.ink : Palette.secondaryInk)
+            .frame(minHeight: Metrics.hitSize)
+            .contentShape(.rect)
+            .buttonStyle(.paseoPress)
             .disabled(count == 0)
-            .accessibilityLabel("Show all models in pickers")
+            .accessibilityHint("Shows all models in pickers")
             .accessibilityIdentifier("settings.providers.shownModels.reset")
         }
         .padding(.horizontal, Space.lg)

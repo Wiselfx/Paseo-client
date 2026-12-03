@@ -6,6 +6,7 @@ import SwiftUI
 /// Delete once installed and unused, Download or Try again otherwise. A sibling of the row's select
 /// button, never inside it, so each is its own element for VoiceOver and Voice Control.
 struct LocalModelControl: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: LocalSpeechModel
     let state: LocalModelState
     let onDelete: () -> Void
@@ -19,6 +20,10 @@ struct LocalModelControl: View {
                 Text(percent.map { "Downloading \($0)%" } ?? "Downloading...")
                     .font(.paseo(.footnote))
                     .foregroundStyle(Palette.secondaryInk)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(
+                        Motion.swap.resolved(reduceMotion: reduceMotion), value: percent)
             }
         case .extracting:
             HStack(spacing: Space.sm) {
@@ -29,11 +34,12 @@ struct LocalModelControl: View {
             }
         case .installed:
             if !model.inUse {
-                Button(action: onDelete) {
+                Button(role: .destructive, action: onDelete) {
                     Label("Delete", systemImage: "trash")
                         .font(.paseo(.footnote, weight: .medium))
                 }
                 .buttonStyle(.bordered)
+                .frame(minHeight: Metrics.hitSize)
                 .accessibilityIdentifier("settings.voice.model.delete." + model.id)
             }
         case .failed, .notInstalled:
@@ -45,6 +51,7 @@ struct LocalModelControl: View {
                     .font(.paseo(.footnote, weight: .medium))
             }
             .buttonStyle(.bordered)
+            .frame(minHeight: Metrics.hitSize)
             .accessibilityIdentifier("settings.voice.model.download." + model.id)
         }
     }

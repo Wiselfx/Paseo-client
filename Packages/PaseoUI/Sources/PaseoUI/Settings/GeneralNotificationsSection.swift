@@ -23,6 +23,7 @@ struct GeneralNotificationsSection: View {
     @AppStorage(SoundCueLevel.storageKey) private var soundCueLevel = SoundCueLevel.off.rawValue
 
     @Environment(\.notificationActions) private var notificationActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isSendingTestNotification = false
     @State private var testNotificationSent: Bool?
 
@@ -107,6 +108,8 @@ struct GeneralNotificationsSection: View {
             .panelRow()
             .opacity(notificationsEnabled ? 1.0 : 0.5)
             .disabled(!notificationsEnabled)
+            .animation(
+                Motion.fade.resolved(reduceMotion: reduceMotion), value: notificationsEnabled)
             .accessibilityIdentifier("settings.notifications.event.\(identifier)")
     }
 

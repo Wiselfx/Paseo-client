@@ -22,20 +22,10 @@ struct ShownModelRow: View {
                             .foregroundStyle(unavailable ? Palette.secondaryInk : Palette.ink)
                             .lineLimit(1)
                         if model.isDefault == true {
-                            Text("Default")
-                                .font(.paseo(.caption2, weight: .semibold))
-                                .foregroundStyle(Palette.secondaryInk)
-                                .padding(.horizontal, Space.sm)
-                                .padding(.vertical, 5)
-                                .background(Palette.chip, in: .capsule)
+                            StatePill("Default", tone: .neutral)
                         }
                         if unavailable {
-                            Text("Unavailable")
-                                .font(.paseo(.caption2, weight: .semibold))
-                                .foregroundStyle(Palette.failureInk)
-                                .padding(.horizontal, Space.sm)
-                                .padding(.vertical, 5)
-                                .background(Palette.chip, in: .capsule)
+                            StatePill("Unavailable", tone: .failure)
                         }
                     }
                     Text(model.id)

@@ -12,7 +12,7 @@ struct ProviderStatusRow: View {
             Image(systemName: symbol)
                 .font(.glyph(.regular, weight: .light))
                 .foregroundStyle(Palette.tertiaryInk)
-                .frame(width: 8)
+                .frame(width: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.paseo(.body))
