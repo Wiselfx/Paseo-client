@@ -445,8 +445,12 @@ struct RootView: View {
             let outcome = await model.connectRelay(offer: pending.offer, password: password)
             guard pairingAttempt == attempt else { return }
             pairingAttempt = nil
+            // The person closed the sheet while it was connecting: the attempt is no longer
+            // theirs to report, so never resurrect a sheet over what they moved on to.
+            guard pairingSheet != nil else { return }
             switch outcome {
             case .connected:
+                await Haptics.success()
                 pairingSheet = nil
             case .passwordRequired:
                 // S2: after a submitted password, come back fresh; "Wrong password." matches
@@ -454,9 +458,11 @@ struct RootView: View {
                 // same pending so the sheet updates in place (keeps the keyboard up); its
                 // `onChange` clears the field when an error arrives.
                 let error = fromPassword ? "Wrong password." : nil
+                if error != nil { await Haptics.failure() }
                 pairingSheet = .password(pending, error: error)
             case .failed(let message):
                 // S6: connect failures land back on the paste sheet, error visible.
+                await Haptics.failure()
                 pairingSheet = .paste(error: message)
             }
         }

@@ -46,21 +46,17 @@ public struct PastePairingSheet: View {
                         .font(.paseo(.footnote))
                         .foregroundStyle(Palette.secondaryInk)
                     // Prompt-free PasteButton (system label): reads the pasteboard on tap.
-                    PasteButton(payloadType: String.self) { strings in
-                        text = strings.first ?? ""
-                        invalid = false
-                        submit()
-                    }
+                    PasteButton(payloadType: String.self, onPaste: acceptPasted)
                     .font(.paseo(.callout, weight: .medium))
                     .buttonStyle(.bordered)
                     .disabled(isAttempting)
                     .accessibilityIdentifier("pairing.paste.button")
                     TextField("Pairing link", text: fieldText)
-                        .font(.paseo(.callout))
+                        .font(.paseo(.body))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 48)
                         .background(Palette.chip, in: .rect(cornerRadius: Radius.md))
                         .onSubmit { submit() }
                         .accessibilityIdentifier("pairing.paste.field")
@@ -98,6 +94,12 @@ public struct PastePairingSheet: View {
                 AccessibilityNotification.Announcement(message).post()
             }
         }
+    }
+
+    private func acceptPasted(_ strings: [String]) {
+        text = strings.first ?? ""
+        invalid = false
+        submit()
     }
 
     private func submit() {

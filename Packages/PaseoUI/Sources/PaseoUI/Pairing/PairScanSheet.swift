@@ -128,7 +128,7 @@ public struct PairScanSheet: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: Space.md) {
             Text(title)
-                .font(.paseo(title.count > 30 ? .callout : .body, weight: .semibold))
+                .font(.paseo(.body, weight: .semibold))
             if let body {
                 Text(body)
                     .font(.paseo(.callout))

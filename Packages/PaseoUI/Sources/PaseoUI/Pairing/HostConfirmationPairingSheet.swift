@@ -100,8 +100,7 @@ public struct HostConfirmationPairingSheet: View {
 
     private var cancelButton: some View {
         Button("Cancel") { dismiss() }
-            .font(.paseo(.callout, weight: .medium))
-            .buttonStyle(.bordered)
+            .buttonStyle(.paseoSecondary)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("pairing.confirm.cancel")
     }
