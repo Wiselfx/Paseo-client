@@ -173,7 +173,7 @@ struct PluginGalleryPage: View {
                                 alignment: .leading)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.paseoRow)
                     .font(.paseo(.body))
                     .foregroundStyle(Palette.ink)
                     .padding(.horizontal, Space.lg)
@@ -472,15 +472,6 @@ private struct PluginListingSection: View {
     let language: String
     @Binding var visibleLimit: Int
 
-    private var listings: [PluginListing] {
-        PluginDirectory.filtered(
-            index, query: query, category: category, sort: sort, language: language)
-    }
-
-    private var shown: [PluginListing] {
-        Array(listings.prefix(visibleLimit))
-    }
-
     private var title: String {
         category == PluginDirectory.allCategories
             ? "All plugins"
@@ -488,7 +479,12 @@ private struct PluginListingSection: View {
     }
 
     var body: some View {
-        Section {
+        // Filter once per evaluation: the previous computed properties re-ran the registry
+        // filter three or more times per body pass while scrolling.
+        let listings = PluginDirectory.filtered(
+            index, query: query, category: category, sort: sort, language: language)
+        let shown = Array(listings.prefix(visibleLimit))
+        return Section {
             if shown.isEmpty {
                 EmptyState(title: "No plugins match")
                     .frame(minHeight: 160)

@@ -21,8 +21,15 @@ struct PairDevicePage: View {
     @State private var copied = false
     @State private var confirmEnableRelay = false
     @State private var enableFailed: String?
-    /// The rasterized QR, cached per URL (NIT 6: don't re-render on every body pass).
-    @State private var cachedQR: UIImage? = nil
+    /// The rasterized QR for the current URL. Starts pending so the first frame never flashes
+    /// "unavailable" before the render runs.
+    @State private var qr: QRState = .pending
+
+    private enum QRState {
+        case pending
+        case image(UIImage)
+        case unavailable
+    }
 
 
     var body: some View {
@@ -81,8 +88,7 @@ struct PairDevicePage: View {
                 Button("Try again") {
                     Task { await session.hostSettings.loadPairingOffer() }
                 }
-                .font(.paseo(.callout, weight: .medium))
-                .buttonStyle(.bordered)
+                .buttonStyle(.paseoSecondary)
                 .accessibilityIdentifier("pairDevice.retry")
             }
         case .received(let url, let relayEnabled):
@@ -100,8 +106,15 @@ struct PairDevicePage: View {
             Text("Scan this QR code with Paseo on your phone, or copy the link below.")
                 .font(.paseo(.callout))
                 .foregroundStyle(Palette.secondaryInk)
-            if let qr = cachedQR {
-                Image(uiImage: qr)
+            switch qr {
+            case .pending:
+                // Hold the QR's square so the link and security note do not jump when it lands.
+                ProgressView()
+                    .frame(width: 220, height: 220)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Drawing pairing QR code")
+            case .image(let image):
+                Image(uiImage: image)
                     .resizable()
                     .interpolation(.none)
                     .scaledToFit()
@@ -110,7 +123,7 @@ struct PairDevicePage: View {
                     .padding(Space.md)
                     .background(Color.white, in: .rect(cornerRadius: Radius.lg))
                     .accessibilityLabel("Pairing QR code") // en.ts:1990 qrAccessibility
-            } else {
+            case .unavailable:
                 // en.ts:1989 qrUnavailable
                 Text("QR code unavailable.")
                     .font(.paseo(.callout))
@@ -123,14 +136,9 @@ struct PairDevicePage: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
                 Button {
-                    Self.copy(url: url)
+                    Self.copySensitive(url: url)
                     copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
-                    }
                 } label: {
                     // en.ts:1992 copy / en.ts:1993 copied
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -138,6 +146,13 @@ struct PairDevicePage: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("pairDevice.copy")
+                .accessibilityLabel(copied ? "Copied" : "Copy pairing link")
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    copied = false
+                }
                 .paseoFeedback(.light, trigger: copied) { _, new in new }
             }
             // en.ts:1987-1988 securityWarning
@@ -146,7 +161,9 @@ struct PairDevicePage: View {
                 .foregroundStyle(Palette.secondaryInk)
         }
         .task(id: url) {
-            cachedQR = Self.qrImage(for: url)
+            qr = .pending
+            let image = Self.qrImage(for: url)
+            qr = image.map(QRState.image) ?? .unavailable
         }
     }
 
@@ -162,12 +179,9 @@ struct PairDevicePage: View {
                 } label: {
                     // en.ts:1977 enableRelay
                     Text(session.hostSettings.isSaving ? "Enabling..." : "Enable relay") // en.ts:1978 enablingRelay
-                        .font(.paseo(.callout, weight: .semibold))
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: 48)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Palette.ink)
+                .buttonStyle(.paseoPrimary(isWorking: session.hostSettings.isSaving))
                 .disabled(session.hostSettings.isSaving)
                 .accessibilityIdentifier("pairDevice.enableRelay")
                 // On the trigger, not the page, so the dialog animates from the button.
@@ -222,14 +236,18 @@ struct PairDevicePage: View {
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        let context = CIContext()
-        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        // One context for the app's lifetime: building a CIContext per call was a visible stall on
+        // the first frame. CIContext is thread-safe.
+        guard let cg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
         return UIImage(cgImage: cg)
     }
 
+    nonisolated(unsafe) private static let ciContext = CIContext()
+
     /// Local-only pasteboard with a short expiration: the link never leaves this device
-    /// (no iCloud clipboard) and dies two minutes later.
-    private static func copy(url: String) {
+    /// (no iCloud clipboard) and dies two minutes later. The URL is a credential, so it must
+    /// not also be copyable through `.textSelection`.
+    @MainActor private static func copySensitive(url: String) {
         UIPasteboard.general.setItems(
             [[UTType.plainText.identifier: url]],
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])

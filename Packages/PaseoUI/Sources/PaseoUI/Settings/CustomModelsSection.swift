@@ -37,6 +37,9 @@ struct CustomModelsSection: View {
             RowDivider()
             AddCustomModelRow(modelID: $newModelID) { addCustomModel() }
         }
+        // The list belongs to the host config; before it loads there is nothing to add to or
+        // remove from. A save in flight must not dim the section.
+        .disabled(session.hostSettings.config == nil)
         if let modelError {
             InlineBanner(.failure, title: modelError)
                 .padding(.horizontal, Space.lg)
@@ -61,26 +64,36 @@ struct CustomModelsSection: View {
             return
         }
         modelError = nil
-        newModelID = ""
-        setCustomModels(customModels + [DaemonProviderModel(id: trimmed, label: trimmed)])
+        let model = DaemonProviderModel(id: trimmed, label: trimmed)
+        Task {
+            // Serialized in the store, so a second quick edit composes with this one instead of
+            // overwriting it. The typed id is cleared only once the host accepted the write; a
+            // rejected save keeps it so the person can fix and retry.
+            let ok = await session.hostSettings.mutateAdditionalModels(provider: providerID) { models in
+                guard !models.contains(where: { $0.id == model.id }) else { return }
+                models.append(model)
+            }
+            if ok {
+                newModelID = ""
+                await session.agentControl.refreshCatalog()
+            } else {
+                modelError = session.hostSettings.error ?? "The host rejected that change."
+                Haptics.failure()
+            }
+        }
     }
 
     private func removeCustomModel(_ model: DaemonProviderModel) {
         modelError = nil
-        setCustomModels(customModels.filter { $0.id != model.id })
-    }
-
-    /// Writes the whole `additionalModels` array for this provider (a per-provider merge, like
-    /// the enable switch), then asks the daemon to re-probe so the catalogue picks it up.
-    private func setCustomModels(_ next: [DaemonProviderModel]) {
-        var patch = DaemonConfigPatch()
-        patch.providers = [providerID: .init(additionalModels: next)]
         Task {
-            let ok = await session.hostSettings.save(patch)
+            let ok = await session.hostSettings.mutateAdditionalModels(provider: providerID) { models in
+                models.removeAll { $0.id == model.id }
+            }
             if ok {
                 await session.agentControl.refreshCatalog()
             } else {
                 modelError = session.hostSettings.error ?? "The host rejected that change."
+                Haptics.failure()
             }
         }
     }

@@ -158,6 +158,12 @@ struct AgentProfileEditSheet: View {
         ) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.lg) {
+                    // The save control is in the navigation bar, so a failure has to appear where
+                    // the form starts, not at the end of a long scroll.
+                    if let saveError {
+                        InlineBanner(.failure, title: saveError)
+                            .padding(.horizontal, Space.lg)
+                    }
                     SettingsSectionLabel(title: "Name")
                     RowGroup {
                         nameField
@@ -246,10 +252,6 @@ struct AgentProfileEditSheet: View {
                             .foregroundStyle(Palette.secondaryInk)
                             .padding(.leading, Space.lg)
                     }
-                    if let saveError {
-                        InlineBanner(.failure, title: saveError)
-                            .padding(.horizontal, Space.lg)
-                    }
                 }
                 .padding(.bottom, Space.xxl)
                 .sheetDirty(isDirty)
@@ -284,36 +286,44 @@ struct AgentProfileEditSheet: View {
         if showFeatures {
             SettingsSectionLabel(title: "Features")
             RowGroup {
-                if featuresLoading {
-                    HStack(spacing: Space.sm) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Loading features…")
-                            .font(.paseo(.callout))
-                            .foregroundStyle(Palette.secondaryInk)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, Space.lg)
-                    .frame(minHeight: 52)
-                } else if let featuresError {
-                    Text(featuresError)
-                        .font(.paseo(.footnote))
-                        .foregroundStyle(Palette.failureInk)
-                        .padding(.horizontal, Space.lg)
-                        .padding(.vertical, Space.md)
-                        .frame(minHeight: 52, alignment: .leading)
-                } else {
-                    ForEach(Array(toggles.enumerated()), id: \.element.id) { index, toggle in
-                        FeatureToggleRow(toggle: toggle) { value in
-                            setFeatureValue(toggle.id, .bool(value))
+                if features.isEmpty {
+                    if featuresLoading {
+                        HStack(spacing: Space.sm) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Loading features…")
+                                .font(.paseo(.callout))
+                                .foregroundStyle(Palette.secondaryInk)
+                            Spacer(minLength: 0)
                         }
-                        .accessibilityIdentifier("settings.profiles.feature.\(toggle.id)")
-                        if index < toggles.count - 1 || !selects.isEmpty { RowDivider() }
+                        .padding(.horizontal, Space.lg)
+                        .frame(minHeight: 52)
+                    } else if let featuresError {
+                        Text(featuresError)
+                            .font(.paseo(.footnote))
+                            .foregroundStyle(Palette.failureInk)
+                            .padding(.horizontal, Space.lg)
+                            .padding(.vertical, Space.md)
+                            .frame(minHeight: 52, alignment: .leading)
                     }
-                    ForEach(Array(selects.enumerated()), id: \.element.id) { index, select in
-                        selectRow(select)
-                        if index < selects.count - 1 { RowDivider() }
+                } else {
+                    // Rows stay while a new provider/model answer is in flight, dimmed and inert,
+                    // so the section does not collapse to a spinner and jump the form.
+                    Group {
+                        ForEach(Array(toggles.enumerated()), id: \.element.id) { index, toggle in
+                            FeatureToggleRow(toggle: toggle) { value in
+                                setFeatureValue(toggle.id, .bool(value))
+                            }
+                            .accessibilityIdentifier("settings.profiles.feature.\(toggle.id)")
+                            if index < toggles.count - 1 || !selects.isEmpty { RowDivider() }
+                        }
+                        ForEach(Array(selects.enumerated()), id: \.element.id) { index, select in
+                            selectRow(select)
+                            if index < selects.count - 1 { RowDivider() }
+                        }
                     }
+                    .disabled(featuresLoading)
+                    .opacity(featuresLoading ? 0.6 : 1)
                 }
             }
         }
@@ -428,7 +438,7 @@ struct AgentProfileEditSheet: View {
             .frame(minHeight: 52)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityLabel("Icon")
         .accessibilityValue(iconLabel)
         .accessibilityIdentifier("settings.profiles.icon")
@@ -585,6 +595,7 @@ struct AgentProfileEditSheet: View {
                 dismiss()
             } else {
                 saveError = session.hostSettings.error ?? "The host rejected that profile."
+                Haptics.failure()
             }
         }
     }

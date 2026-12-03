@@ -18,6 +18,15 @@ struct AgentsPage: View {
     /// only when it is still the newest one; an earlier save must not undo a later tap.
     @State private var masterToolsSaveGeneration = 0
     @State private var groupToolsSaveGenerations: [AgentToolGroup: Int] = [:]
+    /// Optimistic values for the two config rows that are not plain `ListRow`s (they carry an
+    /// info tip and, for restart recovery, an Edit button). Same rule as `OptimisticToggleRow`:
+    /// the host value is the base, a tap shows at once, and a rejected save reverts.
+    @State private var pendingResumeOnStartup: Bool?
+    @State private var pendingIdleCleanup: Bool?
+    @State private var resumeTick = 0
+    @State private var resumeFailureTick = 0
+    @State private var idleTick = 0
+    @State private var idleFailureTick = 0
     @FocusState private var appendPromptFocused: Bool
 
     private var hostSettings: HostSettingsStore { session.hostSettings }
@@ -85,14 +94,14 @@ struct AgentsPage: View {
             if hostSettings.supportsResumeOnStartup {
                 Section {
                     ResumeOnStartupRow(
-                        isOn: configBinding(
-                            get: { $0.resumeOnStartup == true },
-                            set: { $0.resumeOnStartup = $1 }),
+                        isOn: resumeOnStartupBinding,
                         canEdit: resumeOnStartupEnabled,
                         isDisabled: configControlsDisabled,
                         onEdit: { showResumePromptSheet = true }
                     )
                     .panelRow()
+                    .paseoFeedback(.selection, trigger: resumeTick)
+                    .paseoFeedback(.failure, trigger: resumeFailureTick)
                 } header: {
                     Text("Restart recovery")
                 }
@@ -105,12 +114,12 @@ struct AgentsPage: View {
                         hint: "Free up memory after an hour of inactivity.",
                         info:
                             "Stops the agent's process while keeping its conversation. Send a message to resume.\n\nActive work, pending notifications, and provider safety checks prevent cleanup.",
-                        isOn: configBinding(
-                            get: { $0.idleRuntimeCleanup != false },
-                            set: { $0.idleRuntimeCleanup = $1 }),
+                        isOn: idleCleanupBinding,
                         isDisabled: configControlsDisabled
                     )
                     .panelRow()
+                    .paseoFeedback(.selection, trigger: idleTick)
+                    .paseoFeedback(.failure, trigger: idleFailureTick)
                 } header: {
                     Text("Idle agents")
                 }
@@ -162,25 +171,47 @@ struct AgentsPage: View {
         return false
     }
 
+    /// Only an unloaded config disables a switch; a save in flight must not dim the page.
     private var configControlsDisabled: Bool {
-        hostSettings.isSaving || hostSettings.config == nil
+        hostSettings.config == nil
     }
 
-    private func configBinding(
-        get: @escaping (DaemonConfig) -> Bool,
-        set: @escaping (inout DaemonConfigPatch, Bool) -> Void
-    ) -> Binding<Bool> {
+    private var resumeOnStartupBinding: Binding<Bool> {
         Binding(
-            get: {
-                guard let config = hostSettings.config else { return false }
-                return get(config)
-            },
-            set: { newValue in
-                var patch = DaemonConfigPatch()
-                set(&patch, newValue)
-                Haptics.selection()
-                Task { await hostSettings.save(patch) }
-            })
+            get: { pendingResumeOnStartup ?? (hostSettings.config?.resumeOnStartup == true) },
+            set: { setResumeOnStartup($0) })
+    }
+
+    private func setResumeOnStartup(_ enabled: Bool) {
+        guard hostSettings.config != nil, pendingResumeOnStartup == nil else { return }
+        pendingResumeOnStartup = enabled
+        resumeTick += 1
+        var patch = DaemonConfigPatch()
+        patch.resumeOnStartup = enabled
+        Task {
+            let saved = await hostSettings.save(patch)
+            pendingResumeOnStartup = nil
+            if !saved { resumeFailureTick += 1 }
+        }
+    }
+
+    private var idleCleanupBinding: Binding<Bool> {
+        Binding(
+            get: { pendingIdleCleanup ?? (hostSettings.config?.idleRuntimeCleanup != false) },
+            set: { setIdleCleanup($0) })
+    }
+
+    private func setIdleCleanup(_ enabled: Bool) {
+        guard hostSettings.config != nil, pendingIdleCleanup == nil else { return }
+        pendingIdleCleanup = enabled
+        idleTick += 1
+        var patch = DaemonConfigPatch()
+        patch.idleRuntimeCleanup = enabled
+        Task {
+            let saved = await hostSettings.save(patch)
+            pendingIdleCleanup = nil
+            if !saved { idleFailureTick += 1 }
+        }
     }
 
     // MARK: Tools (upstream 95cc11ab7b)

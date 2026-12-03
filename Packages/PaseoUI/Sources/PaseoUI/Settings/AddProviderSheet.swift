@@ -86,7 +86,7 @@ struct AddProviderSheet: View {
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityLabel("Clear search")
             }
         }
@@ -166,11 +166,13 @@ struct AddProviderSheet: View {
                 guard await session.hostSettings.save(patch) else {
                     addError = session.hostSettings.error ?? "Couldn't add \(entry.title)."
                     addingID = nil
+                    Haptics.failure()
                     return
                 }
             } catch {
                 addError = error.localizedDescription
                 addingID = nil
+                Haptics.failure()
                 return
             }
             // Upstream refreshes only the provider it just added.

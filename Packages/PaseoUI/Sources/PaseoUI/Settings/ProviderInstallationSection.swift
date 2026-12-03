@@ -195,7 +195,7 @@ struct ProviderInstallationSection: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .accessibilityLabel("Install instructions")
         .accessibilityHint("Opens the provider's install guide")
     }
@@ -322,7 +322,7 @@ struct ProviderInstallationSection: View {
                 .background(Palette.chip, in: .capsule)
                 .contentShape(.capsule)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoPress)
             .disabled(isUpdating)
             .accessibilityLabel(isUpdating ? "Updating provider" : "Update provider")
             .accessibilityIdentifier("settings.providers.installation.update")
