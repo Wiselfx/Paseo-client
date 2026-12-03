@@ -131,19 +131,13 @@ public struct ShellView: View {
                 }
             }
             .onAppear(perform: shellDidAppear)
-            .onDisappear {
-                session.hostSettings.stopPresence()
-                session.attention.setFocusedAgent(nil)
-            }
+            .onDisappear(perform: shellDidDisappear)
             .onChange(of: selectedAgentId) { _, id in
                 session.hostSettings.updateFocus(id)
                 session.attention.setFocusedAgent(scenePhase == .active ? id : nil)
             }
             .onChange(of: scenePhase) { _, phase in
-                session.hostSettings.updateVisibility(phase == .active)
-                session.attention.setFocusedAgent(phase == .active ? selectedAgentId : nil)
-                // The screen it reopens on is the one that was on screen when the app left.
-                if phase == .background { rememberScreen() }
+                scenePhaseChanged(to: phase)
             }
             .onChange(of: notificationTarget) { _, _ in
                 handleNotificationTarget()
@@ -203,6 +197,20 @@ public struct ShellView: View {
         handleNotificationTarget()
         handleDeepLinkTarget()
         homeSettled = true
+    }
+
+    /// Leaving the shell: stop presence and hand attention back to nobody.
+    private func shellDidDisappear() {
+        session.hostSettings.stopPresence()
+        session.attention.setFocusedAgent(nil)
+    }
+
+    /// The app's phase changed: presence follows the foreground, and the last screen is
+    /// remembered on the way out so the next launch reopens it.
+    private func scenePhaseChanged(to phase: ScenePhase) {
+        session.hostSettings.updateVisibility(phase == .active)
+        session.attention.setFocusedAgent(phase == .active ? selectedAgentId : nil)
+        if phase == .background { rememberScreen() }
     }
 
     // MARK: Roots
