@@ -60,7 +60,9 @@ struct VideoCard: View {
     }
 
     @State private var poster: UIImage?
-    @State private var aspectRatio: CGFloat = 16.0 / 9.0
+    /// The ratio learned from the poster this launch. Nil until a frame lands, so the box
+    /// first reserves the cached ratio (or 16:9) and never jumps on a scroll-back.
+    @State private var learnedAspect: CGFloat?
     @State private var duration: Double?
     @State private var knownBytes: Int64?
     @State private var tappedLoad = false
@@ -83,10 +85,33 @@ struct VideoCard: View {
     /// flexible slot). Fixed, so the poster's box is decided before the file arrives.
     private var slotWidth: CGFloat { proseWidth }
 
-    /// Reserved 16:9 until the track ratio arrives; one settle, at most.
-    private var reservedAspect: CGFloat { aspectRatio }
+    /// The reserved 16:9 until the track ratio arrives; then the learned ratio. A remount
+    /// reads the cached shape on its first pass, so a portrait clip never jumps on scroll-back.
+    private var reservedAspect: CGFloat {
+        if let learnedAspect { return learnedAspect }
+        if let aspectKey, let cached = MediaMetadataCache.aspectRatio(for: aspectKey) {
+            return cached
+        }
+        return 16.0 / 9.0
+    }
+
+    /// The cache identity of this card's content; persisted, so never derived from `hashValue`.
+    private var aspectKey: String? {
+        switch input {
+        case .remote(let url):
+            return MediaPipeline.cacheIdentity(for: url)
+        case .local(let path):
+            guard let workspaceID = richActions?.daemonWorkspaceID else { return nil }
+            return MediaPipeline.liveKey(
+                ref: DaemonFileRef(workspaceID: workspaceID, path: path, revision: nil))
+        }
+    }
 
     private var isPlaying: Bool { player != nil }
+
+    /// A tap has started the load and no player is on screen yet: the poster badge shows a
+    /// spinner in place of Play until playback is ready.
+    private var isLoadingPlayback: Bool { playbackTask != nil && player == nil }
 
     private var policy: MediaFetchPolicy {
         mediaFetchPolicy(
@@ -153,12 +178,13 @@ struct VideoCard: View {
                 copyTitle: "Copy link",
                 copyText: copyLinkText,
                 filePath: filePath)
-            // Once AVKit's player is on screen its transport controls must stay separate
-            // elements: combining the card would hide them behind one "Video" button.
-            .accessibilityElement(children: isPlaying ? .contain : .combine)
+            // Combine only when the whole stage is the single play action (the poster's tap).
+            // The player, the cap row, the download box and the failure box each own their
+            // children, so their buttons stay reachable and their labels are not mislabelled.
+            .accessibilityElement(children: combinesAsPlayButton ? .combine : .contain)
             .accessibilityLabel(accessibilityTitle)
-            .accessibilityAddTraits(isPlaying ? [] : .isButton)
-            .accessibilityHint(isPlaying ? "" : "Plays the video")
+            .accessibilityAddTraits(combinesAsPlayButton ? .isButton : AccessibilityTraits())
+            .accessibilityHint(combinesAsPlayButton ? "Plays the video" : "")
             .paseoFeedback(.light, trigger: tapCount)
             .sheet(isPresented: $showShare) {
                 if let shareTarget {
@@ -170,6 +196,10 @@ struct VideoCard: View {
     private var accessibilityTitle: String {
         (["Video", fileName] + (metaText.map { [$0] } ?? [])).filter { !$0.isEmpty }
             .joined(separator: ", ")
+    }
+
+    private var combinesAsPlayButton: Bool {
+        poster != nil && !isPlaying && !overLimit && !loadFailed && !showsTapBox
     }
 
     private var shareTarget: URL? { localFileURL }
@@ -195,6 +225,7 @@ struct VideoCard: View {
             VideoPosterStage(
                 poster: poster, duration: duration, aspect: reservedAspect,
                 slotWidth: slotWidth, heightCap: heightCap, reduceMotion: reduceMotion,
+                isLoading: isLoadingPlayback,
                 action: startTappedPlayback)
         } else if showsTapBox {
             VideoTapToDownloadBox(
@@ -298,6 +329,12 @@ struct VideoCard: View {
             knownBytes = await daemonFileSize(ref: ref)
             guard !Task.isCancelled else { return }
         }
+        // A local file already past the socket cap cannot be fetched: show the cap row now
+        // instead of offering a download that would only flip to "Too large to preview".
+        if case .daemon = source, let knownBytes, knownBytes > MediaPipeline.maxDaemonBytes {
+            overLimit = true
+            return
+        }
         guard posterPolicy == .full else { return }
         await loadPosterIfNeeded()
     }
@@ -367,11 +404,7 @@ struct VideoCard: View {
         guard !Task.isCancelled else { return }
         poster = image
         if duration > 0 { self.duration = duration }
-        if image.size.height > 0 {
-            withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
-                aspectRatio = image.size.width / image.size.height
-            }
-        }
+        learnAspect(from: image)
     }
 
     @MainActor
@@ -403,15 +436,29 @@ struct VideoCard: View {
         }
         guard let fileURL = localFileURL else { return }
         let asset = AVURLAsset(url: fileURL)
-        guard let (image, duration) = await posterFrame(for: asset) else { return }
+        guard let (image, duration) = await posterFrame(for: asset) else {
+            // No readable frame (an unsupported .webm, a truncated .mp4): say so with the
+            // failure box and Retry instead of spinning forever on every mount.
+            loadFailed = true
+            return
+        }
         guard !Task.isCancelled else { return }
         poster = image
         if duration > 0 { self.duration = duration }
-        if image.size.height > 0 {
-            withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
-                aspectRatio = image.size.width / image.size.height
-            }
+        learnAspect(from: image)
+    }
+
+    /// Settle the reserved box to the poster's true ratio once, and remember it so a remount
+    /// reserves that ratio on its first pass. `disclosure` is the size/layout token (nil under
+    /// Reduce Motion), not `fade`.
+    @MainActor
+    private func learnAspect(from image: UIImage) {
+        guard image.size.height > 0 else { return }
+        let ratio = image.size.width / image.size.height
+        withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
+            learnedAspect = ratio
         }
+        if let aspectKey { MediaMetadataCache.remember(ratio, for: aspectKey) }
     }
 
     /// The size reads the directory cache on the first pass (body's `resolvedBytes`)
@@ -473,8 +520,11 @@ struct VideoCard: View {
         }
         // The card went away, or another tap won, while the session and the seek were awaited.
         guard !Task.isCancelled, self.player == nil else { return }
-        self.player = player
         MediaPlaybackCoordinator.shared.play(cardID)
+        // Reveal the player inside the fade the stage declares, so the poster does not hard-cut.
+        withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+            self.player = player
+        }
         player.play()
     }
 
@@ -484,6 +534,11 @@ struct VideoCard: View {
         MediaPlaybackCoordinator.shared.remember(
             position: player.currentTime().seconds, for: cardID)
         player.pause()
+        // Release the floor this card held, so the session can go back to ambient. (When
+        // another card holds it, leave the id alone: the audio session guard protects it.)
+        if MediaPlaybackCoordinator.shared.activeID == cardID {
+            MediaPlaybackCoordinator.shared.stop(cardID)
+        }
         // The session goes back to ambient with playback, so later UI sounds
         // respect the silent switch again (H1 restores the same after voice).
         Task { @MainActor in
