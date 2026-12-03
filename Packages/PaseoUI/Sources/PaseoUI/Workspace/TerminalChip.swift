@@ -81,7 +81,7 @@ struct TerminalChip: View {
             .padding(.vertical, (TerminalChrome.hit - TerminalChrome.chipVisualHeight) / 2)
             .contentShape(.rect)
         }
-        .buttonStyle(TerminalChipPressStyle())
+        .buttonStyle(.paseoPress)
         .background {
             if TerminalChipProbe.active {
                 Color.clear
