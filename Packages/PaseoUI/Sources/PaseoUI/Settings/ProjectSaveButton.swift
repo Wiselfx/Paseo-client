@@ -14,7 +14,6 @@ struct ProjectSaveButton: View {
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.paseoPrimary(isWorking: isSaving))
-        .accessibilityLabel("Save project settings")
     }
 }
 #endif

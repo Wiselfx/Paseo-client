@@ -23,16 +23,17 @@ struct ProfileOptionPicker<Value: Hashable, Options: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: Space.md) {
-            Text(title)
-                .font(.paseo(.body))
-            Spacer(minLength: Space.sm)
-            Menu {
-                Picker(title, selection: $selection) {
-                    options
-                }
-                .pickerStyle(.inline)
-            } label: {
+        Menu {
+            Picker(title, selection: $selection) {
+                options
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: Space.md) {
+                Text(title)
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                Spacer(minLength: Space.sm)
                 HStack(spacing: 5) {
                     Text(current)
                         .font(.paseo(.callout))
@@ -42,11 +43,12 @@ struct ProfileOptionPicker<Value: Hashable, Options: View>: View {
                         .font(.glyph(.small, weight: .semibold))
                         .foregroundStyle(Palette.tertiaryInk)
                 }
-                .padding(.trailing, 2)
             }
+            .padding(.horizontal, Space.lg)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(.rect)
         }
-        .padding(.horizontal, Space.lg)
-        .frame(minHeight: 52)
+        .accessibilityLabel("\(title), currently \(current)")
     }
 }
 #endif

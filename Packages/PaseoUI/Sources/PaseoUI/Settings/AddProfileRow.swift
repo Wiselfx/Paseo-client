@@ -20,7 +20,7 @@ struct AddProfileRow: View {
             .frame(minHeight: 52)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityIdentifier("settings.profiles.add")
     }
 }

@@ -10,32 +10,39 @@ struct SpeechMenuRow: View {
     @Binding var selection: String
 
     var body: some View {
-        HStack {
-            Text(title)
-                .font(.paseo(.body))
-            Spacer(minLength: Space.sm)
-            Menu {
-                Picker(title, selection: $selection) {
-                    ForEach(options, id: \.value) { option in
-                        Text(option.label).tag(option.value)
-                    }
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.label).tag(option.value)
                 }
-                .pickerStyle(.inline)
-            } label: {
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: Space.md) {
+                Text(title)
+                    .font(.paseo(.body))
+                    .foregroundStyle(Palette.ink)
+                Spacer(minLength: Space.sm)
                 HStack(spacing: 5) {
-                    Text(selection)
+                    Text(visibleSelection)
                         .font(.paseo(.callout))
                         .foregroundStyle(Palette.secondaryInk)
+                        .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.glyph(.small, weight: .semibold))
                         .foregroundStyle(Palette.tertiaryInk)
                 }
             }
-            .accessibilityLabel("\(title), currently \(selection)")
+            .padding(.horizontal, Space.lg)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(.rect)
         }
-        .padding(.horizontal, Space.lg)
-        .frame(minHeight: 52)
+        .accessibilityLabel("\(title), currently \(visibleSelection)")
         .paseoFeedback(.selection, trigger: selection)
+    }
+
+    private var visibleSelection: String {
+        options.first { $0.value == selection }?.label ?? selection
     }
 }
 #endif

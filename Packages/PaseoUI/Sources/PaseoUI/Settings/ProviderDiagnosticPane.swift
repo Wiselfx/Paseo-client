@@ -10,7 +10,8 @@ struct ProviderDiagnosticPane: View {
         VStack(alignment: .leading, spacing: 10) {
             ScrollView {
                 Text(text.isEmpty ? "The host returned an empty diagnostic." : text)
-                    .font(.paseo(.codeCaption))
+                    .font(.paseo(.codeSmall))
+                    .codeTypeScale()
                     .foregroundStyle(isFailure ? Palette.failureInk : Palette.ink)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)

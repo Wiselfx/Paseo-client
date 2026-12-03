@@ -39,7 +39,7 @@ struct SidebarPage: View {
                 .panelRow()
             }
         } header: {
-            Text(section.title)
+            PageSectionHeader(section.title)
         } footer: {
             Text(section.detail)
         }

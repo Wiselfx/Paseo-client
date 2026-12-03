@@ -8,7 +8,8 @@ struct TerminalPage: View {
     let session: HostSession
 
     /// Shared with `Workspace/PaseoTerminalView.swift`. Default 2,000 lines.
-    @AppStorage("paseo.terminal.scrollback") private var scrollback = 2_000
+    @AppStorage(PaseoTerminalScrollback.storageKey) private var scrollback =
+        PaseoTerminalScrollback.defaultValue
     /// Shared with `Workspace/WorkspaceTerminalsView.swift`. Default `ask` (upstream).
     @AppStorage(ServiceUrlBehavior.storageKey) private var serviceUrlBehavior = ServiceUrlBehavior.ask.rawValue
 
@@ -70,7 +71,7 @@ struct TerminalPage: View {
                 .accessibilityIdentifier("settings.terminal.bell")
                 .paseoFeedback(.selection, trigger: bell)
             } header: {
-                Text("Terminal")
+                PageSectionHeader("Terminal")
             } footer: {
                 Text("Applies to new and already-open terminal views on this device.")
             }

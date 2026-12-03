@@ -24,6 +24,9 @@ struct AddCustomModelRow: View {
             }
             .font(.paseo(.callout, weight: .semibold))
             .foregroundStyle(isEmpty ? Palette.secondaryInk : Palette.ink)
+            .frame(minHeight: Metrics.hitSize)
+            .contentShape(.rect)
+            .buttonStyle(.paseoPress)
             .disabled(isEmpty)
             .accessibilityIdentifier("settings.providers.custom.add")
         }

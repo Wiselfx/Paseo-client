@@ -32,7 +32,7 @@ struct UsageAccountRow: View {
                 if isInactive {
                     Text("Provider inactive")
                         .font(.paseo(.caption))
-                        .foregroundStyle(Palette.captionInk)
+                        .foregroundStyle(Palette.secondaryInk)
                         .lineLimit(1)
                 }
             }
@@ -77,9 +77,9 @@ struct UsageAccountRow: View {
         .foregroundStyle(Palette.tertiaryInk)
         .frame(width: 44, height: 44)
         .contentShape(.rect)
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.35 : 1)
+        .opacity(isDisabled ? 0.4 : 1)
         .accessibilityIdentifier(identifier)
     }
 }
