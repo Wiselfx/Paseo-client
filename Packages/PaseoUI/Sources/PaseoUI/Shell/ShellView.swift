@@ -74,28 +74,6 @@ public struct ShellView: View {
     /// loaded list, so the link is replayed when it lands.
     @State private var pendingWorkspaceLink: PendingWorkspaceLink?
 
-    /// One sheet a `paseo://` link asked for. Context rides along so the sheet opens scoped:
-    /// New workspace's project and name, the workspace whose setup was linked.
-    private enum DeepLinkSheet: Identifiable {
-        case schedules
-        case sessions
-        /// `hostSection`: a legacy `/h/<id>/settings` link lands on the host's settings page,
-        /// as upstream's compat redirect does, not on the roots.
-        case settings(hostSection: Bool)
-        case newWorkspace(projectID: String?, name: String?)
-        case setup(workspaceId: String)
-
-        var id: String {
-            switch self {
-            case .schedules: "schedules"
-            case .sessions: "sessions"
-            case .settings(let hostSection): "settings.\(hostSection)"
-            case .newWorkspace(let projectID, let name): "new.\(projectID ?? "").\(name ?? "")"
-            case .setup(let workspaceId): "setup.\(workspaceId)"
-            }
-        }
-    }
-
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1154,13 +1132,6 @@ public struct ShellView: View {
         draft = nil
         draftOpenedByUser = false
     }
-}
-
-/// A workspace link held until the directory has hydrated, so "missing" means archived rather
-/// than not loaded yet.
-private struct PendingWorkspaceLink: Equatable {
-    var workspaceId: String
-    var open: WorkspaceOpenIntent?
 }
 
 /// The same shell, under the name the app has always used.

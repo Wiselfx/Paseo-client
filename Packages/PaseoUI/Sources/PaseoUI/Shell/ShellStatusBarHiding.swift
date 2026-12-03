@@ -11,9 +11,17 @@ struct ShellStatusBarHiding: ViewModifier {
     @State private var isHidden = false
 
     func body(content: Content) -> some View {
-        content
-            .statusBarHidden(isHidden)
-            .onAppear(perform: connect)
+        Group {
+            // iOS 27 moves status-bar visibility onto `toolbarVisibility`; `statusBarHidden` is
+            // soft-deprecated there, but it is still the only API below iOS 27.
+            if #available(iOS 27, *) {
+                content.toolbarVisibility(isHidden ? .hidden : .visible, for: .statusBar)
+            } else {
+                content.statusBarHidden(isHidden)
+            }
+        }
+        // Outside the branch: both branches must still install the drawer's flag callback.
+        .onAppear(perform: connect)
     }
 
     private func connect() {

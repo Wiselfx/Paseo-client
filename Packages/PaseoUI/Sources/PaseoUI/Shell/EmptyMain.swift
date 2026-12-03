@@ -8,6 +8,10 @@ struct EmptyMain: View {
     let session: HostSession
     let onOpenSidebar: () -> Void
 
+    /// A retry is running: the action says so and cannot be fired again, so a slow failed host
+    /// never looks dead after the tap.
+    @State private var retrying = false
+
     /// The load failure to show: the agent list's, else the workspace directory's.
     private var loadError: String? {
         session.agentsError ?? session.workspaceDirectory.error
@@ -15,7 +19,10 @@ struct EmptyMain: View {
 
     /// Retries both loads, like the sidebar's banner: either one can be what failed.
     private func retry() {
-        Task {
+        Task { @MainActor in
+            guard !retrying else { return }
+            retrying = true
+            defer { retrying = false }
             await session.workspaceDirectory.refresh()
             await session.refreshAgents()
         }
@@ -36,7 +43,10 @@ struct EmptyMain: View {
         }
         .overlay(alignment: .bottom) {
             if let error = loadError {
-                InlineBanner(.failure, title: error, action: ("Try again", retry))
+                InlineBanner(
+                    .failure, title: error,
+                    action: (retrying ? "Retrying…" : "Try again", retry))
+                    .disabled(retrying)
                     .padding(.horizontal, Space.lg)
                     .padding(.bottom, Space.xl)
             }
