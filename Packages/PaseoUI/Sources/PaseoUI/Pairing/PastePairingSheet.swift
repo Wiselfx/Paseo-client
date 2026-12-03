@@ -89,9 +89,9 @@ public struct PastePairingSheet: View {
                 AccessibilityNotification.Announcement("That link doesn't look right.").post()
             }
         }
-        .onChange(of: error) { _, message in
-            if let message {
-                AccessibilityNotification.Announcement(message).post()
+        .onChange(of: isAttempting) { wasAttempting, attempting in
+            if wasAttempting, !attempting, let error {
+                AccessibilityNotification.Announcement(error).post()
             }
         }
     }
@@ -103,7 +103,7 @@ public struct PastePairingSheet: View {
     }
 
     private func submit() {
-        guard !trimmed.isEmpty, PairingLink.looksValid(trimmed) else {
+        guard !isAttempting, !trimmed.isEmpty, PairingLink.looksValid(trimmed) else {
             invalid = true
             return
         }

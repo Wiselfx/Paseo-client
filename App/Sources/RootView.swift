@@ -439,6 +439,7 @@ struct RootView: View {
     /// completion; a newer attempt supersedes an older one (upstream cancels the older
     /// question, host-confirmation.ts ask()).
     private func attemptPairing(_ pending: PendingPairing, password: String?, fromPassword: Bool) {
+        guard pairingAttempt == nil else { return }
         let attempt = UUID()
         pairingAttempt = attempt
         Task {
@@ -450,7 +451,7 @@ struct RootView: View {
             guard pairingSheet != nil else { return }
             switch outcome {
             case .connected:
-                await Haptics.success()
+                Haptics.success()
                 pairingSheet = nil
             case .passwordRequired:
                 // S2: after a submitted password, come back fresh; "Wrong password." matches
@@ -458,11 +459,11 @@ struct RootView: View {
                 // same pending so the sheet updates in place (keeps the keyboard up); its
                 // `onChange` clears the field when an error arrives.
                 let error = fromPassword ? "Wrong password." : nil
-                if error != nil { await Haptics.failure() }
+                if error != nil { Haptics.failure() }
                 pairingSheet = .password(pending, error: error)
             case .failed(let message):
                 // S6: connect failures land back on the paste sheet, error visible.
-                await Haptics.failure()
+                Haptics.failure()
                 pairingSheet = .paste(error: message)
             }
         }

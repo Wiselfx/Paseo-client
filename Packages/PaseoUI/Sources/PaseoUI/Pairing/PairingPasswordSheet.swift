@@ -70,14 +70,10 @@ public struct PairingPasswordSheet: View {
         // A rejected password comes back fresh (S2) without re-presenting the sheet, so the
         // keyboard never drops: clear the rejected value and keep focus on the field.
         .onChange(of: isAttempting) { wasAttempting, attempting in
-            guard wasAttempting, !attempting, error != nil else { return }
+            guard wasAttempting, !attempting, let error else { return }
+            AccessibilityNotification.Announcement(error).post()
             password = ""
             passwordFocused = true
-        }
-        .onChange(of: error) { _, message in
-            if let message {
-                AccessibilityNotification.Announcement(message).post()
-            }
         }
     }
 
