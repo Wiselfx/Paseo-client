@@ -66,8 +66,10 @@ extension ChatController {
                 guard let loaded = await self.loadImage(path: path) else {
                     // Clear only if the same image is still open: a dismissal, or a different
                     // image opened meanwhile, must not be closed by this load failing.
-                    if self.inlineImage?.id == image.source { self.inlineImage = nil }
-                    self.showToast("Couldn't read that image.")
+                    if self.inlineImage?.id == image.source {
+                        self.inlineImage = nil
+                        self.showToast("Couldn't read that image.")
+                    }
                     return
                 }
                 if self.inlineImage?.id == image.source {

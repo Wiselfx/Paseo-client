@@ -46,6 +46,8 @@ struct InlineProseImageViewer: View {
                 namespace: namespace,
                 onClose: onClose,
                 selection: .constant(0))
+            // The pager keeps the items it was built with, so rebuild it once the pixels land.
+            .id(item.uiImage != nil)
             // A workspace image now presents before its read lands; this covers the gap. It
             // waits 0.3 s, so a cache hit (pixels set on the first frame) never flashes.
             if item.uiImage == nil, !isRemote {
