@@ -346,7 +346,10 @@ struct FilesReconnectTests {
             return false
         }
         client.push(.connected(info))
-        try await waitUntil("the files reload") { calls.value == 2 }
+        // The request is counted when it is made; wait for its answer to be applied too.
+        try await waitUntil("the files reload") {
+            calls.value == 2 && checkout.files.phase == .ready
+        }
         #expect(checkout.files.phase == .ready)
         #expect(checkout.files.entries.map(\.name) == ["after-reconnect.txt"])
     }
