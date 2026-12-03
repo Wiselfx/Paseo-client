@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 
 /// The line under a full-size YouTube card: the oEmbed title when known, the channel (or the
