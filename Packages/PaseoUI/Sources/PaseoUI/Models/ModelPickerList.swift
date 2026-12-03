@@ -33,6 +33,12 @@ struct ModelPickerList: View {
     var onEditProfileFromModel: ((AgentProfile) -> Void)? = nil
 
     @State private var query = ""
+    /// The "Older models" fold. Collapsed by default; it opens when the current selection lives
+    /// inside it, and stays as the user left it.
+    @State private var olderExpanded = false
+    /// Set when the user folds the disclosure themselves, so a catalogue refresh does not reopen
+    /// it under them.
+    @State private var userCollapsedOlderModels = false
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,6 +52,9 @@ struct ModelPickerList: View {
         // Rank and group once per body: the branches below read these several times, and each
         // computed call would sort/filter the whole catalogue again.
         let results = ModelPickerSearch.ranked(models, providerLabel: providerLabel, query: query)
+        // Search covers the folded models too, so a query that hits an older release shows it
+        // without first opening the fold.
+        let partition = ModelPickerFold.partition(models)
         let matchingProfiles = ModelPickerSearch.rankedProfiles(profiles, query: query)
         let profilesByModel = Dictionary(
             grouping: profiles.filter { !($0.model ?? "").isEmpty }
@@ -88,7 +97,16 @@ struct ModelPickerList: View {
                         if models.isEmpty {
                             emptyModels
                         } else {
-                            modelList(results, profilesByModel: profilesByModel)
+                            modelList(partition.primary, profilesByModel: profilesByModel)
+                            if !partition.folded.isEmpty {
+                                ModelPickerFoldRow(
+                                    count: partition.folded.count, expanded: $olderExpanded)
+                                if olderExpanded {
+                                    modelList(
+                                        partition.folded, profilesByModel: profilesByModel,
+                                        folded: true)
+                                }
+                            }
                             if let note {
                                 Text(note)
                                     .font(.paseo(.footnote))
@@ -104,13 +122,31 @@ struct ModelPickerList: View {
             .scrollDismissesKeyboard(.immediately)
             ModelPickerSearchField(text: $query)
         }
+        .onAppear { expandFoldIfSelected() }
+        .onChange(of: selectedId) { _, _ in expandFoldIfSelected() }
+        .onChange(of: models) { _, _ in expandFoldIfSelected() }
+        .onChange(of: olderExpanded) { _, expanded in
+            userCollapsedOlderModels = !expanded
+        }
+    }
+
+    /// Open the fold when the current model is a previous release, so the checkmark is on screen
+    /// when the picker appears. Never closes a fold the user opened, and never reopens one the
+    /// user closed after a catalogue refresh.
+    private func expandFoldIfSelected() {
+        guard !userCollapsedOlderModels,
+            ModelPickerFold.selectedIsFolded(models, selectedId: selectedId)
+        else { return }
+        olderExpanded = true
     }
 
     private func modelList(
-        _ rows: [AgentModelDefinition], profilesByModel: [String: [AgentProfile]]
+        _ rows: [AgentModelDefinition], profilesByModel: [String: [AgentProfile]],
+        folded: Bool = false
     ) -> some View {
         ModelPickerModelList(
-            models: rows, selectedId: selectedId, profilesByModel: profilesByModel, catalog: catalog,
+            models: rows, selectedId: selectedId, folded: folded,
+            profilesByModel: profilesByModel, catalog: catalog,
             onPick: onPick, onCreateProfile: onCreateProfileFromModel,
             onEditProfile: onEditProfileFromModel, onEditProfiles: onEditProfiles)
     }

@@ -115,12 +115,22 @@ enum Palette {
     /// Cards: #FFFFFF in light, #1A1A19 in dark (OCU §12.4).
     static let panel = Color(uiColor: UIColor { tint($0).panel })
     /// A lifted gray composer card, #20201F in dark (OCU §12.4).
-    static let composer = Color(uiColor: UIColor { tint($0).composer })
-    static let composerBorder = Color(
-        uiColor: UIColor {
-            $0.userInterfaceStyle == .dark
-                ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0.79, alpha: 1)
-        })
+    static let composerColor = UIColor { tint($0).composer }
+    static let composer = Color(uiColor: composerColor)
+    /// The card's resting hairline: 10 % white in dark, a light gray in light.
+    static let composerBorderColor = UIColor {
+        $0.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0.79, alpha: 1)
+    }
+    static let composerBorder = Color(uiColor: composerBorderColor)
+    /// The focused card's hairline: a neutral step up from `composerBorder`, never the accent
+    /// (upstream 0d215ecf29's `surface4`). Opaque so it reads the same over every card fill.
+    static let composerBorderFocusedColor = UIColor { traits in
+        if traits[PureBlackTrait.self] { return UIColor(white: 0.40, alpha: 1) }
+        return traits.userInterfaceStyle == .dark
+            ? UIColor(white: 0.42, alpha: 1) : UIColor(white: 0.58, alpha: 1)
+    }
+    static let composerBorderFocused = Color(uiColor: composerBorderFocusedColor)
     /// The composer's lift in light: black at 6 % (E1 §4). In dark the card is lighter than the
     /// canvas already, and a black shadow under it would just muddy the edge.
     static let composerShadow = Color(
@@ -145,7 +155,7 @@ enum Palette {
     /// The accent fill: the send button and live voice. Claude is the clay in both themes;
     /// Paseo is upstream's `#20744A`, one step lighter in dark so it keeps contrast on #151515.
     /// Brand marks keep `orange`.
-    static let accent = Color(uiColor: UIColor { traits in
+    static let accentColor = UIColor { traits in
         switch traits[AccentTrait.self] {
         case .claude:
             return UIColor(red: 217 / 255, green: 119 / 255, blue: 87 / 255, alpha: 1)
@@ -154,7 +164,8 @@ enum Palette {
                 ? UIColor(red: 46 / 255, green: 138 / 255, blue: 92 / 255, alpha: 1)
                 : UIColor(red: 32 / 255, green: 116 / 255, blue: 74 / 255, alpha: 1)
         }
-    })
+    }
+    static let accent = Color(uiColor: accentColor)
 
     /// Accent-coloured glyphs and text. Paseo's dark value is upstream's `accentBright`.
     static let accentInk = Color(uiColor: UIColor { traits in
@@ -185,7 +196,8 @@ enum Palette {
     // MARK: DSH tokens
 
     /// The ink the whole app paints text with: #0B0B0B light / #F0EFEC dark (OCU §12.1).
-    static let ink = Color(uiColor: UIColor { tint($0).ink })
+    static let inkColor = UIColor { tint($0).ink }
+    static let ink = Color(uiColor: inkColor)
     /// The prose link colour, the accent blue: #184F95 light / #6DA7EC dark (OCU §12.2).
     static let proseLink = Color(
         uiColor: UIColor {

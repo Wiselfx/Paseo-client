@@ -25,6 +25,16 @@ final class ComposerUITextView: UITextView {
     /// whether the arrow recalls — empty composer, unedited recalled text, caret on the
     /// message's first/last line — and returns the text to show; nil leaves the key to the caret.
     var onRecallKeyPress: ((ComposerRecall.KeyPress) -> String?)?
+    /// Whether the composer can send right now: non-empty text or a finished attachment and no
+    /// upload in flight. Plain Return is only registered while it is true, so an empty composer
+    /// keeps Return's normal caret behaviour.
+    var canSubmit = false
+    /// Set by the voice branch when the dictation overlay owns Enter (upstream
+    /// `isPlainReturnClaimed`). False everywhere today; a claimed Return inserts a newline.
+    var isPlainReturnClaimed = false
+    /// A hardware Return press while the composer can send (upstream 5140065373's submit
+    /// command). ComposerView routes it through the primary button's send path.
+    var onHardwareSubmit: (() -> Void)?
     /// While true, the card's corner expand control is drawn over the field, so the text column
     /// stops short of it (H3 §2).
     var reservesCornerControl = false {
@@ -216,6 +226,12 @@ final class ComposerUITextView: UITextView {
     /// `message-input` focus scope. `wantsPriorityOverSystemBehavior` claims ⇧⇥ before the system
     /// moves focus with it.
     ///
+    /// Plain Return sends too (upstream 5140065373). It is registered on **every** iOS device, not
+    /// only the iPad idiom: a `UIKeyCommand` runs only for a physical key press, so the on-screen
+    /// keyboard's Return still inserts a newline, and Shift+Return does too because the command
+    /// matches an empty modifier set. It is absent mid-composition and while the dictation overlay
+    /// claims Enter (`isPlainReturnClaimed`), and it is only registered when the composer can send.
+    ///
     /// Upstream also marks these three `repeat: false`. A `UIKeyCommand` has no per-command
     /// autorepeat switch, so a held key still repeats here; each repeat is one more cycle.
     /// The IME guard is in each action: a claimed shortcut must not fire mid-composition.
@@ -230,6 +246,11 @@ final class ComposerUITextView: UITextView {
         commands.append(priorityCommand(
             "Cycle agent mode", #selector(cycleModeCommand), input: "\t",
             modifierFlags: .shift))
+        if markedTextRange == nil, !isPlainReturnClaimed, canSubmit {
+            commands.append(priorityCommand(
+                "Send message", #selector(hardwareSubmitCommand), input: "\r",
+                modifierFlags: []))
+        }
         return commands
     }
 
@@ -258,6 +279,11 @@ final class ComposerUITextView: UITextView {
     @objc private func cycleModeCommand() {
         guard markedTextRange == nil else { return }
         onCycleMode?()
+    }
+
+    @objc private func hardwareSubmitCommand() {
+        guard markedTextRange == nil, !isPlainReturnClaimed, canSubmit else { return }
+        onHardwareSubmit?()
     }
 
     /// A hardware Up/Down first offers the press to history recall (CP21, upstream

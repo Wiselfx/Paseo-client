@@ -34,6 +34,17 @@ public struct ProviderThinkingOption: Sendable, Hashable, Decodable, Identifiabl
     public var description: String?
     public var isDefault: Bool?
     public var metadata: JSONValue?
+
+    public init(
+        id: String, label: String, description: String? = nil, isDefault: Bool? = nil,
+        metadata: JSONValue? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.description = description
+        self.isDefault = isDefault
+        self.metadata = metadata
+    }
 }
 
 // Source: messages.ts `AgentModelDefinitionSchema`
@@ -47,6 +58,9 @@ public struct AgentModelDefinition: Sendable, Hashable, Decodable, Identifiable 
     public var aliases: [String]?
     public var isSelectable: Bool?
     public var isDefault: Bool?
+    /// A previous-release model the host marks so pickers can fold it behind the current ones.
+    /// Absent on daemons before 0.18.x (the default model is never legacy).
+    public var legacy: Bool?
     public var contextWindowMaxTokens: Double?
     public var thinkingOptions: [ProviderThinkingOption]?
     public var defaultThinkingOptionId: String?

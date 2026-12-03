@@ -8,6 +8,9 @@ import SwiftUI
 struct ModelPickerModelList: View {
     let models: [AgentModelDefinition]
     let selectedId: String?
+    /// True only for the rows drawn under the "Older models" disclosure, so a flat all-legacy
+    /// catalogue shows no "Older" tags.
+    let folded: Bool
     /// Profiles grouped by `profileKey(provider:model:)`, computed once by the caller, so a row
     /// reads its own list instead of filtering the whole catalogue.
     let profilesByModel: [String: [AgentProfile]]
@@ -31,6 +34,7 @@ struct ModelPickerModelList: View {
                     ModelPickerModelRow(
                         model: model,
                         selected: selectedId == model.id,
+                        folded: folded,
                         profiled: profilesByModel[
                             Self.profileKey(provider: model.provider, model: model.id)] ?? [],
                         catalog: catalog,

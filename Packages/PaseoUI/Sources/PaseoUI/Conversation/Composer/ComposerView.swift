@@ -373,12 +373,14 @@ struct ComposerView: View {
                 .first(where: { $0.id == thinkingId })?.label
         }
         guard let store, let agent = store.agent,
-            let model = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId,
-            let modelId = agent.model
+            let resolvedId = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId,
+            let modelId = agent.model, let catalog = controller?.session.agentControl
         else { return nil }
-        return controller?.session.agentControl
-            .thinkingOptions(forProvider: agent.provider, modelId: modelId)
-            .first(where: { $0.id == model })?.label
+        // The agent runs on its level even when the model's list leaves it out (upstream
+        // 08298dcc10). Appending it makes the composer name it instead of showing nothing.
+        let options = catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId)
+        return ThinkingOptionResolution.thinkingOptions(options, including: resolvedId)
+            .first(where: { $0.id == resolvedId })?.label
     }
 
     /// The provider's fast-mode toggle, matched by the upstream id `"fast_mode"`
@@ -485,7 +487,9 @@ struct ComposerView: View {
                 if composerExpanded { composerControlRow }
             }
         }
-        .composerCardChrome(expanded: composerExpanded)
+        // One card for the live conversation and the draft. It never renders read-only or
+        // disabled, so the focus binding is the whole rule: focused shows the neutral step.
+        .composerCardChrome(expanded: composerExpanded, focused: focused)
         // Zero-size: it only observes the text, remote and tray and drives the auto-attach pass.
         .background(alignment: .topLeading) {
             ForgeAutoAttachHost(
@@ -684,7 +688,12 @@ struct ComposerView: View {
                 return recall.handleKeyPress(press) {
                     ComposerRecall.sentMessages(in: store.timeline.rows)
                 }
-            }
+            },
+            // Hardware Return on every iOS device (upstream 5140065373). The field only registers
+            // the command when it can send; `tapSend()` is the primary button's path, so a running
+            // turn still honours DefaultSendBehavior (steer, queue or interrupt).
+            canSubmit: canSend,
+            onHardwareSubmit: { tapSend() }
         ) { images in
             attachPastedImages(images)
         }
@@ -1392,7 +1401,12 @@ struct ComposerView: View {
             let catalog = controller?.session.agentControl, let modelId = agent.model
         else { return }
         let current = agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
-        let ids = catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId).map(\.id)
+        // Include the resolved level even when the model's list omits it, so the chord cycles
+        // from where the agent actually is (upstream 08298dcc10).
+        let options = ThinkingOptionResolution.thinkingOptions(
+            catalog.thinkingOptions(forProvider: agent.provider, modelId: modelId),
+            including: current)
+        let ids = options.map(\.id)
         guard let next = Self.nextChoice(ids, current: current) else { return }
         Task { await store.setThinking(next) }
     }

@@ -35,6 +35,13 @@ struct ComposerTextView: UIViewRepresentable {
     var onCycleMode: () -> Void = {}
     /// Up/Down recall of sent messages (CP21), answered by the composer with the text to show.
     var onRecallKeyPress: ((ComposerRecall.KeyPress) -> String?)? = nil
+    /// Whether the composer can send right now; plain Return is only registered when it can.
+    var canSubmit: Bool = false
+    /// True while the dictation overlay owns Enter (upstream `isPlainReturnClaimed`). Defaults to
+    /// false; the voice branch sets it when it takes the key.
+    var isPlainReturnClaimed: Bool = false
+    /// A hardware Return press while the composer can send.
+    var onHardwareSubmit: (() -> Void)? = nil
     /// Images pasted into the field, in pasteboard order.
     let onPasteImages: ([Data]) -> Void
 
@@ -53,6 +60,9 @@ struct ComposerTextView: UIViewRepresentable {
         view.onCycleEffort = onCycleEffort
         view.onCycleMode = onCycleMode
         view.onRecallKeyPress = onRecallKeyPress
+        view.canSubmit = canSubmit
+        view.isPlainReturnClaimed = isPlainReturnClaimed
+        view.onHardwareSubmit = onHardwareSubmit
         view.onTallChanged = { tall in context.coordinator.stageTall(tall) }
         return view
     }
@@ -65,6 +75,9 @@ struct ComposerTextView: UIViewRepresentable {
         uiView.onCycleEffort = onCycleEffort
         uiView.onCycleMode = onCycleMode
         uiView.onRecallKeyPress = onRecallKeyPress
+        uiView.canSubmit = canSubmit
+        uiView.isPlainReturnClaimed = isPlainReturnClaimed
+        uiView.onHardwareSubmit = onHardwareSubmit
         uiView.lineLimit = lineLimit
         uiView.onTallChanged = { tall in context.coordinator.stageTall(tall) }
         uiView.isTall = expandVisible
