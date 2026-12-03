@@ -27,6 +27,9 @@ struct RichRemoteImage: View {
     /// The parsed link, once. `MediaPipeline.target(for:)` trims and parses (with a
     /// percent-encoding fallback), and a `data:` URL can be megabytes: body must not repeat it.
     private let target: URL?
+    /// A compact identity for this card. A `data:` URL can be megabytes, and the key, the zoom
+    /// source and the viewer id used to interpolate the whole string on every body pass.
+    private let identity: String
 
     @State private var image: UIImage?
     /// Known before the pixels: from the cache, or from the image once it lands.
@@ -59,6 +62,7 @@ struct RichRemoteImage: View {
         self.alt = alt
         let target = MediaPipeline.target(for: urlString)
         self.target = target
+        self.identity = RichDigest.hexadecimal(urlString)
         // First frame: whatever the session already knows about this URL. A cache read is
         // O(1), so the row has no "empty" frame to flash when it scrolls back.
         let seed = Self.seed(for: urlString, target: target)
@@ -129,7 +133,7 @@ struct RichRemoteImage: View {
     /// Nothing here runs per scroll frame.
     private var loadKey: String {
         let bucket = MediaSizing.pixelWidth(points: width, scale: displayScale)
-        return "\(urlString)|\(bucket)|\(retryToken)|\(policy == .cacheOnly)"
+        return "\(identity)|\(bucket)|\(retryToken)|\(policy == .cacheOnly)"
     }
 
     var body: some View {
@@ -219,12 +223,12 @@ struct RichRemoteImage: View {
     }
 
     /// The zoom-transition source, stable per card: the thumbnail the viewer returns to.
-    private var viewerSourceID: String { "image:\(urlString)" }
+    private var viewerSourceID: String { "image:\(identity)" }
 
     /// One viewer page: the pixels on screen now, the full fetch behind them (G3 §4.6).
     private var viewerItem: MediaViewerItem {
         MediaViewerItem(
-            id: urlString,
+            id: identity,
             thumbnail: image,
             fullSource: target.map(MediaSource.remote),
             fileName: fileName,

@@ -36,6 +36,8 @@ enum RichLinkMetadataCache {
 
     /// A fetch that failed: a remount does not retry it this session.
     static func noteMiss(for url: URL) {
+        // Bounded, like the hero cache: past the cap an old failure is retried once.
+        if misses.count >= 256 { misses.removeAll(keepingCapacity: true) }
         misses.insert(url)
     }
 

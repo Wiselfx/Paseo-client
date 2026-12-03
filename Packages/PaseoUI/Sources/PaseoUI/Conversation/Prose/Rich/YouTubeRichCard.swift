@@ -160,12 +160,19 @@ struct YouTubeRichCard: View {
 
     /// Claim the slot before the player exists: a full pool keeps the still (and the menu's
     /// Open in YouTube) instead of starting a web view that would compete for the budget.
+    /// Start playback one run loop later, so the press state and the still paint before the
+    /// WKWebView initializes.
     private func play() {
         guard !isPlaying else { return }
         guard WebViewSlotPool.shared.claim() else { return }
         playerSlot = true
         playerReady = false
-        playback.play(reference.id)
+        let id = reference.id
+        Task { @MainActor in
+            await Task.yield()
+            guard playerSlot else { return }
+            playback.play(id)
+        }
     }
 
     private func stopPlayback() {

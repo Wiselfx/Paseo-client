@@ -13,7 +13,7 @@ import WebKit
 /// lays the hero box out instead of flashing the text row for one frame.
 @MainActor
 enum RichLinkHeroCache {
-    nonisolated(unsafe) private static let images: NSCache<NSString, UIImage> = {
+    private static let images: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 32
         return cache
@@ -31,6 +31,9 @@ enum RichLinkHeroCache {
     }
 
     static func noteMiss(for key: String) {
+        // Bounded: a long session of dead links must not grow forever. Clearing past the cap
+        // only means an old failure is retried once, which is honest.
+        if misses.count >= 256 { misses.removeAll(keepingCapacity: true) }
         misses.insert(key)
     }
 

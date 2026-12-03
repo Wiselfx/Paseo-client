@@ -46,6 +46,9 @@ struct ArtifactPage: View {
     /// The compiled offline rules for chat documents; file previews skip them and keep
     /// the Files panel's CDN access.
     @State private var contentRules: WKContentRuleList?
+    /// The rule-list compile finished, successfully or not: a failure must say so instead of
+    /// spinning forever.
+    @State private var rulesSettled = false
 
     private var dark: Bool { colorScheme == .dark }
 
@@ -89,8 +92,9 @@ struct ArtifactPage: View {
             if previewFiles == nil {
                 contentRules = await OfflineContentRules.list()
             }
+            rulesSettled = true
         }
-        .task(id: "\(dark)|\(reloadToken)") { rebuildDocument() }
+        .task(id: "\(document.id)|\(dark)|\(reloadToken)") { rebuildDocument() }
         .onAppear { claimSlot() }
         .onDisappear { releaseSlot() }
         .sheet(item: $sheet) { sheet in
@@ -190,10 +194,30 @@ struct ArtifactPage: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel(title)
+        } else if rulesSettled, previewFiles == nil, contentRules == nil {
+            // The rule list could not compile: a chat document must never load unprotected,
+            // so say why instead of leaving the spinner up forever.
+            failureStage
         } else {
             ProgressView().controlSize(.small).tint(Palette.secondaryInk)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var failureStage: some View {
+        VStack(spacing: Space.sm) {
+            Text("Couldn't open this page")
+                .font(.paseo(.callout, weight: .medium))
+                .foregroundStyle(Palette.ink)
+            Text("The offline content rules could not be loaded, and a chat page never loads without them.")
+                .font(.paseo(.caption))
+                .foregroundStyle(Palette.secondaryInk)
+                .multilineTextAlignment(.center)
+            Button("Close", action: onClose)
+                .buttonStyle(.paseoSecondary)
+        }
+        .padding(Space.lg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The exported `.html`: the live document in the current scheme, written off main.
