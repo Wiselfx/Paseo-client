@@ -60,7 +60,7 @@ public final class SoundCuePlayer {
         let (engine, node) = attachEngineIfNeeded()
         await configureSessionIfNeeded()
         node.volume = SoundCueLevel.current().gain * Self.headroom
-        node.scheduleBuffer(buffer)
+        node.scheduleBuffer(buffer, completionHandler: nil)
         if !engine.isRunning {
             try? engine.start()
         }
