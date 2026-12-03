@@ -4,10 +4,11 @@ import XCTest
 /// already-running xctest process, so dyld, AppModel and the first UIKit frame are outside it.
 /// These tests launch the real app with XCUITest.
 ///
-/// The first test uses Apple's `XCTApplicationLaunchMetric`; the second measures launch to the
-/// first interactive screen (welcome or composer) with `XCTClockMetric`. Both run offline: CI has
-/// no daemon and the app shows its welcome screen. Run with `app-launch-perf.yml`; XCTest prints
-/// the measured values, and the workflow also keeps the xcresult.
+/// Three views of the same event: Apple's `XCTApplicationLaunchMetric` (values in xcresult), a
+/// clock around the `launch()` call (printed; includes the automation handshake), and launch to
+/// the first interactive screen (printed). All run offline: CI has no daemon and the app shows its
+/// welcome screen. Run with `app-launch-perf.yml`; XCTest prints the clock values, and the workflow
+/// also extracts the structured metrics and keeps the xcresult.
 @MainActor
 final class PerfLaunchTests: XCTestCase {
     private let app = XCUIApplication()

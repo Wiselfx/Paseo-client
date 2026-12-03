@@ -133,7 +133,7 @@ def main():
             worse = 0.0
             if before[metric] > 0:
                 worse = (after[metric] - before[metric]) / before[metric] * 100
-            is_noise = noise > 0 and worse <= noise
+            is_noise = noise > 0 and 0 < worse <= noise
             print(
                 f"{name[:44]:44} {metric:14} {display_before:8.2f} {display_after:8.2f} "
                 f"{change(display_before, display_after):>9} {noise:6.1f}%"
