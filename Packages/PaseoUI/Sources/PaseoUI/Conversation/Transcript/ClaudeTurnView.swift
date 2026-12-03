@@ -143,7 +143,6 @@ struct ClaudeTurnView: View {
         let _ = PaseoPerf.body("TurnView")
         let _ = PaseoPerf.why(Self.self)
         fullTurn
-            .paseoFeedback(.selection, trigger: userExpanded) { _, new in new != nil }
     }
 
     private var fullTurn: some View {
@@ -241,7 +240,7 @@ struct ClaudeTurnView: View {
                     }
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoRow)
                 .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
                 .accessibilityHint(
                     isExpanded ? "Collapses the work in this turn" : "Shows the work in this turn")
@@ -270,14 +269,14 @@ struct ClaudeTurnView: View {
                         Label(message, systemImage: "exclamationmark.triangle.fill")
                             .font(.paseo(.callout))
                             .foregroundStyle(Palette.failureInk)
-                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     ClaudeChevron(expanded: isExpanded)
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoRow)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(
                 isExpanded ? "Collapses the work in this turn" : "Shows the work in this turn")

@@ -21,7 +21,7 @@ struct TurnMetricsButton: View {
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .accessibilityLabel("Turn stats")
         .accessibilityHint("Shows this turn's provider stats")
         .sheet(isPresented: $showsDetails) {

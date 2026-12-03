@@ -18,8 +18,6 @@ struct WorkThoughtSection: View {
 
     @State private var userOpen: Bool?
     @State private var liveSince = Date.now
-    /// Counts the reader's taps so the haptic plays for them and not for a find opening the section.
-    @State private var toggleCount = 0
     @AppStorage("paseo.reasoning.alwaysExpand") private var alwaysExpand = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -47,19 +45,17 @@ struct WorkThoughtSection: View {
             // The folded line stands for every thought, so find and the outline land on it.
             .rowAnchors(rows.map(\.seqEnd))
             if isOpen {
-                WorkThoughtText(text: Self.joined(rows))
+                WorkThoughtText(text: Self.joined(rows), streaming: isLive)
                     .padding(.leading, WorkTimelineMetrics.gutter)
                     .padding(.bottom, 10)
                     .transition(.opacity)
             }
         }
         .background { FindWash(highlighted: highlighted, bleed: 4) }
-        .paseoFeedback(.selection, trigger: toggleCount)
         .onChange(of: findTarget, initial: true) { _, target in reveal(target) }
     }
 
     private func toggle() {
-        toggleCount += 1
         withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
             userOpen = !isOpen
         }
