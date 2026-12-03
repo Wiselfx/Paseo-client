@@ -25,6 +25,32 @@ struct ScheduleEditorIsolationTests {
             defaultCwd: "/repo", defaultProviderId: "mock")
     }
 
+    private func makeStored(cadence: ScheduleCadence) -> StoredSchedule {
+        let config = ScheduleNewAgentConfig(provider: "mock", cwd: "/repo")
+        let summary = ScheduleSummary(
+            id: "s1", prompt: "Run it", cadence: cadence, target: .newAgent(config),
+            status: .active, createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z")
+        return StoredSchedule(summary: summary)
+    }
+
+    @Test func storedIntervalScheduleCanSave() {
+        // `.every` has no editable cron, so the empty cron field must not block Save; otherwise a
+        // stored interval schedule could never be renamed.
+        let stored = makeStored(cadence: .every(everyMs: 3_600_000))
+        var fields = makeFields(for: stored)
+        fields.name = "Renamed"
+        #expect(fields.cron.isEmpty)
+        #expect(fields.canSave(isHeartbeat: false, hasReadOnlyCadence: true))
+    }
+
+    @Test func cronScheduleStillNeedsAValidExpression() {
+        var fields = makeFields(for: makeStored(cadence: .cron(expression: "0 9 * * *", timezone: nil)))
+        #expect(!fields.cronIsInvalid)
+        fields.cron = "nonsense"
+        #expect(!fields.canSave(isHeartbeat: false, hasReadOnlyCadence: false))
+    }
+
     @Test func newScheduleDefaultsToProjectDirectory() {
         #expect(makeFields(for: nil).isolation == .local)
     }

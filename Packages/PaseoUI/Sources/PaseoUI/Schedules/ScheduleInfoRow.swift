@@ -16,6 +16,9 @@ struct ScheduleInfoRow: View {
     var body: some View {
         ListRow(title: title, subtitle: detail, accessory: ListRow.Accessory.value(value))
             .panelRow()
+            // A read-only row has no action to get the combined accessibility element, so each
+            // detail line would otherwise read as two or three fragments.
+            .accessibilityElement(children: .combine)
     }
 }
 #endif

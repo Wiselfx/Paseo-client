@@ -10,6 +10,7 @@ struct ScheduleHero: View {
     let state: ScheduleState?
 
     @Environment(\.timeZone) private var timeZone
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Each cadence read runs the next-occurrence calendar math, so it happens once per body.
@@ -27,6 +28,7 @@ struct ScheduleHero: View {
                 .font(.paseo(.title, weight: .semibold))
                 .foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
+                .lineLimit(3)
                 .frame(maxWidth: .infinity)
             Text(cadenceWords)
                 .font(.paseo(.callout))
@@ -35,15 +37,21 @@ struct ScheduleHero: View {
             if let rawExpression {
                 Text(rawExpression)
                     .font(.paseo(.codeSmall))
-                    .foregroundStyle(Palette.captionInk)
+                    .foregroundStyle(Palette.secondaryInk)
                     .multilineTextAlignment(.center)
             }
             if let state, state != .active {
-                ScheduleStatePill(state: state)
+                StatePill(state.label, tone: state.tone)
+                    .contentTransition(.opacity)
+                    .animation(Motion.swap.resolved(reduceMotion: reduceMotion), value: state)
             } else {
-                Text(scheduleNextRun(summary.nextRunAt))
-                    .font(.paseo(.caption))
-                    .foregroundStyle(Palette.captionInk)
+                // The relative wording has to tick on its own; the detail page does not poll while
+                // no run is in flight.
+                TimelineView(.everyMinute) { _ in
+                    Text(scheduleNextRun(summary.nextRunAt))
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.secondaryInk)
+                }
             }
         }
         .frame(maxWidth: .infinity)

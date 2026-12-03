@@ -2,15 +2,17 @@
 import PaseoStore
 import SwiftUI
 
-/// The schedule editor, pushed from the list or the detail page. Unsaved edits block the swipe
-/// down and ask "Discard changes?" on back (PLAN §RI 11); the keyboard has a Done button for
-/// the number pad and the prompt editor.
+/// The schedule editor, presented as a sheet from the list or the detail page. `SheetScaffold`
+/// owns the title, Close and Save; `.sheetDirty` blocks the swipe-down and makes Close ask
+/// "Discard changes?" when something changed, so an unsaved draft is never lost. The keyboard has
+/// a Done button for the number pad and the prompt editor.
 struct ScheduleEditorPage: View {
     let session: HostSession
     let seed: ClaudeSchedulesView.EditorSeed
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.toast) private var toast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The picker this editor pushes; nil shows the form.
     enum Picker: Hashable {
@@ -19,7 +21,6 @@ struct ScheduleEditorPage: View {
 
     @State private var picker: Picker?
     @State private var isSaving = false
-    @State private var asksDiscard = false
 
     /// The editable values, and what they were when the page opened. Both are `@State`, so a
     /// re-init of the page (the stores may have loaded since) never moves the baseline.
@@ -84,165 +85,144 @@ struct ScheduleEditorPage: View {
     }
 
     var body: some View {
-        PageList {
-            Section {
-                TextField("Optional", text: $fields.name)
-                    .font(.paseo(.callout))
-                    .textInputAutocapitalization(.sentences)
-                    .padding(.horizontal, Space.lg)
-                    .frame(minHeight: 44)
-                    .panelRow()
-                    .accessibilityIdentifier("schedule.name")
-            } header: {
-                Text("Name")
+        SheetScaffold(
+            seed.title,
+            detents: .large,
+            confirm: SheetConfirm(
+                "Save", isEnabled: canSave, isWorking: isSaving,
+                identifier: "schedule.save"
+            ) {
+                save()
             }
-            Section {
-                SchedulePromptField(prompt: $fields.prompt, isFocused: $promptFocused)
-                    .panelRow()
-            } header: {
-                Text("Prompt")
-            }
-            Section {
-                ScheduleCadenceSection(
-                    cron: $fields.cron, timezone: $fields.timezone, usePreset: $usePreset,
-                    readOnlyCadence: readOnlyCadence, cronIsInvalid: fields.cronIsInvalid)
-            } header: {
-                Text("Cadence")
-            }
-            Section {
-                TextField("Unlimited", text: $fields.maxRunsText)
-                    .keyboardType(.numberPad)
-                    .focused($maxRunsFocused)
-                    .font(.paseo(.callout))
-                    .padding(.horizontal, Space.lg)
-                    .frame(minHeight: 44)
-                    .panelRow()
-                    .accessibilityIdentifier("schedule.maxRuns")
-            } header: {
-                Text("Max runs")
-            }
-            if isHeartbeat {
-                Section {
-                    Text("This schedule prompts an existing agent every run.")
-                        .font(.paseo(.caption))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .padding(.horizontal, Space.lg)
-                        .panelRow(Palette.background)
-                }
-            } else {
-                Section {
-                    ScheduleWorkspaceRows(workspaces: workspaces, cwd: $fields.cwd)
-                } header: {
-                    Text("Target workspace")
-                }
-                Section {
-                    ScheduleAgentRows(
-                        providerValue: providerValue, modelValue: modelValue,
-                        modeValue: modeValue, thinkingValue: thinkingValue, picker: $picker)
-                } header: {
-                    Text("Agent")
-                }
-                if canUseWorktreeIsolation, !fields.cwd.isEmpty {
-                    Section {
-                        ScheduleIsolationRows(isolation: $fields.isolation)
-                    } header: {
-                        Text("Isolation")
-                    }
-                }
-                if supportsWorkspaceOptions, !fields.cwd.isEmpty {
-                    Section {
-                        archiveOnFinishRow
-                    } header: {
-                        Text("Run")
-                    }
-                }
-            }
-            if let actionError = schedules.actionError {
-                Section {
-                    InlineBanner(.failure, title: actionError)
-                        .panelRow(Palette.background)
-                }
-            }
-            Section {
-                saveButton
-                    .panelRow(Palette.background)
-            }
-        }
-        .inlinePageTitle(seed.title)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Back", systemImage: "chevron.left", action: attemptDismiss)
-            }
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") {
-                    promptFocused = false
-                    maxRunsFocused = false
-                }
-            }
-        }
-        .navigationDestination(item: $picker) { which in
-            pickerPage(which)
-        }
-        .sheetDirty(isDirty)
-        .confirmationDialog(
-            "Discard changes?", isPresented: $asksDiscard, titleVisibility: .visible
         ) {
-            Button("Discard changes", role: .destructive) { dismiss() }
-            Button("Keep editing", role: .cancel) {}
-        }
-        // The pickers offer what the schedule's target workspace can run, not whatever scope the
-        // composer loaded last. Upstream keys the snapshot by the form's cwd and re-applies it
-        // when the directory changes.
-        .task(id: fields.cwd) {
-            let scope = fields.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
-            if scope.isEmpty {
-                if catalog.phase == .idle { await catalog.loadCatalog(cwd: nil) }
-            } else if catalog.catalogScopeCwd != scope {
-                await catalog.loadCatalog(cwd: scope)
+            PageList {
+                Section {
+                    TextField("Name", text: $fields.name, prompt: Text("Optional"))
+                        .font(.paseo(.callout))
+                        .textInputAutocapitalization(.sentences)
+                        .padding(.horizontal, Space.lg)
+                        .frame(minHeight: 44)
+                        .panelRow()
+                        .accessibilityIdentifier("schedule.name")
+                } header: {
+                    Text("Name")
+                }
+                Section {
+                    SchedulePromptField(prompt: $fields.prompt, isFocused: $promptFocused)
+                        .panelRow()
+                } header: {
+                    Text("Prompt")
+                }
+                Section {
+                    ScheduleCadenceSection(
+                        cron: $fields.cron, timezone: $fields.timezone, usePreset: $usePreset,
+                        readOnlyCadence: readOnlyCadence, cronIsInvalid: fields.cronIsInvalid)
+                } header: {
+                    Text("Cadence")
+                }
+                Section {
+                    TextField("Max runs", text: $fields.maxRunsText, prompt: Text("Unlimited"))
+                        .keyboardType(.numberPad)
+                        .focused($maxRunsFocused)
+                        .font(.paseo(.callout))
+                        .padding(.horizontal, Space.lg)
+                        .frame(minHeight: 44)
+                        .panelRow()
+                        .accessibilityIdentifier("schedule.maxRuns")
+                } header: {
+                    Text("Max runs")
+                } footer: {
+                    if fields.maxRunsIsInvalid {
+                        Text("Use a whole number of 1 or more, or leave empty for unlimited.")
+                            .font(.paseo(.footnote))
+                            .foregroundStyle(Palette.failureInk)
+                    }
+                }
+                if isHeartbeat {
+                    Section {
+                        Text("This schedule prompts an existing agent every run.")
+                            .font(.paseo(.caption))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .padding(.horizontal, Space.lg)
+                            .panelRow(Palette.background)
+                    }
+                } else {
+                    Section {
+                        ScheduleWorkspaceRows(workspaces: workspaces, cwd: $fields.cwd)
+                    } header: {
+                        Text("Target workspace")
+                    }
+                    Section {
+                        ScheduleAgentRows(
+                            providerValue: providerValue, modelValue: modelValue,
+                            modeValue: modeValue, thinkingValue: thinkingValue, picker: $picker)
+                    } header: {
+                        Text("Agent")
+                    }
+                    if canUseWorktreeIsolation, !fields.cwd.isEmpty {
+                        Section {
+                            ScheduleIsolationRows(isolation: $fields.isolation)
+                        } header: {
+                            Text("Isolation")
+                        }
+                    }
+                    if supportsWorkspaceOptions, !fields.cwd.isEmpty {
+                        Section {
+                            Toggle(isOn: $fields.archiveOnFinish) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Archive on finish")
+                                        .font(.paseo(.body))
+                                        .foregroundStyle(Palette.ink)
+                                    Text("Archive this run's workspace when it finishes.")
+                                        .font(.paseo(.footnote))
+                                        .foregroundStyle(Palette.secondaryInk)
+                                }
+                            }
+                            .tint(Palette.toggleTint)
+                            .padding(.horizontal, Space.lg)
+                            .padding(.vertical, Space.md)
+                            .frame(minHeight: 44)
+                            .panelRow()
+                            .accessibilityIdentifier("schedule.archiveOnFinish")
+                        } header: {
+                            Text("Run")
+                        }
+                    }
+                }
+                if let actionError = schedules.actionError {
+                    Section {
+                        InlineBanner(.failure, title: actionError)
+                            .panelRow(Palette.background)
+                    }
+                }
+            }
+            .sheetDirty(isDirty)
+            .animation(
+                Motion.disclosure.resolved(reduceMotion: reduceMotion), value: fields.cwd.isEmpty)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        promptFocused = false
+                        maxRunsFocused = false
+                    }
+                }
+            }
+            .navigationDestination(item: $picker) { which in
+                pickerPage(which)
+            }
+            // The pickers offer what the schedule's target workspace can run, not whatever scope
+            // the composer loaded last. Upstream keys the snapshot by the form's cwd and re-applies
+            // it when the directory changes.
+            .task(id: fields.cwd) {
+                let scope = fields.cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+                if scope.isEmpty {
+                    if catalog.phase == .idle { await catalog.loadCatalog(cwd: nil) }
+                } else if catalog.catalogScopeCwd != scope {
+                    await catalog.loadCatalog(cwd: scope)
+                }
             }
         }
-    }
-
-    private var archiveOnFinishRow: some View {
-        HStack(spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Archive on finish")
-                    .font(.paseo(.body))
-                    .foregroundStyle(Palette.ink)
-                Text("Archive this run's workspace when it finishes.")
-                    .font(.paseo(.footnote))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Toggle("", isOn: $fields.archiveOnFinish)
-                .labelsHidden()
-                .tint(Palette.toggleTint)
-                .accessibilityLabel("Archive on finish")
-                .accessibilityHint("Archives this run's workspace when it finishes.")
-                .accessibilityIdentifier("schedule.archiveOnFinish")
-        }
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, Space.md)
-        .frame(minHeight: 44)
-        .panelRow()
-    }
-
-    private var saveButton: some View {
-        Button {
-            save()
-        } label: {
-            Text(
-                isSaving
-                    ? "Saving…" : (seed.stored == nil ? "Create schedule" : "Save changes"))
-        }
-        .buttonStyle(.paseoPrimary(isWorking: isSaving))
-        .disabled(!canSave || isSaving)
-        .frame(maxWidth: .infinity)
-        .accessibilityIdentifier("schedule.save")
     }
 
     // MARK: Picker
@@ -366,10 +346,6 @@ struct ScheduleEditorPage: View {
     private var isDirty: Bool { fields != baseline }
 
     // MARK: Save
-
-    private func attemptDismiss() {
-        if isDirty { asksDiscard = true } else { dismiss() }
-    }
 
     private func save() {
         isSaving = true

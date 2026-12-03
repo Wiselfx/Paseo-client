@@ -15,10 +15,12 @@ struct ClaudeSchedulesView: View {
     /// What the editor opens with: nothing (a new schedule), or a stored schedule to edit. A
     /// heartbeat (`agent` target) edits only name, prompt, cadence and max runs. `hostID` routes
     /// the save and the editor's catalog to the daemon that owns the schedule.
-    struct EditorSeed: Hashable {
+    struct EditorSeed: Hashable, Identifiable {
         var hostID: String
         var stored: StoredSchedule?
         var isHeartbeat: Bool
+
+        var id: String { "\(hostID):\(stored?.id ?? "new"):\(isHeartbeat)" }
 
         var title: String {
             guard stored != nil else { return "New schedule" }
@@ -28,11 +30,11 @@ struct ClaudeSchedulesView: View {
         var scheduleId: String? { stored?.id }
     }
 
-    /// A pushed page. The editor is pushed through `editorRequest` instead, because its triggers
-    /// are buttons (menu items, the toolbar), not rows.
+    /// A pushed page. The editor is presented as a sheet through `editorRequest` instead, because
+    /// its triggers are buttons (menu items, the toolbar), not rows, and the sheet owns the
+    /// unsaved-changes guard.
     enum Route: Hashable {
         case detail(hostID: String, scheduleId: String)
-        case editor(EditorSeed)
     }
 
     @State private var editorRequest: EditorSeed?
@@ -99,15 +101,14 @@ struct ClaudeSchedulesView: View {
                         case .detail(let hostID, let scheduleId):
                             if let host = hosts.first(where: { $0.id == hostID }) {
                                 ScheduleDetailPage(
-                                    session: host.session, scheduleId: scheduleId, hostID: hostID)
+                                    session: host.session, scheduleId: scheduleId, hostID: hostID,
+                                    onEdit: { editorRequest = $0 })
                             } else {
                                 missingHostState
                             }
-                        case .editor(let seed):
-                            editorPage(seed)
                         }
                     }
-                    .navigationDestination(item: $editorRequest) { seed in
+                    .sheet(item: $editorRequest) { seed in
                         editorPage(seed)
                     }
                     .toolbar {

@@ -18,6 +18,7 @@ struct ScheduleListRow: View {
     let onDelete: () -> Void
 
     @Environment(\.timeZone) private var timeZone
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // The cadence words run the next-occurrence calendar math, so they are read once per body.
@@ -32,11 +33,15 @@ struct ScheduleListRow: View {
         ) {
             HStack(spacing: 0) {
                 ListRow(title: title, subtitle: subtitle)
+                    .lineLimit(3)
                 VStack(alignment: .trailing, spacing: Space.xs) {
-                    ScheduleStatePill(state: state)
+                    StatePill(state.label, tone: state.tone)
+                        .contentTransition(.opacity)
+                        .animation(
+                            Motion.swap.resolved(reduceMotion: reduceMotion), value: state)
                     Text(caption)
                         .font(.paseo(.caption))
-                        .foregroundStyle(Palette.captionInk)
+                        .foregroundStyle(Palette.secondaryInk)
                 }
                 .padding(.trailing, Space.lg)
             }

@@ -64,7 +64,7 @@ struct ScheduleEditorFields: Equatable {
     var promptIsEmpty: Bool {
         prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    var cronIsInvalid: Bool { !ScheduleWords.isValid(cron: cron) }
+    var cronIsInvalid: Bool { !CronDescription.isValid(expression: cron) }
     /// The parsed max runs: nil when the field is empty (unlimited) or not a whole number.
     var maxRuns: Int? { Int(trimmedMaxRunsText) }
     var maxRunsIsInvalid: Bool {
@@ -82,8 +82,11 @@ struct ScheduleEditorFields: Equatable {
             return !promptIsEmpty && !maxRunsIsInvalid
                 && (hasReadOnlyCadence || !cronIsInvalid)
         }
-        return !promptIsEmpty && !cronIsInvalid && !maxRunsIsInvalid && !providerId.isEmpty
-            && !cwd.isEmpty
+        // A read-only cadence (`.every`, or any non-cron) has no cron text to validate, so the
+        // fields that remain editable are the only ones that can block Save. Without this a
+        // stored interval schedule could never be renamed or re-prompted.
+        return !promptIsEmpty && (hasReadOnlyCadence || !cronIsInvalid) && !maxRunsIsInvalid
+            && !providerId.isEmpty && !cwd.isEmpty
     }
 
     // MARK: Payloads
