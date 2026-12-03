@@ -39,7 +39,7 @@ struct ClaudeProse: View {
         // Claude iOS chats at a 17 pt serif body (V5); the markdown *file preview* keeps the
         // research document's 14 pt, because UX-SPEC §6 freezes those previews.
         let chat = bodySize >= Typography.chatBodySize
-        var theme = ClaudeMarkdownTheme(serifName: ProseFonts.serifName, bodySize: bodySize)
+        var theme = ClaudeMarkdownTheme(bodySize: bodySize)
         theme.foreground = Palette.ink
         theme.secondary = Palette.secondaryInk
         theme.link = Palette.proseLink
