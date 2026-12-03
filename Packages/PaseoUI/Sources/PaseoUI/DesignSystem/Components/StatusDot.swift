@@ -26,13 +26,40 @@ struct StatusDot: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSurfaceObscured) private var isSurfaceObscured
-    @State private var pulsing = false
+    /// Active-run time for the pulse. It holds while the surface is covered, so uncovering draws
+    /// the same opacity the dot last showed instead of restarting at the top of the pulse.
+    @State private var clock = IndicatorHoldClock()
 
     init(_ state: State) {
         self.state = state
     }
 
+    /// A 2.4 s cosine needs far less than display rate; 15 Hz halves the main-thread body work
+    /// of a sidebar with many running dots. The 8 pt mark moves at most ~0.057 opacity per step,
+    /// which is below a visible pulse step for a dot this small.
+    private static let pulseFrameInterval = 1.0 / 15.0
+
     var body: some View {
+        let _ = PaseoPerf.body("StatusDot")
+        let paused = !pulses || isSurfaceObscured || reduceMotion
+        Group {
+            if pulses, !paused {
+                TimelineView(.animation(minimumInterval: Self.pulseFrameInterval)) { context in
+                    mark.opacity(Self.pulseOpacity(elapsed: clock.elapsed(at: context.date)))
+                }
+            } else {
+                // Anything that does not pulse — a static dot, Reduce Motion, or a covered
+                // surface — draws a plain circle with no TimelineView behind it.
+                mark.opacity(opacity(at: .now))
+            }
+        }
+        .onChange(of: paused, initial: true) { _, paused in
+            clock.setRunning(!paused, at: .now)
+        }
+    }
+
+    /// The 8 pt mark. Kept as one small helper shared by the ticking and static branches.
+    private var mark: some View {
         Circle()
             .fill(fill)
             .frame(width: 8, height: 8)
@@ -41,13 +68,6 @@ struct StatusDot: View {
                     Circle().strokeBorder(Palette.captionInk, lineWidth: 1)
                 }
             }
-            .opacity(pulses ? (pulsing ? 1 : 0.35) : 1)
-            .animation(animation, value: pulsing)
-            .onChange(of: pulses, initial: true) { _, isPulsing in
-                // Turning on animates with `repeatForever`; turning off has a nil animation, so
-                // the dot snaps back to full opacity.
-                pulsing = isPulsing
-            }
             .accessibilityHidden(true)
     }
 
@@ -55,11 +75,18 @@ struct StatusDot: View {
     /// covered.
     private var pulses: Bool {
         guard case .running = state else { return false }
-        return !isSurfaceObscured && !reduceMotion
+        return !reduceMotion
     }
 
-    private var animation: Animation? {
-        pulses ? .easeInOut(duration: 1.2).repeatForever(autoreverses: true) : nil
+    /// Upstream's `easeInOut` loop: 1.2 s from full to 35% and 1.2 s back, derived from the held
+    /// clock rather than from an animation that restarts when visibility changes.
+    nonisolated static func pulseOpacity(elapsed: TimeInterval) -> Double {
+        0.675 + 0.325 * cos(2 * .pi * elapsed / 2.4)
+    }
+
+    private func opacity(at date: Date) -> Double {
+        guard case .running = state, !reduceMotion else { return 1 }
+        return Self.pulseOpacity(elapsed: clock.elapsed(at: date))
     }
 
     private var fill: Color {

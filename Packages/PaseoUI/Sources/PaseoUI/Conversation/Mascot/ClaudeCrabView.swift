@@ -16,7 +16,9 @@ struct ClaudeCrabView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// The animation playing right now; restarts the frame clock when it changes.
     @State private var current: CrabAnimation
-    @State private var startedAt = Date.now
+    /// Active-run time: it holds while the crab is covered, so it resumes from the held frame
+    /// instead of jumping to wall-clock phase when the panel appears.
+    @State private var clock = IndicatorHoldClock()
 
     init(animation: CrabAnimation, onBodyTap: (() -> Void)? = nil) {
         self.animation = animation
@@ -41,9 +43,14 @@ struct ClaudeCrabView: View {
                 TimelineView(
                     .animation(minimumInterval: CrabAnimation.frameSeconds, paused: paused)
                 ) { context in
-                    CrabFrame(animation: current, index: frameIndex(at: context.date))
+                    CrabFrame(
+                        animation: current,
+                        index: frameIndex(at: clock.elapsed(at: context.date)))
                 }
             }
+        }
+        .onChange(of: paused, initial: true) { _, paused in
+            clock.setRunning(!paused, at: .now)
         }
         .frame(width: CGFloat(CrabAnimation.gridWidth) * CrabAnimation.cellPoints,
                height: CGFloat(CrabAnimation.gridHeight) * CrabAnimation.cellPoints,
@@ -64,7 +71,10 @@ struct ClaudeCrabView: View {
         }
         .onChange(of: animation) { _, newValue in
             current = newValue
-            startedAt = Date.now
+            // A new animation starts at its first frame. The sweep and dot deliberately never
+            // reset their clocks; the crab's frames are a finite loop tied to one animation.
+            clock = IndicatorHoldClock()
+            clock.setRunning(!paused, at: .now)
         }
     }
 
@@ -72,8 +82,8 @@ struct ClaudeCrabView: View {
         reduceMotion || isSurfaceObscured || scenePhase != .active
     }
 
-    private func frameIndex(at date: Date) -> Int {
-        max(0, Int(date.timeIntervalSince(startedAt) / CrabAnimation.frameSeconds)) % current.sheet.frames
+    private func frameIndex(at elapsed: TimeInterval) -> Int {
+        max(0, Int(elapsed / CrabAnimation.frameSeconds)) % current.sheet.frames
     }
 }
 extension MascotState {

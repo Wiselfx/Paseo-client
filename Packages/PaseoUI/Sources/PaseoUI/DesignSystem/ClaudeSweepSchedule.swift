@@ -4,12 +4,22 @@ import SwiftUI
 /// The band's own clock: one entry per step while the band moves, one when it comes to rest, and
 /// the next cycle's start. Nothing ticks while the band rests (a third of the time), and nothing ticks
 /// at the display rate.
+///
+/// The entries are in the same time base as the phase the label draws (`IndicatorHoldClock`), not
+/// wall time. The origin is therefore derived from the clock: after a hold the band must not stall
+/// while the schedule sits in a wall-clock rest it has already left.
 struct ClaudeSweepSchedule: TimelineSchedule {
-    let start: Date
+    /// Wall date at which the band's active time is zero.
+    let origin: Date
     var paused = false
 
+    init(now: Date, elapsed: TimeInterval, paused: Bool) {
+        origin = now.addingTimeInterval(ClaudeMotion.sweepDelay - elapsed)
+        self.paused = paused
+    }
+
     func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
-        Entries(origin: start.addingTimeInterval(ClaudeMotion.sweepDelay), cursor: startDate, paused: paused)
+        Entries(origin: origin, cursor: startDate, paused: paused)
     }
 
     struct Entries: Sequence, IteratorProtocol {

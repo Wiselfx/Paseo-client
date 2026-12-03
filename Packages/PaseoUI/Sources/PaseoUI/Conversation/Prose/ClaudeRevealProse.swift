@@ -52,9 +52,11 @@ struct ClaudeRevealProse: View {
     /// After the turn ends the backlog keeps draining (`finishing`). The store keeps the full text.
     private func paintedSource(markdown: String, isLive: Bool, paced: TextRevealState?) -> String {
         if isLive, let paced {
-            return TextReveal.visibleText(paced, streaming: isStreaming)
+            // The turning point is `isLive`, not `isStreaming`: the backlog still draining
+            // after the turn can hold back a partly typed closing fence too.
+            return TextReveal.visibleText(paced, streaming: isLive)
         }
-        if isStreaming {
+        if isLive {
             return TextReveal.trimmedForStreaming(markdown)
         }
         return markdown
@@ -85,70 +87,114 @@ struct ClaudeRevealProse: View {
         }
     }
 
+    /// One rendered part of the message: a sealed head part, or the open tail. The key is where
+    /// the part starts (or `tail`), so settling keeps every part mounted: the head keys stay and
+    /// the tail is re-rendered as the final part instead of collapsing to one `whole` part.
+    private struct StreamPart {
+        let key: String
+        let refs: [PieceRef]
+        /// The part may still change: the tail, or the last head part while the turn is live.
+        let isOpen: Bool
+    }
+
+    private struct CachedPart {
+        let text: String
+        let baseOffset: Int
+        let openTail: Bool
+        let refs: [PieceRef]
+    }
+
     /// The last split, so a body that runs again for the same painted text does not split the
     /// whole message again (W1).
     private final class PieceMemo {
-        var source: String?
-        var home: String?
-        /// CH29: the split depends on whether the path pre-pass yields tokens to references.
-        var enablesReferences = false
-        var refs: [PieceRef] = []
-        /// The open piece's last parse while the turn streams (never stored in the shared cache).
-        var tailText: String?
-        var tailHome: String?
-        var tailReferences: InlineReferenceContext?
-        var tailDocument: MarkdownDocumentModel?
+        /// Splits and stabilizes the message exactly as the harness does.
+        var pipeline = StreamingProsePipeline()
+        /// The open piece's parses while the turn streams (never stored in the shared cache).
+        /// Keyed by text: the last head part and the tail are both open at once.
+        var openDocuments: [String: MarkdownDocumentModel] = [:]
+        var openHome: String?
+        var openReferences: InlineReferenceContext?
+        /// Rich pieces per part, keyed by the part's position. A sealed part's text never
+        /// changes, so its split is reused for the rest of the message.
+        var partCache: [String: CachedPart] = [:]
+        var partHome: String?
+        var partReferences: InlineReferenceContext?
     }
     @State private var memo = PieceMemo()
 
-    private func pieceRefs(_ source: String) -> [PieceRef] {
+    /// Split the streaming message, stabilize only its tail, and reuse each sealed part's rich
+    /// split. A message that never streamed is one part, exactly as it was before.
+    private func renderParts(_ source: String) -> [StreamPart] {
         let home = richActions?.homeDirectory
         let references = richActions?.inlineReferences
-        let enablesReferences = references?.enablesForgeReferences == true
-        if memo.source == source, memo.home == home,
-            memo.enablesReferences == enablesReferences
-        {
-            return memo.refs
+        if memo.partHome != home || memo.partReferences != references {
+            memo.partHome = home
+            memo.partReferences = references
+            memo.partCache.removeAll()
         }
-        let refs = computePieceRefs(source, home: home, references: references)
-        memo.source = source
-        memo.home = home
-        memo.enablesReferences = enablesReferences
-        memo.refs = refs
+
+        return memo.pipeline.parts(source, live: isLive).map { part in
+            // An open part's intermediate text is split but never stored in a shared cache; a
+            // sealed part is parsed once and kept.
+            let refs = partRefs(
+                part.text, key: part.key, baseOffset: part.baseOffset, openTail: part.isOpen,
+                transient: part.isOpen, home: home, references: references)
+            return StreamPart(key: part.key, refs: refs, isOpen: part.isOpen)
+        }
+    }
+
+    private func partRefs(
+        _ text: String, key: String, baseOffset: Int, openTail: Bool, transient: Bool,
+        home: String?, references: InlineReferenceContext?
+    ) -> [PieceRef] {
+        if let cached = memo.partCache[key], cached.text == text,
+            cached.baseOffset == baseOffset, cached.openTail == openTail
+        {
+            return cached.refs
+        }
+        let refs = computePieceRefs(
+            text, home: home, references: references, baseOffset: baseOffset, openTail: openTail,
+            transient: transient)
+        memo.partCache[key] = CachedPart(
+            text: text, baseOffset: baseOffset, openTail: openTail, refs: refs)
         return refs
     }
 
-    /// A settled piece is parsed once into the shared cache; the open piece of a running turn is
-    /// parsed for this view only, so its partial copies never evict settled messages.
+    /// A settled piece is parsed once into the shared cache; an open piece of a running turn is
+    /// parsed for this view only, so its partial copies never evict settled messages. Both the
+    /// last head part and the tail can be open at once, hence a text-keyed memo rather than one
+    /// slot that they would evict from each other.
     private func document(_ text: String, open: Bool) -> MarkdownDocumentModel {
         let home = richActions?.homeDirectory
         // CH29: forge shorthand and `/command` links resolve from the conversation's workspace
         // and command list. Read in the leaf body, like `home` (R-1).
         let references = richActions?.inlineReferences
         guard open else { return .cached(text, home: home, references: references) }
-        if memo.tailText == text, memo.tailHome == home,
-            memo.tailReferences == references, let document = memo.tailDocument
-        {
-            return document
+        if memo.openHome != home || memo.openReferences != references {
+            memo.openHome = home
+            memo.openReferences = references
+            memo.openDocuments.removeAll()
         }
+        if let cached = memo.openDocuments[text] { return cached }
+        // Only the open parts live here (two or three); the cap bounds an ever-growing tail's
+        // one-off documents without ever touching the shared cache.
+        if memo.openDocuments.count >= 8 { memo.openDocuments.removeAll() }
         let document = MarkdownDocumentModel.transient(
             text, home: home, references: references)
-        memo.tailText = text
-        memo.tailHome = home
-        memo.tailReferences = references
-        memo.tailDocument = document
+        memo.openDocuments[text] = document
         return document
     }
 
     private func computePieceRefs(
-        _ source: String, home: String?, references: InlineReferenceContext?
+        _ source: String, home: String?, references: InlineReferenceContext?,
+        baseOffset: Int, openTail: Bool, transient: Bool
     ) -> [PieceRef] {
         let raw = PaseoPerf.measure("rich.pieces") {
             RichPiecesCache.pieces(
-                source, home: home, references: references, transient: isLive)
+                source, home: home, references: references, transient: transient)
         }
         var refs: [PieceRef] = []
-        var offset = 0
+        var offset = baseOffset
         for (index, piece) in raw.enumerated() {
             let length: Int
             switch piece {
@@ -170,7 +216,7 @@ struct ClaudeRevealProse: View {
                     id: index, piece: piece, start: offset, length: length, isTailMarkdown: false,
                     text: text))
         }
-        if let last = refs.lastIndex(where: {
+        if openTail, let last = refs.lastIndex(where: {
             if case .markdown = $0.piece { true } else { false }
         }) {
             refs[last].isTailMarkdown = true
@@ -182,26 +228,30 @@ struct ClaudeRevealProse: View {
         let _ = PaseoPerf.body("RevealProse")
         let _ = PaseoPerf.why(Self.self)
         let source = paintedSource(markdown: markdown, isLive: isLive, paced: paced)
-        let refs = pieceRefs(source)
+        let parts = renderParts(source)
         VStack(alignment: .leading, spacing: theme.blockSpacing) {
-            ForEach(refs, id: \.stableIdentity) { ref in
-                switch ref.piece {
-                case .markdown:
-                    ClaudeMarkdownView(
-                        document: document(ref.text, open: isLive && ref.isTailMarkdown),
-                        theme: theme,
-                        // Only the open piece can be still arriving. A settled piece sees
-                        // `false` while the turn runs, so its code highlights as soon as its
-                        // fence is closed and the turn ending changes one piece, not all of
-                        // them (W1: `isStreaming` flipping made every piece unequal at once).
-                        imageContent: imageContent, isStreaming: isLive && ref.isTailMarkdown,
-                        onAction: onAction)
-                        .equatable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                case .block(let block, _):
-                    ClaudeRichBlockView(block: block)
-                case .file(let path, _):
-                    RichFileCard(path: path)
+            ForEach(parts, id: \.key) { part in
+                ForEach(part.refs, id: \.stableIdentity) { ref in
+                    switch ref.piece {
+                    case .markdown:
+                        ClaudeMarkdownView(
+                            document: document(
+                                ref.text, open: part.isOpen && ref.isTailMarkdown),
+                            theme: theme,
+                            // Only an open piece can be still arriving. A sealed piece sees
+                            // `false` while the turn runs, so its code highlights as soon as its
+                            // fence is closed and the turn ending changes one piece, not all of
+                            // them (W1: `isStreaming` flipping made every piece unequal at once).
+                            imageContent: imageContent,
+                            isStreaming: part.isOpen && ref.isTailMarkdown,
+                            onAction: onAction)
+                            .equatable()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .block(let block, _):
+                        ClaudeRichBlockView(block: block)
+                    case .file(let path, _):
+                        RichFileCard(path: path)
+                    }
                 }
             }
         }

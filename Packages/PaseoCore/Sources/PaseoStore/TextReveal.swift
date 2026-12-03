@@ -174,21 +174,232 @@ public enum TextReveal {
     /// Upstream: `visibleRevealedText`.
     public static func visibleText(_ state: TextRevealState, streaming: Bool) -> String {
         if state.revealed >= state.target.utf16.count {
-            return streaming ? trimIncompleteTrailingCluster(state.target) : state.target
+            guard streaming else { return state.target }
+            return withholdPartialClosingFence(trimIncompleteTrailingCluster(state.target))
         }
         let cut = clampToSafeRevealBoundary(state.target, state.revealed)
-        guard cut < state.target.utf16.count else { return state.target }
+        guard cut < state.target.utf16.count else {
+            return streaming ? withholdPartialClosingFence(state.target) : state.target
+        }
         let index = state.target.utf16.index(state.target.utf16.startIndex, offsetBy: cut)
         guard let stringIndex = String.Index(index, within: state.target) else { return "" }
-        return String(state.target[..<stringIndex])
+        let painted = String(state.target[..<stringIndex])
+        // More text is already here, so a partial fence at the cut is certainly unfinished.
+        return streaming ? withholdPartialClosingFence(painted) : painted
     }
 
     /// The streaming-only trim without a frame clock: holds back a trailing fragment
-    /// that cannot stand on its own (a dangling joiner, an odd regional indicator).
+    /// that cannot stand on its own (a dangling joiner, an odd regional indicator) and
+    /// the closing fence of an open code block while it is still being typed.
     /// Identity for anything else — including the empty and ASCII cases — so settled
     /// text never takes this path twice.
     public static func trimmedForStreaming(_ text: String) -> String {
-        trimIncompleteTrailingCluster(text)
+        withholdPartialClosingFence(trimIncompleteTrailingCluster(text))
+    }
+
+    // MARK: - Partial closing fence
+
+    /// Hold back the closing fence of a code block while it is still being typed.
+    ///
+    /// Inside an open fence, a last line holding one or two backticks is code until the
+    /// third one arrives and closes the block. Painted, it adds a line of code that
+    /// vanishes a frame later, so the block grows and shrinks and every row below it
+    /// shifts twice. The line waits until it either closes the block or turns out to be
+    /// code. Only a line that is nothing but a fence run can be held, so most frames
+    /// return after one cheap check and no scan.
+    /// Upstream: `withholdPartialClosingFence`.
+    public static func withholdPartialClosingFence(_ text: String) -> String {
+        guard let lineStart = lastLineStart(in: text) else { return text }
+        let lastLine = text[lineStart...]
+        guard let run = fenceRun(lastLine) else { return text }
+        guard let open = openFence(endingBefore: text[..<lineStart]),
+            open.marker == run.marker, run.length < open.length
+        else { return text }
+        return String(text[..<lineStart])
+    }
+
+    /// One, two, or more backticks or tildes with up to three spaces of indent: the only
+    /// last line that can still turn into a closing fence. Nil for anything else, before
+    /// any fence scanning happens.
+    private static func fenceRun(_ line: Substring) -> (marker: Character, length: Int)? {
+        var index = line.startIndex
+        var spaces = 0
+        while index < line.endIndex, line[index] == " ", spaces < 4 {
+            spaces += 1
+            index = line.index(after: index)
+        }
+        guard spaces <= 3, index < line.endIndex else { return nil }
+        let marker = line[index]
+        guard marker == "`" || marker == "~" else { return nil }
+        var length = 0
+        while index < line.endIndex, line[index] == marker {
+            length += 1
+            index = line.index(after: index)
+        }
+        guard index == line.endIndex else { return nil }
+        return (marker, length)
+    }
+
+    /// The fenced code block left open at the end of `prefix`, if any.
+    ///
+    /// Container-aware enough for the case that matters while streaming: a fence opened
+    /// on a list item's marker line (`- ``` `) continues at the item's content indent,
+    /// while a four-space-indented fence look-alike is an indented code block, not an
+    /// opener. Lines are split and inspected until the last one; nothing is parsed into
+    /// a document.
+    private static func openFence(
+        endingBefore prefix: Substring
+    ) -> (marker: Character, length: Int)? {
+        var open: (marker: Character, length: Int, contentIndent: Int)?
+        for line in lineSlices(prefix) {
+            if let current = open {
+                if isClosingFence(
+                    line, marker: current.marker, length: current.length,
+                    contentIndent: current.contentIndent)
+                {
+                    open = nil
+                }
+                continue
+            }
+            if let opened = openingFence(line) {
+                open = (opened.marker, opened.length, opened.contentIndent)
+            }
+        }
+        guard let open else { return nil }
+        return (open.marker, open.length)
+    }
+
+    /// A line break as Swift sees it: LF, CRLF (one grapheme) or a lone CR.
+    private static func isLineBreak(_ character: Character) -> Bool {
+        character == "\n" || character == "\r" || character == "\r\n"
+    }
+
+    /// Where the last line starts, or nil when the text has no line break.
+    private static func lastLineStart(in text: String) -> String.Index? {
+        var index = text.endIndex
+        while index > text.startIndex {
+            let previous = text.index(before: index)
+            if isLineBreak(text[previous]) { return text.index(after: previous) }
+            index = previous
+        }
+        return nil
+    }
+
+    /// The source split at line breaks, with the breaks removed.
+    private static func lineSlices(_ text: Substring) -> [Substring] {
+        var lines: [Substring] = []
+        var start = text.startIndex
+        var index = start
+        while index < text.endIndex {
+            if isLineBreak(text[index]) {
+                lines.append(text[start..<index])
+                index = text.index(after: index)
+                start = index
+            } else {
+                index = text.index(after: index)
+            }
+        }
+        lines.append(text[start..<text.endIndex])
+        return lines
+    }
+
+    private static func openingFence(
+        _ line: Substring
+    ) -> (marker: Character, length: Int, contentIndent: Int)? {
+        if let fence = fenceMarker(line) { return (fence.marker, fence.length, 0) }
+        guard let item = listItemContent(line), let fence = fenceMarker(item.content) else {
+            return nil
+        }
+        return (fence.marker, fence.length, item.contentIndent)
+    }
+
+    /// A fence opener at the start of `line` (up to three spaces of indent).
+    private static func fenceMarker(_ line: Substring) -> (marker: Character, length: Int)? {
+        var index = line.startIndex
+        var indent = 0
+        while index < line.endIndex, line[index] == " ", indent < 4 {
+            indent += 1
+            index = line.index(after: index)
+        }
+        guard indent <= 3, index < line.endIndex else { return nil }
+        let marker = line[index]
+        guard marker == "`" || marker == "~" else { return nil }
+        var length = 0
+        while index < line.endIndex, line[index] == marker {
+            length += 1
+            index = line.index(after: index)
+        }
+        guard length >= 3 else { return nil }
+        // A backtick fence's info string may not contain a backtick (CommonMark).
+        if marker == "`", line[index...].contains("`") { return nil }
+        return (marker, length)
+    }
+
+    /// The content after a list marker (`- `, `1. `) and the column it starts at.
+    private static func listItemContent(
+        _ line: Substring
+    ) -> (content: Substring, contentIndent: Int)? {
+        var index = line.startIndex
+        var indent = 0
+        while index < line.endIndex, line[index] == " ", indent < 4 {
+            indent += 1
+            index = line.index(after: index)
+        }
+        guard indent <= 3, index < line.endIndex else { return nil }
+        let marker = line[index]
+        if marker == "-" || marker == "*" || marker == "+" {
+            index = line.index(after: index)
+        } else {
+            var digits = 0
+            while index < line.endIndex, line[index].isNumber, digits < 9 {
+                digits += 1
+                index = line.index(after: index)
+            }
+            guard digits > 0, index < line.endIndex,
+                line[index] == "." || line[index] == ")"
+            else { return nil }
+            index = line.index(after: index)
+        }
+        guard index < line.endIndex, line[index] == " " || line[index] == "\t" else {
+            return nil
+        }
+        var contentIndent = line.distance(from: line.startIndex, to: index)
+        while index < line.endIndex, line[index] == " " || line[index] == "\t" {
+            contentIndent += 1
+            index = line.index(after: index)
+        }
+        return (line[index...], contentIndent)
+    }
+
+    /// A closing fence for the open block: at least the opener's length of the same
+    /// marker, indented to the block's content column, and only whitespace after.
+    private static func isClosingFence(
+        _ line: Substring, marker: Character, length: Int, contentIndent: Int
+    ) -> Bool {
+        var index = line.startIndex
+        var spaces = 0
+        while index < line.endIndex, line[index] == " ", spaces < contentIndent {
+            spaces += 1
+            index = line.index(after: index)
+        }
+        guard spaces == contentIndent else { return false }
+        var extra = 0
+        while index < line.endIndex, line[index] == " ", extra < 4 {
+            extra += 1
+            index = line.index(after: index)
+        }
+        guard extra <= 3 else { return false }
+        var count = 0
+        while index < line.endIndex, line[index] == marker {
+            count += 1
+            index = line.index(after: index)
+        }
+        guard count >= length else { return false }
+        while index < line.endIndex {
+            if line[index] != " " && line[index] != "\t" { return false }
+            index = line.index(after: index)
+        }
+        return true
     }
 
     /// Hold back a trailing fragment that cannot stand on its own.
