@@ -47,6 +47,7 @@ struct AgentSkillsRow: View {
         // failed one, clears the intent the person expressed.
         .onChange(of: skills.isInstalled) { _, _ in clearPending() }
         .onChange(of: skills.error) { _, _ in clearPending() }
+        .onChange(of: skills.isWorking) { _, working in if !working { clearPending() } }
     }
 
     /// The title and the explanatory line, shared by the horizontal and accessibility layouts.

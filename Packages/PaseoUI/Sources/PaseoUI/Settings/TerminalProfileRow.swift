@@ -57,6 +57,18 @@ struct TerminalProfileRow: View {
             Haptics.light()
             onMove(1)
         }
+        .contextMenu {
+            Button("Move up", systemImage: "arrow.up") {
+                Haptics.light()
+                onMove(-1)
+            }
+            .disabled(isFirst)
+            Button("Move down", systemImage: "arrow.down") {
+                Haptics.light()
+                onMove(1)
+            }
+            .disabled(isLast)
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 onDelete()
