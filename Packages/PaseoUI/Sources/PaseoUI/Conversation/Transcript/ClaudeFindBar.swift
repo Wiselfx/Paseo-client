@@ -53,7 +53,7 @@ struct ClaudeFindBar: View {
                 ProgressView().controlSize(.mini)
             }
             if let error, !error.isEmpty {
-                HStack(spacing: 4) {
+                HStack(spacing: Space.xs) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.glyph(.small, weight: .semibold))
                         .foregroundStyle(Palette.failureInk)
