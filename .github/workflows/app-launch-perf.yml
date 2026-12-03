@@ -1,0 +1,168 @@
+name: App launch perf
+
+# Process cold-launch measurement for the performance baseline. The package harness (transcript-
+# harness.yml) runs in an xctest process that is already started, so it cannot see process launch;
+# this workflow builds the app and runs App/PaseoUITests/PerfLaunchTests with XCUITest's
+# XCTApplicationLaunchMetric and a launch-to-first-interactive clock. Offline shell only.
+#   gh workflow run app-launch-perf.yml --ref <branch>
+permissions:
+  contents: read
+
+on:
+  # Until this workflow is on the default branch GitHub does not register it for manual
+  # dispatch from a feature branch. Harness branches therefore trigger it by push; dispatch
+  # stays available once it is on main.
+  push:
+    branches: ['harness/**']
+  workflow_dispatch:
+
+concurrency:
+  group: app-launch-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launch:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_27.1*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$XCODE" ] || XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then
+            echo "::error::No Xcode 27 on this runner image"
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          cd App && xcodegen generate
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/spm
+          key: spm-${{ hashFiles('Packages/*/Package.resolved', 'Packages/*/Package.swift') }}
+          restore-keys: spm-
+
+      - name: Pick and boot an iPhone simulator
+        id: sim
+        run: |
+          command -v python3 >/dev/null || { echo "::error::python3 is not on this runner"; exit 1; }
+          cat > "$RUNNER_TEMP/pick_sim.py" <<'PY'
+          import json, re, sys
+          PREFERRED = ["iPhone 17 Pro", "iPhone 17", "iPhone 16 Pro", "iPhone 16"]
+          def available(d):
+              if "isAvailable" in d:
+                  return bool(d["isAvailable"])
+              return "unavailable" not in str(d.get("availability", "")).lower() and not d.get("availabilityError")
+          with open(sys.argv[1]) as f:
+              data = json.load(f)
+          best = None
+          for runtime, devices in data.get("devices", {}).items():
+              m = re.search(r"iOS[- ](\d+)[-.](\d+)", runtime)
+              if not m:
+                  continue
+              version = (int(m.group(1)), int(m.group(2)))
+              for d in devices:
+                  name = d.get("name", "")
+                  if not available(d) or not name.startswith("iPhone"):
+                      continue
+                  rank = PREFERRED.index(name) if name in PREFERRED else len(PREFERRED)
+                  key = (version, -rank, name)
+                  if best is None or key > best[0]:
+                      best = (key, d["udid"], name, runtime)
+          if best is None:
+              sys.exit("no available iPhone simulator")
+          print("\t".join(best[1:]))
+          PY
+          xcrun simctl list -j > "$RUNNER_TEMP/simctl.json"
+          PICK=$(python3 "$RUNNER_TEMP/pick_sim.py" "$RUNNER_TEMP/simctl.json")
+          UDID=$(printf '%s' "$PICK" | cut -f1)
+          echo "Simulator: $(printf '%s' "$PICK" | cut -f2) on $(printf '%s' "$PICK" | cut -f3) ($UDID)"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" || true
+
+      - name: Run the launch measurement
+        id: run
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          LOG="$RUNNER_TEMP/launch-xcodebuild.log"
+          XCRESULT="$RUNNER_TEMP/AppLaunchPerf.xcresult"
+          rm -rf "$LOG" "$XCRESULT"
+          set +e
+          xcodebuild test \
+            -project App/PaseoClient.xcodeproj \
+            -scheme PaseoUITests \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData-launch" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \
+            -resultBundlePath "$XCRESULT" \
+            -parallel-testing-enabled NO \
+            -only-testing:PaseoUITests/PerfLaunchTests \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            2>&1 | tee "$LOG"
+          STATUS=${PIPESTATUS[0]}
+          echo "xcodebuild exit status: $STATUS"
+          exit "$STATUS"
+
+      - name: Print the measured launch numbers
+        if: always()
+        run: |
+          LOG="$RUNNER_TEMP/launch-xcodebuild.log"
+          {
+            echo "## App launch perf"
+            echo '```'
+            grep -E "XCTApplicationLaunchMetric|XCTClockMetric|measured|average|values:" "$LOG" | tail -n 80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::group::launch metrics"
+          grep -E "XCTApplicationLaunchMetric|XCTClockMetric|measured|average|values:" "$LOG" | tail -n 80 || true
+          echo "::endgroup::"
+
+      - name: Extract XCTest metrics
+        if: always()
+        run: |
+          XCRESULT="$RUNNER_TEMP/AppLaunchPerf.xcresult"
+          OUT="$RUNNER_TEMP/launch-metrics.json"
+          # Xcode 16+ has a structured metrics view; keep the raw xcresult when it is unavailable.
+          xcrun xcresulttool get test-results metrics --path "$XCRESULT" --format json > "$OUT" 2>&1 || true
+          echo "::group::launch metrics json"
+          cat "$OUT" 2>/dev/null || true
+          echo "::endgroup::"
+          if [ -s "$OUT" ]; then cat "$OUT" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: List errors
+        if: failure()
+        run: |
+          grep -E "error:|failed|Test Case .* failed|XCTAssert|Fatal" "$RUNNER_TEMP/launch-xcodebuild.log" \
+            | sort -u | head -300 || true
+          tail -n 120 "$RUNNER_TEMP/launch-xcodebuild.log" || true
+
+      - name: Upload the xcresult and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-launch-perf
+          path: |
+            ${{ runner.temp }}/AppLaunchPerf.xcresult
+            ${{ runner.temp }}/launch-xcodebuild.log
+            ${{ runner.temp }}/launch-metrics.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Shut the simulator down
+        if: always()
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: xcrun simctl shutdown "$SIM_UDID" || true
