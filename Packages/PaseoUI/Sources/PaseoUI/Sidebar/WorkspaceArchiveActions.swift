@@ -214,7 +214,9 @@ final class WorkspaceArchiveActions {
             toast?.show(Self.failureMessage(failures, fallback: directory.actionError))
             return
         }
-        Haptics.success()
+        // A partly failed batch is still a failure the person must notice; only a clean batch
+        // succeeds.
+        if failures.isEmpty { Haptics.success() } else { Haptics.failure() }
         let message =
             failures.isEmpty
             ? Self.archivedMessage(count: archived)
