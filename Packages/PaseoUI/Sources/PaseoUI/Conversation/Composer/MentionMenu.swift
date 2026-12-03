@@ -59,7 +59,7 @@ struct MentionMenu: View {
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityLabel(row.isDirectory ? "Folder \(row.path)" : "File \(row.path)")
         .accessibilityAddTraits(row.isDirectory ? [] : .isButton)
     }

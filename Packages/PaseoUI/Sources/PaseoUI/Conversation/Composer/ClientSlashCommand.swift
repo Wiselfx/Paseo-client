@@ -52,11 +52,12 @@ enum ClientSlashCommand: Equatable, Sendable {
     /// upstream's substring scoring (`scoreTextFields`, so `/it` finds `/exit`). An empty query
     /// lists every command; the menu decides whether to offer them.
     static func matching(_ query: String?) -> [ClientSlashCommand] {
-        let lowered = query?.lowercased() ?? ""
-        guard !lowered.isEmpty else { return all }
+        guard let query, !query.isEmpty else { return all }
+        // Filtering user input: `localizedStandardContains` folds case and diacritics the way
+        // the system does, so `/IT` and `/éxit` match too.
         return all.filter { command in
             ([command.name] + command.aliases).contains {
-                $0.lowercased().contains(lowered)
+                $0.localizedStandardContains(query)
             }
         }
     }

@@ -54,14 +54,10 @@ final class ForgeAutoAttach {
     /// Upstream's `AUTO_ATTACH_DEBOUNCE_MS`.
     static let debounce: Duration = .milliseconds(300)
 
-    /// A lookup batch is in flight. Nothing on screen uses it today; it is the signal upstream's
-    /// creation flow reads, kept here for the same consumers.
-    private(set) var isResolving = false
-
     /// Refs the user removed (or carried across a target) that must not come back this session.
     private var removedKeys = Set<String>()
     private var previousCwd = ""
-    /// The current `.task(id:)` pass; an older pass must not clear `isResolving` or add a pill.
+    /// The current `.task(id:)` pass; an older pass must not add a pill after a newer one began.
     private var runToken = 0
 
     // MARK: Removal
@@ -111,21 +107,15 @@ final class ForgeAutoAttach {
             !input.cwd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !candidates.isEmpty
         else {
-            finish(token)
             return
         }
 
-        isResolving = true
         do {
             try await Task.sleep(for: Self.debounce)
         } catch {
-            finish(token)
             return
         }
-        guard token == runToken, !Task.isCancelled else {
-            finish(token)
-            return
-        }
+        guard token == runToken, !Task.isCancelled else { return }
 
         for ref in candidates {
             guard token == runToken, !Task.isCancelled else { break }
@@ -150,12 +140,6 @@ final class ForgeAutoAttach {
             guard let attachment = item.asAttachment else { continue }
             add(attachment)
         }
-        finish(token)
-    }
-
-    private func finish(_ token: Int) {
-        guard token == runToken else { return }
-        isResolving = false
     }
 
     private static func isStillNamed(_ ref: ForgeRef, in input: Input) -> Bool {

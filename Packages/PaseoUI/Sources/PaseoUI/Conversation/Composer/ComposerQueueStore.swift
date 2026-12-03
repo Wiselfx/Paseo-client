@@ -24,6 +24,10 @@ final class ComposerQueueStore {
 
     private var queues: [String: MessageQueue] = [:]
     private let fileURL: URL?
+    /// The tail of the write chain: each file waits for the one before it, so writes land in
+    /// order without a dispatch queue. Reads and writes stay on the main actor; the encode and
+    /// the file I/O run detached.
+    private var writeTail: Task<Void, Never>?
 
     /// `nil` keeps the store in memory (tests, previews).
     init(fileURL: URL? = ComposerQueueStore.defaultFileURL) {
@@ -58,11 +62,22 @@ final class ComposerQueueStore {
             queues: queues.compactMapValues { queue in
                 queue.isEmpty ? nil : queue.messages
             })
-        Self.writer.write(file, to: fileURL)
+        let previous = writeTail
+        writeTail = Task.detached(priority: .utility) {
+            // Wait for the previous write so two changes cannot land out of order.
+            _ = await previous?.value
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(file) else { return }
+            do {
+                try FileManager.default.createDirectory(
+                    at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: fileURL, options: .atomic)
+            } catch {
+                // Persistence must never break queueing; the queue stays live in memory.
+            }
+        }
     }
-
-    /// One serial queue for the file: writes land in the order they were taken.
-    private static let writer = QueueFileWriter()
 
     struct StoredFile: Codable, Sendable {
         var version = 1
@@ -105,25 +120,5 @@ private struct AgentKey: CodingKey {
     var intValue: Int? { nil }
     init?(stringValue: String) { self.stringValue = stringValue }
     init?(intValue: Int) { return nil }
-}
-
-/// Encodes and writes the queue file off the main actor, in order.
-private final class QueueFileWriter: Sendable {
-    private let queue = DispatchQueue(label: "paseo.composerqueue.write", qos: .utility)
-
-    func write(_ file: ComposerQueueStore.StoredFile, to url: URL) {
-        queue.async {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            guard let data = try? encoder.encode(file) else { return }
-            do {
-                try FileManager.default.createDirectory(
-                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
-            } catch {
-                // Persistence must never break queueing; the queue stays live in memory.
-            }
-        }
-    }
 }
 #endif

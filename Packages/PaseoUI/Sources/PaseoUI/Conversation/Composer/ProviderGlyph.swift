@@ -16,6 +16,8 @@ struct ProviderGlyph: View {
     var iconSvg: String?
 
     private let icon: ProviderIcon?
+    /// The mark's slot, scaled with the text beside it so the monogram never outgrows its frame.
+    @ScaledMetric(relativeTo: .caption2) private var glyphSize: CGFloat = 16
 
     @MainActor
     init(label: String, iconSvg: String? = nil) {
@@ -41,7 +43,7 @@ struct ProviderGlyph: View {
         if let icon {
             ProviderIconShape(icon: icon)
                 .fill(Palette.secondaryInk)
-                .frame(width: 16, height: 16)
+                .frame(width: glyphSize, height: glyphSize)
                 .accessibilityHidden(true)
         } else {
             monogramTile
@@ -52,7 +54,7 @@ struct ProviderGlyph: View {
         Text(monogram)
             .font(.paseo(.caption2, weight: .semibold))
             .foregroundStyle(Palette.secondaryInk)
-            .frame(width: 16, height: 16)
+            .frame(width: glyphSize, height: glyphSize)
             .background(Palette.panel, in: .rect(cornerRadius: Radius.xs, style: .continuous))
             .accessibilityHidden(true)
     }

@@ -57,19 +57,13 @@ struct ComposerPrimaryButton: View {
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: state)
     }
 
-    @ViewBuilder private var content: some View {
-        if state == .voiceActive {
-            // The knot in the row is the level; this disc is only the mute control.
-            Image(systemName: isMuted ? "mic.slash.fill" : "mic.fill")
-                .font(.composerControl)
-                .foregroundStyle(glyph)
-                .contentTransition(.symbolEffect(.replace.downUp))
-        } else {
-            Image(systemName: symbol)
-                .font(.composerControl)
-                .foregroundStyle(glyph)
-                .contentTransition(.symbolEffect(.replace.downUp))
-        }
+    /// One `Image` for every state: the symbol name changes, the view does not. Two branches
+    /// would recreate the image on every voice enter/leave, dropping the symbol replace.
+    private var content: some View {
+        Image(systemName: symbol)
+            .font(.composerControl)
+            .foregroundStyle(glyph)
+            .contentTransition(.symbolEffect(.replace.downUp))
     }
 
     /// `onEnded` fires when the 0.45 s elapses with the finger still down — `onChanged` fires on
@@ -106,7 +100,9 @@ struct ComposerPrimaryButton: View {
 
     private var symbol: String {
         switch state {
-        case .voice, .voiceActive: "waveform"
+        case .voice: "waveform"
+        // The knot in the row is the level; this disc is only the mute control.
+        case .voiceActive: isMuted ? "mic.slash.fill" : "mic.fill"
         case .unavailable, .send: "arrow.up"
         case .stop: "stop.fill"
         }

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import Synchronization
 import SwiftUI
 
 /// Where a composer control actually landed, for the simulator harness. Inert in production:
@@ -7,24 +8,46 @@ import SwiftUI
 /// Each control records two frames: its painted shape (`visual`: the 36 pt disc or capsule) and
 /// its touch frame (`hit`: the 44 pt target). The harness compares their centres with the row and
 /// with the field's first laid-out line, so "the buttons line up" is a number, not an eye.
+///
+/// The mutable state is a `Mutex`: the probe is written from UIKit layout (`layoutSubviews`) and
+/// read from SwiftUI geometry observers and tests, so it needs its own isolation rather than an
+/// unchecked shared global.
 enum ComposerControlProbe {
-    nonisolated(unsafe) static var active = false
-    nonisolated(unsafe) static var frames: [String: CGRect] = [:]
-    /// The composer field's first laid-out line, in window coordinates. Written by
-    /// `ComposerUITextView.layoutSubviews` while the probe is active.
-    nonisolated(unsafe) static var textLine: CGRect?
+    /// The mutex is the synchronization; the stored values are trivial (`Bool`, a frame). Marked
+    /// unchecked only because `CGRect`'s Sendable conformance is not guaranteed across every SDK.
+    private struct ProbeState: @unchecked Sendable {
+        var active = false
+        var frames: [String: CGRect] = [:]
+        /// The composer field's first laid-out line, in window coordinates.
+        var textLine: CGRect?
+    }
+
+    private static let state = Mutex(ProbeState())
+
+    static var active: Bool {
+        get { state.withLock { $0.active } }
+        set { state.withLock { $0.active = newValue } }
+    }
+
+    static var frames: [String: CGRect] {
+        state.withLock { $0.frames }
+    }
+
+    /// Written by `ComposerUITextView.layoutSubviews` while the probe is active.
+    static var textLine: CGRect? {
+        state.withLock { $0.textLine }
+    }
 
     static func report(_ id: String, _ frame: CGRect) {
-        frames[id] = frame
+        state.withLock { $0.frames[id] = frame }
     }
 
     static func reportTextLine(_ frame: CGRect) {
-        textLine = frame
+        state.withLock { $0.textLine = frame }
     }
 
     static func reset() {
-        frames = [:]
-        textLine = nil
+        state.withLock { $0 = ProbeState() }
     }
 }
 
