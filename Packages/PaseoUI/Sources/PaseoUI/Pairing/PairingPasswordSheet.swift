@@ -23,37 +23,61 @@ public struct PairingPasswordSheet: View {
     }
 
     @State private var password = ""
+    @FocusState private var passwordFocused: Bool
 
     public var body: some View {
-        SheetScaffold("Password for \(host)", detents: .large) {
-            VStack(alignment: .leading, spacing: 12) {
-                SecureField("Host password", text: $password)
-                    .font(.paseo(.body))
-                    .textContentType(.password)
-                    .submitLabel(.go)
-                    .onSubmit { submit() }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 48)
-                    .background(Palette.chip, in: .rect(cornerRadius: Radius.md))
-                    .accessibilityIdentifier("pairing.password.field")
-                if let error {
-                    Text(error)
-                        .font(.paseo(.footnote))
-                        .foregroundStyle(Palette.failureInk)
+        SheetScaffold("Password", detents: .large) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // The full host, not an inline nav title that would truncate exactly where
+                    // the person must recognize which host they are unlocking.
+                    Text("Password for \(host)")
+                        .font(.paseo(.headline))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SecureField("Host password", text: $password)
+                        .font(.paseo(.body))
+                        .textContentType(.password)
+                        .submitLabel(.go)
+                        .focused($passwordFocused)
+                        .onSubmit { submit() }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 48)
+                        .background(Palette.chip, in: .rect(cornerRadius: Radius.md))
+                        .accessibilityIdentifier("pairing.password.field")
+                    if let error {
+                        InlineBanner(
+                            .failure, title: error,
+                            systemImage: "exclamationmark.triangle")
+                    }
+                    Button {
+                        submit()
+                    } label: {
+                        Text("Connect").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.paseoPrimary(isWorking: isAttempting))
+                    .disabled(password.isEmpty)
+                    .accessibilityIdentifier("pairing.password.connect")
                 }
-                Button {
-                    submit()
-                } label: {
-                    Text("Connect")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.paseoPrimary(isWorking: isAttempting))
-                .disabled(password.isEmpty || isAttempting)
-                .accessibilityIdentifier("pairing.password.connect")
-                Spacer()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .scrollDismissesKeyboard(.interactively)
+            .scrollIndicators(.hidden)
+        }
+        .task { passwordFocused = true }
+        // A rejected password comes back fresh (S2) without re-presenting the sheet, so the
+        // keyboard never drops: clear the rejected value and keep focus on the field.
+        .onChange(of: isAttempting) { wasAttempting, attempting in
+            guard wasAttempting, !attempting, error != nil else { return }
+            password = ""
+            passwordFocused = true
+        }
+        .onChange(of: error) { _, message in
+            if let message {
+                AccessibilityNotification.Announcement(message).post()
+            }
         }
     }
 

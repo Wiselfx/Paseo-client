@@ -10,8 +10,8 @@ import SwiftUI
 public struct HostConfirmationPairingSheet: View {
     public let offer: ConnectionOffer
     public let kind: HostConfirmationKind
-    /// True while a connect attempt is in flight: the primary action is disabled (one attempt
-    /// at a time, S1), with a spinner in place of the label.
+    /// True while a connect attempt is in flight: the primary action shows a spinner and cannot
+    /// fire twice (one attempt at a time, S1).
     public var isAttempting: Bool
     public var onConnect: () -> Void
 
@@ -34,9 +34,7 @@ public struct HostConfirmationPairingSheet: View {
         SheetScaffold(model.title, detents: .large) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(model.description)
-                        .font(.paseo(.callout))
-                        .foregroundStyle(Palette.secondaryInk)
+                    descriptionView
                     RowGroup {
                         ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
                             if index > 0 {
@@ -50,20 +48,53 @@ public struct HostConfirmationPairingSheet: View {
                             .font(.paseo(.callout))
                             .foregroundStyle(Palette.secondaryInk)
                     }
-                    HStack(spacing: 10) {
-                        if model.isDestructive {
-                            primaryButton(destructive: true)
-                            cancelButton
-                        } else {
-                            cancelButton
-                            primaryButton(destructive: false)
-                        }
+                    // At accessibility sizes two capsules cannot share a row without
+                    // truncating; stack them instead of squeezing.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.md) { actionButtons }
+                        VStack(spacing: Space.md) { actionButtons }
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
             .scrollIndicators(.hidden)
+        }
+    }
+
+    /// A changed connection is the higher-risk case, so it leads with a warning glyph and ink
+    /// text instead of the ordinary secondary paragraph.
+    @ViewBuilder private var descriptionView: some View {
+        if isChangedConnection {
+            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.glyph(.regular))
+                    .foregroundStyle(Palette.warning)
+                    .accessibilityHidden(true)
+                Text(model.description)
+                    .font(.paseo(.callout))
+                    .foregroundStyle(Palette.ink)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(model.description)
+                .font(.paseo(.callout))
+                .foregroundStyle(Palette.secondaryInk)
+        }
+    }
+
+    private var isChangedConnection: Bool {
+        if case .changedConnection = kind { return true }
+        return false
+    }
+
+    @ViewBuilder private var actionButtons: some View {
+        if model.isDestructive {
+            primaryButton(destructive: true)
+            cancelButton
+        } else {
+            cancelButton
+            primaryButton(destructive: false)
         }
     }
 
@@ -87,7 +118,6 @@ public struct HostConfirmationPairingSheet: View {
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(style)
-        .disabled(isAttempting)
         .accessibilityIdentifier("pairing.confirm.connect")
     }
 }

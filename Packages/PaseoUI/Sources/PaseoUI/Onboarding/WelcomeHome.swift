@@ -20,6 +20,7 @@ struct WelcomeHome: View {
                 VStack(spacing: 8) {
                     Text("Welcome to Paseo")
                         .font(.paseo(.largeTitle))
+                        .accessibilityAddTraits(.isHeader)
                     Text("Connect your computer to get started")
                         .font(.paseo(.callout))
                         .foregroundStyle(Palette.secondaryInk)
@@ -66,7 +67,7 @@ struct WelcomeHome: View {
                         .frame(minHeight: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityIdentifier("welcome.settings")
                 Spacer()
                 Text(versionLine)

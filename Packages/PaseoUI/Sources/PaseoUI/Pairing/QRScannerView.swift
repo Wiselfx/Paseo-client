@@ -91,9 +91,12 @@ struct QRScannerView: UIViewControllerRepresentable {
             _ dataScanner: DataScannerViewController,
             didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]
         ) {
+            // Only a pairing-looking payload stops recognition. Anything else (a Wi-Fi code,
+            // a poster) is ignored and the camera stays live instead of freezing on a stray.
             guard let first = addedItems.first,
                 case .barcode(let barcode) = first,
-                let payload = barcode.payloadStringValue
+                let payload = barcode.payloadStringValue,
+                PairingLink.looksValid(payload)
             else { return }
             dataScanner.stopScanning()
             Task { @MainActor in self.onPayload(payload) }
@@ -102,7 +105,8 @@ struct QRScannerView: UIViewControllerRepresentable {
         /// Tap-to-scan path.
         func dataScanner(_ dataScanner: DataScannerViewController, didTapOn item: RecognizedItem) {
             guard case .barcode(let barcode) = item,
-                let payload = barcode.payloadStringValue
+                let payload = barcode.payloadStringValue,
+                PairingLink.looksValid(payload)
             else { return }
             dataScanner.stopScanning()
             Task { @MainActor in self.onPayload(payload) }

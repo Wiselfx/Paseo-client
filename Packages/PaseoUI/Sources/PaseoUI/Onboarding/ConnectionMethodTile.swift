@@ -10,6 +10,8 @@ struct ConnectionMethodTile: View {
     let symbol: String
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
@@ -40,7 +42,7 @@ struct ConnectionMethodTile: View {
             .background(Palette.panel, in: .rect(cornerRadius: Radius.lg))
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
     }
 }
 #endif
