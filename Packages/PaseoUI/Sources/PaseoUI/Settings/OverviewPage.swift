@@ -49,16 +49,17 @@ struct OverviewPage: View {
                             session.serverInfo?.protocolVersion.map { String($0) } ?? "Unknown")
                     )
                     .panelRow()
-                    ListRow(
+                    OptimisticToggleRow(
                         title: "Terminal agent hooks",
-                        accessory: ListRow.Accessory.toggle(
-                            configBinding(
-                                get: { $0.enableTerminalAgentHooks },
-                                set: { $0.enableTerminalAgentHooks = $1 }))
-                    )
+                        isOn: hostSettings.config?.enableTerminalAgentHooks ?? false,
+                        isAvailable: hostSettings.config != nil,
+                        accessibilityIdentifier: "settings.config.Terminal agent hooks"
+                    ) { enabled in
+                        var patch = DaemonConfigPatch()
+                        patch.enableTerminalAgentHooks = enabled
+                        return await hostSettings.save(patch)
+                    }
                     .panelRow()
-                    .disabled(configControlsDisabled)
-                    .accessibilityIdentifier("settings.config.Terminal agent hooks")
                 } label: {
                     Text("Advanced")
                         .font(.paseo(.body))
@@ -127,7 +128,7 @@ struct OverviewPage: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(
-                "This host is offline. Paseo reconnects automatically-wait until it's back online before restarting."
+                "This host is offline. Paseo reconnects automatically. Wait until the host is back online before restarting."
             )
         }
     }
@@ -217,27 +218,6 @@ struct OverviewPage: View {
             )
         }
         .panelRow()
-    }
-
-    private var configControlsDisabled: Bool {
-        hostSettings.isSaving || hostSettings.config == nil
-    }
-
-    private func configBinding(
-        get: @escaping (DaemonConfig) -> Bool,
-        set: @escaping (inout DaemonConfigPatch, Bool) -> Void
-    ) -> Binding<Bool> {
-        Binding(
-            get: {
-                guard let config = hostSettings.config else { return false }
-                return get(config)
-            },
-            set: { newValue in
-                Haptics.selection()
-                var patch = DaemonConfigPatch()
-                set(&patch, newValue)
-                Task { await hostSettings.save(patch) }
-            })
     }
 
     private func connectionKind(_ state: ConnectionState) -> StatusDot.State {

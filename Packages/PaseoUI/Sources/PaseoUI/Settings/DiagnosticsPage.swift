@@ -266,26 +266,29 @@ struct DiagnosticsPage: View {
         // shorten any macOS/Linux home path (`/Users/<name>`, `/home/<name>`) to `~`.
         var result = text
         for rule in Self.scrubRules {
-            guard let regex = rule.regex else { continue }
             let range = NSRange(result.startIndex..., in: result)
-            result = regex.stringByReplacingMatches(
+            result = rule.regex.stringByReplacingMatches(
                 in: result, range: range, withTemplate: rule.replacement)
         }
         return result
     }
 
-    /// The four patterns, compiled once, applied in this order.
-    private static let scrubRules: [(regex: NSRegularExpression?, replacement: String)] = [
-        (try? NSRegularExpression(pattern: #"/(?:Users|home)/[^/\s"']+"#), "~"),
-        (try? NSRegularExpression(pattern: #"(?i)\b(Bearer)\s+\S+"#), "$1 [redacted]"),
+    /// The three patterns, compiled once, applied in this order. `try!` is deliberate: these are
+    /// literals, and a pattern that stopped compiling must fail the build/test instead of silently
+    /// leaving a credential in the report.
+    static let scrubRules: [(regex: NSRegularExpression, replacement: String)] = [
+        (try! NSRegularExpression(pattern: #"/(?:Users|home)/[^/\s"']+"#), "~"),
+        (try! NSRegularExpression(pattern: #"(?i)\b(Bearer)\s+\S+"#), "$1 [redacted]"),
+        // One rule for token/password/secret assignments. It accepts a quoted JSON key
+        // (`"token": "x"`) and camelCase compounds (`accessToken=x`, `authToken:`), and redacts
+        // either a quoted or a bare value. `tokens: 3` is left alone: the keyword must end the
+        // word before the separator.
         (
-            try? NSRegularExpression(pattern: #"(?i)"(api[_-]?key)"\s*:\s*"[^"]*""#),
-            "\"$1\": \"[redacted]\""
-        ),
-        (
-            try? NSRegularExpression(
-                pattern: #"(?i)\b(token|password|passwd|secret|api[_-]?key|access[_-]?key)\s*[:=]\s*[^\s,;]+"#
-            ), "$1: [redacted]"
+            try! NSRegularExpression(
+                pattern:
+                    #"(?i)("?[\w-]*(?:token|password|passwd|secret|api[_-]?key|access[_-]?key)"?\s*[:=]\s*)("[^"]*"|[^\s,;]+)"#
+            ),
+            "$1\"[redacted]\""
         ),
     ]
 

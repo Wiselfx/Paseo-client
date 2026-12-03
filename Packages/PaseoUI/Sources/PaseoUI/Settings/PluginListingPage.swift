@@ -138,8 +138,9 @@ struct PluginListingPage: View {
                         Text("Uninstall")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.paseoSecondary)
-                    .disabled(install.isRemoving(installed.id))
+                    // Irreversible and potentially large: failure ink with white text, and the
+                    // button holds its progress from the confirmation until the removal settles.
+                    .buttonStyle(.paseoDestructive(isWorking: install.isRemoving(installed.id)))
                     .accessibilityLabel("Uninstall \(installed.displayName)")
                     .confirmationDialog(
                         "Remove \(installed.displayName)?",
@@ -315,7 +316,7 @@ struct PluginListingPage: View {
                 ListRow(title: "License", accessory: .value(license)).panelRow()
             }
             ListRow(
-                title: "Updated", accessory: .value(String(listing.updatedAt.prefix(10)))
+                title: "Updated", accessory: .value(updatedText(listing.updatedAt))
             ).panelRow()
             ListRow(
                 title: "Repository", accessory: .value(hostPath(listing.repository.url)),
@@ -339,6 +340,13 @@ struct PluginListingPage: View {
 
     private func hostPath(_ url: String) -> String {
         url.replacingOccurrences(of: "https://", with: "")
+    }
+
+    /// The registry sends an ISO-8601 timestamp; show a locale-aware date instead of a raw
+    /// `yyyy-mm-dd` slice.
+    private func updatedText(_ timestamp: String) -> String {
+        guard let date = PaseoDate.parse(timestamp) else { return timestamp }
+        return date.formatted(date: .abbreviated, time: .omitted)
     }
 }
 #endif

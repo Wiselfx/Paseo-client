@@ -57,13 +57,22 @@ struct UsagePage: View {
     /// usage view is off (`usage-section.tsx:41-51`); here the toggle is the direct control.
     private var usageTrackingSection: some View {
         Section {
-            ListRow(
+            OptimisticToggleRow(
                 title: "Usage tracking",
                 subtitle: "The host collects plan usage from its providers",
-                accessory: ListRow.Accessory.toggle(usageTrackingBinding()))
-                .panelRow()
-                .disabled(hostSettings.isSaving || hostSettings.config == nil)
-                .accessibilityIdentifier("settings.config.Usage tracking")
+                isOn: hostSettings.config.map { $0.usage?.enabled != false } ?? false,
+                isAvailable: hostSettings.config != nil,
+                accessibilityIdentifier: "settings.config.Usage tracking"
+            ) { enabled in
+                var patch = DaemonConfigPatch()
+                patch.usage = .init(enabled: enabled)
+                // Only reload usage once the host accepted the policy; a rejected patch must not
+                // read as applied (the banner above shows `hostSettings.error`).
+                let saved = await hostSettings.save(patch)
+                if saved { _ = await hostUsage.load(forceRefresh: true) }
+                return saved
+            }
+            .panelRow()
         } header: {
             Text("Host")
         } footer: {
@@ -266,26 +275,6 @@ struct UsagePage: View {
             set: { on in
                 Haptics.selection()
                 preferences.setCardOn(report.id, on: on)
-            })
-    }
-
-    private func usageTrackingBinding() -> Binding<Bool> {
-        Binding(
-            // The daemon fails open: an absent `usage` block means on, only an explicit `false`
-            // is off (Upstream: `setting.ts:20` `enabled: !supported || (config !== null &&
-            // config.usage?.enabled !== false)`). The switch is disabled until the config loads.
-            get: { hostSettings.config.map { $0.usage?.enabled != false } ?? false },
-            set: { on in
-                Haptics.selection()
-                var patch = DaemonConfigPatch()
-                patch.usage = .init(enabled: on)
-                Task {
-                    // A rejected patch must not reload usage as if it had applied; the banner
-                    // above shows `hostSettings.error` instead.
-                    if await hostSettings.save(patch) {
-                        _ = await hostUsage.load(forceRefresh: true)
-                    }
-                }
             })
     }
 }

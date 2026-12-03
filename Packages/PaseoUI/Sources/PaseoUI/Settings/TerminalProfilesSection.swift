@@ -15,6 +15,9 @@ struct TerminalProfilesSection: View {
 
     @State private var editing: TerminalProfileEditTarget?
     @State private var pendingDelete: TerminalProfile?
+    /// Set synchronously on the first tap, so a second tap during the round trip is ignored
+    /// instead of composing from the same stale list.
+    @State private var isCommitting = false
 
     private var profiles: [TerminalProfile] { session.hostSettings.terminalProfiles }
     private var isLoaded: Bool { session.hostSettings.config != nil }
@@ -128,18 +131,33 @@ struct TerminalProfilesSection: View {
     // MARK: Mutations
 
     private func move(profile: TerminalProfile, offset: Int) {
-        var next = profiles
-        guard let index = next.firstIndex(where: { $0.id == profile.id }) else { return }
-        let target = index + offset
-        guard target >= 0, target < next.count else { return }
-        next.swapAt(index, target)
-        Task { _ = await session.hostSettings.saveTerminalProfiles(next) }
+        guard !isCommitting else { return }
+        // No optimistic order: the row moves when the host's list comes back. The store applies
+        // the move to the list the previous write adopted, so edits cannot clobber each other.
+        isCommitting = true
+        let id = profile.id
+        Task {
+            let ok = await session.hostSettings.mutateTerminalProfiles { list in
+                guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+                let target = index + offset
+                guard list.indices.contains(target) else { return }
+                list.swapAt(index, target)
+            }
+            isCommitting = false
+            if !ok { Haptics.failure() }
+        }
     }
 
     private func remove(_ profile: TerminalProfile) {
+        guard !isCommitting else { return }
+        isCommitting = true
+        let id = profile.id
         Task {
-            _ = await session.hostSettings.saveTerminalProfiles(
-                profiles.filter { $0.id != profile.id })
+            let ok = await session.hostSettings.mutateTerminalProfiles { list in
+                list.removeAll { $0.id == id }
+            }
+            isCommitting = false
+            if !ok { Haptics.failure() }
         }
     }
 }

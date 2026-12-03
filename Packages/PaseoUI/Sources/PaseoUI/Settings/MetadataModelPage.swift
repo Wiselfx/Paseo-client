@@ -9,6 +9,16 @@ struct MetadataModelPage: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// The row the person just tapped, shown as chosen until the host answers. The page pops only
+    /// on success, so a rejected choice stays visible with its reason.
+    @State private var pendingSelection: PendingSelection?
+    @State private var saveError: String?
+
+    private struct PendingSelection: Equatable {
+        let provider: String
+        let modelId: String
+    }
+
     private var catalog: AgentControlStore { session.agentControl }
 
     private var configuredProviders: [DaemonConfig.StructuredGenerationProvider] {
@@ -17,6 +27,12 @@ struct MetadataModelPage: View {
 
     var body: some View {
         PageList {
+            if let saveError {
+                Section {
+                    InlineBanner(.failure, title: saveError)
+                        .panelRow(Palette.background)
+                }
+            }
             if catalog.phase == .loading, catalog.providers.isEmpty {
                 Section {
                     LoadingState("Loading providers…")
@@ -78,18 +94,30 @@ struct MetadataModelPage: View {
     }
 
     private func isModelSelected(provider: String, modelId: String) -> Bool {
+        if let pendingSelection {
+            return pendingSelection.provider == provider && pendingSelection.modelId == modelId
+        }
         guard let first = configuredProviders.first, first.provider == provider else { return false }
         return first.model == modelId
     }
 
     private func select(provider: String, modelId: String) {
+        guard pendingSelection == nil else { return }
+        saveError = nil
+        pendingSelection = PendingSelection(provider: provider, modelId: modelId)
         let tail = Array(configuredProviders.dropFirst())
         var patch = DaemonConfigPatch()
         patch.metadataGeneration = .init(
             providers: [.init(provider: provider, model: modelId)] + tail)
         Task {
-            _ = await session.hostSettings.save(patch)
-            dismiss()
+            let ok = await session.hostSettings.save(patch)
+            pendingSelection = nil
+            if ok {
+                dismiss()
+            } else {
+                saveError = session.hostSettings.error ?? "The host rejected that choice."
+                Haptics.failure()
+            }
         }
     }
 }
