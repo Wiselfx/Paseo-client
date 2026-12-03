@@ -70,7 +70,9 @@ struct PlanCard<Footer: View>: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ClaudeMarkdownView(
-                            document: .cached(text, home: nil, references: nil),
+                            document: .cached(
+                                text, home: richActions?.homeDirectory,
+                                references: richActions?.inlineReferences),
                             theme: ClaudeProse.theme(), onAction: handleMarkdownAction)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -97,7 +99,7 @@ struct PlanCard<Footer: View>: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: Metrics.rowCardMinHeight - Space.md * 2)
+            .frame(minHeight: Metrics.hitSize)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

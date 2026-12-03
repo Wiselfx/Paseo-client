@@ -25,7 +25,8 @@ struct PermissionAnswerButton: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.paseo(.callout, weight: .medium))
-                    .lineLimit(1)
+                    // The approval label is content: it wraps in full, never truncates.
+                    .fixedSize(horizontal: false, vertical: true)
                 if isPending {
                     ProgressView()
                         .controlSize(.mini)
@@ -40,12 +41,12 @@ struct PermissionAnswerButton: View {
                     : danger ? Palette.failureInk : Palette.ink)
             .background(
                 filled ? Palette.ink : Palette.adaptive(light: 0.94, dark: 0.24),
-                in: .capsule)
+                in: .rect(cornerRadius: Radius.bubble))
             // The pill stays 36 pt; the tap area reaches the 44 pt minimum around it.
             .frame(minHeight: Metrics.hitSize)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PermissionPillPressStyle())
         .disabled(answering)
         .opacity(answering && !isPending ? 0.6 : 1)
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: answering)

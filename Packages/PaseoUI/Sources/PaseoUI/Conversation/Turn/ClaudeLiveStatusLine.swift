@@ -3,16 +3,15 @@ import Foundation
 import PaseoStore
 import SwiftUI
 
-/// The butterfly loader (18 × 18, the accent), the words with the host's highlight band swept across them,
-/// the turn clock, and "No response yet" after 10 s of silence (doc 08 §2, §3).
+/// The butterfly loader (18 × 18, drawn in `Palette.ink`), the words with the host's highlight band
+/// stepped across them, the turn clock, and "No response yet" after 10 s of silence (doc 08 §2, §3).
 ///
 /// The words are one line however long the phrase: `ClaudeActivityLabel` keeps them short and the
 /// `Text` takes one line with a tail ellipsis, so the phrase never changes the row's height. The
 /// words give way to the clock and the badge, which keep their size.
 ///
-/// Nothing here runs at the display rate: the band has its own stepped clock over the words alone
-/// (`ClaudeSweepLabel`), the clock ticks once a second, and the wording lock and the silence badge
-/// are timers that fire once.
+/// The band steps on its own clock over the words alone (`ClaudeSweepLabel`), the clock ticks once
+/// a second, and the wording lock and the silence badge are timers that fire once.
 struct ClaudeLiveStatusLine: View {
     let turn: Turn
     @State private var activity: ClaudeActivity
@@ -49,7 +48,7 @@ struct ClaudeLiveStatusLine: View {
             if overtime {
                 Text("No response yet")
                     .font(.paseo(.caption2, weight: .medium))
-                    .foregroundStyle(Palette.warning)
+                    .foregroundStyle(Palette.admonitionWarningInk)
                     .padding(.horizontal, 6)
                     .padding(.leading, 2)
                     .frame(minHeight: 16)
@@ -57,7 +56,12 @@ struct ClaudeLiveStatusLine: View {
                     .lineLimit(1)
                     .fixedSize()
                     .layoutPriority(1)
-                    .transition(.offset(y: 4).combined(with: .scale(scale: 0.92)).combined(with: .opacity))
+                    .transition(
+                        reduceMotion
+                            ? AnyTransition.opacity
+                            : .offset(y: 4)
+                                .combined(with: .scale(scale: 0.92))
+                                .combined(with: .opacity))
             }
             Spacer(minLength: 0)
         }
