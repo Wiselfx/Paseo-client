@@ -8,6 +8,13 @@ enum EdgeDrawer {
     /// Touchable edge zone on each side.
     static let edgeZone: CGFloat = 24
 
+    /// The widest the open sidebar ever gets. 75 % of a 13-inch iPad landscape (about 1024 pt)
+    /// would turn the drawer into a near-full-screen sheet and leave only a quarter of the
+    /// conversation, so the drawer stops here; extra width goes to the conversation. Phone
+    /// portrait never reaches the cap, so its width is unchanged. Mirrors
+    /// `SidebarMetrics.drawerMaxWidth` so the shell compiles on its own.
+    static let drawerMaxWidth: CGFloat = 360
+
     /// The display's corner radius, a constant: 55 on Face ID phones. Never interpolated with
     /// progress (§1.1) — a card that covers the screen has the screen's own shape.
     static let cornerRadius: CGFloat = 55

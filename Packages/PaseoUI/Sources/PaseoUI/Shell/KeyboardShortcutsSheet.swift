@@ -19,7 +19,7 @@ struct KeyboardShortcutsSheet: View {
                         ("Show keyboard shortcuts", "⇧⌘H"),
                     ])
                     section("Projects & Workspaces", rows: [
-                        ("New workspace", "⌘N"),
+                        ("New session", "⌘N"),
                         ("Archive workspace", "⇧⌘⌫"),
                         ("Pin chat", "⇧⌘P"),
                     ])

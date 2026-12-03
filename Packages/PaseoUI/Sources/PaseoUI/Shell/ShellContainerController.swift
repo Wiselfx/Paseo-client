@@ -63,7 +63,13 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
     // MARK: Geometry
 
     private var width: CGFloat { max(view.bounds.width, 1) }
-    private var drawerWidth: CGFloat { (width * 0.75).rounded() }
+    /// At most `EdgeDrawer.drawerMaxWidth`. 75 % of a 13-inch iPad landscape (about 1024 pt)
+    /// would make the open sidebar a near-full-screen sheet and leave only a quarter of the
+    /// conversation; extra width belongs to the conversation. Phone portrait stays under the
+    /// cap, so its width is unchanged.
+    private var drawerWidth: CGFloat {
+        min((width * 0.75).rounded(), EdgeDrawer.drawerMaxWidth)
+    }
     private var parallax: CGFloat { width * 0.3 }
     private var isDark: Bool { traitCollection.userInterfaceStyle == .dark }
 
@@ -268,11 +274,14 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         applyRoots()
     }
 
-    private func commit(_ target: ShellDrawer.Surface) {
+    private func commit(_ target: ShellDrawer.Surface, fromFinger: Bool) {
         let changed = drawer.state != target
         drawer.adopt(target)
         if changed {
-            Haptics.selection()
+            // A tick belongs to the finger that chose the surface. A tap, a keyboard shortcut, a
+            // notification, a deep link or an agent pick that closes the drawer must not buzz
+            // (Haptics §3: one call per intent, never on navigation).
+            if fromFinger { Haptics.selection() }
             if target == .sidebar { view.endEditing(true) }
         }
         applyChrome()
@@ -322,12 +331,22 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
     /// Programmatic: the same animator with no finger speed (R5 §3).
     func animate(to target: ShellDrawer.Surface) {
         if target == drawer.state, animator == nil, activeSurface == nil { return }
-        runMotion(to: target, velocity: 0)
+        // A code-driven reversal takes over from where the surface is *drawn*, not from the
+        // interrupted animation's end value, so a tap that reverses a moving drawer does not
+        // jump to that end first. The pan path already re-syncs in `interruptMotion`.
+        if animator?.isRunning == true { interruptMotion() }
+        runMotion(to: target, velocity: 0, fromFinger: false)
     }
 
-    private func runMotion(to target: ShellDrawer.Surface, velocity: CGFloat) {
-        animator?.stopAnimation(true)
+    private func runMotion(
+        to target: ShellDrawer.Surface, velocity: CGFloat, fromFinger: Bool
+    ) {
+        // Nil the animator before stopping it: `stopAnimation(true)` freezes the old motion in
+        // place without running its completion, and clearing the reference means its identity
+        // guard could never let the old target commit under the new motion anyway.
+        let previous = animator
         animator = nil
+        previous?.stopAnimation(true)
 
         let driven: ShellDrawer.Surface =
             target == .none ? (activeSurface ?? drawer.state) : target
@@ -349,7 +368,7 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
             guard let self, self.animator === animator else { return }
             self.animator = nil
             guard position == .end else { return }
-            self.commit(target)
+            self.commit(target, fromFinger: fromFinger)
             // A settle that came to rest closed: the card is offscreen, and zeroing stops its
             // blur from bleeding at the display edge. An interrupted or still-open settle keeps
             // the token shadow (E2b §8).
@@ -380,8 +399,8 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
             // Nothing travels under Reduce Motion: the progress is the fade's opacity.
             let sidebarAlpha = sidebarHost.view.layer.presentation()?.opacity ?? sidebarHost.view.layer.opacity
             let panelAlpha = panelCard.layer.presentation()?.opacity ?? panelCard.layer.opacity
-            animator.stopAnimation(true)
             self.animator = nil
+            animator.stopAnimation(true)
             sidebarProgress = min(max(CGFloat(sidebarAlpha), 0), 1)
             panelProgress = min(max(CGFloat(panelAlpha), 0), 1)
             writeModel(sidebar: sidebarProgress, panel: panelProgress)
@@ -393,8 +412,8 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         let panelX =
             panelCard.layer.presentation()?.transform.m41
             ?? panelCard.layer.transform.m41
-        animator.stopAnimation(true)
         self.animator = nil
+        animator.stopAnimation(true)
         panelProgress = min(max(1 - panelX / max(1, width), 0), 1)
         sidebarProgress = min(
             max((conversationX + parallax * panelProgress) / max(1, drawerWidth), 0), 1)
@@ -407,6 +426,11 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         switch gesture.state {
         case .began:
             interruptMotion()
+            // UIKit only begins recognizing after its movement threshold, and `translation` is
+            // measured from touch-down. Zeroing it here makes every later `.changed` relative to
+            // the point UIKit accepted the grab, so the card tracks 1:1 instead of jumping by
+            // that threshold while `panOrigin` already holds the current progress.
+            gesture.setTranslation(.zero, in: view)
             guard let surface = activeSurface else { return }
             beginMotion(target: surface)
             panOrigin = surface == .panel ? panelProgress : sidebarProgress
@@ -436,7 +460,7 @@ final class ShellContainerController: UIViewController, UIGestureRecognizerDeleg
         let projectedPoints = signed / 1000 * 0.998 / (1 - 0.998)
         let projected = progress + projectedPoints / max(1, distance)
         let opens = !cancelled && projected >= 0.5
-        runMotion(to: opens ? surface : .none, velocity: signed)
+        runMotion(to: opens ? surface : .none, velocity: signed, fromFinger: true)
         activeSurface = nil
     }
 

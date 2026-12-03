@@ -74,28 +74,6 @@ public struct ShellView: View {
     /// loaded list, so the link is replayed when it lands.
     @State private var pendingWorkspaceLink: PendingWorkspaceLink?
 
-    /// One sheet a `paseo://` link asked for. Context rides along so the sheet opens scoped:
-    /// New workspace's project and name, the workspace whose setup was linked.
-    private enum DeepLinkSheet: Identifiable {
-        case schedules
-        case sessions
-        /// `hostSection`: a legacy `/h/<id>/settings` link lands on the host's settings page,
-        /// as upstream's compat redirect does, not on the roots.
-        case settings(hostSection: Bool)
-        case newWorkspace(projectID: String?, name: String?)
-        case setup(workspaceId: String)
-
-        var id: String {
-            switch self {
-            case .schedules: "schedules"
-            case .sessions: "sessions"
-            case .settings(let hostSection): "settings.\(hostSection)"
-            case .newWorkspace(let projectID, let name): "new.\(projectID ?? "").\(name ?? "")"
-            case .setup(let workspaceId): "setup.\(workspaceId)"
-            }
-        }
-    }
-
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -153,19 +131,13 @@ public struct ShellView: View {
                 }
             }
             .onAppear(perform: shellDidAppear)
-            .onDisappear {
-                session.hostSettings.stopPresence()
-                session.attention.setFocusedAgent(nil)
-            }
+            .onDisappear(perform: shellDidDisappear)
             .onChange(of: selectedAgentId) { _, id in
                 session.hostSettings.updateFocus(id)
                 session.attention.setFocusedAgent(scenePhase == .active ? id : nil)
             }
             .onChange(of: scenePhase) { _, phase in
-                session.hostSettings.updateVisibility(phase == .active)
-                session.attention.setFocusedAgent(phase == .active ? selectedAgentId : nil)
-                // The screen it reopens on is the one that was on screen when the app left.
-                if phase == .background { rememberScreen() }
+                scenePhaseChanged(to: phase)
             }
             .onChange(of: notificationTarget) { _, _ in
                 handleNotificationTarget()
@@ -225,6 +197,20 @@ public struct ShellView: View {
         handleNotificationTarget()
         handleDeepLinkTarget()
         homeSettled = true
+    }
+
+    /// Leaving the shell: stop presence and hand attention back to nobody.
+    private func shellDidDisappear() {
+        session.hostSettings.stopPresence()
+        session.attention.setFocusedAgent(nil)
+    }
+
+    /// The app's phase changed: presence follows the foreground, and the last screen is
+    /// remembered on the way out so the next launch reopens it.
+    private func scenePhaseChanged(to phase: ScenePhase) {
+        session.hostSettings.updateVisibility(phase == .active)
+        session.attention.setFocusedAgent(phase == .active ? selectedAgentId : nil)
+        if phase == .background { rememberScreen() }
     }
 
     // MARK: Roots
@@ -1154,13 +1140,6 @@ public struct ShellView: View {
         draft = nil
         draftOpenedByUser = false
     }
-}
-
-/// A workspace link held until the directory has hydrated, so "missing" means archived rather
-/// than not loaded yet.
-private struct PendingWorkspaceLink: Equatable {
-    var workspaceId: String
-    var open: WorkspaceOpenIntent?
 }
 
 /// The same shell, under the name the app has always used.

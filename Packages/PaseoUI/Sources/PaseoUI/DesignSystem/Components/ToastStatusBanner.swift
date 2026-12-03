@@ -15,7 +15,9 @@ struct ToastStatusBanner: View {
             }
             Text(status.message)
                 .font(.paseo(.footnote, weight: .medium))
-                .lineLimit(1)
+                // Two lines, like `ToastBanner`: the refused message and "Updating messages"
+                // otherwise truncate at large Dynamic Type.
+                .lineLimit(2)
                 .contentTransition(.opacity)
         }
         .foregroundStyle(Palette.ink)
