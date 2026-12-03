@@ -2,9 +2,11 @@
 import PaseoStore
 import SwiftUI
 
-/// Name + command editor for one script.
+/// Name + command editor for one script. The sheet chrome owns Close/Save; the caller decides
+/// what saving means and dismisses.
 struct ScriptEditSheet: View {
     @State private var script: ProjectScriptDraft
+    private let initialScript: ProjectScriptDraft
     var onSave: (ProjectScriptDraft) -> Void
     var onCancel: () -> Void
 
@@ -14,6 +16,7 @@ struct ScriptEditSheet: View {
         onCancel: @escaping () -> Void
     ) {
         _script = State(initialValue: script)
+        initialScript = script
         self.onSave = onSave
         self.onCancel = onCancel
     }
@@ -23,35 +26,42 @@ struct ScriptEditSheet: View {
             && !script.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: script.command.isEmpty && script.name.isEmpty ? "New script" : "Script", close: onCancel)
-            VStack(alignment: .leading, spacing: 18) {
-                field(title: "Name", text: $script.name, placeholder: "start-ios", mono: true)
-                field(title: "Command", text: $script.command, placeholder: "npm run dev", mono: true)
-                Button {
-                    guard canSave else { return }
-                    var saved = script
-                    saved.name = saved.name.trimmingCharacters(in: .whitespaces)
-                    onSave(saved)
-                    Haptics.light()
-                } label: {
-                    Text("Save")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.paseoPrimary())
-                .disabled(!canSave)
-                .padding(.top, Space.xs)
-                Spacer()
-            }
-            .padding(.horizontal, Space.lg)
-            .padding(.top, Space.sm)
-        }
-        .background(Palette.background)
-        .presentationDetents([.medium, .large])
+    private var isChanged: Bool { script != initialScript }
+
+    /// The title follows what the sheet opened with, not the draft's current text, so it does
+    /// not relabel itself while the person types.
+    private var title: String {
+        initialScript.name.isEmpty && initialScript.command.isEmpty ? "New script" : "Script"
     }
 
-    private func field(title: String, text: Binding<String>, placeholder: String, mono: Bool) -> some View {
+    var body: some View {
+        SheetScaffold(
+            title, detents: .mediumLarge,
+            confirm: SheetConfirm("Save", isEnabled: canSave) { save() },
+            onClose: onCancel
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    field(title: "Name", text: $script.name, placeholder: "start-ios")
+                    field(title: "Command", text: $script.command, placeholder: "npm run dev")
+                }
+                .padding(.horizontal, Space.lg)
+                .padding(.top, Space.sm)
+            }
+            .scrollIndicators(.hidden)
+            .sheetDirty(isChanged)
+        }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        var saved = script
+        saved.name = saved.name.trimmingCharacters(in: .whitespaces)
+        onSave(saved)
+        Haptics.light()
+    }
+
+    private func field(title: String, text: Binding<String>, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.paseo(.footnote, weight: .medium))

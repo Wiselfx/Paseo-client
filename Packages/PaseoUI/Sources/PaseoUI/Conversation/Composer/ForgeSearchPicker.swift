@@ -31,13 +31,16 @@ struct ForgeSearchPicker: View {
     var selectedIds: [String] = []
     /// What to search; see `Scope`.
     var scope: Scope = .issuesAndChangeRequests
-    @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
     @State private var kindFilter: KindFilter = .all
     @State private var result: ForgeSearchResult?
+    /// The rows to draw for `result`, filtered once when a search settles (never in `body`).
+    @State private var visibleItems: [ForgeSearchItem] = []
     @State private var isSearching = false
     @State private var searchError: String?
+    @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var store: ForgeSearchStore { session.forgeSearch }
 
@@ -71,8 +74,7 @@ struct ForgeSearchPicker: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: title) { dismiss() }
+        SheetScaffold(title) {
             VStack(alignment: .leading, spacing: 12) {
                 searchField
                 if !isChangeRequestPicker { kindFilterRow }
@@ -80,11 +82,8 @@ struct ForgeSearchPicker: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
+            .foregroundStyle(Palette.ink)
         }
-        .background(Palette.background)
-        .foregroundStyle(Palette.ink)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
         // Debounced like the Add project search (300 ms); the store picks the transport. The task
         // is cancelled by SwiftUI when the key changes or the sheet goes away.
         .task(id: ForgeSearchKey(query: query, kind: kindFilter)) { await search() }
@@ -100,6 +99,7 @@ struct ForgeSearchPicker: View {
                 .font(.paseo(.body))
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($searchFocused)
             if isSearching {
                 ProgressView().controlSize(.small)
             } else if !query.isEmpty {
@@ -109,13 +109,18 @@ struct ForgeSearchPicker: View {
                     .foregroundStyle(Palette.tertiaryInk)
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.paseoPress)
             }
         }
         .padding(.horizontal, 12)
         // A minimum, not a fixed height: the field's body text grows with Dynamic Type.
         .frame(minHeight: 44)
         .background(Palette.chip, in: .capsule)
+        // The attach picker opens ready to type; the New-workspace picker opens showing its
+        // recent change requests instead, so its list is visible without the keyboard.
+        .onAppear {
+            if !isChangeRequestPicker { searchFocused = true }
+        }
     }
 
     private var kindFilterRow: some View {
@@ -136,7 +141,7 @@ struct ForgeSearchPicker: View {
                         .padding(.vertical, 4)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityAddTraits(kindFilter == filter ? .isSelected : [])
             }
         }
@@ -189,7 +194,10 @@ struct ForgeSearchPicker: View {
                 ScrollView {
                     RowGroup {
                         ForEach(items.enumerated(), id: \.element.id) { index, item in
-                            resultRow(item)
+                            ForgeSearchResultRow(
+                                item: item,
+                                selected: selectedIds.contains(item.id),
+                                onPick: onPick)
                             if index < items.count - 1 { RowDivider() }
                         }
                     }
@@ -199,12 +207,13 @@ struct ForgeSearchPicker: View {
         }
     }
 
-    /// The rows to draw. The New-workspace picker lists only change requests with a head ref:
-    /// a workspace checks that ref out, so a row without one has nothing to start from
-    /// (upstream's `buildPickerOptionData` skips `!pr.headRefName`).
-    private var visibleItems: [ForgeSearchItem] {
-        guard let result else { return [] }
-        guard isChangeRequestPicker else { return result.items }
+    /// The rows a settled search draws. The New-workspace picker lists only change requests with
+    /// a head ref: a workspace checks that ref out, so a row without one has nothing to start
+    /// from (upstream's `buildPickerOptionData` skips `!pr.headRefName`).
+    private static func filteredItems(
+        _ result: ForgeSearchResult, changeRequestsOnly: Bool
+    ) -> [ForgeSearchItem] {
+        guard changeRequestsOnly else { return result.items }
         return result.items.filter {
             !($0.headRefName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         }
@@ -261,51 +270,6 @@ struct ForgeSearchPicker: View {
         .background(Palette.warning.opacity(0.08), in: .rect(cornerRadius: Radius.md))
     }
 
-    private func resultRow(_ item: ForgeSearchItem) -> some View {
-        let selected = selectedIds.contains(item.id)
-        return Button {
-            onPick(item)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: item.kind == .changeRequest ? "arrow.triangle.branch" : "exclamationmark.circle")
-                    .font(.glyph(.regular))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.resultTitle(item))
-                        .font(.paseo(.callout))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                    if !item.labels.isEmpty {
-                        Text(item.labels.joined(separator: " · "))
-                            .font(.paseo(.caption))
-                            .foregroundStyle(Palette.tertiaryInk)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 4)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.glyph(.small, weight: .semibold))
-                        .foregroundStyle(Palette.ink)
-                        .accessibilityLabel("Selected")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(item.title), select")
-        .accessibilityValue(selected ? "Selected" : "")
-    }
-
-    private static func resultTitle(_ item: ForgeSearchItem) -> String {
-        guard let number = item.number else { return item.title }
-        return "#\(number) \(item.title)"
-    }
-
     /// The search for the current `query` and filter, run by `task(id:)`. A cancelled run leaves
     /// `isSearching` to its successor. The attach picker searches only once there is a query;
     /// the New-workspace picker searches an empty query too, listing recent change requests
@@ -318,6 +282,7 @@ struct ForgeSearchPicker: View {
         if trimmed.isEmpty, !isChangeRequestPicker {
             isSearching = false
             result = nil
+            visibleItems = []
             searchError = nil
             return
         }
@@ -328,6 +293,9 @@ struct ForgeSearchPicker: View {
         guard !Task.isCancelled else { return }
         isSearching = false
         result = found
+        visibleItems = found.map {
+            Self.filteredItems($0, changeRequestsOnly: isChangeRequestPicker)
+        } ?? []
         searchError = store.error
     }
 }

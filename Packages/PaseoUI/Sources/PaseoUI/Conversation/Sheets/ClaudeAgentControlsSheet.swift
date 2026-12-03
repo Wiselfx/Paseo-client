@@ -10,6 +10,9 @@ struct ClaudeAgentControlsSheet: View {
     let store: ConversationStore
 
     @Environment(\.dismiss) private var dismiss
+    /// A failed pick is reported after the sheet closes, so the person never sees a closed sheet
+    /// as success. The toast window sits above sheets.
+    @Environment(\.toast) private var toast
     @State private var page: Page = .root
     /// Bumped by every pick, so the selection haptic is a sensory feedback of this view. The
     /// increment is synchronous, so it plays before the pick's `dismiss()`.
@@ -147,34 +150,19 @@ struct ClaudeAgentControlsSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
-            SheetHeader(
-                title: title, back: page != .root,
-                close: {
-                    switch page {
-                    case .root:
-                        dismiss()
-                    case .feature:
-                        page = .features
-                    default:
-                        page = .root
-                    }
-                })
-            content
-            Spacer(minLength: 0)
+        SheetScaffold(title, detents: .mediumLarge, onClose: { closePage() }) {
+            VStack(spacing: 18) {
+                content
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Palette.ink)
         }
-        .background(Palette.background)
-        .foregroundStyle(Palette.ink)
         .paseoFeedback(.selection, trigger: pickPulse)
         // ⌘/ closes the picker while it is open (upstream's shared toggle:
         // `use-keyboard-toggle.ts`, `open && searchFocused => toggle`, and
         // `keyboard-shortcuts.test.ts:348`). The field that opened it is no longer first
         // responder once the sheet is up, so the sheet owns the second press.
         .background { dismissShortcut }
-        // The root page scrolls, and `.large` is there for accessibility text sizes and short
-        // windows where 430 pt cannot hold its rows.
-        .presentationDetents([.height(430), .large])
-        .presentationDragIndicator(.visible)
         .sheet(item: $profileSheet) { sheet in
             profileSheetBody(sheet)
         }
@@ -192,6 +180,15 @@ struct ClaudeAgentControlsSheet: View {
                     Task { await catalog.loadCatalog(cwd: cwd) }
                 }
             }
+        }
+    }
+
+    /// A subpage's close control steps back one page; the root page closes the sheet.
+    private func closePage() {
+        switch page {
+        case .root: dismiss()
+        case .feature: page = .features
+        default: page = .root
         }
     }
 
@@ -373,6 +370,9 @@ struct ClaudeAgentControlsSheet: View {
         return session.agentControl.defaultModel(forProvider: providerId)?.label ?? id ?? "Default"
     }
 
+    /// A pick dismisses on the tap, not on the round trip: the store applies the change
+    /// optimistically and rolls it back if the daemon rejects it, so the closed sheet is never
+    /// mistaken for success.
     private func pickModel(_ id: String) {
         pickPulse += 1
         if isStaging {
@@ -384,9 +384,10 @@ struct ClaudeAgentControlsSheet: View {
             dismiss()
             return
         }
+        dismiss()
         Task {
-            await store.setModel(id)
-            dismiss()
+            let accepted = await store.setModel(id)
+            if !accepted { reportFailure("Couldn't change the model.") }
         }
     }
 
@@ -397,9 +398,10 @@ struct ClaudeAgentControlsSheet: View {
             dismiss()
             return
         }
+        dismiss()
         Task {
-            await store.setThinking(id)
-            dismiss()
+            let accepted = await store.setThinking(id)
+            if !accepted { reportFailure("Couldn't change the thinking level.") }
         }
     }
 
@@ -410,26 +412,34 @@ struct ClaudeAgentControlsSheet: View {
             dismiss()
             return
         }
+        dismiss()
         Task {
-            await store.setMode(id)
-            dismiss()
+            let accepted = await store.setMode(id)
+            if !accepted { reportFailure("Couldn't change the mode.") }
         }
     }
 
     private func setFeatureToggle(_ featureId: String, _ value: Bool) {
         pickPulse += 1
-        Task { await store.setFeatureToggle(featureId: featureId, value: value) }
+        Task {
+            await store.setFeatureToggle(featureId: featureId, value: value)
+            if let error = store.actionError { toast?.show(error, systemImage: "exclamationmark.triangle") }
+        }
     }
 
     private func pickFeatureSelection(_ featureId: String, _ value: String?) {
         pickPulse += 1
         page = .features
-        Task { await store.setFeatureSelection(featureId: featureId, value: value) }
+        Task {
+            await store.setFeatureSelection(featureId: featureId, value: value)
+            if let error = store.actionError { toast?.show(error, systemImage: "exclamationmark.triangle") }
+        }
     }
 
     /// A profile writes its values into the running agent and is then forgotten: nothing stays
-    /// bound to it, and the composer keeps naming the model. A mode the agent does not offer is
-    /// dropped by `agentApply` rather than resetting the current one.
+    /// bound to it, and the composer keeps naming the model. Each field is applied optimistically
+    /// in turn; the first rejection is reported after the sheet closes. A mode the agent does not
+    /// offer is dropped by `agentApply` rather than resetting the current one.
     private func applyProfile(_ profile: AgentProfile) {
         let resolved = AgentProfilesPickerModel.materialize(profile)
         guard
@@ -437,12 +447,38 @@ struct ClaudeAgentControlsSheet: View {
                 resolved, availableModeIds: modes.map(\.id))
         else { return }
         pickPulse += 1
+        dismiss()
         Task {
-            await store.applyProfile(
-                modelId: apply.modelId, modeId: apply.modeId,
-                thinkingOptionId: apply.thinkingOptionId, options: apply.options)
-            dismiss()
+            var failure: String?
+            if let modelId = apply.modelId, !modelId.isEmpty {
+                let accepted = await store.setModel(modelId)
+                if !accepted { failure = failure ?? store.actionError }
+            }
+            if let modeId = apply.modeId, !modeId.isEmpty {
+                let accepted = await store.setMode(modeId)
+                if !accepted { failure = failure ?? store.actionError }
+            }
+            if let thinking = apply.thinkingOptionId, !thinking.isEmpty {
+                let accepted = await store.setThinking(thinking)
+                if !accepted { failure = failure ?? store.actionError }
+            }
+            if !apply.options.isEmpty {
+                let offered = Set((store.agent?.features ?? []).map(\.id))
+                for (key, value) in apply.options.sorted(by: { $0.key < $1.key })
+                where offered.contains(key) {
+                    await store.setFeature(featureId: key, value: value)
+                    if let error = store.actionError { failure = failure ?? error }
+                }
+            }
+            if let failure {
+                toast?.show(failure, systemImage: "exclamationmark.triangle")
+            }
         }
+    }
+
+    /// Reports a pick the daemon rejected (or the transport failed) from the store's own message.
+    private func reportFailure(_ fallback: String) {
+        toast?.show(store.actionError ?? fallback, systemImage: "exclamationmark.triangle")
     }
 
     @ViewBuilder private func profileSheetBody(_ sheet: ProfilePickerSheet) -> some View {

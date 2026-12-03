@@ -15,17 +15,26 @@ struct ChatTurnNavSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// The row's badge side, scaled exactly as `ChatTurnNavRow` scales it, so the divider stays
+    /// under the prompt text at every text size (16 leading + badge + 12 spacing).
+    @ScaledMetric(relativeTo: .callout) private var badge: CGFloat = 32
+
+    private var dividerInset: CGFloat { 16 + badge + 12 }
+
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: "Jump to message", close: { dismiss() })
+        SheetScaffold("Jump to message", detents: .mediumLarge) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items.enumerated(), id: \.element.id) { index, item in
-                        ChatTurnNavRow(
-                            number: index + 1, item: item, isCurrent: item.seq == activeSeq
-                        ) { select(item) }
-                        if item.id != items.last?.id {
-                            ClaudeDivider().padding(.leading, 56)
+                        // One top-level view per element: the row and its divider stay together,
+                        // so the lazy stack never has to discover a variable row shape.
+                        VStack(spacing: 0) {
+                            ChatTurnNavRow(
+                                number: index + 1, item: item, isCurrent: item.seq == activeSeq
+                            ) { select(item) }
+                            if item.id != items.last?.id {
+                                ClaudeDivider().padding(.leading, dividerInset)
+                            }
                         }
                     }
                     if store.promptOutline.isLoading {
@@ -38,9 +47,7 @@ struct ChatTurnNavSheet: View {
                 }
                 .padding(.vertical, 4)
             }
-            .background(Palette.background)
         }
-        .presentationDetents([.medium, .large])
         .task { store.promptOutline.refresh(timelineEpoch: store.timeline.epoch) }
     }
 
