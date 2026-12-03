@@ -8,12 +8,19 @@ import SwiftUI
 /// chat). The pill behind inline code is drawn by `InlineCodeRenderer`, selection is
 /// `.textSelection`, links go through the environment's `openURL`, exactly like the paragraphs
 /// without code always did. The renderer is attached only when the paragraph has code.
-struct MarkdownInlineText: View {
+struct MarkdownInlineText: View, Equatable {
     let content: [MarkdownInline]
     let theme: ClaudeMarkdownTheme
     /// The run's base face; the theme's body face when nil.
     var font: Font? = nil
     var alignment: MarkdownColumnAlignment = .left
+
+    /// Equal inputs skip `body`: a table cell holds its `Text` tree while the rest of the table
+    /// re-renders. Environment reads (`openURL`, selection) still invalidate normally.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.content == rhs.content && lhs.theme == rhs.theme && lhs.font == rhs.font
+            && lhs.alignment == rhs.alignment
+    }
 
     private var frameAlignment: Alignment {
         alignment == .right ? .trailing : alignment == .center ? .center : .leading

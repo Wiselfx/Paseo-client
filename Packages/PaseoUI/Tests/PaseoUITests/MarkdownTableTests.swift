@@ -23,6 +23,13 @@ struct MarkdownTableTests {
             idealWidths: [.nan, .infinity, -1], availableWidth: .nan, maximumColumnWidth: .infinity)
         #expect(widths == [174, 174, 24])
     }
+    /// The full-screen sheet asks for unbounded width; `.infinity` (not `.greatestFiniteMagnitude`)
+    /// must keep the measured ideal widths instead of returning 1.8e308-point columns.
+    @Test func unboundedAvailableWidthKeepsIdealColumnWidths() {
+        #expect(
+            MarkdownTableMetrics.columnWidths(idealWidths: [75, 80], availableWidth: .infinity)
+                == [75, 80])
+    }
     @Test func nestedCodeDetectionPreservesPlainTextAndLinks() {
         let nested: MarkdownInline = .link(destination: "https://example.com", children: [.strong([.code("a_b")])])
         #expect(nested.containsInlineCode)

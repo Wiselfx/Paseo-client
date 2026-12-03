@@ -366,3 +366,22 @@ import Testing
             ])
         ])
 }
+
+#if canImport(UIKit)
+/// A growing message must keep every existing sibling's identity: the previous last block used to
+/// switch from a positional id to a content hash when the next block arrived, tearing down its
+/// subtree (an open code sheet, a selection, a scroll offset). Position now identifies all siblings.
+@Suite struct MarkdownIdentityTests {
+@Test func markdownSiblingIdentityFollowsPosition() {
+    let first: [MarkdownBlock] = [.paragraph([.text("a")])]
+    let grown: [MarkdownBlock] = first + [.paragraph([.text("b")])]
+    let before = first.identifiedBlocks()
+    let after = grown.identifiedBlocks()
+    #expect(before.count == 1)
+    #expect(after.count == 2)
+    #expect(before[0].id == after[0].id)
+    #expect(after[0].index == 0)
+    #expect(after[1].index == 1)
+}
+}
+#endif

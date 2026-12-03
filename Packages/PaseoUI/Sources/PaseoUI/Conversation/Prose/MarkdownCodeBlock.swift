@@ -47,7 +47,11 @@ struct MarkdownCodeBlock: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language ?? "").font(.paseo(.code)).foregroundStyle(
-                    theme.secondary)
+                    theme.secondary
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
                 Spacer()
                 Button(action: copyCode) {
                     MarkdownCodeIconLabel(title: "Copy code", systemImage: "square.on.square")
@@ -79,7 +83,7 @@ struct MarkdownCodeBlock: View, Equatable {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoRow)
                 .accessibilityIdentifier("markdown.code.more")
             }
         }.background {
@@ -111,7 +115,6 @@ struct MarkdownCodeBlock: View, Equatable {
 
     private func expandCode() {
         expanded = ExpandedCode(language: language, content: content)
-        onAction(.expandCode(language: language, content: content))
     }
 }
 #endif

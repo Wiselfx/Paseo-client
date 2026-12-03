@@ -264,7 +264,11 @@ struct ClaudeRevealProse: View {
             paced = paced.map { TextReveal.retarget($0, newValue) } ?? initialReveal(newValue)
         }
         .onChange(of: isStreaming) { _, streaming in
-            guard !streaming else { return }
+            if streaming {
+                // A new turn (or a resumed stream) after a drain: the backlog is live again.
+                finishing = false
+                return
+            }
             // The backlog drains at the reveal's own rate; only a settled (or backgrounded)
             // reveal is released at once.
             if let current = paced, scenePhase == .active {
@@ -316,7 +320,11 @@ struct ClaudeRevealProse: View {
                     paced = next
                     if let revealKey { RevealLedger.record(next.revealed, for: revealKey) }
                 }
-                if !isStreaming, TextReveal.isSettled(next) {
+                // `finishing`, not the captured `isStreaming` (the task keeps the value it started
+                // with, so `isStreaming` here is always true): the backlog draining after the turn
+                // ended is what settles. Clearing `paced` without settling left the last piece
+                // streaming forever, so its closed fences never highlighted.
+                if finishing, TextReveal.isSettled(next) {
                     settle()
                     return
                 }

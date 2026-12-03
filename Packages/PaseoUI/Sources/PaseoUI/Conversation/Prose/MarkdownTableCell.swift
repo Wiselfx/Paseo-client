@@ -14,6 +14,8 @@ struct MarkdownTableCell: View {
     let rowIndex: Int
     let rowsCount: Int
     let theme: ClaudeMarkdownTheme
+    /// The column's header text, so a body cell can announce its column with VoiceOver.
+    var columnHeader: String? = nil
     /// Opens the table full screen; non-nil only for a header cell that can do that.
     var onExpand: (() -> Void)? = nil
     /// Opens a cell's sole web link from its long-press menu.
@@ -25,6 +27,7 @@ struct MarkdownTableCell: View {
             font: isHeader ? theme.face(for: theme.bodyFont, strong: true, emphasis: false) : theme.bodyFont,
             alignment: alignment
         )
+        .equatable()
         .padding(.horizontal, Space.md).padding(.vertical, MarkdownMetrics.tableCellVerticalInset)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(isHeader ? theme.tableHeaderBackground : .clear)
@@ -33,10 +36,16 @@ struct MarkdownTableCell: View {
         }
         if let onExpand {
             Button(action: onExpand) {
-                content.contentShape(.rect)
+                content
+                    .frame(minHeight: Metrics.hitSize)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Opens table full screen")
+        } else if let columnHeader, !isHeader, !cell.isEmpty {
+            content
+                .accessibilityHint(columnHeader)
+                .markdownLinkMenu(cell.soleLinkTarget, onOpen: onOpenLink)
         } else {
             content.markdownLinkMenu(cell.soleLinkTarget, onOpen: onOpenLink)
         }
