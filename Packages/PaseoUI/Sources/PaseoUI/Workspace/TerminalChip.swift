@@ -53,32 +53,18 @@ struct TerminalChip: View {
         }
     }
 
+    /// A plain String in its own stored property: the interpolated label inside the dense body
+    /// pushed the type-checker over its limit.
+    private var accessibilityText: String {
+        "Terminal \(terminal.displayName)"
+    }
+
     var body: some View {
         Button(action: select) {
-            HStack(spacing: Space.sm) {
-                StatusDot(dotState)
-                // One weight in both states: a heavier selected label would widen the chip, so
-                // every chip after it would shift while the selection changes. Ink and the capsule
-                // carry the selection.
-                Text(terminal.displayName)
-                    .font(.paseo(.footnote))
-                    .foregroundStyle(isSelected ? Palette.ink : Palette.secondaryInk)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, Space.md)
-            .frame(minHeight: TerminalChrome.chipVisualHeight)
-            .background {
-                // A plain per-chip fill, drawn with the label: no shared geometry, no glass, no
-                // composited selection layer to soften the title.
-                if isSelected {
-                    Capsule(style: .continuous)
-                        .fill(Palette.chip)
-                }
-            }
-            .padding(.vertical, (TerminalChrome.hit - TerminalChrome.chipVisualHeight) / 2)
-            .contentShape(.rect)
+            TerminalChipLabel(
+                terminal: terminal, isSelected: isSelected, dotState: dotState)
         }
-        .buttonStyle(TerminalChipPressStyle())
+        .buttonStyle(.paseoPress)
         .background {
             if TerminalChipProbe.active {
                 Color.clear
@@ -89,7 +75,7 @@ struct TerminalChip: View {
                     }
             }
         }
-        .accessibilityLabel("Terminal \(terminal.displayName)")
+        .accessibilityLabel(accessibilityText)
         .accessibilityValue(statusText)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityAction(named: "Copy terminal ID", onCopyID)

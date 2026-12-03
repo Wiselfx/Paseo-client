@@ -7,6 +7,9 @@ struct ForgeSetupBanner: View {
     let remoteHost: String?
 
     @State private var copiedCommand: String?
+    /// A fresh id per copy, so a second copy of the same command restarts the checkmark's timer
+    /// and the cleanup task is cancelled with the view.
+    @State private var copyToken: UUID?
 
     /// Empty for a forge whose installer is unknown; the title alone names the CLI then.
     private var commands: [String] { issue.commands(remoteHost: remoteHost) }
@@ -35,16 +38,19 @@ struct ForgeSetupBanner: View {
         .padding(.vertical, Space.sm)
         .background(Palette.warning.opacity(0.08))
         .paseoFeedback(.light, trigger: copiedCommand) { _, new in new != nil }
+        .task(id: copyToken) {
+            guard copyToken != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            copiedCommand = nil
+        }
     }
 
     private func copyChip(_ command: String) -> some View {
         Button {
             Clipboard.copy(command)
             copiedCommand = command
-            Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                if copiedCommand == command { copiedCommand = nil }
-            }
+            copyToken = UUID()
         } label: {
             HStack(spacing: Space.sm) {
                 Image(systemName: copiedCommand == command ? "checkmark" : "doc.on.doc")

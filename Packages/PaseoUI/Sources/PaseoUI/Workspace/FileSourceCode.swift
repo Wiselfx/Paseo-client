@@ -64,33 +64,17 @@ struct FileSourceCode: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if !isFinding {
-                findButton
+                FileFindButton(action: openFind)
             }
         }
         .onAppear { find.reload(lines: lines) }
         .onChange(of: text) { _, _ in find.reload(lines: lines) }
     }
 
-    private var findButton: some View {
-        Button {
-            usesRows = true
-            isFinding = true
-            findFocused = true
-        } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.glyph(.regular))
-                .foregroundStyle(Palette.secondaryInk)
-                .frame(width: 40, height: 40)
-                .background(Palette.panel, in: .circle)
-                .overlay {
-                    Circle().strokeBorder(Palette.tertiaryInk.opacity(0.2))
-                }
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .padding(Space.md)
-        .accessibilityLabel("Find in file")
-        .accessibilityIdentifier("fileFind.open")
+    private func openFind() {
+        usesRows = true
+        isFinding = true
+        findFocused = true
     }
 
     private func closeFind() {

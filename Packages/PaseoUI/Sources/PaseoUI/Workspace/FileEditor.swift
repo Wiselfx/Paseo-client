@@ -27,32 +27,13 @@ struct FileEditor: View {
             .findNavigator(isPresented: $isFinding)
             .overlay(alignment: .bottomTrailing) {
                 if !isFinding {
-                    findButton
+                    FileFindButton { isFinding = true }
                 }
             }
             .onChange(of: text) { updateDirty() }
             .onChange(of: baseline) { updateDirty() }
     }
 
-    private var findButton: some View {
-        Button {
-            isFinding = true
-        } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.glyph(.regular))
-                .foregroundStyle(Palette.secondaryInk)
-                .frame(width: 40, height: 40)
-                .background(Palette.panel, in: .circle)
-                .overlay {
-                    Circle().strokeBorder(Palette.tertiaryInk.opacity(0.2))
-                }
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .padding(Space.md)
-        .accessibilityLabel("Find in file")
-        .accessibilityIdentifier("fileFind.open")
-    }
 
     private func updateDirty() {
         let dirty = text != baseline

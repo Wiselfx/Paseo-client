@@ -59,6 +59,8 @@ struct WorkspaceTerminalsView: View {
     /// The page's top safe-area inset: how tall the band above the stage is in full screen. On a
     /// Dynamic Island phone the full-screen dock lives in that band.
     @State private var topInset: CGFloat = 0
+    /// The stage's measured height, so the scripts panel is capped at 40% of it.
+    @State private var stageHeight: CGFloat = 0
 
     @Environment(\.openURL) private var openURL
     @Environment(\.toast) private var toast
@@ -120,6 +122,8 @@ struct WorkspaceTerminalsView: View {
             // Chrome state (cards, the dock, dots, the New spinner) re-evaluates this page; the
             // stage only updates when a value it shows changed (`TerminalStage.==`).
             .equatable()
+            .environment(\.terminalBottomInset,
+                         !fullScreen && (!scripts.isEmpty || isLoadingScripts) ? TerminalChrome.hit : 0)
             // Everything transient floats over the stage, so an error, the dock or the "process
             // ended" card never takes a row off the grid (which would resize the PTY).
             .overlay {
@@ -141,20 +145,29 @@ struct WorkspaceTerminalsView: View {
                     onReattach: reattachSelected,
                     onDismissExit: dismissSelectedExit)
             }
-            if !fullScreen, !scripts.isEmpty || isLoadingScripts {
-                ClaudeDivider()
-                WorkspaceScriptsSection(
-                    scripts: scripts,
-                    workspaceId: workspaceId,
-                    terminalIds: Set(ids),
-                    busy: busyScripts,
-                    isLoading: isLoadingScripts,
-                    supportsTunnels: session.scriptTunnels.supportsTunnels,
-                    tunnelStore: session.scriptTunnels,
-                    onOpenService: openServiceURL,
-                    onShowTerminal: { select($0) },
-                    onToggle: toggle,
-                    onRestart: restart)
+            // The scripts float over the stage too (a 44 pt strip at rest, a capped panel when
+            // opened), so loading them, adding a row or opening one never resizes the PTY.
+            .overlay(alignment: .bottom) {
+                if !fullScreen && (!scripts.isEmpty || isLoadingScripts) {
+                    WorkspaceScriptsPanel(
+                        scripts: scripts,
+                        workspaceId: workspaceId,
+                        terminalIds: Set(ids),
+                        busy: busyScripts,
+                        isLoading: isLoadingScripts,
+                        supportsTunnels: session.scriptTunnels.supportsTunnels,
+                        tunnelStore: session.scriptTunnels,
+                        maxPanelHeight: stageHeight * 0.4,
+                        onOpenService: openServiceURL,
+                        onShowTerminal: { select($0) },
+                        onToggle: toggle,
+                        onRestart: restart)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                if stageHeight != height { stageHeight = height }
             }
         }
         // One canvas for the whole workspace panel: the terminal page sits on the panel fill,
@@ -285,7 +298,6 @@ struct WorkspaceTerminalsView: View {
         }
         .sheet(item: $linkedFile) { target in
             WorkspaceTerminalFileSheet(checkout: checkout, target: target)
-                .presentationDetents([.large])
         }
         .fullScreenCover(item: $serviceURLSheet) { target in
             SafariView(url: target.url).ignoresSafeArea()

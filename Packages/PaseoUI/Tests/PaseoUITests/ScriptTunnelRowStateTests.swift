@@ -6,8 +6,8 @@ import XCTest
 
 /// The tunnel row's state mapping, copied from upstream's `ServiceTunnelRows`: when the row
 /// appears, and which short line and actions each tunnel state gets. Also checks the link row:
-/// a gated daemon's link is only the Direct `localhost:<port>` target even though its legacy
-/// proxy fields carry the ready tunnel URL, while 0.17.4 keeps its proxy routes.
+/// a daemon with tunnels exposes no Direct `localhost:<port>` target (that URL is the phone, not
+/// the coding host), while 0.17.4 keeps its proxy routes.
 ///
 /// This is a report, not a pass/fail harness: it writes `report.md` / `report.json` to
 /// `HARNESS_OUT` so the simulator workflow keeps its numbers, and fails only when the mapping
@@ -96,11 +96,10 @@ final class ScriptTunnelRowStateTests: XCTestCase {
         XCTAssertEqual(closed.kind, .connecting)
         rows.append(record("closed", closed))
 
-        // The link row: no proxy URLs means only the Direct address.
+        // The link row: no proxy URLs and no Direct target. A localhost URL is the phone, not the
+        // coding host, so it would be a dead link; the row still knows its loopback address.
         let direct = ScriptURLTarget.targets(for: script(port: 3000), supportsTunnels: true)
-        XCTAssertEqual(direct.map(\.kind), ["direct"])
-        XCTAssertEqual(direct.first?.url, "http://localhost:3000")
-        XCTAssertEqual(direct.first?.hostLabel, "localhost:3000")
+        XCTAssertTrue(direct.isEmpty)
         XCTAssertEqual(
             ScriptURLTarget.local(for: script(port: 3000))?.url,
             "http://localhost:3000")
@@ -112,11 +111,7 @@ final class ScriptTunnelRowStateTests: XCTestCase {
             scriptName: "web", type: .service, hostname: "web", port: 3000,
             localProxyUrl: tunnelURL, publicProxyUrl: tunnelURL, proxyUrl: tunnelURL,
             tunnel: tunnel(state: .ready), lifecycle: .running)
-        XCTAssertEqual(
-            ScriptURLTarget.targets(for: gated, supportsTunnels: true).map(\.kind), ["direct"])
-        XCTAssertEqual(
-            ScriptURLTarget.targets(for: gated, supportsTunnels: true).first?.url,
-            "http://localhost:3000")
+        XCTAssertTrue(ScriptURLTarget.targets(for: gated, supportsTunnels: true).isEmpty)
         XCTAssertEqual(
             ScriptURLTarget.serviceAddress(for: gated, supportsTunnels: true),
             "http://localhost:3000")
@@ -128,7 +123,7 @@ final class ScriptTunnelRowStateTests: XCTestCase {
             publicProxyUrl: "https://public.example.test", lifecycle: .running)
         XCTAssertEqual(
             ScriptURLTarget.targets(for: legacy, supportsTunnels: false).map(\.kind),
-            ["public", "paseo", "direct"])
+            ["public", "paseo"])
         XCTAssertEqual(
             ScriptURLTarget.local(for: legacy)?.url,
             "http://localhost:3000")
@@ -202,8 +197,8 @@ final class ScriptTunnelRowStateTests: XCTestCase {
 
             The row appears only for a running service with a port, on a host with
             `features.workspaceScriptTunnels`. The link row is the service's loopback address;
-            the tunnel row below it is the state machine. A host with no proxy URLs shows only
-            the Direct `http://localhost:<port>` target.
+            the tunnel row below it is the state machine. A host with no tunnels shows its
+            proxy routes, never a Direct `http://localhost:<port>` target.
 
             | tunnel state | row | label | stop | temporary URL |
             |---|---|---|---|---|

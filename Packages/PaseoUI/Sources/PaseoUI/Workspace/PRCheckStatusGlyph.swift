@@ -17,7 +17,19 @@ struct PRCheckStatusGlyph: View {
                     ? Palette.successInk
                     : failing && failingWhenAllowed ? Palette.failureInk : Palette.warning
             )
-            .accessibilityHidden(true)
+            // The pipeline rows and stages draw only this glyph, so it is their one outcome
+            // signal; the row that also speaks the status hides it instead.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        if PRCheckStatus.isPassing(status) { return "Passed" }
+        if PRCheckStatus.isFailing(status) {
+            return failingWhenAllowed ? "Failed" : "Failed, allowed to fail"
+        }
+        guard let status, !status.isEmpty else { return "Status unknown" }
+        return "Running"
     }
 }
 #endif

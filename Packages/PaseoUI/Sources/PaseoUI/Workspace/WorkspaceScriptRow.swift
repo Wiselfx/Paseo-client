@@ -166,9 +166,9 @@ struct WorkspaceScriptRow: View {
             isOpening: tunnelStore.isOpening(script.scriptName, in: workspaceId))
     }
 
+    /// One confirmation per copy: the toast, not a toast plus a haptic.
     private func copy(_ text: String) {
         Clipboard.copy(text, toast: toast)
-        Haptics.light()
     }
 
     private func stopTunnel() {

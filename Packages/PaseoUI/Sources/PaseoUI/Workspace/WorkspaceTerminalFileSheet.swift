@@ -18,7 +18,7 @@ struct WorkspaceTerminalFileSheet: View {
     private var files: WorkspaceFiles { checkout.files }
 
     var body: some View {
-        SheetScaffold(WorkspaceFileFormat.lastComponent(target.path), detents: .mediumLarge) {
+        SheetScaffold(WorkspaceFileFormat.lastComponent(target.path), detents: .large) {
             Group {
                 if let lines {
                     TerminalLinkedFileLines(lines: lines, targetLine: target.line)

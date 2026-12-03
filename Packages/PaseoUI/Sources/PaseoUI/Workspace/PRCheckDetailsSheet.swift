@@ -40,15 +40,12 @@ struct PRCheckDetailsSheet: View {
                     PRCheckDetailsHeader(
                         check: check, displayStatus: displayStatus, linkURL: linkURL)
                     if isLoading {
-                        HStack(spacing: Space.sm) {
-                            InlineProgress()
-                            Text("Loading logs…")
-                                .font(.paseo(.footnote))
-                                .foregroundStyle(Palette.secondaryInk)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        LoadingState("Loading logs…")
+                            .frame(minHeight: 120)
                     } else if let errorText {
-                        InlineBanner(.failure, title: errorText)
+                        InlineBanner(
+                            .failure, title: "Logs didn't load", message: errorText,
+                            action: ("Try again", { Task { await load() } }))
                     } else if let details {
                         PRCheckDetailsBody(details: details)
                     }

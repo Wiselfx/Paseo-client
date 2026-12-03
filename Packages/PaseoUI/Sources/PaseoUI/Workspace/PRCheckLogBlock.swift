@@ -6,7 +6,9 @@ struct PRCheckLogBlock: View {
     let text: String
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        // Both axes, capped at the shared preview height: a long log tail scrolls inside its
+        // block instead of pushing the sheet taller.
+        ScrollView([.horizontal, .vertical]) {
             Text(text)
                 .font(.paseo(.codeSmall))
                 .foregroundStyle(Palette.ink)
@@ -14,7 +16,9 @@ struct PRCheckLogBlock: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(Space.sm)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: Metrics.sourcePreviewMaxHeight, alignment: .topLeading)
         .background(Palette.codeSurface, in: .rect(cornerRadius: Radius.sm))
     }
 }

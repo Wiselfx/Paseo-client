@@ -34,6 +34,7 @@ struct PaseoTerminalView: View {
     @State private var find = TerminalFindModel()
     @State private var scroll = TerminalScrollState()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.terminalBottomInset) private var bottomInset
 
     // Explicit because the private `@State` above would otherwise make the synthesized memberwise
     // initializer private, and `TerminalStageEntry` lives in another file.
@@ -77,6 +78,7 @@ struct PaseoTerminalView: View {
             // Floats over the grid so it never changes the terminal's size.
             TerminalJumpToLatest(state: scroll)
                 .padding(Space.md)
+                .padding(.bottom, bottomInset)
         }
         .overlay(alignment: .topTrailing) {
             if find.isOpen {
