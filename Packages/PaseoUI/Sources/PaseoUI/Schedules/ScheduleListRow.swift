@@ -33,6 +33,7 @@ struct ScheduleListRow: View {
         ) {
             HStack(spacing: 0) {
                 ListRow(title: title, subtitle: subtitle)
+                    .lineLimit(3)
                 VStack(alignment: .trailing, spacing: Space.xs) {
                     StatePill(state.label, tone: state.tone)
                         .contentTransition(.opacity)
