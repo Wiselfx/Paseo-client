@@ -23,8 +23,10 @@ struct DraftWorkspaceLine: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: Space.xs) {
                     Text("in \(workspaceTitle)")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.glyph(.small, weight: .semibold))
                 }
@@ -32,12 +34,15 @@ struct DraftWorkspaceLine: View {
                 .foregroundStyle(Palette.secondaryInk)
                 .padding(.horizontal, 10)
                 .frame(minHeight: 28)
+                // Keep the 28 pt line but grow the hit area to 44 pt without growing the strip.
+                .padding(.vertical, Space.sm)
                 .contentShape(.rect)
+                .padding(.vertical, -Space.sm)
             }
             .accessibilityLabel("Workspace, \(workspaceTitle)")
             .accessibilityIdentifier("draft.workspaceLine")
             .paseoFeedback(.selection, trigger: draft.workspaceId)
-            .padding(.bottom, 4)
+            .padding(.bottom, Space.xs)
         }
     }
 
