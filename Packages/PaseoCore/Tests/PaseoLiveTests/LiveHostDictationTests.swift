@@ -7,8 +7,8 @@ import Testing
 /// final transcript from the daemon's local speech model.
 ///
 /// The workflow enables this test only after the local model has finished downloading
-/// (`PASEO_LIVE_TEST_DICTATION=1`); when the download is unavailable it is skipped rather than
-/// turning the live-host job red.
+/// (`PASEO_LIVE_TEST_DICTATION=1`). If the model is unavailable the workflow fails the job,
+/// unless a manual dispatch sets `allow_missing_dictation=true`.
 @MainActor
 extension LiveHostSuite {
     @Test(

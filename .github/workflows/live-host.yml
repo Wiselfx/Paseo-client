@@ -15,8 +15,13 @@ on:
           Use only when a model-download outage is already understood.
         type: boolean
         default: false
+  # Runners are shared, so this macOS job runs at critical moments only: on main, on ci/**
+  # branches, and on manual dispatch (feature lanes dispatch it when they touch the wire).
   push:
-    branches: ['feature/**', 'ci/**']
+    branches: ['main', 'ci/**']
+    paths:
+      - 'Packages/PaseoCore/**'
+      - '.github/workflows/live-host.yml'
 
 concurrency:
   group: live-host-${{ github.ref }}
