@@ -22,8 +22,6 @@ struct WorkToolsSection: View {
     @State private var isOpen = false
     @State private var showsEarlier = false
     @State private var liveSince = Date.now
-    /// Counts the reader's taps so the haptic plays for them and not for a find landing in the run.
-    @State private var feedbackTaps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Past this many steps the opened run folds its older ones away…
@@ -60,7 +58,6 @@ struct WorkToolsSection: View {
                     .transition(.opacity)
             }
         }
-        .paseoFeedback(.selection, trigger: feedbackTaps)
         .onChange(of: findTarget, initial: true) { _, target in reveal(target) }
     }
 
@@ -91,14 +88,12 @@ struct WorkToolsSection: View {
     }
 
     private func toggle() {
-        feedbackTaps += 1
         withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
             isOpen.toggle()
         }
     }
 
     private func showEarlier() {
-        feedbackTaps += 1
         withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
             showsEarlier = true
         }

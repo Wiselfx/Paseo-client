@@ -27,7 +27,7 @@ struct WorkEarlierSteps: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityLabel("Show \(PaseoFormat.integer(count)) earlier steps")
     }
 }

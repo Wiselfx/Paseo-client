@@ -21,7 +21,7 @@ struct FindStepButton: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .disabled(!enabled)
     }
 }

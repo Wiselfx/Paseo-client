@@ -9,11 +9,16 @@ import UIKit
 /// arrive in bold), selectable.
 struct WorkThoughtText: View {
     let text: String
+    /// The run is still thinking: only the growing last paragraph is shown, unstyled, so a
+    /// streamed token never parses Markdown. The full text parses once, when the run settles.
+    var streaming = false
 
     var body: some View {
+        let paragraphs = Self.paragraphs(text)
+        let shown = streaming ? Array(paragraphs.suffix(1)) : paragraphs
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Self.paragraphs(text).enumerated(), id: \.offset) { _, paragraph in
-                Text(Self.styled(paragraph))
+            ForEach(shown.enumerated(), id: \.offset) { _, paragraph in
+                Text(Self.styled(paragraph, streaming: streaming))
                     .font(.paseo(.processTitle))
                     .lineSpacing(5)
                     .foregroundStyle(Palette.secondaryInk)
@@ -31,7 +36,10 @@ struct WorkThoughtText: View {
     }
 
     /// A paragraph's inline Markdown (the model's `**titles**`), parsed once per paragraph.
-    static func styled(_ paragraph: String) -> AttributedString {
+    /// While the run streams the paragraph is still growing, so it stays literal: parsing each
+    /// new prefix is the per-token main-thread cost the cache cannot absorb.
+    static func styled(_ paragraph: String, streaming: Bool) -> AttributedString {
+        if streaming { return AttributedString(paragraph) }
         if let cached = styledCache.value(for: paragraph) { return cached }
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,

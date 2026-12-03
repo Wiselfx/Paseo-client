@@ -38,7 +38,7 @@ struct ChatTurnNavRow: View {
             .frame(minHeight: 48)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityIdentifier("turnNav.\(number)")
         // The preview is what tells the rows apart, so it stays in the spoken label.
         .accessibilityLabel("Message \(number): \(item.preview)")

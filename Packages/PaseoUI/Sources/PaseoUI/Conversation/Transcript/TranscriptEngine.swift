@@ -420,7 +420,9 @@ final class TranscriptEngine: NSObject {
     private func configure(_ cell: TranscriptCell, at index: Int) {
         guard entries.indices.contains(index), let environment else { return }
         let entry = entries[index]
-        cell.fixedHeight = entry == .historyStart ? TranscriptView.historyStartSlotHeight : nil
+        // The history slot measures its content: its retry button needs a 44 pt target, while
+        // the empty and spinner states keep the 32 pt rhythm through their minHeight.
+        cell.fixedHeight = nil
         cell.contentConfiguration = UIHostingConfiguration {
             TranscriptCellRoot(entry: entry, env: environment)
         }

@@ -17,7 +17,7 @@ struct WorkDisclosureButton<Label: View>: View {
         Button(action: action) {
             label
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(
             ([isExpanded ? "Expanded" : "Collapsed"] + accessibilityDetails).joined(separator: ", ")

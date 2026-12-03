@@ -21,7 +21,7 @@ struct WorkDigestHeader<Title: View>: View {
             .frame(minHeight: WorkTimelineMetrics.headerHeight)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
     }

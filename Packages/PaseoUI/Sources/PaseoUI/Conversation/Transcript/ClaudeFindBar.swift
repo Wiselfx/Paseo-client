@@ -53,14 +53,22 @@ struct ClaudeFindBar: View {
                 ProgressView().controlSize(.mini)
             }
             if let error, !error.isEmpty {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.glyph(.small, weight: .semibold))
-                    .foregroundStyle(Palette.failureInk)
-                    .accessibilityLabel("Search failed")
-                    .help(error)
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.glyph(.small, weight: .semibold))
+                        .foregroundStyle(Palette.failureInk)
+                    Text(error)
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.failureInk)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Search failed: \(error)")
+                .layoutPriority(1)
             } else {
                 Text(position)
-                    .font(.paseo(.codeCaption))
+                    .font(.paseo(.caption2))
                     .monospacedDigit()
                     .foregroundStyle(Palette.secondaryInk)
                     .lineLimit(1)
@@ -83,7 +91,7 @@ struct ClaudeFindBar: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoPress)
             .accessibilityIdentifier("find.close")
         }
         .padding(.horizontal, 10)

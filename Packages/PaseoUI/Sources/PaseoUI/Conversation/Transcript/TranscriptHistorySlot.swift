@@ -24,7 +24,7 @@ struct TranscriptHistorySlot: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: TranscriptView.historyStartSlotHeight)
+        .frame(minHeight: TranscriptView.historyStartSlotHeight)
     }
 }
 #endif
