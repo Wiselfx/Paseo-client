@@ -117,6 +117,7 @@ struct RichSVGCard: View {
             .matchedTransitionSource(id: contentKey, in: zoom)
             .accessibilityLabel("SVG drawing")
             .accessibilityHint("Opens the drawing full screen")
+            .transition(.opacity)
         } else if renderFailed {
             // Honest and calm in the same card: the source is what the renderer could not
             // turn into a picture (like the web card).

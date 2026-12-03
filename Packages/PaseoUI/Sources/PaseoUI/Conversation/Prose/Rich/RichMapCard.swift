@@ -56,6 +56,7 @@ struct RichMapCard: View {
                 Image(uiImage: resolvedSnapshot)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .transition(.opacity)
             } else {
                 Rectangle().fill(Palette.codeSurface)
                     .overlay {

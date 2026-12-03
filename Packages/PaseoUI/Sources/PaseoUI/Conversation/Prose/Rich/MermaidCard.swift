@@ -126,6 +126,7 @@ struct MermaidCard: View {
             .modifier(ArtifactZoomSource(id: viewerSourceID, namespace: artifactZoom))
             .accessibilityLabel("Diagram")
             .accessibilityHint("Opens the diagram full screen")
+            .transition(.opacity)
             .paseoCardMenu(
                 copyTitle: "Copy source",
                 copyText: code,

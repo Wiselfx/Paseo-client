@@ -190,6 +190,7 @@ struct RichWebCard: View {
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: stageHeight)
+                .transition(.opacity)
         } else if renderFailed {
             // Honest and calm in the same box: the source is what the renderer could not
             // turn into a page. No endless spinner (common rules).
