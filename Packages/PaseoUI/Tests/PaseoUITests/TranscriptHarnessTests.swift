@@ -90,6 +90,14 @@ final class TranscriptHarnessTests: XCTestCase {
         try await measureScrollUp(runningTail: true)
     }
 
+    /// cb5bcb5a60's renderer choice, measured: the file-link fixture puts two bare workspace
+    /// paths in every answer, so every turn has a paragraph that is a link among other text.
+    /// Scenario A draws those paragraphs with the production `UITextView` path; scenario B draws
+    /// the same fixture through the old SwiftUI `Text` path. Both use the same store and passes.
+    func testFileLinkProseScroll() async throws {
+        try await measureFileLinkScroll()
+    }
+
     private func measureScrollUp(runningTail: Bool) async throws {
         let outDirectory =
             ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
@@ -182,16 +190,97 @@ final class TranscriptHarnessTests: XCTestCase {
         withExtendedLifetime(session) {}
     }
 
+    private func measureFileLinkScroll() async throws {
+        let outDirectory =
+            ProcessInfo.processInfo.environment["TRANSCRIPT_HARNESS_OUT"]
+            ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("transcript-harness")
+        try FileManager.default.createDirectory(atPath: outDirectory, withIntermediateDirectories: true)
+
+        UserDefaults.standard.removeObject(forKey: Self.turnHeightKey)
+
+        let turnCount = 24
+        let client = SyntheticDaemonClient(
+            page: try SyntheticHistory.page(turns: turnCount, fileLinkHeavy: true))
+        let session = HostSession(client: client)
+        let store = session.conversation(for: SyntheticHistory.agentId)
+        var waited = 0
+        while store.phase != .ready && waited < 500 {
+            try await Task.sleep(for: .milliseconds(20))
+            waited += 1
+        }
+        guard store.phase == .ready else {
+            throw HarnessError(description: "store never became ready: \(store.phase)")
+        }
+        guard store.turns.count == turnCount else {
+            throw HarnessError(
+                description: "expected \(turnCount) turns, the store built \(store.turns.count)")
+        }
+        let controller = ChatController(session: session, store: store)
+
+        var labels: [String: String] = [:]
+        for (position, turn) in store.turns.enumerated() {
+            labels[String(describing: TranscriptItemID.turn(turn.id))] =
+                "t\(position) \(SyntheticHistory.kind(position))"
+        }
+        labels[String(describing: TranscriptItemID.historyStart)] = "historyStart"
+        notes.append(
+            "file-link fixture: two bare workspace paths in every answer, so each turn has a "
+                + "link-among-text paragraph; A uses the production UITextView path, B the old Text path")
+
+        let recorder = HarnessRecorder(labels: labels)
+        recorder.install()
+        defer { recorder.uninstall() }
+
+        let passes = [
+            PassSpec(name: "drag12", stepSize: 12, mode: .drag),
+            PassSpec(name: "flick40", stepSize: 40, mode: .flick),
+        ]
+        // Cold measurements for both, so remembered heights from A cannot hide B's first measure.
+        UserDefaults.standard.removeObject(forKey: Self.turnHeightKey)
+        try await runScenario(
+            "A-file-links-linked", passes: passes, safeArea: Self.barsSafeArea, store: store,
+            controller: controller, recorder: recorder, persistHeightsAfter: false, renderer: .automatic)
+        UserDefaults.standard.removeObject(forKey: Self.turnHeightKey)
+        try await runScenario(
+            "B-file-links-text", passes: passes, safeArea: Self.barsSafeArea, store: store,
+            controller: controller, recorder: recorder, persistHeightsAfter: false, renderer: .text)
+
+        let device = UIDevice.current
+        let deviceNote =
+            "Simulator \(device.model) iOS \(device.systemVersion), window \(Int(Self.screen.width))x\(Int(Self.screen.height)), "
+            + "SwiftUI bars top \(Int(Self.barsSafeArea.top)) bottom \(Int(Self.barsSafeArea.bottom)), \(turnCount) synthetic turns. "
+            + "Notes: " + notes.joined(separator: "; ") + "."
+        let markdown = HarnessReport.markdown(passes: recorder.passes, deviceNote: deviceNote)
+        let json = try HarnessReport.json(passes: recorder.passes, deviceNote: deviceNote)
+        try markdown.write(
+            toFile: (outDirectory as NSString).appendingPathComponent("report-file-links.md"),
+            atomically: true, encoding: .utf8)
+        try json.write(
+            to: URL(fileURLWithPath: (outDirectory as NSString).appendingPathComponent("report-file-links.json")))
+
+        print(markdown)
+        let attachment = XCTAttachment(string: markdown)
+        attachment.name = "report-file-links.md"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        withExtendedLifetime(session) {}
+    }
+
     // MARK: Scenario
 
     private func runScenario(
         _ scenario: String, passes: [PassSpec], safeArea: UIEdgeInsets, store: ConversationStore,
-        controller: ChatController, recorder: HarnessRecorder, persistHeightsAfter: Bool
+        controller: ChatController, recorder: HarnessRecorder, persistHeightsAfter: Bool,
+        renderer: ProseLinkRenderer = .automatic
     ) async throws {
         recorder.current = nil
         // A new screen follows the tail; the earlier scenario's scroll left the shared controller off it.
         controller.isFollowing = true
-        let hosted = try await makeHosted(store: store, controller: controller, safeArea: safeArea)
+        let hosted = try await makeHosted(
+            store: store, controller: controller, safeArea: safeArea, renderer: renderer)
+        notes.append(
+            "\(scenario) renderer \(renderer), \(Self.linkedTextViewCount(in: hosted.window)) "
+                + "markdown-linked text views hosted")
         notes.append(
             "\(scenario) host safeAreaInsets top \(hosted.host.view.safeAreaInsets.top) bottom \(hosted.host.view.safeAreaInsets.bottom), "
                 + "collection view safeAreaInsets top \(hosted.collectionView.safeAreaInsets.top) bottom \(hosted.collectionView.safeAreaInsets.bottom)")
@@ -203,6 +292,9 @@ final class TranscriptHarnessTests: XCTestCase {
             try await runPass(pass, spec: spec, hosted: hosted, recorder: recorder)
         }
         recorder.current = nil
+        notes.append(
+            "\(scenario) ended with \(Self.linkedTextViewCount(in: hosted.window)) "
+                + "markdown-linked text views")
         if persistHeightsAfter {
             TurnHeightStore.save(hosted.engine.heightMemory.persisted)
             try await Task.sleep(for: .milliseconds(600))
@@ -213,11 +305,13 @@ final class TranscriptHarnessTests: XCTestCase {
     }
 
     private func makeHosted(
-        store: ConversationStore, controller: ChatController, safeArea: UIEdgeInsets
+        store: ConversationStore, controller: ChatController, safeArea: UIEdgeInsets,
+        renderer: ProseLinkRenderer = .automatic
     ) async throws -> Hosted {
         let host = UIHostingController(
             rootView: HarnessChatScreen(
-                store: store, controller: controller, topBar: safeArea.top, bottomBar: safeArea.bottom))
+                store: store, controller: controller, topBar: safeArea.top,
+                bottomBar: safeArea.bottom, linkRenderer: renderer))
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             window = UIWindow(windowScene: scene)
@@ -266,6 +360,19 @@ final class TranscriptHarnessTests: XCTestCase {
             if let found = findCollectionView(in: subview) { return found }
         }
         return nil
+    }
+
+    /// How many prose runs in the hosted tree use the `UITextView` path (the production choice).
+    /// The file-link measurement reports this so the renderer population is visible, not inferred.
+    private static func linkedTextViewCount(in view: UIView) -> Int {
+        var count = 0
+        if let textView = view as? UITextView,
+            textView.accessibilityIdentifier == "markdown.linkedText"
+        {
+            count = 1
+        }
+        for subview in view.subviews { count += linkedTextViewCount(in: subview) }
+        return count
     }
 
     private func returnToEnd(_ hosted: Hosted) async throws {

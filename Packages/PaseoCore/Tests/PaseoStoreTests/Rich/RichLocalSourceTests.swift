@@ -40,6 +40,11 @@ struct RichLocalSourceTests {
         #expect(RichLocalSource.image("data:image/png;base64,AAAA", home: nil) == nil)
         #expect(RichLocalSource.image("https://example.com/page", home: nil) == nil)
         #expect(RichLocalSource.image("", home: nil) == nil)
+        // A bare local image token goes through the same host/device validation.
+        #expect(RichLocalSource.image("\\\\host\\share\\a.png", home: nil) == nil)
+        #expect(RichLocalSource.image("//host/share/a.png", home: nil) == nil)
+        #expect(RichLocalSource.image("\\\\?\\C:\\a.png", home: nil) == nil)
+        #expect(RichLocalSource.image("\\\\.\\pipe\\a.png", home: nil) == nil)
     }
 
     @Test("links: a scheme-less web URL becomes https")
@@ -58,6 +63,37 @@ struct RichLocalSourceTests {
         #expect(
             RichLocalSource.link("example.com:8080", home: nil)
                 == .file(path: "https://example.com:8080"))
+    }
+
+    // MARK: - Local image path validation (f4a6d7841c)
+
+    @Test("host-bearing and device-namespace image paths are rejected")
+    func validateRejectsRemoteNamespaces() {
+        #expect(RichLocalSource.validate("\\\\host\\share\\a.png") == nil)
+        #expect(RichLocalSource.validate("//host/share/a.png") == nil)
+        // Mixed separators name the same UNC share, so they are rejected too.
+        #expect(RichLocalSource.validate("/\\host\\share\\x.png") == nil)
+        #expect(RichLocalSource.validate("\\/host/share/x.png") == nil)
+        #expect(RichLocalSource.validate("\\\\?\\C:\\a.png") == nil)
+        #expect(RichLocalSource.validate("\\\\.\\pipe\\x") == nil)
+        #expect(RichLocalSource.validate("file://host/share/a.png") == nil)
+        // A `file:` URI can wrap the UNC share in its path, plain or percent-encoded.
+        #expect(RichLocalSource.validate("file:///\\\\host\\share\\x.png") == nil)
+        #expect(RichLocalSource.validate("file:///%5C%5Chost%5Cshare%5Cx.png") == nil)
+        #expect(RichLocalSource.validate("   ") == nil)
+        #expect(RichLocalSource.validate("file://") == nil)
+    }
+
+    @Test("local image shapes pass validation")
+    func validateAcceptsLocalPaths() {
+        #expect(RichLocalSource.validate("/abs/a.png") == "/abs/a.png")
+        #expect(RichLocalSource.validate("~/a.png") == "~/a.png")
+        #expect(RichLocalSource.validate("C:\\a.png") == "C:/a.png")
+        #expect(RichLocalSource.validate("file:///abs/a.png") == "/abs/a.png")
+        #expect(RichLocalSource.validate("file://localhost/abs/a.png") == "/abs/a.png")
+        #expect(RichLocalSource.validate("relative/a.png") == "relative/a.png")
+        // A `file:` URI naming this machine's UNC share maps to a POSIX path, like the bare form.
+        #expect(RichLocalSource.validate("file:///\\\\localhost\\share\\a.png") == "/share/a.png")
     }
 
     // MARK: - The file-path pattern's number rule (J2 §5)

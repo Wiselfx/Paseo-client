@@ -46,11 +46,41 @@ enum FilePathLinks {
         let ns = text as NSString
         return pathRegex
             .matches(in: text, range: NSRange(location: 0, length: ns.length))
-            .map { result in
+            .compactMap { result in
+                // A tail segment after an unexpanded cmd.exe variable (`%TEMP%\debug.md`) is
+                // not a file the opener can resolve, so it stays plain text (3abb0cb18e).
+                guard !startsAfterVariable(text, at: result.range.location) else { return nil }
                 let raw = ns.substring(with: result.range)
                 let (path, line) = split(raw)
                 return Match(range: result.range, path: path, line: line)
             }
+    }
+
+    /// A candidate whose whitespace-delimited token starts with `%VAR%\` or `%VAR%/` is not a
+    /// link: the variable is a shell expression the file opener cannot expand. A literal `%`
+    /// directory (`/abs/%TEMP%/notes.md`) does not start the token and still links.
+    private static let variablePrefix = try? NSRegularExpression(pattern: #"%[^%\\/\s]+%[\\/]"#)
+
+    private static func startsAfterVariable(_ text: String, at location: Int) -> Bool {
+        guard location > 0, let variablePrefix else { return false }
+        let ns = text as NSString
+        // The token is everything from the previous whitespace to the match. One backward scan,
+        // not a split of the whole prefix, because this runs per candidate in a long reply.
+        let leading = ns.rangeOfCharacter(
+            from: .whitespacesAndNewlines, options: .backwards,
+            range: NSRange(location: 0, length: location))
+        let start = leading.location == NSNotFound ? 0 : leading.location + leading.length
+        guard start < location else { return false }
+        // The scanner folds a leading `/` into the match itself (`%TEMP%/debug.md` matches
+        // `/debug.md`), so include it when deciding what precedes the match.
+        var end = location
+        if end < ns.length, ns.character(at: end) == 0x2F { end += 1 }
+        let tokenPrefix = ns.substring(with: NSRange(location: start, length: end - start))
+        guard
+            let match = variablePrefix.firstMatch(
+                in: tokenPrefix, range: NSRange(location: 0, length: (tokenPrefix as NSString).length))
+        else { return false }
+        return match.range.location == 0
     }
 
     static func url(forPath path: String, line: FileLineTarget? = nil) -> URL? {
@@ -155,6 +185,7 @@ enum FilePathLinks {
         var cursor = 0
         for match in pathRegex.matches(in: markdown, range: full) {
             if match.range.location < cursor { continue }
+            if startsAfterVariable(markdown, at: match.range.location) { continue }
             if protected.contains(where: { NSIntersectionRange($0, match.range).length != 0 }) {
                 continue
             }

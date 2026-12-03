@@ -62,6 +62,8 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.onAction = onAction
         context.coordinator.onCopy = onCopy
+        context.coordinator.richActions = context.environment.richActions
+        context.coordinator.toast = context.environment.toast
         let value = attributed(content, context: context)
         // Avoid replacing the storage during a selection or an unrelated parent rerender.
         if !view.attributedText.isEqual(to: value) { view.attributedText = value }
@@ -167,6 +169,8 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var onAction: (MarkdownAction) -> Void
         var onCopy: @MainActor (String) -> Void
+        var richActions: RichActions?
+        var toast: ToastCenter?
 
         init(
             onAction: @escaping (MarkdownAction) -> Void,
@@ -195,6 +199,15 @@ struct MarkdownLinkedText: UIViewRepresentable, Equatable {
         ) -> UITextItem.MenuConfiguration? {
             guard case .link(let url) = textItem.content else {
                 return UITextItem.MenuConfiguration(menu: defaultMenu)
+            }
+            // A `paseo-file:` link offers the Files actions instead of Open/Copy Link
+            // (cb5bcb5a60); the link's own path comes from the URL, its display path from the
+            // conversation (absolute workspace paths become relative, `@` is dropped).
+            if let target = FilePathLinks.target(from: url) {
+                let displayPath = richActions?.fileLinkDisplayPath(target.path) ?? target.path
+                return UITextItem.MenuConfiguration(
+                    menu: FileLinkMenuModel(target: target, displayPath: displayPath)
+                        .menu(richActions: richActions, toast: toast))
             }
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
                 return nil

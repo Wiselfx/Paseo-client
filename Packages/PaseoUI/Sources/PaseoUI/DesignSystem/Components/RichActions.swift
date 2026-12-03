@@ -21,6 +21,13 @@ import UIKit
 final class RichActions {
     /// Opens a `paseo-file://` path in the workspace file viewer. No-op until the host sets it.
     var openFile: (String) -> Void = { _ in }
+    /// The workspace-relative path a file link's actions act on: absolute paths under the agent's
+    /// workspace become relative and a leading `@` is dropped (cb5bcb5a60). Identity until set.
+    var fileLinkDisplayPath: (String) -> String = { $0 }
+    /// Reveals a workspace-relative path in the Files page of the workspace panel.
+    var revealFileInFiles: (String) -> Void = { _ in }
+    /// Shares a workspace-relative file through the system share sheet.
+    var shareFile: (String) -> Void = { _ in }
     /// The §12 connection (path monitor + the host session's relay flag), mirrored by the
     /// conversation controller. Cards read only the derived policy (R-1).
     var linkCondition: MediaLinkCondition = .assumed

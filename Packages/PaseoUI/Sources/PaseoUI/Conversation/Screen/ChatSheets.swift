@@ -28,6 +28,9 @@ struct ChatSheets: ViewModifier {
             .sheet(isPresented: $controller.isFileViewerOpen) {
                 ChatFileSheet(store: store, session: session, controller: controller)
             }
+            .sheet(item: $controller.shareFileItem) { item in
+                ActivityView(fileURL: item.url, fileName: item.name)
+            }
             .fullScreenCover(item: $controller.inlineImage) { item in
                 InlineProseImageViewer(item: item) { controller.inlineImage = nil }
             }

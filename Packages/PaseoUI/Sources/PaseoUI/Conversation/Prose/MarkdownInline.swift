@@ -110,8 +110,23 @@ extension MarkdownInline {
                     source: context.imageSource(n.source ?? ""), title: n.title,
                     alt: n.children.map { convert($0, context: context.whenInsideLink) }
                         .map(\.plainText).joined()))
-        case let n as InlineHTML: .unsupported(kind: .html, source: n.rawHTML)
+        case let n as InlineHTML:
+            // A `<br>` is a line break, not raw HTML the renderer cannot draw (bd20e3fe98).
+            // Inside a GFM table cell the break stays in that cell's inline list, so the row
+            // still has exactly the header's columns; every other inline HTML stays unsupported.
+            isLineBreakHTML(n.rawHTML) ? .hardBreak : .unsupported(kind: .html, source: n.rawHTML)
         default: .unsupported(kind: .other, source: node.format())
         }
     }
+
+    /// `<br>`, `<BR>`, `<br/>`, `<br />` and a `br` tag with attributes are line breaks. Inline
+    /// code and fenced blocks are different nodes and keep their literal text.
+    static func isLineBreakHTML(_ raw: String) -> Bool {
+        guard let lineBreakHTML else { return false }
+        let ns = raw as NSString
+        return lineBreakHTML.firstMatch(in: raw, range: NSRange(location: 0, length: ns.length)) != nil
+    }
+
+    private static let lineBreakHTML = try? NSRegularExpression(
+        pattern: #"^<br(?:\s[^<>]*)?\s*/?>$"#, options: [.caseInsensitive])
 }

@@ -63,6 +63,28 @@ device or host check is outstanding; delete it once verified.
 | 753947a118 | Sends wait 150 s, matching the host's run-start budget; every other request keeps 30 s. | Device: message a Codex agent that is slow to start. |
 | d9497fb1e4 | The terminal reports the palette it actually paints on create, theme change and focus. The live `palette` input is gated on `terminal-palette-ownership`, so it needs daemon 0.18; daemon 0.17.4 still receives the additive `defaultColors` create field and strips it. | Device: switch light/dark with a terminal open; OSC 10/11/12 and COLORFGBG should follow. |
 | 27e35a198d | The Files name filter gives up focus before opening a match, so the keyboard closes over the opened file (`WorkspaceFilesDirectoryList.open(_:)`). | Device: focus the Files filter, tap a match, and confirm the keyboard closes over the opened file. |
+## Lane deviations
+
+- `f4a6d7841c` (tighten local image path checks): `RichLocalSource.validate` is applied before
+  every daemon read (`ChatController.presentInlineImage`, `ProseMarkdownImage`,
+  `RichImageGrouping`), and the PaseoStore tests cover each rejected shape, including mixed-slash
+  UNC and `file:`-wrapped UNC. The "no request sent" assertion lives in
+  `ProseImageRequestTests`: it drives `ChatController.presentInlineImage` with a request-recording
+  fake and asserts no `file_explorer_request` leaves the app. The fake is the PaseoUI harness's
+  `SyntheticDaemonClient`; the package-level `FakeDaemonClient` belongs to PaseoCore.
+- `cb5bcb5a60` (act on files from chat links): Reveal opens the Files page on the parent folder
+  without highlighting the row. Follow-up: highlight the file in `WorkspaceFilesView` (lane 2,
+  Files view), which this lane does not edit.
+- `cb5bcb5a60` (continued): a `paseo-file:` link inside a table cell still gets only the web
+  `soleLinkTarget` menu, so a file cell that is not a single link has no long-press actions.
+  Follow-up: route `MarkdownTableCell` through `FileLinkMenuModel` once the cell can select a
+  single file target.
+- `d131b54230` (warm plugin overview): the listing page puts Details above the overview. This is
+  a lane decision, pending owner confirmation, not part of the upstream change: a README can be
+  many screens tall, so no fixed placeholder can hold its slot, and growth below Details cannot
+  move what the reader is looking at. The loaded overview keeps its floor so a short README does
+  not shrink the page's end. The "Overview" headers that had been added to the error and loading
+  placeholders are gone.
 
 ## Archive
 

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 import UIKit
 
@@ -8,16 +9,22 @@ import UIKit
 /// request, whatever the extension says) goes through `RichRemoteImage` and the shared
 /// `MediaPipeline`: sized `URLCache`, a `Paseo/…` User-Agent, the incremental size probe,
 /// downsampled decode off main, SVG through the snapshot renderer, and an honest failure card.
-/// Anything else is a workspace path → `RichLocalImage`, which reads through the same pipeline
-/// (daemon fetch, disk cache) with the same viewer; a failed/missing read falls back to the chip.
+/// A validated local path → `RichLocalImage`, which reads through the same pipeline (daemon
+/// fetch, disk cache) with the same viewer; a rejected destination or a failed/missing read
+/// falls back to the chip. UNC hosts and Win32 device namespaces are rejected before any read.
 struct ProseMarkdownImage: View {
     let image: MarkdownImage
 
     var body: some View {
         if isRemote {
             RichRemoteImage(urlString: image.source, alt: image.alt)
+        } else if let path = RichLocalSource.validate(image.source) {
+            RichLocalImage(path: path, alt: image.alt)
         } else {
-            RichLocalImage(path: localPath, alt: image.alt)
+            // A UNC host, a Win32 device namespace or a `file:` URI naming another machine is not
+            // a file this phone can read: show the same unavailable state as a failed read and
+            // never send the daemon request (f4a6d7841c).
+            RichPathChip(path: image.source, glyph: "photo")
         }
     }
 
@@ -32,12 +39,5 @@ struct ProseMarkdownImage: View {
         return false
     }
 
-    /// Absolute/`~`/relative paths pass through; `file://` is unwrapped to its path.
-    private var localPath: String {
-        if image.source.hasPrefix("file://"), let url = URL(string: image.source), url.isFileURL {
-            return url.path
-        }
-        return image.source
-    }
 }
 #endif

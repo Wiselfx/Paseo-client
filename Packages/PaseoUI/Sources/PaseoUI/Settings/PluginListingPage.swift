@@ -43,8 +43,11 @@ struct PluginListingPage: View {
                 header(listing)
                 installSection(listing)
                 PluginMediaStrip(urls: PluginDirectory.images(listing))
-                overview
+                // Details stays above the overview (review of d131b54230): a README can be many
+                // screens tall, so no fixed placeholder can match it. With nothing below the
+                // overview, its arrival cannot move anything the reader is looking at.
                 details(listing)
+                overview
             } else if let error = catalog.detailError(for: listingID) {
                 Section {
                     InlineBanner(
@@ -265,11 +268,15 @@ struct PluginListingPage: View {
             !PluginDirectory.overview(detail, language: language).isEmpty
         {
             Section {
-                ClaudeMarkdownView(PluginDirectory.overview(detail, language: language)) { action in
-                    if case .openLink(let url) = action { openURL(url) }
-                }
+                PluginOverviewMarkdown(
+                    source: PluginDirectory.overview(detail, language: language)
+                )
                 .padding(.horizontal, Space.lg)
                 .padding(.vertical, Space.md)
+                // The overview is the last section, so its height is free; the floor only keeps a
+                // short README from shrinking the page's bottom under a reader already scrolled
+                // there, matching the skeleton the reader saw while it loaded.
+                .frame(minHeight: PluginOverviewSkeleton.minimumHeight, alignment: .topLeading)
                 .panelRow(Palette.background)
             } header: {
                 PageSectionHeader("Overview")
@@ -280,12 +287,13 @@ struct PluginListingPage: View {
                     .failure, title: "Couldn't load this plugin's overview", message: error,
                     action: ("Try again", retry)
                 )
+                // The failure takes the loaded overview's slot, so the page's end holds still.
+                .frame(minHeight: PluginOverviewSkeleton.minimumHeight, alignment: .top)
                 .panelRow(Palette.background)
             }
         } else if catalog.isLoadingDetail(listingID) {
             Section {
-                LoadingState("Loading overview…")
-                    .frame(height: 120)
+                PluginOverviewSkeleton()
                     .panelRow(Palette.background)
             }
         }
