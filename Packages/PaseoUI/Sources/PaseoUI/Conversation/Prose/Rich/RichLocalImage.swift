@@ -113,7 +113,7 @@ struct RichLocalImage: View {
                     // watched the placeholder, so the box stays and only the inside is honest.
                     // Retry refetches.
                     MediaFailureBox(aspect: reservedAspect, width: slotWidth, heightCap: heightCap) {
-                        MediaFailureContent(detail: path, detailIsPath: true, onRetry: retry)
+                        MediaFailureContent(detail: path, onRetry: retry, detailIsPath: true)
                     }
                 } else {
                     RichPathChip(path: path, glyph: "photo")
