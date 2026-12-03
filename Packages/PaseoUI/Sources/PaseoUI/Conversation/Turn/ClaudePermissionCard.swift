@@ -55,7 +55,7 @@ struct ClaudePermissionCard: View {
             reduceMotion
                 ? .opacity
                 : .opacity.combined(with: .move(edge: .bottom)))
-        .paseoFeedback(.light, trigger: pendingAnswer) { _, new in new != nil }
+        .paseoFeedback(.selection, trigger: pendingAnswer) { _, new in new != nil }
         .paseoFeedback(.failure, trigger: responseError) { _, new in new != nil }
     }
 
