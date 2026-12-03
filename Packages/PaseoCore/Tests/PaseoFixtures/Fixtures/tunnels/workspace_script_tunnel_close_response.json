@@ -1,0 +1,12 @@
+{
+  "type": "session",
+  "message": {
+    "type": "workspace.script.tunnel.close.response",
+    "payload": {
+      "requestId": "tunnel-close-1",
+      "workspaceId": "wks_tunnels",
+      "scriptName": "web",
+      "error": null
+    }
+  }
+}

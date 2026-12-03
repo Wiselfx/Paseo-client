@@ -753,6 +753,16 @@ public final class DaemonConnection: DaemonClient, Sendable {
             return
         }
 
+        // The daemon refuses a request with `rpc_error` instead of a `*_response`: a missing
+        // permission, an unknown schema, and so on. It carries the requestId and the host's own
+        // sentence, so settle the waiter now rather than letting it sit out its timeout.
+        // Source: packages/server/src/session.ts (an unauthorized request answers with
+        // `rpc_error`).
+        if header.messageType == "rpc_error" {
+            resolveRPCError(header: header, data: data)
+            return
+        }
+
         // Some events carry a requestId-shaped field in their payload (the daemon's
         // `subscription:<cwd>` status id). Only a message whose type is a response may settle a
         // pending request; everything else is an event.
@@ -814,6 +824,28 @@ public final class DaemonConnection: DaemonClient, Sendable {
     private struct TimelineReplacement: Decodable, Sendable {
         var agentId: String
         var epoch: String
+    }
+
+    /// The payload of `rpc_error`. `error` is the host's user-facing sentence; `code` is a
+    /// machine-readable reason such as `unknown_schema` or `unauthorized`.
+    private struct RPCErrorPayload: Decodable, Sendable {
+        var requestId: String?
+        var error: String
+        var code: String?
+    }
+
+    /// Settles the pending request named by an `rpc_error` with the host's text. A late
+    /// `rpc_error` for a request that already timed out finds no waiter and is dropped.
+    private func resolveRPCError(header: InboundHeader, data: Data) {
+        let payload = try? JSONDecoder().decode(
+            SessionPayloadEnvelope<RPCErrorPayload>.self, from: data).payload
+        guard let requestId = payload?.requestId ?? header.requestId else { return }
+        resolvePending(
+            requestId,
+            with: .failure(
+                .rpcError(
+                    code: payload?.code,
+                    message: payload?.error ?? "The host refused the request.")))
     }
 
     private func rejectHello(transportID: Int, generation: Int, reason: String) {

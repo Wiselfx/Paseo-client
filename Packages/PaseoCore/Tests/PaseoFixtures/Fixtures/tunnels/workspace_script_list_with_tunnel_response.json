@@ -1,0 +1,46 @@
+{
+  "type": "session",
+  "message": {
+    "type": "workspace.script.list.response",
+    "payload": {
+      "requestId": "capture-tunnels",
+      "workspaceId": "wks_tunnels",
+      "scripts": [
+        {
+          "scriptName": "web",
+          "type": "service",
+          "hostname": "web",
+          "port": 3000,
+          "localProxyUrl": null,
+          "publicProxyUrl": null,
+          "proxyUrl": null,
+          "tunnel": {
+            "exposureId": "service:wks_tunnels:web",
+            "providerId": "cloudflared",
+            "state": "ready",
+            "url": "https://demo.trycloudflare.com",
+            "stability": "ephemeral",
+            "detail": null,
+            "error": null
+          },
+          "lifecycle": "running",
+          "health": "healthy",
+          "exitCode": null,
+          "terminalId": "term-web"
+        },
+        {
+          "scriptName": "worker",
+          "type": "service",
+          "hostname": "worker",
+          "port": 4100,
+          "proxyUrl": null,
+          "lifecycle": "stopped",
+          "health": null,
+          "exitCode": 0,
+          "terminalId": "term-worker"
+        }
+      ],
+      "error": null
+    }
+  }
+}

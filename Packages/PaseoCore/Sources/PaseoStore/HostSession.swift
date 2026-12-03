@@ -69,6 +69,8 @@ public final class HostSession {
     public let pluginLogs: PluginLogsStore
     /// Live terminals and workspace scripts for every opened workspace.
     public let terminals: TerminalsStore
+    /// Tunnel providers and per-script tunnel actions for workspace services (Tunnels lane).
+    public let scriptTunnels: ScriptTunnelStore
     /// Provider catalogue, agent creation, and live permission routing.
     public private(set) var agentControl: AgentControlStore
     /// Schedules and heartbeats. No live push: the schedules screen calls `load()`.
@@ -242,6 +244,7 @@ public final class HostSession {
         self.dictationStreams = DictationStreamDispatcher()
         self.binaryFileReads = BinaryFileReads()
         self.terminals = TerminalsStore(client: client)
+        self.scriptTunnels = ScriptTunnelStore(client: client)
         self.hostUsage = HostUsageStore(client: client)
         self.connectedClients = ConnectedClientsStore(client: client)
         self.pluginCatalog = PluginCatalog(client: client)
@@ -504,6 +507,7 @@ public final class HostSession {
         switch state {
         case .connected(let info):
             serverInfo = info
+            scriptTunnels.update(serverInfo: info)
             attention.updateServerID(info.serverId)
             agentControl.serverInfoChanged(info)
             schedules.serverInfoChanged(info)
@@ -550,6 +554,7 @@ public final class HostSession {
             agentsSubscriptionId = nil
             timelineSubscriptionId = nil
         case .idle, .connecting:
+            scriptTunnels.update(serverInfo: nil)
             ownedEvents.disconnected()
             connectedClients.disconnected()
             voiceSettings.stopModelPolling()

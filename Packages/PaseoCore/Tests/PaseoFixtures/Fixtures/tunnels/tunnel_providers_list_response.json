@@ -1,0 +1,41 @@
+{
+  "type": "session",
+  "message": {
+    "type": "tunnel.providers.list.response",
+    "payload": {
+      "requestId": "tunnel-providers-1",
+      "providers": [
+        {
+          "id": "cloudflared",
+          "pluginId": "builtin.tunnels",
+          "label": "Cloudflare Tunnel",
+          "description": "A public HTTPS link",
+          "docsUrl": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/",
+          "availability": {
+            "status": "available",
+            "detail": "cloudflared 2026.11 installed"
+          }
+        },
+        {
+          "id": "ngrok",
+          "pluginId": "builtin.tunnels",
+          "label": "ngrok",
+          "availability": {
+            "status": "unavailable",
+            "reason": "ngrok is not installed",
+            "installUrl": "https://ngrok.com/download",
+            "fixHint": "Install ngrok and restart Paseo."
+          }
+        },
+        {
+          "id": "tailscale",
+          "pluginId": "builtin.tunnels",
+          "label": "Tailscale Funnel",
+          "availability": {
+            "status": "available"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -88,6 +88,9 @@ public enum ConnectionError: Error, Sendable, Equatable, LocalizedError {
     case transport(String)
     /// A frame we could not make sense of where we needed to (e.g. a malformed response).
     case protocolViolation(String)
+    /// The daemon answered the request with `rpc_error` instead of a response: usually a
+    /// permission refusal. `message` is the host's own text and is shown to the user.
+    case rpcError(code: String?, message: String)
     /// The connection went away while a request was in flight.
     case disconnected
 }
@@ -101,7 +104,7 @@ extension ConnectionError {
     public var outcomeUnknown: Bool {
         switch self {
         case .disconnected, .timeout, .closed, .transport: true
-        case .rejected, .protocolViolation: false
+        case .rejected, .protocolViolation, .rpcError: false
         }
     }
 
@@ -132,6 +135,8 @@ extension ConnectionError {
             }
         case .protocolViolation(let message):
             "Unexpected reply from the host: \(message)"
+        case .rpcError(_, let message):
+            message.isEmpty ? "The host refused the request." : message
         case .disconnected:
             "Disconnected."
         }

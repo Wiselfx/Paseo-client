@@ -1213,6 +1213,8 @@ final class AppModel {
                 "Connection closed (\(code)) \(reason)"
             }
         case .protocolViolation(let message): "Unexpected reply from the host: \(message)"
+        case .rpcError(_, let message):
+            message.isEmpty ? "The host refused the request." : message
         case .disconnected: "Disconnected."
         }
     }

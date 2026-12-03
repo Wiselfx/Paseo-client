@@ -145,9 +145,12 @@ struct WorkspaceTerminalsView: View {
                 ClaudeDivider()
                 WorkspaceScriptsSection(
                     scripts: scripts,
+                    workspaceId: workspaceId,
                     terminalIds: Set(ids),
                     busy: busyScripts,
                     isLoading: isLoadingScripts,
+                    supportsTunnels: session.scriptTunnels.supportsTunnels,
+                    tunnelStore: session.scriptTunnels,
                     onOpenService: openServiceURL,
                     onShowTerminal: { select($0) },
                     onToggle: toggle,
@@ -201,6 +204,11 @@ struct WorkspaceTerminalsView: View {
             if let selectedTerminalId, newIds.contains(selectedTerminalId) { return }
             select(preferredTerminalId(from: newIds))
             markCurrentViewed()
+        }
+        // A tunnel error clears once its service stops or the tunnel recovers; the scripts
+        // snapshot is the only place that knows either happened.
+        .onChange(of: scripts) { _, newScripts in
+            session.scriptTunnels.reconcile(newScripts, in: workspaceId)
         }
         .onChange(of: selectedTerminalId) { _, _ in
             markCurrentViewed()

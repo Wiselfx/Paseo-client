@@ -1,0 +1,12 @@
+{
+  "type": "session",
+  "message": {
+    "type": "workspace.script.tunnel.open.response",
+    "payload": {
+      "requestId": "tunnel-open-1",
+      "workspaceId": "wks_tunnels",
+      "scriptName": "web",
+      "error": "Missing permission: tunnel.manage"
+    }
+  }
+}

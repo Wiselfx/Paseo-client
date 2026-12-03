@@ -3,86 +3,118 @@ import PaseoStore
 import SwiftUI
 import UIKit
 
-/// One configured `paseo.json` script: status, subtitle, the service link, "View" for its
-/// terminal, and start/stop.
+/// One configured `paseo.json` script: status, subtitle, its local address and tunnel, "View"
+/// for its terminal, and start/stop.
 struct WorkspaceScriptRow: View {
     let script: WorkspaceScript
+    let workspaceId: String
     let isBusy: Bool
     /// Whether the script's terminal is one of the workspace's current terminals.
     let canShowTerminal: Bool
+    let supportsTunnels: Bool
+    let tunnelStore: ScriptTunnelStore
     let onOpenService: (URL) -> Void
     let onShowTerminal: (String) -> Void
     let onToggle: () -> Void
     let onRestart: () -> Void
 
+    @Environment(\.openURL) private var openURL
+    @Environment(\.toast) private var toast
+    @State private var showsTunnelPicker = false
+
     var body: some View {
-        let serviceURL = script.lifecycle == .running ? script.preferredURL.flatMap(URL.init(string:)) : nil
-        HStack(spacing: Space.md) {
-            StatusDot(dotKind)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(script.scriptName)
-                    .font(.paseo(.callout))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.paseo(.caption))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let serviceURL {
-                Button {
-                    onOpenService(serviceURL)
-                } label: {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.glyph(.regular, weight: .regular))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.md) {
+                StatusDot(dotKind)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(script.scriptName)
+                        .font(.paseo(.callout))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.paseo(.caption))
                         .foregroundStyle(Palette.secondaryInk)
-                        .frame(width: 36, height: 36)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("View service \(script.scriptName)")
-                .contextMenu {
-                    Button("View service", systemImage: "arrow.up.right.square") {
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let serviceURL {
+                    Button {
                         onOpenService(serviceURL)
+                    } label: {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.glyph(.regular, weight: .regular))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
                     }
-                    Button("Copy URL", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = serviceURL.absoluteString
-                        Haptics.light()
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("View service \(script.scriptName)")
                 }
+                if canShowTerminal, let terminalId = script.terminalId {
+                    Button {
+                        Haptics.selection()
+                        onShowTerminal(terminalId)
+                    } label: {
+                        Text("View")
+                            .font(.paseo(.footnote, weight: .medium))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .frame(minHeight: 30)
+                            .padding(.horizontal, Space.md)
+                            .overlay { Capsule().strokeBorder(Palette.cardBorder, lineWidth: 0.5) }
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show terminal for \(script.scriptName)")
+                }
+                WorkspaceScriptActionButton(script: script, isBusy: isBusy, action: onToggle)
             }
-            if canShowTerminal, let terminalId = script.terminalId {
-                Button {
-                    Haptics.selection()
-                    onShowTerminal(terminalId)
-                } label: {
-                    Text("View")
-                        .font(.paseo(.footnote, weight: .medium))
+            if let local = localTarget {
+                HStack(spacing: Space.sm) {
+                    Text(local.hostLabel)
+                        .font(.paseo(.caption))
                         .foregroundStyle(Palette.secondaryInk)
-                        .frame(minHeight: 30)
-                        .padding(.horizontal, Space.md)
-                        .overlay { Capsule().strokeBorder(Palette.cardBorder, lineWidth: 0.5) }
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityLabel(
+                            "Service address \(local.hostLabel) for \(script.scriptName)")
+                    Spacer(minLength: Space.sm)
+                    ScriptTunnelIconButton(
+                        systemName: "doc.on.doc",
+                        label: "Copy URL for \(script.scriptName)",
+                        action: { copy(local.url) })
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Show terminal for \(script.scriptName)")
+                .padding(.leading, Space.xl)
+                .padding(.vertical, 2)
             }
-            WorkspaceScriptActionButton(script: script, isBusy: isBusy, action: onToggle)
+            if let state = tunnelState {
+                WorkspaceScriptTunnelRow(
+                    state: state,
+                    scriptName: script.scriptName,
+                    providerLabel: state.providerId.map {
+                        tunnelStore.providerLabel(for: $0)
+                    },
+                    errorMessage: tunnelStore.error(
+                        for: script.scriptName, in: workspaceId),
+                    isClosing: tunnelStore.isClosing(script.scriptName, in: workspaceId),
+                    onPickProvider: { showsTunnelPicker = true },
+                    onOpenURL: { openURL($0) },
+                    onCopyURL: { copy($0.absoluteString) },
+                    onStop: stopTunnel)
+            }
         }
         .padding(.horizontal, Space.lg)
         .frame(minHeight: 48)
         .contextMenu {
             Button("Restart", systemImage: "arrow.clockwise", action: onRestart)
-            let urlTargets = ScriptURLTarget.targets(for: script)
-            if !urlTargets.isEmpty {
+            let urlTargets = ScriptURLTarget.targets(
+                for: script, supportsTunnels: supportsTunnels)
+            if urlTargets.count > 1 {
                 Menu("Choose URL", systemImage: "link") {
                     ForEach(urlTargets) { target in
                         Button {
-                            UIPasteboard.general.string = target.url
-                            Haptics.light()
+                            copy(target.url)
                         } label: {
                             VStack(alignment: .leading) {
                                 Text("Copy \(target.title) URL")
@@ -94,11 +126,59 @@ struct WorkspaceScriptRow: View {
                     }
                 }
             }
-            if let serviceURL = script.preferredURL {
+            if let serviceURL {
                 Button("Copy URL", systemImage: "doc.on.doc") {
-                    UIPasteboard.general.string = serviceURL
-                    Haptics.light()
+                    copy(serviceURL.absoluteString)
                 }
+            }
+            ScriptTunnelMenu(
+                state: tunnelState,
+                onPickProvider: { showsTunnelPicker = true },
+                onOpenURL: { openURL($0) },
+                onCopyURL: { copy($0.absoluteString) },
+                onStop: stopTunnel)
+        }
+        .sheet(isPresented: $showsTunnelPicker) {
+            ScriptTunnelPicker(
+                scriptName: script.scriptName, workspaceId: workspaceId, store: tunnelStore)
+        }
+    }
+
+    /// The running service's loopback address, as the host reports it. New daemons send only a
+    /// port, so this is the row's one reachable link; 0.17.4 keeps its proxy options in the menu
+    /// and gets no local row, since localhost is not reachable from the phone.
+    private var localTarget: ScriptURLTarget? {
+        guard supportsTunnels else { return nil }
+        return ScriptURLTarget.local(for: script)
+    }
+
+    private var serviceURL: URL? {
+        guard
+            let address = ScriptURLTarget.serviceAddress(
+                for: script, supportsTunnels: supportsTunnels)
+        else { return nil }
+        return URL(string: address)
+    }
+
+    private var tunnelState: ScriptTunnelRowState? {
+        ScriptTunnelRowState.resolve(
+            script: script, supportsTunnels: supportsTunnels,
+            isOpening: tunnelStore.isOpening(script.scriptName, in: workspaceId))
+    }
+
+    private func copy(_ text: String) {
+        Clipboard.copy(text, toast: toast)
+        Haptics.light()
+    }
+
+    private func stopTunnel() {
+        Task {
+            let stopped = await tunnelStore.closeTunnel(
+                scriptName: script.scriptName, in: workspaceId)
+            if !stopped {
+                toast?.show(
+                    tunnelStore.error(for: script.scriptName, in: workspaceId)
+                        ?? "Failed to stop tunnel for \(script.scriptName)")
             }
         }
     }
