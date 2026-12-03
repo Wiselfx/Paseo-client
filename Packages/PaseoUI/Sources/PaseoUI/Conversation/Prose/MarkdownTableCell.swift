@@ -44,7 +44,7 @@ struct MarkdownTableCell: View {
             .accessibilityHint("Opens table full screen")
         } else if let columnHeader, !isHeader, !cell.isEmpty {
             content
-                .accessibilityLabel("\(columnHeader): \(cell.map(\.plainText).joined())")
+                .accessibilityHint(columnHeader)
                 .markdownLinkMenu(cell.soleLinkTarget, onOpen: onOpenLink)
         } else {
             content.markdownLinkMenu(cell.soleLinkTarget, onOpen: onOpenLink)

@@ -15,7 +15,7 @@ extension Array {
     func identifiedValues() -> [MarkdownIdentifiedValue<Element>] {
         enumerated().map { index, value in
             MarkdownIdentifiedValue(
-                id: MarkdownStableID(open: false, value: index, occurrence: 0),
+                id: MarkdownStableID(index: index),
                 index: index, value: value)
         }
     }
