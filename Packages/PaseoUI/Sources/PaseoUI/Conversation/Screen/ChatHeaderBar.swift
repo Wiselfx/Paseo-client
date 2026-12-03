@@ -30,21 +30,8 @@ struct ChatHeaderBar: View {
                 controller.commitRename()
             }
         }
-        .confirmationDialog(
-            "Archive agent?",
-            isPresented: $controller.archiveConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Archive", role: .destructive) {
-                Task { await controller.archiveNow() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                store.isRunning
-                    ? "This agent is still running. Archiving it will stop the agent."
-                    : "The agent will disappear from your list.")
-        }
+        // The archive dialog lives on the title pill that raises it (`ChatTitleMenu`), so iPad
+        // anchors the popover there and it animates out of the control that asked.
         // Upstream rewind.tooltip, en.ts:2011. A context menu cannot show upstream's warning header,
         // so the dialog carries rewind.warning (en.ts:2012) as its message.
         .confirmationDialog(

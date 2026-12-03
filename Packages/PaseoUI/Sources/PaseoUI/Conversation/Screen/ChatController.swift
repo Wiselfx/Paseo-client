@@ -165,7 +165,7 @@ extension EnvironmentValues {
     /// Inline images, by `(workspaceId, path, width bucket)`. Bounded by count and bytes: a long
     /// conversation full of screenshots must not hold every decoded bitmap for the life of the
     /// screen (H5 round 2). `loadImage` passes a real cost, or `totalCostLimit` could never bite.
-    private let imageCache: NSCache<NSString, UIImage> = {
+    let imageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 64
         cache.totalCostLimit = 48 * 1024 * 1024
@@ -195,7 +195,7 @@ extension EnvironmentValues {
         self.onForkAgent = onForkAgent
         self.onOpenAgent = onOpenAgent
         self.onReplaceAgentWithDraft = onReplaceAgentWithDraft
-        self.actions = ChatActions(store: store)
+        self.actions = ChatActions()
         // DV2: dictation streams to the host's STT when it advertises readiness; the
         // controller falls back to the on-device recognizer otherwise.
         dictation.host = session
@@ -451,7 +451,7 @@ extension EnvironmentValues {
             })
     }
 
-    private func syncInlineReferences() {
+    func syncInlineReferences() {
         let context = inlineReferenceContext()
         if richActions.inlineReferences != context { richActions.inlineReferences = context }
     }
@@ -629,7 +629,7 @@ extension EnvironmentValues {
         }
     }
 
-    private func refreshAvailability() {
+    func refreshAvailability() {
         let next = turnActionAvailability
         if actions.availability != next { actions.availability = next }
     }
@@ -863,80 +863,10 @@ extension EnvironmentValues {
     /// Jumps the transcript to a media-sheet item's turn (G12 C15): the sheet closes,
     /// follow disengages, and the existing scroll jump lands on the row.
     func openMediaItem(_ item: ConversationMediaItem) {
-        Haptics.selection()
+        // Navigation: no haptic (Haptics §3).
         sheet = nil
         isFollowing = false
         pendingJump = TranscriptJump(id: "row:\(item.seqEnd)")
-    }
-
-    // MARK: Find
-
-    func openFind(anchor: String?) {
-        Haptics.selection()
-        guard !find.isOpen else { return }
-        find.anchor = anchor
-        withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
-            find.isOpen = true
-        }
-    }
-
-    func closeFind() {
-        Haptics.selection()
-        withAnimation(Motion.disclosure.resolved(reduceMotion: reduceMotion)) {
-            find.isOpen = false
-        }
-        find.reset()
-        store.search.clear()
-    }
-
-    /// The match currently on screen; nil when the results are empty.
-    var findLocation: AgentTimelineSearchRequest.Location? {
-        let locations = store.search.locations
-        guard find.index < locations.count else { return nil }
-        return locations[find.index]
-    }
-
-    /// Steps to the next or previous match and wraps at both ends (upstream `chat-find/model.ts`
-    /// `navigate`: `(index + length) % length`). Stepping is reading, so the tail is let go.
-    func stepFind(_ delta: Int) {
-        let count = store.search.locations.count
-        guard count > 0 else { return }
-        find.index = FindNavigation.wrapped(find.index, delta: delta, count: count)
-        requestFindScroll(backward: delta < 0)
-    }
-
-    /// Asks the transcript to bring the current match into view. A repeat of the same match (one
-    /// result, or a step after the reader scrolled away) scrolls again.
-    func requestFindScroll(backward: Bool = false) {
-        guard let location = findLocation else { return }
-        if isFollowing { isFollowing = false }
-        find.jump = FindJump(seq: location.seq, role: location.role, backward: backward)
-    }
-
-    func flash(_ seq: Int) {
-        find.flash = seq
-        let captured = seq
-        Task {
-            try? await Task.sleep(for: .seconds(1.6))
-            if find.flash == captured { find.flash = nil }
-        }
-    }
-
-    func scheduleSearch(_ query: String) {
-        find.task?.cancel()
-        find.task = nil
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            store.search.clear()
-            return
-        }
-        find.task = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self else { return }
-            await self.store.search.search(trimmed)
-            self.find.index = 0
-            self.requestFindScroll()
-        }
     }
 
     // MARK: Jumps
@@ -951,699 +881,13 @@ extension EnvironmentValues {
                 PaseoPerf.mark("jump.fetchFailed")
                 return
             }
+            // The sheet closes only once the jump has landed; a failure keeps it open.
+            self.sheet = nil
             self.pendingJump = TranscriptJump(id: rowId)
         }
     }
 
-    // MARK: Rewind
-
-    /// Runs the confirmed rewind. One confirm in flight at a time; the rewind items stay locked
-    /// until it settles (upstream `use-rewind-agent-mutation.ts`, `rewind-menu.tsx`).
-    func performPendingRewind(_ rewind: PendingRewind) {
-        guard !rewindInFlight else { return }
-        rewindInFlight = true
-        refreshAvailability()
-        // Read before the rewind truncates the timeline (upstream passes the message text).
-        let rewoundText = userMessageText(messageId: rewind.messageId)
-        Task { [weak self] in
-            guard let self else { return }
-            let failure = await self.store.rewind(toMessageId: rewind.messageId, scope: rewind.scope)
-            self.rewindInFlight = false
-            self.refreshAvailability()
-            if let failure {
-                self.showToast(failure)
-            } else {
-                // Upstream composer-restore.tsx:17-25 and use-rewind-agent-mutation.ts:52-55:
-                // a conversation rewind puts the rewound text back into an empty composer.
-                let rewritesConversation = rewind.scope == .conversation || rewind.scope == .both
-                if rewritesConversation, self.store.draft.isEmpty, let rewoundText {
-                    self.store.draft = rewoundText
-                }
-                // The timeline is truncated away from the rewound point; resume tail-follow.
-                self.anchoringToAnswer = false
-                self.isFollowing = true
-            }
-        }
-    }
-
-    /// The text of the user message `messageId`, from the timeline as it stands.
-    private func userMessageText(messageId: String) -> String? {
-        for row in store.timeline.rows {
-            if case .userMessage(let message) = row.item, message.messageId == messageId {
-                return message.text
-            }
-        }
-        return nil
-    }
-
-    // MARK: Fork
-
-    /// Forks into the chosen target and opens the new agent.
-    func forkInto(_ target: ClaudeForkTarget, boundary: Int?) async {
-        switch target {
-        case .tab:
-            await openForkedAgent(
-                await store.forkConversation(fromBoundarySeq: boundary), toast: "Forked")
-        case .workspace:
-            guard let workspaceId = await createForkWorkspace() else { return }
-            await openForkedAgent(
-                await store.forkConversation(fromBoundarySeq: boundary, into: workspaceId),
-                toast: "Forked")
-        }
-    }
-
-    /// Creates the workspace "Fork in a new workspace" lands in, through the sidebar's create path.
-    func createForkWorkspace() async -> String? {
-        let directory = session.workspaceDirectory
-        guard let agent = store.agent, let workspaceId = agent.workspaceId,
-            let workspace = directory.workspace(id: workspaceId),
-            let project = directory.projects.first(where: { $0.projectId == workspace.projectId })
-        else {
-            showToast("This agent is not in a workspace.")
-            return nil
-        }
-        if !directory.supportsWorkspaceCreate {
-            showToast("This host can't create worktree workspaces.")
-            return nil
-        }
-        let base = forkBaseBranch(in: project)
-        let branch = "workspace-\(Int(Date.now.timeIntervalSince1970))"
-        let created = await directory.createWorkspace(
-            in: project,
-            source: .branchOff(
-                baseRef: base.hasPrefix("refs/") ? base : "refs/heads/\(base)",
-                branchName: branch, worktreeSlug: branch))
-        guard let created else {
-            if let failure = directory.actionError { showToast(failure) }
-            return nil
-        }
-        return created.id
-    }
-
-    /// The branch a fork's worktree cuts from: the project's local checkout, else any branch.
-    func forkBaseBranch(in project: WorkspaceProjectDescriptor) -> String {
-        let workspaces = session.workspaceDirectory.workspaces.filter {
-            $0.projectId == project.projectId
-        }
-        if let branch = workspaces.first(where: { $0.workspaceKind != .worktree && $0.branch != nil })?
-            .branch
-        {
-            return branch
-        }
-        return workspaces.compactMap(\.branch).first ?? "main"
-    }
-
-    /// The tail every fork shares: surface the failure, refresh the sidebar, say what happened,
-    /// open the new agent. An optional `draft` seeds its composer.
-    func openForkedAgent(
-        _ result: (agentId: String?, error: String?), toast: String, draft: String? = nil
-    ) async {
-        if let failure = result.error {
-            showToast(failure)
-            return
-        }
-        guard let newId = result.agentId else { return }
-        await session.refreshAgents()
-        if let draft { session.conversation(for: newId).draft = draft }
-        showToast(toast)
-        onForkAgent?(newId)
-    }
-
-    // MARK: Send
-
-    var trimmedDraft: String {
-        store.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// A send puts the reader back at the end and the transcript follows the reply as it streams.
-    /// Upstream `agent-stream/bottom-anchor-controller.ts`: a `message-sent` request is
-    /// `sticky-bottom` (`deriveModeForLocalRequest`), and a user scroll detaches it (`beginUserScroll`)
-    /// until a gesture ends at the end (`endUserScroll`). The old top-anchored runway is not used.
-    private func stickToEndForSend() {
-        if anchoringToAnswer { anchoringToAnswer = false }
-        if !isFollowing { isFollowing = true }
-        sendEndRequest += 1
-    }
-
-    /// Called by the composer after it has checked `canSend`. Behaviour is the send button's
-    /// (steer/queue/interrupt) choice.
-    func send(behavior: String? = nil, attachments: [AgentAttachment]) {
-        dictation.stop(keepingDraft: true)
-        // A client slash command is never a message: run it instead of sending it.
-        if runClientSlashCommandIfNeeded(attachments: attachments) { return }
-        DraftStore.shared.markSent(DraftKey.agent(store.agentId))
-        stickToEndForSend()
-        Haptics.send()
-        // Capture the text before the hop: the store clears the draft as it sends.
-        let text = trimmedDraft
-        // This device's images ride into the user bubble under the send's id: seed
-        // memory now (the pending bubble renders before the network answers) and
-        // persist thumbnails off main only if the daemon accepts the send. Another
-        // device's bubbles — and evicted entries — have nothing and show nothing.
-        let trayImages = attachmentStore.items(for: store.agentId).filter(\.isImage)
-        // Capture the review scopes before the hop too: the user may remove the pill while the
-        // request is in flight, and the sent review still has to clear its drafts.
-        let reviewKeys = Set(
-            attachmentStore.items(for: store.agentId).compactMap(\.reviewDraftKey))
-        let sendId = UUID().uuidString
-        UserImageCache.shared.seed(trayImages.compactMap(\.thumbnail), for: sendId)
-        Task { [weak self] in
-            guard let self else { return }
-            let accepted = await self.store.sendWithAttachments(
-                text, attachments: attachments, behavior: behavior, clientId: sendId)
-            if accepted != nil {
-                UserImageCache.shared.persist(trayImages.map(\.data), for: sendId)
-                self.attachmentStore.consumeDoneAttachments(
-                    for: self.store.agentId, sendingReviewKeys: reviewKeys)
-            } else {
-                // Refused or failed: the pending bubble rolls back, so forget the send.
-                UserImageCache.shared.discard(sendId)
-                self.attachmentStore.resetReviewSuppression(for: self.store.agentId)
-            }
-        }
-    }
-
-    // MARK: Queue
-
-    var isQueueNonEmpty: Bool {
-        if supportsHostQueue {
-            // A local queue written by a build that predates the host queue stays on disk. It is
-            // never uploaded into the host queue; see `flushQueuedMessage`. This lane leaves it
-            // invisible; a follow-up can surface it as a local-only group so it can be edited or
-            // sent again (tracked in docs/parity/UPSTREAM.md).
-            return !session.agentQueue.queue(for: store.agentId).items.isEmpty
-        }
-        return !composerQueue.queue(for: store.agentId).isEmpty
-    }
-
-    /// Whether the composer draws the queue area. A failed load shows the retry row even when no
-    /// rows have arrived; `isQueueNonEmpty` stays about rows the queue can send.
-    var showsQueue: Bool {
-        guard supportsHostQueue else {
-            return !composerQueue.queue(for: store.agentId).isEmpty
-        }
-        let state = session.agentQueue.queue(for: store.agentId)
-        if case .failed = state.status { return true }
-        return !state.items.isEmpty
-    }
-
-    /// The host owns the queue when it advertises `features.agentMessageQueue` (daemon 0.18.2+).
-    /// On an older host the client-only `MessageQueue` keeps its existing behaviour.
-    var supportsHostQueue: Bool { session.agentQueue.isSupported }
-
-    /// Long-press on the send button: holds the draft back until the running turn ends. The
-    /// message keeps the attachments that are ready to send (uploaded files and forge picks);
-    /// a pill still decoding or uploading stays in the tray and is not queued, as upstream's
-    /// queue captures only the outgoing attachments (`actions.ts:236-262`).
-    func queueDraft(attachments: [ComposerAttachmentItem]) {
-        let text = trimmedDraft
-        let ready = attachments.compactMap { item -> AgentAttachment? in
-            switch item.phase {
-            case .done(let file): .uploadedFile(file)
-            case .attached(let attachment): attachment
-            case .decoding, .pending, .uploading, .failed: nil
-            }
-        }
-        // A command queued by long-press runs now, exactly as it would on a tap (upstream
-        // `handleQueue` resolves the same way). It is not held in the queue.
-        if runClientSlashCommandIfNeeded(attachments: ready) { return }
-        guard !text.isEmpty || !ready.isEmpty else { return }
-        if supportsHostQueue {
-            // The host persists the row, so every client sees it and it survives a restart. The
-            // local queue is not used on a supporting host.
-            Task { [weak self] in
-                guard let self else { return }
-                let agentId = self.store.agentId
-                // Subscribe before enqueuing so the host's `agent.queue.update` has somewhere to
-                // land; a row queued before the first sync would otherwise wait for a reopen.
-                if self.session.agentQueue.queue(for: agentId).status != .ready {
-                    await self.session.agentQueue.activate(agentId: agentId)
-                }
-                let accepted = await self.store.enqueueOnHost(text, attachments: ready)
-                guard accepted else { return }
-                self.attachmentStore.consumeDoneAttachments(for: agentId)
-                Haptics.medium()
-            }
-            return
-        }
-        composerQueue.mutate(store.agentId) { _ = $0.enqueue(text, attachments: ready) }
-        store.draft = ""
-        // The queued pills leave the tray with the message that carries them.
-        attachmentStore.consumeDoneAttachments(for: store.agentId)
-        Haptics.medium()
-    }
-
-    /// A turn ended: dequeue the head and send it, with the attachments it was queued with.
-    /// `steer` because the agent can start a turn of its own in that same idle moment (a
-    /// wake-up after background work); steering folds the message into that turn instead of
-    /// interrupting it, and with no turn running the daemon starts a normal one.
-    /// `Upstream: packages/app/src/runtime/host-runtime.ts:2888-2926`.
-    func flushQueuedMessage() {
-        // On a supporting host the queue lives there; a stale local queue from an older build is
-        // never flushed into it (and never uploaded).
-        guard !supportsHostQueue else { return }
-        var next: MessageQueue.QueuedMessage?
-        composerQueue.mutate(store.agentId) { next = $0.dequeueNext(isIdle: true) }
-        guard let next else { return }
-        stickToEndForSend()
-        Task { [weak self] in
-            guard let self else { return }
-            let accepted = await self.store.sendWithAttachments(
-                next.text, attachments: next.attachments, behavior: "steer",
-                restoringDraftOnFailure: false)
-            // The head was dequeued before the send. A send that does not land puts it back at
-            // the front, so an offline or rejected flush never drops the message (upstream
-            // re-queues it: `composer/actions.ts:308-334`).
-            self.composerQueue.mutate(self.store.agentId) {
-                if accepted == nil { $0.restore(next) }
-                $0.finishSending()
-            }
-        }
-    }
-
-    /// Moves a queued message back into the draft (replacing it, or appending on a new line),
-    /// and puts its attachments back in the tray.
-    /// Returns true so the composer can focus its field.
-    func editQueuedMessage(_ message: MessageQueue.QueuedMessage) -> Bool {
-        var taken: MessageQueue.QueuedMessage?
-        composerQueue.mutate(store.agentId) { taken = $0.take(message.id) }
-        guard let taken else { return false }
-        if !taken.text.isEmpty {
-            if store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                store.draft = taken.text
-            } else {
-                store.draft += "\n" + taken.text
-            }
-        }
-        attachmentStore.addReturned(
-            taken.attachments.map(DraftAttachment.init), for: store.agentId)
-        return true
-    }
-
-    /// Immediate steer of a queued message, cutting the line. The message leaves the queue
-    /// before the send; a send that does not land puts it back at the front, so a failure never
-    /// drops it. Upstream re-queues the item on failure
-    /// (`composer/actions.ts:308-334`). The rollback does not touch the draft, which may hold
-    /// the reader's own unsent text.
-    func sendQueuedNow(_ message: MessageQueue.QueuedMessage) {
-        var taken: MessageQueue.QueuedMessage?
-        composerQueue.mutate(store.agentId) { taken = $0.take(message.id) }
-        guard let taken else { return }
-        stickToEndForSend()
-        Haptics.send()
-        Task { [weak self] in
-            guard let self else { return }
-            let accepted = await self.store.sendWithAttachments(
-                taken.text, attachments: taken.attachments, restoringDraftOnFailure: false)
-            if accepted == nil {
-                self.composerQueue.mutate(self.store.agentId) { $0.restore(taken) }
-            }
-        }
-    }
-
-    // MARK: Host queue
-
-    /// Withdraws a host-held row and puts its text — and its attachments as references to the
-    /// files the host already holds — back into the composer. Returns true so the composer can
-    /// focus its field. A row the host is already dispatching stays where it is.
-    func editHostQueuedMessage(_ message: QueuedAgentMessage) async -> Bool {
-        let outcome = await session.agentQueue.withdraw(
-            agentId: store.agentId, messageId: message.id)
-        guard let outcome else {
-            showToast("Message is already sending")
-            return false
-        }
-        switch outcome {
-        case .withdrawn(let item):
-            let restored = item ?? message
-            if !restored.text.isEmpty {
-                if store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    store.draft = restored.text
-                } else {
-                    store.draft += "\n" + restored.text
-                }
-            }
-            attachmentStore.addReturned(
-                (restored.attachments ?? []).map(DraftAttachment.init), for: store.agentId)
-            return true
-        case .notWithdrawn(let reason):
-            if reason != "not_found" { showToast("Message is already sending") }
-            return false
-        case .failed(let error):
-            showToast(error)
-            return false
-        }
-    }
-
-    /// Send now on a host-held row: asks the host to promote it. Only the steer setting steers;
-    /// queue and interrupt both interrupt, as upstream's `sendQueuedMessageNow`.
-    func sendHostQueuedNow(_ message: QueuedAgentMessage, behavior: String) async {
-        let result = await session.agentQueue.promote(
-            agentId: store.agentId, messageId: message.id,
-            activeTurnBehavior: behavior == "steer" ? "steer" : "interrupt")
-        guard let result else {
-            showToast("Message is already sending")
-            return
-        }
-        switch result {
-        case .promoted:
-            stickToEndForSend()
-            Haptics.send()
-        case .notPromoted(let reason):
-            if reason == nil { showToast("Message is already sending") }
-        case .failed(let error):
-            showToast(error)
-        }
-    }
-
-    /// Removes a host-held row without restoring it.
-    func removeHostQueuedMessage(_ message: QueuedAgentMessage) async {
-        let outcome = await session.agentQueue.withdraw(
-            agentId: store.agentId, messageId: message.id)
-        guard let outcome else {
-            showToast("Message is already sending")
-            return
-        }
-        switch outcome {
-        case .withdrawn:
-            Haptics.light()
-        case .notWithdrawn(let reason):
-            if reason != "not_found" { showToast("Message is already sending") }
-        case .failed(let error):
-            showToast(error)
-        }
-    }
-
-    // MARK: Saved drafts
-
-    /// Restores the persisted draft when the conversation opens (R1.A): the text and the
-    /// attachments that were in the tray, from the same store the draft screen writes to.
-    /// `Upstream: packages/app/src/composer/draft/input-draft.ts:240-255`.
-    func seedSavedDraft() {
-        guard
-            let saved = DraftStore.shared.input(for: DraftKey.agent(store.agentId))
-        else { return }
-        if store.draft.isEmpty, !saved.text.isEmpty {
-            store.draft = saved.text
-        }
-        attachmentStore.restore(saved.attachments, for: store.agentId)
-    }
-
-    /// Every keystroke goes to the draft store; the store coalesces the writes (200 ms) and
-    /// flushes on background, so no debounce timer lives here any more (R1.A).
-    func scheduleDraftSave(_ value: String) {
-        DraftStore.shared.editText(value, for: DraftKey.agent(store.agentId))
-    }
-
-    // MARK: Slash
-
-    /// Loads the agent's slash commands once per appearance. The store caches them per agent.
-    func loadSlashCommands() async {
-        guard slashState == .idle else { return }
-        slashState = .loading
-        let loaded = await session.hostSettings.loadCommands(for: store.agentId)
-        slashCommands = loaded
-        slashError = session.hostSettings.commandError(for: store.agentId)
-        slashState = .ready
-        // CH29: the command list is half of the prose link context.
-        syncInlineReferences()
-    }
-
-    /// The query while the draft is exactly one slash-command token, else nil.
-    func slashQuery(in text: String) -> String? {
-        ComposerSlash.query(in: text)
-    }
-
-    /// The menu's rows: the client commands first, then the daemon's, with a client command's
-    /// claimed name or alias hiding a daemon command of the same name (upstream's built-in
-    /// source wins the collision).
-    func filteredSlashCommands(for query: String?) -> [AgentSlashCommand] {
-        let client = ClientSlashCommand.matching(query).map(\.menuRow)
-        let claimed = ClientSlashCommand.claimedNames
-        let daemon = slashCommands.filter { !claimed.contains($0.name) }
-        guard let query, !query.isEmpty else {
-            // Upstream: with nothing but Paseo's own actions to list, an empty query lists
-            // nothing and waits for a search (`filterAndRankCommandAutocompleteEntries`). The
-            // empty status row then tells the reader there is nothing to show.
-            return daemon.isEmpty ? [] : client + daemon
-        }
-        let lowered = query.lowercased()
-        return client + daemon.filter { $0.name.lowercased().hasPrefix(lowered) }
-    }
-
-    /// A command typed exactly into the composer, run before a send or a queue. Returns true when
-    /// the draft was a command and the caller must not send or queue it.
-    /// `Upstream: client-slash-commands/index.ts:46-62` and `composer/index.tsx:1866,2137`.
-    @discardableResult
-    func runClientSlashCommandIfNeeded(attachments: [AgentAttachment]) -> Bool {
-        guard
-            let command = ClientSlashCommand.resolve(
-                in: store.draft, hasAttachments: !attachments.isEmpty)
-        else { return false }
-        return runClientSlashCommand(command)
-    }
-
-    /// A tap on a client command in the slash menu. Upstream runs an immediate command on
-    /// autocomplete selection, without the attachment check the send path makes
-    /// (`use-agent-autocomplete.ts:689-717`).
-    @discardableResult
-    func runClientSlashCommand(named name: String) -> Bool {
-        guard let command = ClientSlashCommand.all.first(where: { $0.name == name })
-        else { return false }
-        return runClientSlashCommand(command)
-    }
-
-    /// Runs a command: the draft and its ready attachments are spent, then the agent is
-    /// archived. `/clear` retargets the shell to a fresh draft built from the agent's own setup
-    /// first, so the draft is on screen when the agent leaves the list
-    /// (`Upstream: agent-panel.tsx:1713-1738`). `/exit` archives without the running-turn
-    /// confirmation: the command is the confirmation.
-    @discardableResult
-    private func runClientSlashCommand(_ command: ClientSlashCommand) -> Bool {
-        if command == .replaceAgentWithDraft,
-            onReplaceAgentWithDraft == nil || store.agent == nil
-        {
-            return false
-        }
-        dictation.stop(keepingDraft: true)
-        store.draft = ""
-        DraftStore.shared.markSent(DraftKey.agent(store.agentId))
-        // A command spends the composer wholesale, pills still decoding or uploading included
-        // (`Upstream: runClientSlashCommand` sets `selectedAttachments` to `[]`). Leaving them
-        // would keep uploading against an agent about to be archived and bring them back on undo.
-        attachmentStore.clearAll(for: store.agentId, store: store)
-        Haptics.light()
-        if command == .replaceAgentWithDraft, let agent = store.agent {
-            onReplaceAgentWithDraft?(agent)
-        }
-        // The screen may already be replaced by the fresh draft: the task keeps the controller
-        // alive until the archive finishes.
-        Task { await archiveNow() }
-        return true
-    }
-
-    /// The full token (`/code-review`) when a prose link's destination is exactly a loaded
-    /// command, else nil (upstream `matchCommandLink`: root-relative, complete name).
-    private func slashCommandToken(for url: URL) -> String? {
-        let raw = url.absoluteString
-        guard raw.hasPrefix("/") else { return nil }
-        return slashCommands.contains(where: { "/" + $0.name == raw }) ? raw : nil
-    }
-
-    /// Inserts a command link's token into the draft (upstream `CommandHints.insert`); the
-    /// slash menu sets the same token. Whatever the user had typed is kept, and the composer
-    /// takes focus so typing can continue (upstream `insertCommand`).
-    private func insertSlashCommand(_ token: String) {
-        let command = token.hasPrefix("/") ? token : "/" + token
-        let current = store.draft
-        // Upstream: a separating space only when the draft has text that does not already end in
-        // whitespace; a whitespace-only draft is kept rather than trimmed.
-        let separator = current.isEmpty || current.last?.isWhitespace == true ? "" : " "
-        store.draft = current + separator + command + " "
-        focusComposer?()
-    }
-
-    /// The composer's placeholder: the generic upstream string, in both modes.
-    var composerPrompt: String {
-        // Upstream `composer.placeholders.mobile` (en.ts:117).
-        "Message, @files, /commands"
-    }
-
-    // MARK: Mentions
-
-    /// The open workspace's checkout (same pattern as the inline image loader).
-    var mentionCheckout: CheckoutStore? {
-        guard let workspaceId = store.agent?.workspaceId,
-            let descriptor = session.workspaceDirectory.workspace(id: workspaceId)
-        else { return nil }
-        return session.checkout(for: descriptor)
-    }
-
-    /// Builds the file index once, then filters locally.
-    func loadMentionIndexIfNeeded() async {
-        guard let checkout = mentionCheckout else { return }
-        await mentionIndex.build(using: checkout.files)
-        // A cancelled debounce does not stop the build it started (cancel only shows at the
-        // awaits), so the newest query would otherwise match an empty or half-built index.
-        // Wait the shared build out; a cancelled waiter leaves it to its successor.
-        while mentionIndex.isBuilding {
-            if Task.isCancelled { return }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        if let query = ChatMentions.query(in: store.draft) {
-            mentionMatches = mentionIndex.matches(query: query, recent: recentMentions)
-        }
-    }
-
-    /// The mention popover's debounce, driven by the composer's draft observer. A bare `@`
-    /// (empty query) is a mention too: it opens on recents and shallow rows at once, which is
-    /// what the index's empty-query ranking already returns.
-    func handleMentionQuery(_ query: String?) {
-        mentionDebounce?.cancel()
-        guard let query else {
-            mentionMatches = []
-            return
-        }
-        let needsIndex = mentionIndex.rows.isEmpty
-        mentionDebounce = Task { [weak self] in
-            if needsIndex { await self?.loadMentionIndexIfNeeded() }
-            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
-            guard !Task.isCancelled, let self else { return }
-            self.mentionMatches = self.mentionIndex.matches(
-                query: query, recent: self.recentMentions)
-        }
-    }
-
-    func handleMentionPick(_ row: MentionIndexRow) {
-        Haptics.selection()
-        if row.isDirectory {
-            // Drill in: keep the popover open, token becomes `@path/`.
-            replaceMentionToken(with: row.path + "/")
-        } else {
-            // Quote every path (upstream `formatQuotedFileMentionPath`) and drop the `@`:
-            // upstream's `applyFileMentionReplacement` replaces `@query` with the quoted path,
-            // so the draft becomes `"README.md"`, not `@"README.md"`.
-            replaceMentionToken(with: ChatMentions.quotedPath(row.path) + " ", keepingAt: false)
-            recentMentions.removeAll { $0 == row.path }
-            recentMentions.insert(row.path, at: 0)
-            if recentMentions.count > 8 { recentMentions.removeLast() }
-        }
-    }
-
-    /// Replaces the trailing `@token` with `replacement`. Drill-in keeps the `@` (`@dir/`) so
-    /// the menu stays open and filters by path; a file pick drops it, matching upstream's
-    /// `applyFileMentionReplacement` (the `@` is part of the replaced range).
-    func replaceMentionToken(with replacement: String, keepingAt: Bool = true) {
-        let text = store.draft
-        guard let at = text.lastIndex(of: "@") else { return }
-        let before = text[..<at]
-        store.draft = String(before) + (keepingAt ? "@" : "") + replacement
-    }
-
-    // MARK: Attachments
-
-    var trayItems: [ComposerAttachmentItem] {
-        attachmentStore.items(for: store.agentId)
-    }
-
-    /// Hands the image to the tray: the pill appears at once in its `.decoding` phase while the
-    /// decode/resize/encode pass runs off main (§6). A decode failure lands on the pill, retryable.
-    func attachImageData(_ data: Data, fileName: String) {
-        attachmentStore.addImage(
-            data: data, fileName: fileName, to: store.agentId, store: store)
-    }
-
-    /// Attaches files picked in Files. Each pill appears at once in the `.decoding` phase (which
-    /// also holds Send) and its bytes are read off the main actor
-    /// (`ComposerAttachmentStore.addFile`): `Data(contentsOf:)` here froze the composer for the
-    /// length of the read, which for an iCloud file is a download.
-    func attachFileURLs(_ urls: [URL]) {
-        for url in urls {
-            attachmentStore.addFile(url: url, to: store.agentId, store: store)
-        }
-    }
-
-    /// The add menu's "Paste image" (upstream en.ts:157; failure copy en.ts:184).
-    func pasteImageFromClipboard() {
-        guard let image = UIPasteboard.general.image,
-            let data = image.jpegData(compressionQuality: 1.0)
-        else {
-            showToast("Couldn't paste that image.")
-            return
-        }
-        attachImageData(data, fileName: "pasted-\(UUID().uuidString.prefix(8)).jpg")
-    }
-
-    func retryAttachment(_ itemId: UUID) {
-        attachmentStore.retry(itemId, in: store.agentId, store: store)
-    }
-
-    func removeAttachment(_ itemId: UUID) {
-        attachmentStore.remove(itemId, from: store.agentId, store: store)
-    }
-
-    // MARK: Markdown and images
-
-    func handleMarkdown(_ action: MarkdownAction) {
-        switch action {
-        case .openLink(let url):
-            // CH29: `[text](/command)` inserts the command instead of opening a URL. Upstream
-            // `matchCommandLink` only treats a root-relative link with a loaded name as one.
-            if let token = slashCommandToken(for: url) {
-                insertSlashCommand(token)
-            } else {
-                openURLFromEnvironment?(url)
-            }
-        case .command(let token):
-            insertSlashCommand(token)
-        case .copyCode(let code):
-            Clipboard.copy(code)
-            Haptics.light()
-            showToast("Code copied")
-        case .image(let image):
-            // `![alt](url)` inside a sentence renders as one link-styled run (a thumbnail
-            // would reflow the line), so tapping it is the only way to see the picture.
-            presentInlineImage(image)
-        case .previewCode(let language, let content):
-            // Preview is explicit and never automatic (G5 §2 C8): closed html/svg fences
-            // open the artifact page instead of rendering inline.
-            let kind = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            switch kind {
-            case "svg":
-                artifactDocument = ArtifactDocument(kind: .svg(source: content), shareImage: nil)
-            case "html":
-                artifactDocument = ArtifactDocument(
-                    kind: .html(source: content, fileName: nil), shareImage: nil)
-            default:
-                break
-            }
-        default:
-            break
-        }
-    }
-
-    /// Opens an inline prose image full screen through the same loader the cards use. A workspace
-    /// path is read first (cached, off main); a remote one is the viewer's own job.
-    func presentInlineImage(_ image: MarkdownImage) {
-        switch ProseImageSource.classify(image.source) {
-        case .remote:
-            inlineImage = InlineProseImage(markdown: image, uiImage: nil)
-        case .rejected:
-            // UNC hosts, Win32 device namespaces and remote `file:` URIs are not readable files:
-            // reject them before the daemon read (f4a6d7841c). The rejected shapes are pinned in
-            // `RichLocalSourceTests`, so no `files.fetch` can be sent for them.
-            showToast("Couldn't read that image.")
-        case .local(let path):
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                guard let loaded = await self.loadImage(path: path) else {
-                    self.showToast("Couldn't read that image.")
-                    return
-                }
-                self.inlineImage = InlineProseImage(markdown: image, uiImage: loaded)
-            }
-        }
-    }
+    // MARK: Image loading
 
     /// Set by `ChatScreen` from `@Environment(\.openURL)`.
     var openURLFromEnvironment: ((URL) -> Void)?
@@ -1652,33 +896,6 @@ extension EnvironmentValues {
     /// focus binding; nil until that view appears. CH29: a tapped prose command link inserts the
     /// token and focuses, as upstream's `ComposerEditingSession.insertCommand` does.
     var focusComposer: (() -> Void)?
-
-    /// Reads an inline image through `WorkspaceFiles.fetch` (never `read`, which writes the Files
-    /// page's visible state) and decodes it off main at display resolution. Cached by
-    /// `(workspaceId, path, width bucket)`.
-    func loadImage(path: String) async -> UIImage? {
-        guard let agent = store.agent, let workspaceId = agent.workspaceId,
-            let descriptor = session.workspaceDirectory.workspace(id: workspaceId)
-        else { return nil }
-        // Decode at the width of the window this conversation is in; a different width (a resize,
-        // Split View) is a different cache entry, bucketed so a drag does not decode per frame.
-        let width = contentWidth > 0 ? contentWidth : Self.fallbackScreenWidth
-        let maxPixel = Double(width * displayScale)
-        let key = "\(workspaceId)\u{0}\(path)\u{0}\(Int(maxPixel / 256))" as NSString
-        if let cached = imageCache.object(forKey: key) { return cached }
-        let checkout = session.checkout(for: descriptor)
-        guard let file = try? await checkout.files.fetch(path, maxBytes: 8 * 1024 * 1024),
-            file.kind == .image, file.encoding == .base64, let content = file.content,
-            let data = Data(base64Encoded: content)
-        else { return nil }
-        let image = await Task.detached(priority: .userInitiated) {
-            ComposerImageProcessor.thumbnail(data: data, maxPixelSize: maxPixel)
-        }.value
-        guard let image else { return nil }
-        let pixels = image.size.width * image.scale * image.size.height * image.scale
-        imageCache.setObject(image, forKey: key, cost: Int(max(pixels, 1) * 4))
-        return image
-    }
 
     /// The scale of the screen this conversation is on, injected by `ChatScreen` from
     /// `@Environment(\.displayScale)`.
@@ -1691,21 +908,13 @@ extension EnvironmentValues {
 
     /// A phone's width in points, for the rare case where the view has not been measured yet
     /// (an image requested before the first layout pass, previews).
-    private static let fallbackScreenWidth: CGFloat = 430
+    static let fallbackScreenWidth: CGFloat = 430
 
     // MARK: Outline and end-of-transcript requests
 
-    /// The fallback outline, memoized on the timeline it was built from (W8): the transcript
-    /// reads `outlineItems` on every body pass — including once per streamed token — and the
-    /// fallback maps every turn. The same (epoch, rows version) answers the cached list; any
-    /// row change rebuilds it once. Ignored by observation (like `mediaIndexStorage`): the
-    /// memo is written while a body reads it, and must never notify on its own (M05).
-    @ObservationIgnored private var outlineMemoKey: OutlineMemoKey?
-    @ObservationIgnored private var outlineMemoItems: [ChatOutlineItem] = []
-
     /// What the outline depends on. A streamed token changes none of it: prompts only come and go
     /// with whole turns (a send, a page of history, a rewind) or with the daemon's index.
-    private struct OutlineMemoKey: Equatable {
+    struct OutlineMemoKey: Equatable {
         var indexed: Bool
         var epoch: String
         var count: Int
@@ -1714,58 +923,13 @@ extension EnvironmentValues {
         var lastPromptSeq: Int?
     }
 
-    /// The chat outline: the daemon's prompt index when the host serves it (the whole
-    /// conversation, loaded or not), otherwise the loaded turns. Never pages history in.
-    var outlineItems: [ChatOutlineItem] {
-        let outline = store.promptOutline
-        let key: OutlineMemoKey
-        if outline.isSupported, !outline.prompts.isEmpty {
-            key = OutlineMemoKey(
-                indexed: true, epoch: outline.epoch ?? "", count: outline.prompts.count,
-                firstId: nil, lastId: nil, lastPromptSeq: outline.prompts.last?.seq)
-        } else {
-            let turns = store.turns
-            key = OutlineMemoKey(
-                indexed: false, epoch: store.timeline.epoch ?? "", count: turns.count,
-                firstId: turns.first?.id, lastId: turns.last?.id,
-                lastPromptSeq: turns.last?.userMessage?.seqStart)
-        }
-        if let outlineMemoKey, outlineMemoKey == key { return outlineMemoItems }
-        let items: [ChatOutlineItem]
-        if key.indexed {
-            items = outline.prompts.map { ChatOutlineItem(seq: $0.seq, preview: $0.preview) }
-        } else {
-            items = store.turns.compactMap { turn in
-                guard let row = turn.userMessage, case .userMessage(let message) = row.item else {
-                    return nil
-                }
-                return ChatOutlineItem(
-                    seq: row.seqStart, preview: PromptOutline.previewText(message.text))
-            }
-        }
-        outlineMemoKey = key
-        outlineMemoItems = items
-        return items
-    }
-
-    /// "Jump to message…" is offered once the conversation has enough prompts for the rail.
-    var outlineAvailable: Bool {
-        outlineItems.count >= ChatOutlineRail.minimumPrompts
-    }
-
-    /// The newest prompt's sequence, without building the outline. The reading-position report
-    /// runs during a scroll, so it must not map every turn into a list (R-1); this stops at the
-    /// first (newest) turn that carries a user message.
-    var lastPromptSeq: Int? {
-        if store.promptOutline.isSupported, let last = store.promptOutline.prompts.last {
-            return last.seq
-        }
-        for turn in store.turns.reversed() {
-            guard let row = turn.userMessage, case .userMessage = row.item else { continue }
-            return row.seqStart
-        }
-        return nil
-    }
+    /// The fallback outline, memoized on the timeline it was built from (W8): the transcript
+    /// reads `outlineItems` on every body pass — including once per streamed token — and the
+    /// fallback maps every turn. The same (epoch, rows version) answers the cached list; any
+    /// row change rebuilds it once. Ignored by observation (like `mediaIndexStorage`): the
+    /// memo is written while a body reads it, and must never notify on its own (M05).
+    @ObservationIgnored var outlineMemoKey: OutlineMemoKey?
+    @ObservationIgnored var outlineMemoItems: [ChatOutlineItem] = []
 
     /// Bumped when the composer focuses: a *wish* to be at the end. The transcript glides only
     /// when the reader is within a screen of it; further up, the reading position wins and
@@ -1778,26 +942,11 @@ extension EnvironmentValues {
     /// Bumped when the transcript is tapped: the composer drops focus (it owns the field).
     var dismissKeyboardRequest = 0
 
-    func requestEndScroll() {
-        endScrollRequest += 1
-    }
-
-    /// "Back to the end" (D1 §3): follow comes back at once and the transcript glides there, so
-    /// the button leaves the screen on touch-down instead of fading out under the finger.
-    func returnToEnd() {
-        anchoringToAnswer = false
-        isFollowing = true
-        backToEnd.returnedToEnd()
-        jumpToEndRequest += 1
-    }
-
-    func dismissKeyboard() {
-        dismissKeyboardRequest += 1
-    }
-
     // MARK: Environment
 
-    /// The system's Reduce Motion, injected by `ChatScreen` (the controller has no environment).
+    /// The system's Reduce Motion, injected by `ChatOpenURLWiring`. Still a mirror because
+    /// `TranscriptEngine` (UIKit scroll compensation) has no environment: its animation choice
+    /// reads this value. Views use their own `@Environment(\.accessibilityReduceMotion)`.
     var reduceMotion = false
 
     /// The intercepted openURL action: `paseo-file` links open the workspace file viewer

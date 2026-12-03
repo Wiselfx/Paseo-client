@@ -32,7 +32,9 @@ struct ChatSheets: ViewModifier {
                 ActivityView(fileURL: item.url, fileName: item.name)
             }
             .fullScreenCover(item: $controller.inlineImage) { item in
-                InlineProseImageViewer(item: item) { controller.inlineImage = nil }
+                InlineProseImageViewer(item: item, namespace: artifactZoom) {
+                    controller.inlineImage = nil
+                }
             }
             .sheet(item: $controller.diffDocument) { document in
                 SheetScaffold(document.fileName, detents: .large) {

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// The pipeline registration ticket: workspace id plus the token that owns the entry.
 /// Written once, read in `deinit`. `Mutex`-guarded (the codebase's lock) so the box is
 /// `Sendable` without isolation acrobatics.
-final class DaemonFetchRegistration: @unchecked Sendable {
+final class DaemonFetchRegistration: Sendable {
     struct Change: Sendable {
         /// The workspace whose entry is still registered and must be torn down.
         var previous: (workspaceID: String, token: UUID)?

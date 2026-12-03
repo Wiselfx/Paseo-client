@@ -25,6 +25,10 @@ struct ChatTopChrome: View {
                 ChatFindBarView(store: store, controller: controller)
             }
         }
+        // The find bar's show and hide owns the one disclosure animation; the controller no
+        // longer copies Reduce Motion from the environment (`ChatOpenURLWiring` used to).
+        .animation(
+            Motion.disclosure.resolved(reduceMotion: reduceMotion), value: controller.find.isOpen)
     }
 
     /// Everything that keeps the bar on screen whatever the transcript did: find, a sheet or a

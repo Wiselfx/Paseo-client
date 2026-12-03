@@ -24,8 +24,6 @@ import UniformTypeIdentifiers
     var fork: ((ClaudeForkTarget, TimelineRow) async -> Void)?
     /// The running turn's fork: no boundary.
     var forkInFlight: ((ClaudeForkTarget) async -> Void)?
-    /// Reads a workspace image for prose. Decoded off main and cached by (workspace, path).
-    var loadImage: (String) async -> UIImage? = { _ in nil }
     /// An agent's live title by id, for "Sent by" (upstream `user-message/index.tsx:95`).
     var agentTitle: (String) -> String? = { _ in nil }
     /// Opens a diff whole, in the chat's diff sheet (an inline diff shows its first lines).
@@ -35,11 +33,5 @@ import UniformTypeIdentifiers
     /// (R-2). Recomputed by `ChatController` when the agent snapshot, the host features or the
     /// workspace capabilities change — never in a row body (R-1).
     var availability = TurnActionAvailability()
-
-    private let store: ConversationStore
-
-    init(store: ConversationStore) {
-        self.store = store
-    }
 }
 #endif

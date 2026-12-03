@@ -12,7 +12,7 @@ import UIKit
 /// `store.isRunning`.
 struct ChatTitleMenu: View {
     let store: ConversationStore
-    let controller: ChatController
+    @Bindable var controller: ChatController
 
     var body: some View {
         Menu {
@@ -30,7 +30,7 @@ struct ChatTitleMenu: View {
             Button("Rename…", systemImage: "pencil") {
                 controller.beginRename()
             }
-            Button("Copy resume command", systemImage: "doc.on.doc") {
+            Button("Copy resume command", systemImage: "terminal") {
                 controller.copyResumeCommand()
             }
             Button("Copy agent ID", systemImage: "doc.on.doc") {
@@ -80,7 +80,31 @@ struct ChatTitleMenu: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .contentShape(.rect)
         }
-        .accessibilityLabel("Agent menu, \(store.agent?.title ?? "Agent")")
+        .accessibilityLabel(menuLabel)
+        // Attached to the Menu (the control that raised it), outside its content, so iPad
+        // anchors the popover to the pill.
+        .confirmationDialog(
+            "Archive agent?",
+            isPresented: $controller.archiveConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Archive", role: .destructive) {
+                Task { await controller.archiveNow() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                store.isRunning
+                    ? "This agent is still running. Archiving it will stop the agent."
+                    : "The agent will disappear from your list.")
+        }
+    }
+
+    /// The pill's spoken name includes the workspace line the eye can see.
+    private var menuLabel: String {
+        let title = store.agent?.title ?? "Agent"
+        guard let workspaceLine else { return "Agent menu, \(title)" }
+        return "Agent menu, \(title), \(workspaceLine)"
     }
 
     /// The title line: semibold sans, one line (H2 §3).

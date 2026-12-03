@@ -24,7 +24,7 @@ struct MediaSheetGrid: View {
                     spacing: Metrics.galleryTileSpacing
                 ) {
                     ForEach(items) { item in
-                        MediaSheetTile(item: item)
+                        MediaSheetTile(item: item).equatable()
                     }
                 }
                 .padding(Space.lg)

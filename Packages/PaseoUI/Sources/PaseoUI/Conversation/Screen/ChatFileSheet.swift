@@ -26,13 +26,23 @@ struct ChatFileSheet: View {
             }
             .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
+        } else if !session.workspaceDirectory.hasLoaded,
+            session.workspaceDirectory.error == nil
+        {
+            // The directory fetch is still pending: a spinner, not an error. `LoadingState`
+            // waits 0.3 s, so a fast load never flashes.
+            LoadingState()
+                .presentationDetents(SheetDetents.mediumLarge.presentationDetents)
+                .presentationDragIndicator(SheetDetents.mediumLarge.dragIndicator)
         } else {
-            // The agent's workspace isn't loaded (rare: directory fetch pending).
             EmptyState(
                 systemImage: "exclamationmark.triangle", title: "Workspace not available",
                 message: nil,
                 action: (title: "Close", run: { controller.openFilePath = nil }))
-                .presentationDetents([.height(240)])
+                // It grows with its content at large text sizes instead of clipping in a
+                // fixed 240 pt box.
+                .presentationDetents(SheetDetents.mediumLarge.presentationDetents)
+                .presentationDragIndicator(SheetDetents.mediumLarge.dragIndicator)
         }
     }
 }

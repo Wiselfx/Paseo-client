@@ -25,8 +25,10 @@ struct ChatSubagentTimelineView: View {
     @State private var startCursor: TimelineCursor?
     /// Where the viewport sat when an older page was requested, so the prepend can be undone.
     @State private var olderAnchor: OlderAnchor?
-    /// The last scroll geometry, so the retry button can ask again without a scroll.
-    @State private var metrics: Metrics?
+    /// The last scroll geometry, so the retry button can ask again without a scroll. A reference
+    /// box, not `@State` state: frame-rate writes to state churned the view for a value only the
+    /// retry path reads.
+    @State private var geometry = ScrollGeometryBox()
     /// U3-style position; used only to undo a prepend.
     @State private var scrollPosition = ScrollPosition()
 
@@ -77,13 +79,13 @@ struct ChatSubagentTimelineView: View {
                     .accessibilityLabel("Loading earlier messages")
             }
         }
-        .onScrollGeometryChange(for: Metrics.self) { geometry in
-            Metrics(
+        .onScrollGeometryChange(for: SubagentScrollMetrics.self) { geometry in
+            SubagentScrollMetrics(
                 contentHeight: geometry.contentSize.height,
                 offsetY: geometry.contentOffset.y,
                 viewportHeight: geometry.bounds.height)
         } action: { _, new in
-            metrics = new
+            geometry.latest = new
             handleScroll(new)
         }
         .background(Palette.background)
@@ -96,12 +98,6 @@ struct ChatSubagentTimelineView: View {
         subagent.title ?? subagent.description ?? subagent.provider
     }
 
-    private struct Metrics: Equatable {
-        var contentHeight: CGFloat
-        var offsetY: CGFloat
-        var viewportHeight: CGFloat
-    }
-
     /// Where the viewport sat when an older page was requested (the transcript's `HistoryAnchor`).
     private struct OlderAnchor {
         var contentHeight: CGFloat
@@ -112,14 +108,14 @@ struct ChatSubagentTimelineView: View {
         var appliedGrowth: CGFloat = 0
     }
 
-    private func handleScroll(_ metrics: Metrics) {
+    private func handleScroll(_ metrics: SubagentScrollMetrics) {
         // A prepended page moved the content down by its own height; undo it before anything
         // else reacts to the new offsets.
         if restoreOlderAnchor(metrics) { return }
         loadOlderIfNeeded(metrics)
     }
 
-    private func loadOlderIfNeeded(_ metrics: Metrics) {
+    private func loadOlderIfNeeded(_ metrics: SubagentScrollMetrics) {
         guard hasOlder, !loading, !loadingOlder, olderError == nil, let cursor = startCursor
         else { return }
         // At the top, or on a page too short to scroll (the top is in view at every offset).
@@ -134,7 +130,7 @@ struct ChatSubagentTimelineView: View {
 
     /// Undoes a prepend by scrolling down by the height the content above the viewport grew.
     /// Returns true when it scrolled, so the trigger check is skipped for that frame.
-    private func restoreOlderAnchor(_ metrics: Metrics) -> Bool {
+    private func restoreOlderAnchor(_ metrics: SubagentScrollMetrics) -> Bool {
         guard let anchor = olderAnchor else { return false }
         if Date.now.timeIntervalSince(anchor.startedAt) > 2 {
             olderAnchor = nil
@@ -174,7 +170,7 @@ struct ChatSubagentTimelineView: View {
 
     private func retryOlder() {
         olderError = nil
-        if let metrics { loadOlderIfNeeded(metrics) }
+        if let metrics = geometry.latest { loadOlderIfNeeded(metrics) }
     }
 
     @MainActor

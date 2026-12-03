@@ -17,6 +17,8 @@ struct ContextValueRow: View {
                 .font(.paseo(.callout))
                 .foregroundStyle(Palette.secondaryInk)
                 .lineLimit(1)
+                // The figure is why the row exists: the label wraps before the number truncates.
+                .layoutPriority(1)
         }
         .padding(.horizontal, Space.lg)
         // `minHeight`, not `height`: a value row is a text container, and at the largest Dynamic

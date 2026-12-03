@@ -28,6 +28,8 @@ struct MediaSheetRow: View, Equatable {
                         .font(.paseo(.body))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
+                        // A file loses its extension at the tail; the extension is the identity.
+                        .truncationMode(.middle)
                     if let subtitle {
                         Text(subtitle)
                             .font(.paseo(.caption))
@@ -43,15 +45,22 @@ struct MediaSheetRow: View, Equatable {
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.sm)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(item.kind.accessibilityNoun), \(item.title)")
+        .buttonStyle(.paseoPress)
+        // The subtitle tells two similar links apart, so VoiceOver hears it too.
+        .accessibilityLabel(spokenLabel)
+    }
+
+    private var spokenLabel: String {
+        let base = "\(item.kind.accessibilityNoun), \(item.title)"
+        guard let subtitle else { return base }
+        return "\(base), \(subtitle)"
     }
 
     private var subtitle: String? {
         switch item.kind {
         case .link:
-            return (item.ref as NSString).lastPathComponent.isEmpty
-                ? RichContentDetector.domain(for: item.ref) : (item.ref as NSString).lastPathComponent
+            // A PR at .../pull/123 must read "github.com", not "123".
+            return RichContentDetector.domain(for: item.ref)
         case .file:
             let parent = (item.ref as NSString).deletingLastPathComponent
             return (parent as NSString).lastPathComponent
