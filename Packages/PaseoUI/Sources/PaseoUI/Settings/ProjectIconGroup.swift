@@ -8,7 +8,7 @@ import SwiftUI
 struct ProjectIconGroup: View {
     let icons: ProjectIconStore
     let projectId: String
-    @Binding var hasCustomIcon: Bool
+    let hasCustomIcon: Bool
     @Binding var photoItem: PhotosPickerItem?
     @Binding var pickingFile: Bool
     /// Why the last picked photo or file could not be read; the store's own `error` is separate.
@@ -120,7 +120,6 @@ struct ProjectIconGroup: View {
             Task {
                 let ok = await icons.reset(projectId: projectId)
                 if ok {
-                    hasCustomIcon = false
                     Haptics.success()
                 } else {
                     Haptics.failure()

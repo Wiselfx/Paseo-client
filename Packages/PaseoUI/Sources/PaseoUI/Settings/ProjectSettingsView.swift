@@ -31,7 +31,6 @@ struct ProjectSettingsView: View {
     @State private var pickingFile = false
     /// Why the last picked photo or file could not be read, shown in the icon group.
     @State private var iconLoadError: String?
-    @State private var hasCustomIcon: Bool
     @State private var didSeed = false
 
     private let store: ProjectConfigStore
@@ -42,7 +41,6 @@ struct ProjectSettingsView: View {
         self.project = project
         self.store = session.projectConfig
         self.icons = session.projectIcons
-        _hasCustomIcon = State(initialValue: project.projectCustomIconRevision != nil)
     }
 
     private var title: String {
@@ -140,7 +138,7 @@ struct ProjectSettingsView: View {
                     ProjectIconGroup(
                         icons: icons,
                         projectId: project.projectId,
-                        hasCustomIcon: $hasCustomIcon,
+                        hasCustomIcon: hasCustomIcon,
                         photoItem: $photoItem,
                         pickingFile: $pickingFile,
                         loadError: iconLoadError
@@ -215,6 +213,12 @@ struct ProjectSettingsView: View {
     /// Decoded once per icon: the page re-evaluates for every keystroke in its text fields.
     private var iconImage: UIImage? {
         icons.iconData.flatMap { iconMemo.image(for: $0) }
+    }
+
+    /// The store owns the icon: a custom upload has bytes, automatic discovery has none, and a
+    /// reset reloads it. Deriving the label keeps it from going stale after another client edits.
+    private var hasCustomIcon: Bool {
+        icons.iconData != nil
     }
 
     private var scriptsIssue: String? {
@@ -301,7 +305,6 @@ struct ProjectSettingsView: View {
     private func setUpload(data: Data) async {
         let ok = await icons.setUpload(projectId: project.projectId, data: data)
         if ok {
-            hasCustomIcon = true
             Haptics.success()
         } else {
             Haptics.failure()
