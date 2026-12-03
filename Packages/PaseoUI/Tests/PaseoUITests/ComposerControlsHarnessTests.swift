@@ -256,7 +256,8 @@ final class ComposerControlsHarnessTests: XCTestCase {
             AgentProfile(id: "beta", name: "Beta", provider: "claude"),
         ]
         let root = AgentControlsRootPage(
-            providerDetail: "Provider · Claude", modelValue: "Claude Sonnet",
+            providerDetail: "Provider · Claude", providerValue: "",
+            showsProvider: false, modelValue: "Claude Sonnet",
             thinkingValue: "High", modeValue: "Standard", featuresSummary: nil,
             onSelect: { _ in }, profiles: profiles, catalog: nil, profilesFeatureOn: true,
             profilesExpanded: .constant(false), onApplyProfile: { _ in },
