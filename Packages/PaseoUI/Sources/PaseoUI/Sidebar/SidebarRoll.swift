@@ -1,7 +1,10 @@
 #if canImport(UIKit)
 import SwiftUI
 
-/// The height roll for a project's workspace rows: 200 ms, ease-out, measured naturally.
+/// The height roll for a project's workspace rows, measured naturally. The frame uses the
+/// disclosure token (size/layout), the opacity uses fade, and the rows stay mounted through the
+/// collapse so they leave by the same path they entered. A collapsed idle roll builds nothing
+/// (P5 finding #3).
 struct SidebarRoll<Content: View>: View {
     let expanded: Bool
     @ViewBuilder var content: () -> Content
@@ -9,6 +12,8 @@ struct SidebarRoll<Content: View>: View {
     /// The last measured content height, remembered across collapses so an expanded roll has
     /// an animation target before its first measurement lands (P5 finding #3).
     @State private var contentHeight: CGFloat = 0
+    /// Rows stay in the tree through the collapse; they unmount only after the roll finishes.
+    @State private var mounted = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -17,19 +22,29 @@ struct SidebarRoll<Content: View>: View {
         contentOrEmpty
             .frame(height: expanded ? contentHeight : 0, alignment: .top)
             .clipped()
-            // The height roll is motion. This innermost animation is nil under Reduce Motion, so the
-            // frame changes without animating; the fade below wraps it and still animates opacity.
-            .animation(reduceMotion ? nil : Motion.fade.animation, value: expanded)
+            // The height roll is motion. The disclosure token is nil under Reduce Motion, so the
+            // frame changes without animating; the fade below still animates opacity.
+            .animation(
+                Motion.disclosure.resolved(reduceMotion: reduceMotion), value: expanded)
             .opacity(expanded ? 1 : 0)
             .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: expanded)
+            .task(id: expanded) {
+                if expanded {
+                    mounted = true
+                } else {
+                    if !reduceMotion {
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                    guard !Task.isCancelled else { return }
+                    mounted = false
+                }
+            }
     }
 
-    /// Collapsed rolls build no rows. The content used to stay mounted (and measured) even
-    /// when the frame was 0, so a project with hundreds of workspaces mounted them all
-    /// (P5 finding #3). The height is measured only while expanded and cached for the
-    /// collapse/expand animation.
+    /// The content renders while expanded or while the collapse animation runs. The height is
+    /// measured only while a roll is (or was) expanded and cached for the next one.
     @ViewBuilder private var contentOrEmpty: some View {
-        if expanded {
+        if expanded || mounted {
             content()
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height

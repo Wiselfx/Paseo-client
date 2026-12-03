@@ -83,6 +83,10 @@ struct SidebarRowMetaLine: View {
                 Text(verbatim: "#\(number)")
                     .font(.paseo(.caption2, weight: .semibold))
                     .foregroundStyle(Self.pullRequestTint(pullRequest))
+                    // The number is the identity of the badge: it never gives way, like the
+                    // diff counts and the age (D3 §1).
+                    .fixedSize()
+                    .layoutPriority(1)
             }
             if !model.scriptDots.isEmpty {
                 HStack(spacing: 3) {

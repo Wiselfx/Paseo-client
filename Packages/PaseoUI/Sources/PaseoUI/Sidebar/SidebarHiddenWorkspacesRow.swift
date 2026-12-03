@@ -31,9 +31,17 @@ struct SidebarHiddenWorkspacesRow: View {
             .frame(minHeight: 46)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(showHidden ? "Hide hidden workspaces" : "Show hidden workspaces")
+        .buttonStyle(.paseoRow)
+        .accessibilityLabel(accessibilityLabel)
         .paseoFeedback(.selection, trigger: showHidden)
+    }
+
+    /// Says how many are hidden, so VoiceOver users get the count the visible line carries.
+    private var accessibilityLabel: String {
+        let hidden =
+            count == 1
+            ? "1 hidden workspace" : "\(PaseoFormat.integer(count)) hidden workspaces"
+        return showHidden ? "Hide \(hidden)" : "Show \(hidden)"
     }
 }
 #endif

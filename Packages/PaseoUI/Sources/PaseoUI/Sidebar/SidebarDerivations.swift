@@ -8,6 +8,9 @@ import SwiftUI
 struct SidebarDerivations {
     let agentsByWorkspace: [String: [AgentSnapshot]]
     let activityDates: [String: Date]
+    /// The workspaces the directory actually shows, resolved once with the shared filter keys.
+    /// The host reconciles the selection against this set instead of re-running the predicate.
+    let visibleIds: Set<String>
     /// One clock for the whole pass (row ages), the label catalog and the capability flags, read once
     /// instead of per row; `actions` is the one object every row shares.
     let now: Date
@@ -38,14 +41,23 @@ extension PaseoSidebar {
                 activityDates[workspace.id] = date
             }
         }
+        let labelFilterKeys = Self.decodeLabelFilterKeys(labelFilter)
+        let projectFilterKeys = Self.resolveProjectFilterIds(
+            projectFilter,
+            available: Set(session.workspaceDirectory.projects.map(\.projectId)))
+        let visibleIds = Set(
+            session.workspaceDirectory.workspaces.filter {
+                isVisible($0)
+                    && matchesLabelFilter($0, keys: labelFilterKeys)
+                    && matchesProjectFilter($0, keys: projectFilterKeys)
+            }.map(\.id))
         return SidebarDerivations(
             agentsByWorkspace: agentsByWorkspace, activityDates: activityDates,
+            visibleIds: visibleIds,
             now: Date(), labelCatalog: session.labels.labels,
-            labelFilterKeys: Self.decodeLabelFilterKeys(labelFilter),
+            labelFilterKeys: labelFilterKeys,
             statusActivity: statusActivity,
-            projectFilterKeys: Self.resolveProjectFilterIds(
-                projectFilter,
-                available: Set(session.workspaceDirectory.projects.map(\.projectId))),
+            projectFilterKeys: projectFilterKeys,
             supportsPinning: session.workspaceDirectory.supportsWorkspacePinning,
             supportsLabels: session.labels.supportsLabels,
             actions: SidebarRowActions(sidebar: self))
@@ -473,8 +485,7 @@ extension PaseoSidebar {
     /// filtered set as the project grouping; each bucket is sorted and floated (active-first).
     func dateBuckets(derivations: SidebarDerivations) -> [SidebarDateBucket] {
         let calendar = Calendar.current
-        let now = Date()
-        let startOfToday = calendar.startOfDay(for: now)
+        let startOfToday = calendar.startOfDay(for: derivations.now)
         var byBucket: [String: [WorkspaceDescriptor]] = ["today": [], "yesterday": [], "earlier": []]
         for offset in 2...6 { byBucket["day-\(offset)"] = [] }
         let visible = session.workspaceDirectory.workspaces.filter {
@@ -733,12 +744,22 @@ extension PaseoSidebar {
     /// Last activity for a workspace: the newest of its agents' `updatedAt`/`lastUserMessageAt`,
     /// else the workspace's own `activityAt`/`lastUserMessageAt`/`createdAt`. Callers pass the
     /// precomputed agent list from `SidebarDerivations` (P5 finding #3).
+    ///
+    /// A running agent contributes only its `lastUserMessageAt`: `updatedAt` advances on every
+    /// streamed delta, and reading it while a turn runs made the default activity sort reorder
+    /// project groups and rows under the person's finger (P11). The row already floats because
+    /// it is running; its position changes only when the turn settles.
     func activityDate(
         for workspace: WorkspaceDescriptor, agents: [AgentSnapshot]
     ) -> Date? {
         var best: Date?
         for agent in agents {
-            for stamp in [agent.updatedAt, agent.lastUserMessageAt] {
+            let isRunning = agent.activeTurn != nil || agent.status == .running
+            let stamps =
+                isRunning
+                ? [agent.lastUserMessageAt]
+                : [agent.updatedAt, agent.lastUserMessageAt]
+            for stamp in stamps {
                 guard let stamp, let date = PaseoDate.parse(stamp) else { continue }
                 best = max(best ?? date, date)
             }

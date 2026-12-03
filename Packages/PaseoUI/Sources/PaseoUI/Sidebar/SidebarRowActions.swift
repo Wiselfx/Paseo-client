@@ -37,7 +37,10 @@ final class SidebarRowActions {
         let session = sidebar.session
         Task {
             let ok = await session.workspaceDirectory.setPinned(workspace.id, !workspace.isPinned)
-            if !ok {
+            if ok {
+                Haptics.light()
+            } else {
+                Haptics.failure()
                 sidebar.showToast(session.workspaceDirectory.actionError ?? "Couldn't change the pin.")
             }
         }
@@ -57,11 +60,13 @@ final class SidebarRowActions {
 
     func copyPath(_ workspace: WorkspaceDescriptor) {
         Clipboard.copy(workspace.cwd)
+        Haptics.light()
         sidebar.showToast("Path copied")
     }
 
     func copyBranch(_ branch: String) {
         Clipboard.copy(branch)
+        Haptics.light()
         sidebar.showToast("Branch name copied")
     }
 
@@ -84,7 +89,10 @@ final class SidebarRowActions {
                     if firstError == nil, let error { firstError = error }
                 }
             }
-            if let firstError { sidebar.showToast(firstError) }
+            if let firstError {
+                Haptics.failure()
+                sidebar.showToast(firstError)
+            }
         }
     }
 

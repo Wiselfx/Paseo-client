@@ -12,15 +12,10 @@ struct SidebarDirectoryHost: View {
         let _ = PaseoPerf.body("SidebarDirectory")
         // The rows the directory actually shows: a hidden workspace or one outside the label
         // or project filter is gone from the list, so it must leave the selection too (upstream
-        // reconciles against its filtered entries map). The predicate is the one `sortedGroups`,
-        // the date buckets and the pinned section render with, so a filter change re-runs this body.
+        // reconciles against its filtered entries map). The predicate runs once in the shared
+        // derivations pass, with the label filter decoded once instead of once per workspace.
         let derivations = sidebar.sidebarDerivations()
-        let visibleIds = sidebar.session.workspaceDirectory.workspaces
-            .filter {
-                sidebar.isVisible($0) && sidebar.matchesLabelFilter($0)
-                    && sidebar.matchesProjectFilter($0, keys: derivations.projectFilterKeys)
-            }
-            .map(\.id)
+        let visibleIds = derivations.visibleIds
         sidebar.directory(derivations: derivations)
             // A label renamed or deleted elsewhere must stop filtering instead of emptying the
             // sidebar. `reconcileLabelFilter` gates on `.ready`, so a still-loading catalog
@@ -35,7 +30,7 @@ struct SidebarDirectoryHost: View {
             // A workspace archived elsewhere (or filtered out) leaves the selection behind it;
             // upstream reconciles the store on every visible-list change too (SA15).
             .onChange(of: visibleIds, initial: true) { _, ids in
-                sidebar.selection.reconcile(available: Set(ids))
+                sidebar.selection.reconcile(available: ids)
             }
     }
 }

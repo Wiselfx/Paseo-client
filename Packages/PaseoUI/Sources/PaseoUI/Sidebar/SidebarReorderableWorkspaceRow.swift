@@ -46,9 +46,17 @@ struct SidebarReorderableWorkspaceRow: View {
         Image(systemName: "line.3.horizontal")
             .font(.glyph(.small, weight: .medium))
             .foregroundStyle(Palette.tertiaryInk)
-            .frame(width: 30, height: 44)
+            .frame(width: 44, height: 44)
             .contentShape(.rect)
-            .draggable(SidebarWorkspaceDragPayload(workspaceId: model.workspace.id))
+            .draggable(SidebarWorkspaceDragPayload(workspaceId: model.workspace.id)) {
+                // The lifted thing is the row's name, not the grey handle glyph.
+                Text(model.title)
+                    .font(.paseo(.callout, weight: .medium))
+                    .lineLimit(1)
+                    .padding(.horizontal, Space.md)
+                    .padding(.vertical, Space.sm)
+                    .background(Palette.panel, in: .rect(cornerRadius: Radius.md))
+            }
             .accessibilityLabel("Reorder \(model.title)")
             .accessibilityHint("Drag to change the workspace order")
             // VoiceOver cannot drag; these call the same move the drop does, so touch and

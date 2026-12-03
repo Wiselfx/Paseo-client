@@ -18,23 +18,21 @@ struct SidebarFooter: View {
                     .frame(width: 44, height: 44)
                     .glassEffect(in: .circle)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoPress)
             .accessibilityLabel("Settings")
 
             Spacer(minLength: 8)
 
-            // The shell settles the drawer and plays the one haptic (PLAN §RH).
+            // The shell settles the drawer and plays the one haptic (PLAN §RH). No fixed width:
+            // at accessibility sizes the label wraps instead of pushing the footer off screen.
             Button(action: onNewSession) {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
                         .font(.glyph(.regular, weight: .semibold))
                     Text("New session")
-                        .lineLimit(1)
-                        .fixedSize()
                 }
             }
             .buttonStyle(.paseoPrimary())
-            .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("New session")
         }
         .padding(.horizontal, Space.lg)

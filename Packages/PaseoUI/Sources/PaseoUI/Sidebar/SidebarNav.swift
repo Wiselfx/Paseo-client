@@ -103,6 +103,8 @@ enum SidebarNavItem: String, CaseIterable, Identifiable {
 enum SidebarNavKeys {
     static let headerOrder = "paseo.sidebar.headerOrder"
     static let footerOrder = "paseo.sidebar.footerOrder"
+    /// Shared by the sidebar and Search's Group row, so the key lives in one place.
+    static let groupBy = "paseo.sidebar.groupBy"
     static let showNewWorkspace = "paseo.sidebar.showNewWorkspace"
     static let showHistory = "paseo.sidebar.showHistory"
     static let showSearch = "paseo.sidebar.showSearch"

@@ -147,7 +147,7 @@ struct AddProjectSheet: View {
                         .frame(minHeight: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityAddTraits(mode == choice ? .isSelected : [])
             }
         }
@@ -196,7 +196,7 @@ struct AddProjectSheet: View {
             }
             Text("The host registers an existing folder as a project. Nothing is created on disk.")
                 .font(.paseo(.caption))
-                .foregroundStyle(Palette.captionInk)
+                .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
             if let actionError = directory.actionError {
                 InlineBanner(.failure, title: actionError)
@@ -267,14 +267,14 @@ struct AddProjectSheet: View {
                     .frame(minHeight: 52)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoRow)
                 .accessibilityLabel("Location, \(effectiveLocation)")
                 .disabled(!directory.supportsCreateDirectory || directory.isCreatingProjectDirectory)
             }
             if directory.supportsCreateDirectory {
                 Text("Creates “\(newFolderDestination)” on the host and registers it as a project.")
                     .font(.paseo(.caption))
-                    .foregroundStyle(Palette.captionInk)
+                    .foregroundStyle(Palette.secondaryInk)
                     .padding(.leading, 4)
             } else {
                 InlineBanner(.info, title: "Update the host to create folders.")
@@ -329,7 +329,11 @@ struct AddProjectSheet: View {
         guard
             let project = await directory.createProjectDirectory(
                 parentPath: effectiveLocation, name: name)
-        else { return }
+        else {
+            Haptics.failure()
+            return
+        }
+        Haptics.success()
         onDone("Created \(project.projectCustomName ?? project.projectDisplayName)")
         dismiss()
     }
@@ -342,7 +346,11 @@ struct AddProjectSheet: View {
     private func addFromPath() async {
         let target = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return }
-        guard let project = await directory.addProject(cwd: target) else { return }
+        guard let project = await directory.addProject(cwd: target) else {
+            Haptics.failure()
+            return
+        }
+        Haptics.success()
         onDone("Added \(project.projectCustomName ?? project.projectDisplayName)")
         dismiss()
     }
@@ -355,7 +363,7 @@ struct AddProjectSheet: View {
             if !canSearch {
                 Text("Search is unavailable on this host. Paste a Git URL or owner/repo.")
                     .font(.paseo(.caption))
-                    .foregroundStyle(Palette.captionInk)
+                    .foregroundStyle(Palette.secondaryInk)
                     .padding(.leading, 4)
             }
             if selected == nil {
@@ -398,7 +406,7 @@ struct AddProjectSheet: View {
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityLabel("Clear")
             }
         }
@@ -419,7 +427,7 @@ struct AddProjectSheet: View {
             case .idle:
                 Text(canSearch ? "Search GitHub or paste a Git URL." : "Paste a Git URL or owner/repo.")
                     .font(.paseo(.footnote))
-                    .foregroundStyle(Palette.captionInk)
+                    .foregroundStyle(Palette.secondaryInk)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 24)
             case .searching:
@@ -484,7 +492,7 @@ struct AddProjectSheet: View {
             .padding(.vertical, 10)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityLabel(choice.accessibilityLabel)
         .paseoFeedback(.selection, trigger: selected == choice) { _, new in new }
     }
@@ -504,8 +512,8 @@ struct AddProjectSheet: View {
                     .padding(.vertical, 4)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back to search results")
+                .buttonStyle(.paseoPress)
+                .accessibilityLabel("All repositories, back to search results")
             }
             if let selected {
                 HStack(spacing: 6) {
@@ -539,13 +547,13 @@ struct AddProjectSheet: View {
                     .frame(minHeight: 52)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoRow)
                 .accessibilityLabel("Clone location, \(effectiveCloneLocation)")
                 .disabled(directory.isCloning)
             }
             Text("Clones into “\(cloneDestination)”.")
                 .font(.paseo(.caption))
-                .foregroundStyle(Palette.captionInk)
+                .foregroundStyle(Palette.secondaryInk)
                 .padding(.leading, 4)
             if let actionError = directory.actionError {
                 InlineBanner(.failure, title: actionError)
@@ -585,11 +593,15 @@ struct AddProjectSheet: View {
             let project = await directory.cloneGithubProject(
                 repo: choice.cloneURL, into: target,
                 protocol: choice.cloneProtocol ?? .https)
-        else { return }
+        else {
+            Haptics.failure()
+            return
+        }
         // The clone produced a project but no workspace; register the local checkout so there is
         // somewhere to land. Failure to do so is not fatal — the project itself was added.
         let created = await directory.createWorkspace(in: project, source: .local)
         let name = project.projectCustomName ?? project.projectDisplayName
+        Haptics.success()
         onDone(created == nil ? "Cloned \(name)" : "Cloned \(name) — workspace ready")
         dismiss()
     }

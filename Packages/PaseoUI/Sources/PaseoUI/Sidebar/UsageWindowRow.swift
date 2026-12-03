@@ -33,15 +33,15 @@ struct UsageWindowRow: View {
             Button(action: onTogglePin) {
                 content
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoRow)
             .accessibilityLabel(
                 UsageModel.windowRowLabel(
                     pinLabel: pinLabel,
                     value: display.value,
                     trailing: reset.isEmpty ? nil : reset))
-            .accessibilityAddTraits(pinned ? .isSelected : [])
-            // The row is a checkbox (Upstream: `window-bar.tsx:82-84` `accessibilityRole="checkbox"`
+            // The row is a toggle (Upstream: `window-bar.tsx:82-84` `accessibilityRole="checkbox"`
             // plus `checked`); the value states the checked state in words VoiceOver reads.
+            .accessibilityAddTraits(.isToggle)
             .accessibilityValue(pinned ? "Pinned" : "Not pinned")
         } else {
             content
@@ -49,41 +49,4 @@ struct UsageWindowRow: View {
     }
 }
 
-private struct UsageWindowRowContent: View {
-    let display: UsageWindowDisplay
-    let reset: String
-    let pinned: Bool
-    let showsPin: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text(display.label)
-                    .font(.paseo(.footnote, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(display.value)
-                    .monospacedDigit()
-                    .font(.paseo(.footnote, weight: .medium))
-                    .foregroundStyle(display.percent == nil ? Palette.secondaryInk : Palette.ink)
-                    .lineLimit(1)
-                Text(reset)
-                    .font(.paseo(.caption2))
-                    .foregroundStyle(display.isAtRisk ? Palette.warning : Palette.secondaryInk)
-                    .lineLimit(1)
-                if showsPin {
-                    Image(systemName: pinned ? "pin.fill" : "pin")
-                        .font(.glyph(.small, weight: .medium))
-                        .foregroundStyle(pinned ? Palette.ink : Palette.tertiaryInk)
-                        .accessibilityHidden(true)
-                }
-            }
-            ClaudeUsageBar(
-                percent: display.percent ?? 0, width: SidebarMetrics.usageDetailMeterWidth)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .contentShape(.rect)
-    }
-}
 #endif

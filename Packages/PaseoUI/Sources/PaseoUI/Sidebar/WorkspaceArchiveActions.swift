@@ -20,6 +20,9 @@ final class WorkspaceArchiveActions {
     /// pending style until the answer (warning shown, archive starts, or the read fails); a
     /// repeat request for the same workspace is ignored meanwhile (upstream 7454db9b0d).
     private(set) var pendingConfirmationIds: Set<String> = []
+    /// Workspaces with a risk check or the archive request itself in flight. The row dims and
+    /// shows its pending spinner while this holds its id, and a repeat tap is ignored.
+    private(set) var workingIds: Set<String> = []
     /// Test seam: how a worktree's risk is read. Nil uses the live checkout and git stores.
     @ObservationIgnored var worktreeRiskCheck:
         ((WorkspaceDescriptor, HostSession) async -> WorktreeArchiveRisk?)?
@@ -31,13 +34,15 @@ final class WorkspaceArchiveActions {
 
     /// Entry point for the sidebar's "Archive workspace".
     func request(_ workspace: WorkspaceDescriptor, session: HostSession, toast: ToastCenter?) {
+        let id = workspace.id
+        // One check per workspace at a time: a slow host must not turn repeat taps into reads.
+        guard !workingIds.contains(id), !pendingConfirmationIds.contains(id) else { return }
         guard workspace.workspaceKind == .worktree else {
             continueFlow(workspace, session: session, toast: toast)
             return
         }
-        // One check per workspace at a time: a slow host must not turn repeat taps into reads.
-        let id = workspace.id
-        guard pendingConfirmationIds.insert(id).inserted else { return }
+        workingIds.insert(id)
+        pendingConfirmationIds.insert(id)
         Task { @MainActor in
             let check =
                 worktreeRiskCheck ?? { workspace, session in
@@ -45,6 +50,7 @@ final class WorkspaceArchiveActions {
                 }
             let risk = await check(workspace, session)
             pendingConfirmationIds.remove(id)
+            workingIds.remove(id)
             if let risk {
                 pendingWarning = WorktreeArchiveWarning(workspace: workspace, risk: risk)
             } else {
@@ -159,12 +165,16 @@ final class WorkspaceArchiveActions {
         let supportsUndo = directory.supportsWorkspaceArchiveUndo
         let workspaceId = workspace.id
         let name = Self.title(workspace)
+        guard workingIds.insert(workspaceId).inserted else { return }
         Task {
             let archived = await directory.archiveWorkspaceWithUndo(workspaceId, force: force)
+            workingIds.remove(workspaceId)
             guard archived else {
+                Haptics.failure()
                 toast?.show(directory.actionError ?? "Couldn't archive the workspace.")
                 return
             }
+            Haptics.success()
             onArchived?(workspace)
             guard supportsUndo else {
                 toast?.show("Archived \(name)")
@@ -174,6 +184,7 @@ final class WorkspaceArchiveActions {
                 Task {
                     let undone = await directory.undoArchive(workspaceId)
                     guard !undone else { return }
+                    Haptics.failure()
                     toast?.show(directory.actionError ?? "Couldn't undo the archive.")
                 }
             })
@@ -191,15 +202,19 @@ final class WorkspaceArchiveActions {
         selection?.exit()
         let directory = session.workspaceDirectory
         let workspaceIds = workspaces.map(\.id)
+        workingIds.formUnion(workspaceIds)
         let result = await directory.archiveWorkspacesWithUndo(workspaceIds, forceIds: forceIds)
+        workingIds.subtract(workspaceIds)
         isBulkArchiving = false
 
         let failures = result.failures
         let archived = workspaceIds.count - failures.count
         guard archived > 0 else {
+            Haptics.failure()
             toast?.show(Self.failureMessage(failures, fallback: directory.actionError))
             return
         }
+        Haptics.success()
         let message =
             failures.isEmpty
             ? Self.archivedMessage(count: archived)

@@ -35,7 +35,7 @@ struct SidebarProjectHeader: View {
                 HStack(spacing: 6) {
                     ClaudeChevron(expanded: !collapsed)
                     Text(title)
-                        .font(.paseo(.callout))
+                        .font(.paseo(.callout, weight: .medium))
                         .foregroundStyle(Palette.secondaryInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -44,8 +44,9 @@ struct SidebarProjectHeader: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.paseoPress)
             .accessibilityLabel(title)
+            .accessibilityAddTraits(.isHeader)
             .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
             if showsNewWorkspace {
                 Button {
@@ -58,7 +59,7 @@ struct SidebarProjectHeader: View {
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityLabel("Create a new workspace for \(title)")
             }
         }
