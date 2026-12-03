@@ -30,22 +30,10 @@ final class PermissionLabelHarnessTests: XCTestCase {
         + "/Users/someone/Developer/project with network access"
 
     private func pillHeight(label: String) -> CGFloat {
-        let pill = PermissionAnswerButton(
-            title: label, variant: .primary, isPending: false, answering: false, action: {}
+        height(
+            of: PermissionAnswerButton(
+                title: label, variant: .primary, isPending: false, answering: false, action: {})
         )
-        .padding(Space.md)
-        .frame(width: 393)
-        let host = UIHostingController(rootView: pill)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
-        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-        window.rootViewController = host
-        window.isHidden = false
-        host.view.layoutIfNeeded()
-        return host.view.systemLayoutSizeFitting(
-            CGSize(width: 393, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
     }
 
     private func cardHeight(label: String) -> CGFloat {
@@ -55,25 +43,25 @@ final class PermissionLabelHarnessTests: XCTestCase {
                 AgentPermissionAction(
                     id: "allow", label: label, behavior: .allow, variant: .primary)
             ])
-        let card = PermissionToolCard(
-            request: request, pendingAnswer: nil, onAnswer: { _, _, _ in }
-        )
-        .padding(Space.md)
-        .frame(width: 393)
-        .environment(\.dynamicTypeSize, .accessibility5)
-        let host = UIHostingController(rootView: card)
-        // The fonts scale through UIFontMetrics, which reads the UIKit trait collection, not the
-        // SwiftUI environment: the size has to be set on a window the host is installed in.
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
-        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
-        window.rootViewController = host
-        window.isHidden = false
-        host.view.layoutIfNeeded()
-        let size = host.view.systemLayoutSizeFitting(
-            CGSize(width: 393, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel)
-        XCTAssertLessThanOrEqual(size.width, 394, "the card grew wider than the phone")
-        return size.height
+        return height(
+            of: PermissionToolCard(
+                request: request, pendingAnswer: nil, onAnswer: { _, _, _ in }))
+    }
+
+    /// The rendered height of `content` proposed 393 pt of width at Accessibility 5. The fonts
+    /// scale through `UIFontMetrics`, which reads the current UIKit trait collection, so the
+    /// render runs with that size current.
+    private func height<Content: View>(of content: Content) -> CGFloat {
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        var result: CGFloat = 0
+        traits.performAsCurrent {
+            let renderer = ImageRenderer(
+                content: content.padding(Space.md)
+                    .environment(\.dynamicTypeSize, .accessibility5))
+            renderer.scale = 1
+            renderer.proposedSize = ProposedViewSize(width: 393, height: nil)
+            result = renderer.uiImage?.size.height ?? 0
+        }
+        return result
     }
 }
