@@ -62,7 +62,18 @@ struct ClaudeUsageReportsSheet: View {
                                         UsagePin(
                                             sourceId: report.sourceId, windowId: windowId),
                                         reports: reports)
-                                }
+                                },
+                                // A manual source is fetched only when the user asks.
+                                onRefresh: report.refresh == .manual
+                                    ? {
+                                        Task {
+                                            _ = await session.hostUsage.load(
+                                                forceRefresh: true, reportIds: [report.id])
+                                        }
+                                    }
+                                    : nil,
+                                isRefreshing: report.refresh == .manual
+                                    && session.hostUsage.isRefreshing(reportId: report.id)
                             )
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)

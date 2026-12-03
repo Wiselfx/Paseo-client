@@ -58,6 +58,9 @@ public final class HostSession {
     public private(set) var agentsError: String?
     /// Provider plan usage reports for this host (e.g. Claude/Copilot windows).
     public let hostUsage: HostUsageStore
+    /// Connected clients and inbound daemon links (Settings → Devices), gated on
+    /// `features.connectedClients`.
+    public let connectedClients: ConnectedClientsStore
     /// The host's plugin directory, proxied from its configured registry (SN23).
     public let pluginCatalog: PluginCatalog
     /// Installed plugins, and install / update / uninstall against the host (SN24).
@@ -240,6 +243,7 @@ public final class HostSession {
         self.binaryFileReads = BinaryFileReads()
         self.terminals = TerminalsStore(client: client)
         self.hostUsage = HostUsageStore(client: client)
+        self.connectedClients = ConnectedClientsStore(client: client)
         self.pluginCatalog = PluginCatalog(client: client)
         self.agentControl = AgentControlStore(client: client)
         self.schedules = SchedulesStore(client: client)
@@ -511,6 +515,7 @@ public final class HostSession {
             importSession.serverInfoChanged(info)
             forgeSearch.serverInfoChanged(info)
             hostUsage.update(serverInfo: info)
+            connectedClients.update(serverInfo: info)
             pluginCatalog.update(serverInfo: info)
             pluginInstall.update(serverInfo: info)
             pluginLogs.update(serverInfo: info)
@@ -539,12 +544,14 @@ public final class HostSession {
         case .reconnecting:
             sawReconnect = true
             ownedEvents.disconnected()
+            connectedClients.disconnected()
             voiceSettings.stopModelPolling()
             await voiceSession.handle(connection: state)
             agentsSubscriptionId = nil
             timelineSubscriptionId = nil
         case .idle, .connecting:
             ownedEvents.disconnected()
+            connectedClients.disconnected()
             voiceSettings.stopModelPolling()
             await voiceSession.handle(connection: state)
             agentsSubscriptionId = nil
@@ -553,6 +560,7 @@ public final class HostSession {
             // A later `reconnectNow()` can bring the socket back: that connect must resync.
             sawReconnect = true
             ownedEvents.disconnected()
+            connectedClients.disconnected()
             voiceSettings.stopModelPolling()
             await voiceSession.handle(connection: state)
             agentsSubscriptionId = nil
@@ -703,6 +711,7 @@ public final class HostSession {
     private func handleUnhandled(messageType: String, raw: Data) async {
         let decoder = JSONDecoder()
         hostUsage.handle(messageType: messageType, raw: raw)
+        connectedClients.handle(messageType: messageType, raw: raw)
         gitExtras.handle(messageType: messageType, raw: raw)
         switch messageType {
         case "workspace.label.update":

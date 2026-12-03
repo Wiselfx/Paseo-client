@@ -23,6 +23,11 @@ struct DevicesPage: View {
     var body: some View {
         PageList {
             Section {
+                ConnectedClientsCard(session: session)
+            } header: {
+                Text("Connected clients")
+            }
+            Section {
                 PageLink(
                     SettingsRoute.pairDevice,
                     title: "Relay",
@@ -43,6 +48,8 @@ struct DevicesPage: View {
                 online: session.tailscale.isHostOnline,
                 supported: session.tailscale.supportsTailscale)
         ) {
+            // The connected-clients card owns its own load trigger (connection, foreground and
+            // `.idle`), so a host without Tailscale support still reloads it on reconnect.
             // Same cadence as upstream (`refetchInterval: 2_000`), and the loop only runs while
             // this page is on screen, the app is active, and the host is connected; the
             // disconnected row has nothing to read and must not show a read failure.

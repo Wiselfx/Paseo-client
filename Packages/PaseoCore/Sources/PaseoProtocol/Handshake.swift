@@ -121,6 +121,9 @@ public struct Hello: Encodable, Sendable {
     public var clientType = "mobile"
     public var protocolVersion = paseoProtocolVersion
     public var appVersion: String?
+    /// What this device calls itself. `platform: "ios"`; older daemons ignore the key
+    /// (`WSHelloMessageSchema.clientInfo`, daemon v0.19.0).
+    public var clientInfo: HelloClientInfo?
     public var auth: Auth?
     /// Client capability flags. Only advertise behavior this client implements.
     public var capabilities: [String: Bool]
@@ -131,9 +134,16 @@ public struct Hello: Encodable, Sendable {
         public var token: String?
     }
 
-    public init(clientId: String, appVersion: String?, credential: Credential?, capabilities: [String: Bool] = ClientCapabilities.implemented) {
+    /// - Parameter clientName: the device name shown in another client's connected-clients card
+    ///   (upstream sends `Constants.deviceName` as `clientInfo.name`).
+    public init(
+        clientId: String, appVersion: String?, credential: Credential?,
+        clientInfo: HelloClientInfo? = nil, clientName: String? = nil,
+        capabilities: [String: Bool] = ClientCapabilities.implemented
+    ) {
         self.clientId = clientId
         self.appVersion = Self.wireAppVersion(appVersion)
+        self.clientInfo = clientInfo ?? HelloClientInfo(name: clientName, platform: "ios")
         self.capabilities = capabilities
         switch credential {
         case .password(let p): auth = Auth(kind: "password", password: p)

@@ -337,13 +337,25 @@ public struct AvailableUsageReport: Sendable, Hashable, Decodable {
     }
 }
 
+/// `UsageRefreshSchema` — when a usage source fetches. A manual source changes only on the
+/// user's Refresh; absent means automatic.
+public enum UsageRefresh: String, Sendable, Hashable, Decodable {
+    case automatic
+    case manual
+}
+
 /// `UsageReportSchema` — discriminated on `status`.
 public enum UsageReport: Sendable, Hashable, Decodable {
     case available(AvailableUsageReport)
     case unavailable(problem: UsageProblem)
-    case failure(error: String)
+    /// `retryAt` is when the source says asking again can succeed, such as a vendor rate limit
+    /// ending (`UsageErrorReportSchema`, upstream 5adfd4961c). Absent on older daemons.
+    case failure(error: String, retryAt: String?)
+    /// A manual source the user has not refreshed since the daemon started (upstream cfa4536358).
+    /// Sources never return it; only a report entry can carry it.
+    case notFetched
 
-    private enum K: String, CodingKey { case status, problem, error }
+    private enum K: String, CodingKey { case status, problem, error, retryAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -353,10 +365,29 @@ public enum UsageReport: Sendable, Hashable, Decodable {
         case "unavailable":
             self = .unavailable(problem: try c.decode(UsageProblem.self, forKey: .problem))
         case "error":
-            self = .failure(error: try c.decode(String.self, forKey: .error))
+            // A retry time must be a valid ISO 8601 date; a malformed one is dropped rather than
+            // failing the whole report.
+            let rawRetry = (try? c.decodeIfPresent(String.self, forKey: .retryAt)) ?? nil
+            self = .failure(
+                error: try c.decode(String.self, forKey: .error),
+                retryAt: rawRetry.flatMap(Self.validISO8601Date))
+        case "not_fetched":
+            self = .notFetched
         default:
-            self = .failure(error: "unknown report status")
+            self = .failure(error: "unknown report status", retryAt: nil)
         }
+    }
+
+    /// The string when it parses as an ISO 8601 instant, else nil. The same rule the poll
+    /// scheduler reads a `retryAt` with (`PaseoDate.parseUncached`), so a time this accepts is one
+    /// the schedule can act on. Parsing with `Date(_:strategy:)` allocates no formatter per call.
+    private static func validISO8601Date(_ value: String) -> String? {
+        let date =
+            (try? Date(
+                value,
+                strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))
+            ?? (try? Date(value, strategy: .iso8601))
+        return date != nil ? value : nil
     }
 }
 
@@ -368,6 +399,8 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
     public var sourceId: String
     public var sourceLabel: String
     public var icon: String?
+    /// Absent means automatic (`UsageRefreshSchema`).
+    public var refresh: UsageRefresh?
     public var report: UsageReport
     public var successfulAt: String?
     public var lastSuccessful: LastSuccessful?
@@ -401,7 +434,8 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
 
     public init(
         id: String, accountLabel: String? = nil, fetchedAt: String, sourceId: String,
-        sourceLabel: String, icon: String? = nil, report: UsageReport, successfulAt: String? = nil,
+        sourceLabel: String, icon: String? = nil, refresh: UsageRefresh? = nil,
+        report: UsageReport, successfulAt: String? = nil,
         lastSuccessful: LastSuccessful? = nil, loginErrors: [LoginError]? = nil,
         defaultEnabled: Bool? = nil
     ) {
@@ -411,6 +445,7 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
         self.sourceId = sourceId
         self.sourceLabel = sourceLabel
         self.icon = icon
+        self.refresh = refresh
         self.report = report
         self.successfulAt = successfulAt
         self.lastSuccessful = lastSuccessful
@@ -419,7 +454,7 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum K: String, CodingKey {
-        case id, account, fetchedAt, sourceId, sourceLabel, icon, report, successfulAt,
+        case id, account, fetchedAt, sourceId, sourceLabel, icon, refresh, report, successfulAt,
             lastSuccessful, loginErrors, defaultEnabled
     }
 
@@ -435,6 +470,9 @@ public struct UsageReportEntry: Sendable, Hashable, Decodable, Identifiable {
         sourceId = try c.decode(String.self, forKey: .sourceId)
         sourceLabel = try c.decode(String.self, forKey: .sourceLabel)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        // Unknown refresh values decode as nil (automatic), never failing the entry.
+        refresh = (try? c.decodeIfPresent(String.self, forKey: .refresh))
+            .flatMap { $0 }.flatMap(UsageRefresh.init(rawValue:))
         report = try c.decode(UsageReport.self, forKey: .report)
         successfulAt = try c.decodeIfPresent(String.self, forKey: .successfulAt)
         lastSuccessful = try c.decodeIfPresent(LastSuccessful.self, forKey: .lastSuccessful)
@@ -469,4 +507,17 @@ public struct UsageListReportsUpdate: Decodable, Sendable {
 public struct UsageListReportsResponse: Decodable, Sendable {
     public var requestId: String
     public var error: String?
+}
+
+/// `status` with `payload.status == "usage_report_changed"`: the host updated a cached report on
+/// its own, e.g. from a Claude or Codex rate-limit event. Only sent to clients subscribed to
+/// `status.usage_report_changed`, which requires `features.usageReportUpdates` (daemon v0.18.2).
+public struct UsageReportChangedStatusPayload: Decodable, Sendable {
+    public var status: String
+    public var report: UsageReportEntry
+
+    public init(status: String, report: UsageReportEntry) {
+        self.status = status
+        self.report = report
+    }
 }

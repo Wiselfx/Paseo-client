@@ -468,8 +468,11 @@ struct SettingsRoot: View {
     }
 
     private func agentsSummary(_ session: HostSession) -> String? {
-        hostDetail(session) {
-            ($0.config?.mcp?.injectIntoAgents ?? true) ? "Tools on" : "Tools off"
+        hostDetail(session) { settings in
+            AgentToolsConfig.resolve(
+                config: settings.config,
+                supportsToolsConfig: settings.supportsDaemonToolsConfig
+            ).enabled ? "Tools on" : "Tools off"
         }
     }
 

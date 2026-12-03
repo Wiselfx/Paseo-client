@@ -14,6 +14,8 @@ public final class DaemonConnection: DaemonClient, Sendable {
     public let endpoint: DaemonEndpoint
     public let clientId: String
     public let appVersion: String?
+    /// What this device calls itself in the hello (`clientInfo.name`).
+    public let clientName: String?
     public let configuration: Configuration
 
     /// Timings. Defaults suit a phone; tests pass small values.
@@ -89,12 +91,14 @@ public final class DaemonConnection: DaemonClient, Sendable {
         endpoint: DaemonEndpoint,
         clientId: String,
         appVersion: String?,
+        clientName: String? = nil,
         configuration: Configuration = Configuration(),
         transportFactory: @escaping WebSocketTransportFactory = DaemonConnection.defaultTransportFactory
     ) {
         self.endpoint = endpoint
         self.clientId = clientId
         self.appVersion = appVersion
+        self.clientName = clientName
         self.configuration = configuration
         self.transportFactory = transportFactory
 
@@ -489,7 +493,9 @@ public final class DaemonConnection: DaemonClient, Sendable {
         let helloText: String
         do {
             let data = try JSONEncoder().encode(
-                Hello(clientId: clientId, appVersion: appVersion, credential: endpoint.credential))
+                Hello(
+                    clientId: clientId, appVersion: appVersion,
+                    credential: endpoint.credential, clientName: clientName))
             guard let text = String(data: data, encoding: .utf8) else {
                 throw ConnectionError.protocolViolation("hello did not encode as UTF-8")
             }

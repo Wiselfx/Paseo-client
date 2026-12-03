@@ -38,6 +38,28 @@ public final class HostUsageStore {
     /// (H4 §2). A failed load (transport, correlation, timeout) never moves it, so a failure is
     /// retried the next time the drawer opens.
     public private(set) var lastLoadedAt: Date?
+    /// When a host-wide load last finished, successful or not. The poll schedule counts from here
+    /// as well, so a failed request cannot produce a tight retry loop; upstream's
+    /// `max(dataUpdatedAt, errorUpdatedAt)` (queries.ts `pollDelay`). A targeted card refresh does
+    /// not move it: it must not postpone the poll that covers the other accounts.
+    public private(set) var lastAttemptAt: Date?
+    /// When the reports themselves last changed, or nil if none arrived. Pushed updates never
+    /// move it: a push for one source must not postpone the poll of the others.
+    public private(set) var reportsUpdatedAt: Date?
+    /// `features.usageReportUpdates` (daemon v0.18.2). The store subscribes to
+    /// `status.usage_report_changed` only when this is true.
+    public private(set) var supportsReportPush = false
+
+    /// The timestamp the poll schedule counts from: the latest of the reports' own update and the
+    /// last finished attempt.
+    public var lastPollUpdatedAt: Date? {
+        switch (reportsUpdatedAt, lastAttemptAt) {
+        case let (reports?, attempt?): return max(reports, attempt)
+        case let (reports?, nil): return reports
+        case let (nil, attempt?): return attempt
+        default: return nil
+        }
+    }
 
     /// The shortest gap between two automatic loads. One value for every caller: a drawer open is
     /// a cheap question, but a host's plan quotas move in minutes, not seconds. Upstream's
@@ -47,6 +69,10 @@ public final class HostUsageStore {
     /// How often the summary re-asks while it is on screen and the app is visible. Upstream's
     /// `refetchInterval` while the sidebar item polls (queries.ts:39, 182-197).
     public static let automaticPollInterval: TimeInterval = 300
+
+    /// How soon a failed report is asked for again (upstream `FAILED_REPORTS_REFETCH_INTERVAL_MS`,
+    /// 82415b7c15). The daemon backs its own retries off from 30 s.
+    public static let failedReportPollInterval: TimeInterval = 60
 
     /// The line the sidebar footer shows when the host advertises no usage support at all. One
     /// copy of the string: `load()` refuses with the same words.
@@ -65,10 +91,18 @@ public final class HostUsageStore {
     }
 
     private let client: any DaemonClient
-    private var pendingReports: PendingLoad?
+    /// In-flight loads keyed by their `requestId`. A card's targeted refresh can overlap the
+    /// host-wide poll, and each load must settle against the reports it asked for; one shared
+    /// slot would drop the other load's streamed updates.
+    private var pendingReports: [String: PendingLoad] = [:]
+    /// Counts every load that starts. A load that saw another one start before it finished merges
+    /// instead of settling, so it never drops the other load's accounts.
+    private var loadCount = 0
+    /// Targeted refreshes in flight per report. A card can ask again before the first request
+    /// finishes, so a count rather than a flag decides when its Refresh re-enables.
+    private var targetedRefreshCounts: [String: Int] = [:]
 
     private struct PendingLoad {
-        let requestId: String
         var reports: [UsageReportEntry] = []
     }
 
@@ -76,10 +110,42 @@ public final class HostUsageStore {
         self.client = client
     }
 
+    /// True while a targeted refresh for this report is in flight. A card disables its Refresh
+    /// until the load it started finishes, so a double tap cannot queue the same request twice.
+    public func isRefreshing(reportId: String) -> Bool {
+        targetedRefreshCounts[reportId, default: 0] > 0
+    }
+
     /// Loads the host's usage reports. On modern hosts the daemon streams one update per
     /// report followed by a correlated response; on legacy hosts it serves a cached per-provider
-    /// snapshot, which is mapped onto the same entries. Returns true on success.
-    public func load(forceRefresh: Bool = false) async -> Bool {
+    /// snapshot, which is mapped onto the same entries. `reportIds` narrows a manual refresh to
+    /// the cards that asked for it (upstream `UsageListReportsRequest.reportIds`). Returns true
+    /// on success.
+    @discardableResult
+    public func load(forceRefresh: Bool = false, reportIds: [String]? = nil) async -> Bool {
+        // A card's targeted refresh is not a host-wide question: it must not postpone the poll
+        // that covers the other accounts. Every full load, including the host's policy saying
+        // "usage is off" and the unsupported guard, is a finished attempt, so the poll schedule
+        // always counts from here (upstream `max(dataUpdatedAt, errorUpdatedAt)`).
+        let movesHostSchedule = reportIds == nil
+        loadCount += 1
+        let loadGeneration = loadCount
+        if let reportIds {
+            for id in reportIds { targetedRefreshCounts[id, default: 0] += 1 }
+        }
+        defer {
+            if movesHostSchedule { lastAttemptAt = Date() }
+            if let reportIds {
+                for id in reportIds {
+                    let remaining = (targetedRefreshCounts[id] ?? 1) - 1
+                    if remaining > 0 {
+                        targetedRefreshCounts[id] = remaining
+                    } else {
+                        targetedRefreshCounts[id] = nil
+                    }
+                }
+            }
+        }
         guard isSupported else {
             phase = .failed(Self.unsupportedMessage)
             return false
@@ -99,7 +165,7 @@ public final class HostUsageStore {
                 phase = .failed("Usage is off on this host. Ask the daemon to turn it on.")
                 // The host answered the question. The throttle applies, so opening the drawer does
                 // not re-ask a policy that changes on the host's own schedule.
-                lastLoadedAt = Date()
+                if movesHostSchedule { lastLoadedAt = Date() }
                 return false
             }
         } else {
@@ -108,11 +174,13 @@ public final class HostUsageStore {
         }
 
         if isUsageSourcesModern {
-            await streamReports(forceRefresh: forceRefresh)
+            await streamReports(
+                forceRefresh: forceRefresh, reportIds: reportIds,
+                loadGeneration: loadGeneration)
         } else {
             await legacyReports()
         }
-        if phase == .ready { lastLoadedAt = Date() }
+        if phase == .ready, movesHostSchedule { lastLoadedAt = Date() }
         return phase == .ready
     }
 
@@ -124,8 +192,10 @@ public final class HostUsageStore {
         if phase != next { phase = next }
     }
 
-    private func setReports(_ next: [UsageReportEntry]) {
-        if reports != next { reports = next }
+    private func setReports(_ next: [UsageReportEntry], movesPollSchedule: Bool = true) {
+        guard reports != next else { return }
+        reports = next
+        if movesPollSchedule { reportsUpdatedAt = Date() }
     }
 
     /// One `usage.list_reports.update` from the daemon; only events for the in-flight request count.
@@ -133,43 +203,87 @@ public final class HostUsageStore {
     /// source never holds back the others (Upstream: packages/app/src/usage/queries.ts:73-93,
     /// model.ts:68-78 `upsertReport`).
     internal func handle(messageType: String, raw: Data) {
-        guard messageType == "usage.list_reports.update" else { return }
-        guard let pending = pendingReports,
+        switch messageType {
+        case "usage.list_reports.update":
+            handleStreamedUpdate(raw)
+        case "status":
+            // A host that advertises `usageReportUpdates` updates a cached report on its own,
+            // e.g. from a Claude or Codex rate-limit event (upstream 82415b7c15).
+            guard
+                let payload = try? JSONDecoder().decode(
+                    SessionPayloadEnvelope<UsageReportChangedStatusPayload>.self, from: raw
+                ).payload,
+                payload.status == "usage_report_changed"
+            else { return }
+            applyPushed(payload.report)
+        default:
+            return
+        }
+    }
+
+    private func handleStreamedUpdate(_ raw: Data) {
+        guard
             let update = try? JSONDecoder().decode(
                 SessionPayloadEnvelope<UsageListReportsUpdate>.self, from: raw).payload,
-            update.requestId == pending.requestId
+            var pending = pendingReports[update.requestId]
         else { return }
         // The streamed list is what the response settles against; the display is updated as it
-        // arrives so a slow source never holds back the others.
-        pendingReports?.reports.append(update.report)
+        // arrives so a slow source never holds back the others. Each load accumulates under its
+        // own request id, so a card refresh cannot steal a concurrently polling load's updates.
+        pending.reports.append(update.report)
+        pendingReports[update.requestId] = pending
         setReports(UsageModel.upsertReport(reports, update.report))
         // Upstream's view is ready as soon as it has data, while the request keeps streaming
         // (model.ts:131-133).
         if phase == .loading { setPhase(.ready) }
     }
 
+    /// Replaces the shown copy of a report the host pushed. The poll schedule does not move: a
+    /// push for one source must not postpone the next poll of the others (queries.ts `pollDelay`).
+    internal func applyPushed(_ report: UsageReportEntry) {
+        guard let next = UsageModel.applyPushedReport(reports, report) else { return }
+        setReports(next, movesPollSchedule: false)
+    }
+
     internal func update(serverInfo info: ServerInfo?) {
         guard let info else { return }
         isUsageSourcesModern = info.hasFeature("usageSources")
         isSupported = isUsageSourcesModern || info.hasFeature("providerUsageList")
+        supportsReportPush = info.hasFeature("usageReportUpdates")
     }
 
     // MARK: Modern path
 
-    private func streamReports(forceRefresh: Bool) async {
+    private func streamReports(
+        forceRefresh: Bool, reportIds: [String]?, loadGeneration: Int
+    ) async {
         var request = UsageListReportsRequest()
         request.requestId = UUID().uuidString
         request.forceRefresh = forceRefresh
-        pendingReports = PendingLoad(requestId: request.requestId)
-        defer { pendingReports = nil }
+        request.reportIds = reportIds
+        let requestId = request.requestId
+        pendingReports[requestId] = PendingLoad()
+        defer { pendingReports[requestId] = nil }
 
         do {
             let response = try await client.send(request)
-            let finished = pendingReports?.reports ?? []
+            let finished = pendingReports[requestId]?.reports ?? []
             // The finished list is in fetch-completion order, which can change on every refresh;
             // settle keeps what is on screen in place, drops what the host no longer has, and
             // keeps whichever copy of a report was fetched later (model.ts:80-99).
-            setReports(UsageModel.settleReports(shown: reports, finished: finished))
+            // A targeted Refresh streams only the reports it asked for, so it must merge into the
+            // list rather than settle against it: settling would drop every other account. A
+            // host-wide list is in fetch-completion order and settles as before.
+            let overlappedAnotherLoad = loadCount != loadGeneration
+            if reportIds != nil || overlappedAnotherLoad {
+                // A targeted refresher (or a poll overlapping one) owns only the reports it
+                // asked for; settling would drop the other load's accounts.
+                var next = reports
+                for report in finished { next = UsageModel.upsertReport(next, report) }
+                setReports(next)
+            } else {
+                setReports(UsageModel.settleReports(shown: reports, finished: finished))
+            }
             if let error = response.error {
                 self.error = error
                 // Data on screen wins over a failed request (model.ts:131-140).
@@ -205,7 +319,7 @@ public final class HostUsageStore {
                     balances: provider.balances,
                     details: provider.details))
         case .error:
-            report = .failure(error: provider.error ?? "")
+            report = .failure(error: provider.error ?? "", retryAt: nil)
         case .unavailable, .unknown(_):
             report = .unavailable(problem: .noQuota(detail: provider.error ?? ""))
         }

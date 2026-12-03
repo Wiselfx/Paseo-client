@@ -30,7 +30,6 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 
 | Upstream | Subject | What it means for us | Size (S/M/L) |
 |---|---|---|---|
-| 82415b7c15 | feat(usage): live Claude and Codex usage telemetry and poll schedule fix (#11170) | Claude and Codex usage numbers move as soon as the host sees a rate-limit change, instead of only on pull-to-refresh or the next five-minute poll. | S |
 | eae885fba4 | fix(app): hold back a closing code fence while it is still being typed (#7006) | While a reply streams, the one or two backticks of a code block's closing fence no longer flash as a line of code before the block closes. | S |
 | 0d215ecf29 | fix(app): keep the composer's focus border neutral (#11272) | The composer card shows a neutral gray border while you type in it; ours keeps the same hairline border focused or not. | S |
 | 08298dcc10 | Show an agent's thinking level when its model does not list it (#10937) | An agent whose thinking level is missing from its model's list shows no level in the composer and no check in the picker; it should show and check that level. | S |
@@ -43,9 +42,9 @@ Skipped and have commits are NOT recorded; the watermark plus git history is the
 | 753947a118 | fix: 协调 Codex 启动与消息发送的超时期限 (#11547) | Sending a message to an agent that is slow to start (Codex) fails with a timeout after 30 s, while the host waits up to 120 s; upstream now allows 150 s. | S |
 | 9815d68f3b | Redesign model selection across desktop, phones, and provider settings (#11186) | Model pickers list older Claude releases that the host marks legacy among the current models; they should fold under an "Older models" row. Shown-first ordering is already in place. | S |
 | c026b27639 | Polish model picker stability, rails, and Agent settings profiles (#11280) | Agent settings Home has no Profiles card; add one above Model, open for a new chat and collapsed for a running agent, instead of profiles living only inside the Model page. | M |
+| 0b5b9b5111 | Warn when a host's daemon key changes, and keep clients out of daemon state (#11452) | Opening a pairing link for a saved host whose daemon key changed shows the ordinary changed-connection sheet; it should warn "Host identity changed" with both fingerprints, and replacing the key should clear the saved password. | M |
 | 95cc11ab7b | Put agent tools behind one Enable tools setting with tool groups (#11189) | The Agents settings page still shows the old Enable Paseo tools and Browser tools switches; a current host uses one Enable tools switch with orchestration, schedules, change request and browser groups, so ours may change nothing. | M |
 | 82ef763fc2 | fix(markdown): stabilize incomplete Markdown while streaming (#11572) | A reply that is still streaming shows half-formed emphasis, links, headings, list markers and tables as raw text before they snap into place; hold or close them until they complete. | M |
-| 914143e8b0 | Show connected clients and hosts with scopes in Devices settings (#11209) | Devices settings lists the connected clients and hosts, with the scopes each one holds. | M |
 | cb5bcb5a60 | feat(app): act on files from chat links, file tabs, and a filterable Files tree (#11073) | Long-pressing a file link in chat offers nothing; it should offer the Files view's file actions (Reveal in Files, Copy path, Share), as Files rows do. | M |
 | af36a85a8f | Share workspace services through tunnel providers and remove the service proxy (#11490) | A running workspace service can be shared at a public link from the Scripts menu through a tunnel provider and closed again; the old proxy addresses are gone, so today the phone only gets a localhost address it cannot reach. | L |
 | 5f453a2f74 | Switch providers within the same chat on durable SQLite timelines (#11410) | A chat can switch to another provider mid-conversation, keeping its history with a switch marker in the timeline. | L |
@@ -63,6 +62,7 @@ device or host check is outstanding; delete it once verified.
 | 753947a118 | Sends wait 150 s, matching the host's run-start budget; every other request keeps 30 s. | Device: message a Codex agent that is slow to start. |
 | d9497fb1e4 | The terminal reports the palette it actually paints on create, theme change and focus. The live `palette` input is gated on `terminal-palette-ownership`, so it needs daemon 0.18; daemon 0.17.4 still receives the additive `defaultColors` create field and strips it. | Device: switch light/dark with a terminal open; OSC 10/11/12 and COLORFGBG should follow. |
 | 27e35a198d | The Files name filter gives up focus before opening a match, so the keyboard closes over the opened file (`WorkspaceFilesDirectoryList.open(_:)`). | Device: focus the Files filter, tap a match, and confirm the keyboard closes over the opened file. |
+
 ## Lane deviations
 
 - `f4a6d7841c` (tighten local image path checks): `RichLocalSource.validate` is applied before
@@ -85,6 +85,23 @@ device or host check is outstanding; delete it once verified.
   move what the reader is looking at. The loaded overview keeps its floor so a short README does
   not shrink the page's end. The "Overview" headers that had been added to the error and loading
   placeholders are gone.
+
+## Deliberate deviations
+
+Recorded where our Swift client cannot or should not match upstream exactly. Each names the
+upstream sha and the check that covers the behaviour.
+
+- **Usage poll schedule (82415b7c15, 5adfd4961c).** Upstream reads the wall clock inside its
+  query hook; our SwiftUI driver (`SidebarUsageDriver`) starts a `Task` on the real clock and has
+  no injected clock. The schedule itself is one pure function, `UsageModel.nextPollDelay`, and its
+  hide/show continuity is pinned by `HostUsageTests.hidingAndShowingTheFooterKeepsThePollSchedule`.
+  The minute countdown is pinned by the PaseoUI check
+  `UsageReportClockTests.testTheRetryCountdownFollowsTheInjectedClock`, which draws the real card
+  body at two fixed dates.
+- **Unknown permission scopes (914143e8b0).** Upstream's `summarizePermissions` counts unique
+  values, so eight known permissions plus one unknown read as "Full access". We compare against
+  the nine known permissions explicitly; an unknown scope counts in the numeric pill but never
+  stands in for a known permission (`ConnectedClientsStoreTests.permissionsSummarizeLikeUpstream`).
 
 ## Archive
 

@@ -184,4 +184,59 @@ struct HostSettingsWireTests {
         #expect(value["draftConfig"]?["cwd"] == .string("/tmp/fixture-sandbox"))
         #expect(value["draftConfig"]?["featureValues"]?["fast"] == .bool(true))
     }
+
+    // MARK: Tools config (95cc11ab7b)
+
+    private func config(_ json: String) throws -> DaemonConfig {
+        try JSONDecoder().decode(DaemonConfig.self, from: Data(json.utf8))
+    }
+
+    private func encoded(_ patch: DaemonConfigPatch) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(patch))
+    }
+
+    @Test func toolsConfigDecodesItsGroups() throws {
+        let decoded = try config(
+            """
+            {"autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":"",
+             "tools":{"enabled":false,"groups":{"orchestration":true,"schedules":false,
+             "changeRequests":true,"browser":true,"futureGroup":true}}}
+            """)
+        #expect(decoded.tools?.enabled == false)
+        #expect(decoded.tools?.groups?.orchestration == true)
+        #expect(decoded.tools?.groups?.schedules == false)
+        #expect(decoded.tools?.groups?.changeRequests == true)
+        #expect(decoded.tools?.groups?.browser == true)
+    }
+
+    @Test func toolsConfigToleratesMissingGroupsAndOldHosts() throws {
+        let noGroups = try config(
+            #"{"autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":"","tools":{"enabled":true}}"#)
+        #expect(noGroups.tools?.enabled == true)
+        #expect(noGroups.tools?.groups == nil)
+
+        // A 0.17.4 config has no tools block at all.
+        let legacy = try config(
+            #"{"autoArchiveAfterMerge":false,"enableTerminalAgentHooks":false,"appendSystemPrompt":"","mcp":{"injectIntoAgents":false},"browserTools":{"enabled":true}}"#)
+        #expect(legacy.tools == nil)
+        #expect(legacy.mcp?.injectIntoAgents == false)
+        #expect(legacy.browserTools?.enabled == true)
+    }
+
+    @Test func toolsPatchEncodesTheMasterAndOneGroup() throws {
+        var master = DaemonConfigPatch()
+        master.tools = .init(enabled: true)
+        let masterValue = try encoded(master)
+        #expect(masterValue["tools"]?["enabled"] == .bool(true))
+        // The master never rewrites the groups.
+        #expect(masterValue["tools"]?["groups"] == nil)
+
+        var group = DaemonConfigPatch()
+        group.tools = .init(groups: .init(browser: true))
+        let groupValue = try encoded(group)
+        #expect(groupValue["tools"]?["groups"]?["browser"] == .bool(true))
+        #expect(groupValue["tools"]?["groups"]?["orchestration"] == nil)
+        // A group patch never rewrites the master.
+        #expect(groupValue["tools"]?["enabled"] == nil)
+    }
 }

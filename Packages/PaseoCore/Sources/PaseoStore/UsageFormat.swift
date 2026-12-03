@@ -32,6 +32,8 @@ public enum UsageFormat {
         static func resetsAtDate(_ date: String, _ time: String) -> String { "\(date), \(time)" }
         static let runsOutNow = "runs out now"
         static func runsOutIn(_ duration: String) -> String { "runs out in \(duration)" }
+        /// `providerUsage.timing.retryingIn` (en.ts, upstream 5adfd4961c).
+        static func retryingIn(_ duration: String) -> String { "Retrying in \(duration)" }
         static let justNow = "just now"
         static func daysAgo(_ value: String) -> String { "\(value)d ago" }
         static func hoursAgo(_ value: String) -> String { "\(value)h ago" }
@@ -168,6 +170,16 @@ public enum UsageFormat {
             guard let text = durationText(parts) else { return nil }
             return Copy.runsOutIn(text)
         }
+    }
+
+    /// How long until a failed report is retried: "Retrying in 14m", "Retrying in 1h", and
+    /// nothing once that time has come (upstream `formatRetryLabel`, 5adfd4961c).
+    public static func retryLabel(_ iso: String?, now: Date = .now) -> String? {
+        guard let iso, let duration = relativeDuration(iso, now: now) else { return nil }
+        guard case .remaining(let parts) = duration, let text = durationText(parts) else {
+            return nil
+        }
+        return Copy.retryingIn(text)
     }
 
     /// How long ago a report was fetched: "just now", "37m ago", "5h ago", "3d ago"

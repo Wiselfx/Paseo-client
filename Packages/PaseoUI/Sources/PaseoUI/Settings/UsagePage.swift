@@ -151,7 +151,18 @@ struct UsagePage: View {
                         preferences.togglePin(
                             UsagePin(sourceId: report.sourceId, windowId: windowId),
                             reports: hostUsage.reports)
-                    })
+                    },
+                    // A manual source is fetched only when the user asks (cfa4536358).
+                    onRefresh: report.refresh == .manual
+                        ? {
+                            Task {
+                                _ = await hostUsage.load(
+                                    forceRefresh: true, reportIds: [report.id])
+                            }
+                        }
+                        : nil,
+                    isRefreshing: report.refresh == .manual
+                        && hostUsage.isRefreshing(reportId: report.id))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(

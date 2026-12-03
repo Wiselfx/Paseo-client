@@ -68,6 +68,12 @@ public final class OwnedEventSubscription {
         if serverInfo?.hasFeature("pluginNotifications") == true {
             events.append("plugin.notification")
         }
+        // `status.usage_report_changed` shipped in v0.18.2 with `features.usageReportUpdates`
+        // (upstream 82415b7c15). A daemon whose closed event enum predates it rejects the whole
+        // request when the name is unknown, so subscribe only once the host advertises it.
+        if serverInfo?.hasFeature("usageReportUpdates") == true {
+            events.append("status.usage_report_changed")
+        }
         self.events = events
     }
 

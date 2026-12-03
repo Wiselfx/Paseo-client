@@ -16,103 +16,52 @@ struct UsageReportCard: View {
     let pinnable: Bool
     /// Called with the window id of the row the user tapped.
     let onTogglePin: (String) -> Void
+    /// A manual source's Refresh, from the card's header (upstream cfa4536358).
+    var onRefresh: (() -> Void)? = nil
+    /// A targeted load for this report is in flight; the header disables its Refresh.
+    var isRefreshing = false
 
     var body: some View {
-        // One clock and one read per card: the header, the rows and their balances all come from
-        // the same values, so nothing is recomputed a second later in the same body.
-        let now = Date()
-        let content = UsageModel.resolve(report, now: now)
-        let balances = content.balances.map {
-            UsageModel.display($0, retained: content.retained, now: now)
-        }
-        VStack(alignment: .leading, spacing: 12) {
-            UsageReportCardHeader(report: report, content: content, now: now)
-            if !content.messages.isEmpty {
-                // Upstream's problem sentences, verbatim (copy.ts:8-19).
-                Text(content.messages.joined(separator: "\n"))
-                    .font(.paseo(.footnote))
-                    .foregroundStyle(Palette.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(content.windows) { window in
-                UsageWindowRow(
-                    window: window,
-                    // A pin matches every account of the source, so it names the source, not one
-                    // account (Upstream: `card.tsx:269` uses `entry.sourceLabel`).
-                    pinLabel:
-                        "Pin \(report.sourceLabel) \(UsageFormat.providerUsageLabel(id: window.id, label: window.label))",
-                    displayAs: displayAs,
-                    retained: content.retained,
-                    pinned: pinnedWindowIds.contains(window.id),
-                    pinnable: pinnable,
-                    now: now,
-                    onTogglePin: { onTogglePin(window.id) })
-            }
-            ForEach(balances) { balance in
-                UsageInfoRow(label: balance.label, value: balance.amountText)
-            }
-            ForEach(content.details) { detail in
-                UsageInfoRow(label: detail.label, value: detail.value)
-            }
-        }
-        .padding(16)
-        .background(Palette.panel, in: .rect(cornerRadius: Radius.lg))
+        card(at: Date())
+            // Re-read the clock when the retry time changes: one that appears between ticks must
+            // show its true countdown now, not up to a minute stale (upstream re-reads the time
+            // when ticking starts, 5adfd4961c). Keying on the whole report would also tear down an
+            // open Refresh and hash every field on each body pass.
+            .id(retryAt)
     }
-}
 
-/// The card's title row: source, account, plan, then the last successful fetch. Upstream
-/// `timing.updated` / `lastUpdated` / `noSuccessfulUpdate` (en.ts:2282-2284, card.tsx:255-280):
-/// the last successful fetch, never a failed one.
-private struct UsageReportCardHeader: View {
-    let report: UsageReportEntry
-    let content: UsageReportContent
-    let now: Date
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(report.sourceLabel)
-                    .font(.paseo(.callout, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                if let account = report.accountLabel {
-                    Text(account)
-                        .font(.paseo(.caption))
-                        .foregroundStyle(Palette.captionInk)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if let plan = content.planLabel {
-                    Text(plan)
-                        .font(.paseo(.caption2, weight: .semibold))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Palette.chip, in: .capsule)
-                }
+    /// A minute clock, so a rate limit's "Retrying in 14m" counts down while the card is on screen
+    /// (upstream `useRelativeTimeTick`, 5adfd4961c). A card without a retry time shows no
+    /// clock-driven text, so it is drawn as a plain view and a list of cards does not wake every
+    /// minute. Both branches read `now` once and hand the same value to the whole body.
+    @ViewBuilder
+    private func card(at now: Date) -> some View {
+        if retryAt != nil {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                content(at: context.date)
             }
-            Text(UsageFormat.freshness(content.successfulAt, retained: content.retained, now: now))
-                .font(.paseo(.caption2))
-                .foregroundStyle(Palette.captionInk)
+        } else {
+            content(at: now)
         }
     }
-}
 
-/// A balance or detail line: muted label, value on the trailing edge.
-private struct UsageInfoRow: View {
-    let label: String
-    let value: String
+    private func content(at now: Date) -> some View {
+        UsageReportCardBody(
+            report: report,
+            displayAs: displayAs,
+            pinnedWindowIds: pinnedWindowIds,
+            pinnable: pinnable,
+            onTogglePin: onTogglePin,
+            onRefresh: onRefresh,
+            isRefreshing: isRefreshing,
+            now: now)
+    }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(.paseo(.footnote))
-                .foregroundStyle(Palette.secondaryInk)
-            Spacer(minLength: 8)
-            Text(value)
-                .monospacedDigit()
-                .font(.paseo(.footnote, weight: .medium))
-                .foregroundStyle(Palette.ink)
-        }
+    /// The report's retry time, if it is a failure that asked for one. This is the only field the
+    /// card's clock depends on.
+    private var retryAt: String? {
+        guard case .failure(_, let retryAt) = report.report else { return nil }
+        return retryAt
     }
 }
 #endif
