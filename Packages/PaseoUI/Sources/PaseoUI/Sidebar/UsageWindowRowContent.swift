@@ -46,6 +46,7 @@ struct UsageWindowRowContent: View {
                 .font(.paseo(.caption))
                 .foregroundStyle(display.isAtRisk ? Palette.warning : Palette.secondaryInk)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
             if showsPin {
                 Image(systemName: pinned ? "pin.fill" : "pin")
                     .font(.glyph(.small, weight: .medium))

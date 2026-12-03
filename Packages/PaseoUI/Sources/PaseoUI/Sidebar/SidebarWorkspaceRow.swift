@@ -67,7 +67,7 @@ struct SidebarWorkspaceRow: View, Equatable {
             .contentShape(.rect)
             // The pressed wash and the selected plate share one shape, so pressing a selected
             // row does not shift its corners (`PressableRowStyle` draws at `Radius.md`).
-            .background(highlighted ? Palette.chip : Color.clear, in: .rect(cornerRadius: Radius.md))
+            .background { SidebarSelectedPlate(highlighted: highlighted) }
         }
         .buttonStyle(.paseoRow)
         .disabled(model.isArchivePending)

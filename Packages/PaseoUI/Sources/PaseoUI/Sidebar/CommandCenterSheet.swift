@@ -123,13 +123,13 @@ struct CommandCenterSheet: View {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             model.setQuery(query)
             selectedIndex = 0
-            refresh()
             if trimmed.isEmpty {
                 archivedWorkspaces = []
                 archivedMatchedByHost = false
                 archivedQuery = ""
                 refresh()
             } else {
+                refresh()
                 let result = await searchArchivedWorkspaces(trimmed)
                 guard !Task.isCancelled else { return }
                 archivedWorkspaces = result.workspaces
