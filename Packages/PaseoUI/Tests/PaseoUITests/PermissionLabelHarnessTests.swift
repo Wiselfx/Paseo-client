@@ -40,6 +40,13 @@ final class PermissionLabelHarnessTests: XCTestCase {
         .frame(width: 393)
         .environment(\.dynamicTypeSize, .accessibility5)
         let host = UIHostingController(rootView: card)
+        // The fonts scale through UIFontMetrics, which reads the UIKit trait collection, not the
+        // SwiftUI environment: the size has to be set on a window the host is installed in.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
         let size = host.sizeThatFits(
             in: CGSize(width: 393, height: CGFloat.greatestFiniteMagnitude))
         XCTAssertLessThanOrEqual(size.width, 394, "the card grew wider than the phone")
