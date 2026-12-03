@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import UIKit
 
 /// The two font settings the type builders need while a view evaluates: Interface size and Code
 /// font family.
@@ -25,10 +26,22 @@ final class AppearanceSettingsStore {
     private(set) var interfaceScale: CGFloat
     /// The code family; empty is the system mono face.
     private(set) var codeFontFamily: String
+    /// The OS content-size category. Roles whose size differs from their text style's base are
+    /// baked through `UIFontMetrics`, so the builders include this in their cache keys and pass
+    /// it explicitly; a system Text Size change must rebuild them. The in-app Content step is
+    /// applied on top by `Typography.effectiveContentSize()`.
+    private(set) var systemContentSize: UIContentSizeCategory
 
     private init() {
         interfaceScale = ClaudeInterfaceSize.scale()
         codeFontFamily = ClaudeCodeFont.current()
+        systemContentSize = UIApplication.shared.preferredContentSizeCategory
+        // The store lives for the app's lifetime, so the observation token is not kept.
+        _ = NotificationCenter.default.addObserver(
+            forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { AppearanceSettingsStore.shared.refreshSystemContentSize() }
+        }
     }
 
     /// Re-reads Interface size from storage after the Settings row committed it. Equal values do
@@ -44,6 +57,12 @@ final class AppearanceSettingsStore {
         if codeFontFamily != family { codeFontFamily = family }
     }
 
+    /// Re-reads the OS content size after a system Text Size change. Equal values do not publish.
+    func refreshSystemContentSize() {
+        let size = UIApplication.shared.preferredContentSizeCategory
+        if systemContentSize != size { systemContentSize = size }
+    }
+
     // MARK: Nonisolated access for value types and the settings helpers
 
     /// The interface scale, for a `.paseo` font built during body evaluation.
@@ -54,6 +73,11 @@ final class AppearanceSettingsStore {
     /// The code family, for a mono font built during body evaluation.
     nonisolated static func currentCodeFontFamily() -> String {
         MainActor.assumeIsolated { shared.codeFontFamily }
+    }
+
+    /// The OS content-size category, for a `.paseo` font built during body evaluation.
+    nonisolated static func currentSystemContentSize() -> UIContentSizeCategory {
+        MainActor.assumeIsolated { shared.systemContentSize }
     }
 
     /// Called by the Settings rows, whose methods are not actor-isolated. Always on the main actor.

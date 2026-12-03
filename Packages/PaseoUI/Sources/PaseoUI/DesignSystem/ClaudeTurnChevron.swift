@@ -5,7 +5,6 @@ import SwiftUI
 /// of `M6 4l4 4-4 4`, stroke 1.5 with round caps, rotated a quarter turn while the row is open.
 struct ClaudeTurnChevron: View {
     var expanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Path { path in
@@ -19,7 +18,8 @@ struct ClaudeTurnChevron: View {
         )
         .frame(width: 12, height: 12)
         .rotationEffect(.degrees(expanded ? 90 : 0))
-        .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: expanded)
+        // No local animation: the row opens under `Motion.disclosure`, and the glyph rides that
+        // one transaction instead of running a faster clock beside it.
         .accessibilityHidden(true)
     }
 }

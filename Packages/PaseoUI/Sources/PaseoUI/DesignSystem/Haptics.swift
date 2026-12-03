@@ -35,6 +35,9 @@ public enum Haptics {
     public static func medium() { guard isEnabled else { return }; mediumImpact.impactOccurred() }
     /// A turn finished in the conversation on screen, app active.
     public static func settle() { guard isEnabled else { return }; softImpact.impactOccurred(intensity: 0.45) }
+    /// The terminal bell: a soft, low thump, throttled by the caller so a burst of bells cannot
+    /// rattle the phone.
+    public static func alert() { guard isEnabled else { return }; softImpact.impactOccurred(intensity: 0.45) }
     /// An action you waited on completed: commit, push, PR created, branch switched, pairing done,
     /// project added.
     public static func success() { guard isEnabled else { return }; softImpact.impactOccurred(intensity: 0.7) }

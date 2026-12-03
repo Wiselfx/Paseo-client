@@ -42,7 +42,9 @@ struct StatePill: View {
         case .neutral: Palette.ink
         case .success: Palette.successInk
         case .failure: Palette.failureInk
-        case .warning: Palette.warning
+        // The amber wash stays `warning`; the text uses the darker admonition tone that is
+        // legible on it.
+        case .warning: Palette.admonitionWarningInk
         }
     }
 }
