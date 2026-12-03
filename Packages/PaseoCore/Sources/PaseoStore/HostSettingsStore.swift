@@ -195,6 +195,39 @@ public final class HostSettingsStore {
         config?.providers[provider]?.additionalModels ?? []
     }
 
+    /// Tail of the serialized custom-model write queue. `additionalModels` is a whole-array
+    /// per-provider patch, and `config` only adopts the daemon's answer after the round trip, so
+    /// two quick edits that both read the list at tap time would drop the first one. Same pattern
+    /// as `profileWriteTail`.
+    private var additionalModelsWriteTail: Task<Bool, Never>?
+
+    /// Applies `update` to the provider's latest custom-model list and writes the result.
+    /// Mutations on one host are serialized, and each computes its change against the list the
+    /// previous write adopted, so overlapping edits compose instead of clobbering each other.
+    /// Refuses to write before the config has loaded: an unknown list looks empty, and writing it
+    /// back would delete the models the host holds. Returns false with `error` set on failure.
+    @discardableResult
+    public func mutateAdditionalModels(
+        provider: String,
+        _ update: @escaping @MainActor (inout [DaemonProviderModel]) -> Void
+    ) async -> Bool {
+        guard config != nil else {
+            error = "The host configuration is not loaded yet."
+            return false
+        }
+        let previous = additionalModelsWriteTail
+        let write = Task { @MainActor () -> Bool in
+            _ = await previous?.value
+            var next = additionalModels(for: provider)
+            update(&next)
+            var patch = DaemonConfigPatch()
+            patch.providers = [provider: DaemonConfigPatch.Provider(additionalModels: next)]
+            return await save(patch)
+        }
+        additionalModelsWriteTail = write
+        return await write.value
+    }
+
     /// The model ids the user picked to list first in pickers, from
     /// `config.providers[id].shownModels`. Empty means every model shows.
     public func shownModels(for provider: String) -> [String] {
@@ -517,6 +550,35 @@ public final class HostSettingsStore {
         var patch = DaemonConfigPatch()
         patch.terminalProfiles = next
         return await save(patch)
+    }
+
+    /// Tail of the serialized terminal-profile write queue. The list is a whole-array config
+    /// value, and `config` only adopts the daemon's answer after the round trip, so two quick
+    /// moves that both read the list at tap time would drop the first one. Same pattern as
+    /// `profileWriteTail`.
+    private var terminalProfilesWriteTail: Task<Bool, Never>?
+
+    /// Applies `update` to the latest terminal-profile list and writes the result. Overlapping
+    /// edits compose instead of clobbering each other. Refuses to write before the config loads,
+    /// because an unknown list reads as the shipped defaults. Returns false with `error` set on
+    /// failure.
+    @discardableResult
+    public func mutateTerminalProfiles(
+        _ update: @escaping @MainActor (inout [TerminalProfile]) -> Void
+    ) async -> Bool {
+        guard config != nil else {
+            error = "The host configuration is not loaded yet."
+            return false
+        }
+        let previous = terminalProfilesWriteTail
+        let write = Task { @MainActor () -> Bool in
+            _ = await previous?.value
+            var next = terminalProfiles
+            update(&next)
+            return await saveTerminalProfiles(next)
+        }
+        terminalProfilesWriteTail = write
+        return await write.value
     }
 
     /// Re-runs the daemon's probe for one provider and stores the result. Failures are stored as
