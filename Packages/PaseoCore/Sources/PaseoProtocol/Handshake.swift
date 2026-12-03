@@ -29,6 +29,11 @@ public enum ClientCapabilities {
     /// "Please upgrade the Paseo app to view this subagent conversation."
     /// (`server/src/server/session.ts:8583-8615`, `CLIENT_CAPS.projectedSubagentTimeline`).
     public static let projectedSubagentTimeline = "projected_subagent_timeline"
+    /// The daemon sends `provider_switch` timeline items only to clients advertising this
+    /// capability (`CLIENT_CAPS.timelineProviderSwitches`, daemon v0.18.0). Advertised in the same
+    /// change that renders the marker; `timeline_rewind_operations` is deliberately NOT advertised
+    /// (rewind operations are deferred).
+    public static let timelineProviderSwitches = "timeline_provider_switches"
     // L3 Part A: capability audit. Upstream: packages/protocol/src/client-capabilities.ts (`CLIENT_CAPS`,
     // 23 names; the ledger's 22 missed `binary_chunking_v1` because its grep pattern has no digits) plus
     // `voice` in the hello schema (packages/protocol/src/messages.ts:8118).
@@ -93,6 +98,9 @@ public enum ClientCapabilities {
             projectedSubagentTimeline: true,
             "timeline_replacement_invalidation": true,
             "timeline_notifications": true,
+            // Renders `provider_switch` markers (ProviderSwitchMarker) and sends
+            // `agent.provider.switch.request`; daemon v0.18.0 gates both on features.providerSwitching.
+            timelineProviderSwitches: true,
             "workspace_setup_blocked": true,
         ]
         if OwnedSubscriptions.isEnabled {
@@ -205,6 +213,15 @@ public struct ServerInfo: Decodable, Sendable, Hashable {
     public var capabilities: ServerCapabilities?
 
     public func hasFeature(_ name: String) -> Bool { features?[name] == .bool(true) }
+
+    /// In-chat provider switching (daemon v0.18.0). Absent on 0.17.4, where every switch control
+    /// stays hidden and `agent.provider.switch.request` is never sent.
+    public var supportsProviderSwitching: Bool { hasFeature("providerSwitching") }
+
+    /// Mid-turn messages queue behind the running turn (daemon `features.agentMessageQueue`).
+    /// Until it is present the provider picker is disabled while the agent runs, because a switch
+    /// cannot be queued behind that turn.
+    public var supportsAgentMessageQueue: Bool { hasFeature("agentMessageQueue") }
 
     /// Realtime voice readiness, when the daemon reports it (`isUsable` mirrors
     /// `resolveVoiceUnavailableMessage` returning nil).

@@ -254,7 +254,9 @@ internal final class IncrementalTurnBuilder {
     }
 
     private enum ItemKind: Equatable {
-        case userMessage, assistantMessage, reasoning, toolCall, todo, error, notification, compaction, unknown
+        case userMessage, assistantMessage, reasoning, toolCall, todo, error, notification, compaction
+        case providerSwitch
+        case unknown
     }
 
     private static func version(of row: TimelineRow) -> RowVersion {
@@ -273,6 +275,7 @@ internal final class IncrementalTurnBuilder {
         case .error: return .error
         case .notification: return .notification
         case .compaction: return .compaction
+        case .providerSwitch: return .providerSwitch
         case .unknown: return .unknown
         }
     }

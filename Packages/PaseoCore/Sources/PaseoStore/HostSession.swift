@@ -1089,6 +1089,9 @@ public final class ConversationStore: Identifiable {
     public let backgroundWork: BackgroundWorkStore
     /// File uploads for this conversation (`file.upload.request` + binary frames).
     public let uploads: ConversationUpload
+    /// In-chat provider switching (daemon v0.18.0): the staged draft for this agent and the
+    /// feature gates read from `server_info`. Empty and unused on a 0.17.4 host.
+    public let providerSwitch = ProviderSwitchStore()
 
     internal let client: (any DaemonClient)?
     private var isCatchingUp = false
@@ -1186,6 +1189,14 @@ public final class ConversationStore: Identifiable {
         guard !trimmed.isEmpty, let client else { return }
 
         let clientId = UUID().uuidString
+        // A staged provider switch turns this send into `agent.provider.switch.request`; the
+        // plain path below is the fallback when no different provider is staged.
+        if await sendStagedProviderSwitch(
+            text: trimmed, images: [], attachments: [], clientId: clientId,
+            restoringDraftOnFailure: true) != nil
+        {
+            return
+        }
         timeline.addPendingUserMessage(text: trimmed, clientMessageId: clientId, timestamp: Self.nowTimestamp())
         updateTurns()
         if trimmed == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -1221,6 +1232,122 @@ public final class ConversationStore: Identifiable {
         } catch {
             // The frame never reached the socket: a clean failure.
             rollBackSend(clientId: clientId, text: trimmed, error: errorText(error))
+        }
+    }
+
+    /// Sends a prompt through a staged provider switch. Returns nil when no switch is staged (the
+    /// caller then uses `send_agent_message`), true when the daemon accepted it, and false when it
+    /// was staged but rejected or failed (both rows are rolled back).
+    ///
+    /// The optimistic rows are the switch marker and the user bubble, in that order. Acceptance
+    /// applies the returned snapshot and clears the staged draft; rejection rolls both rows back
+    /// but keeps the draft so the user can retry, matching upstream `dispatchComposerAgentMessage`.
+    internal func sendStagedProviderSwitch(
+        text trimmed: String, images: [ImageAttachment], attachments: [AgentAttachment],
+        clientId: String, restoringDraftOnFailure: Bool
+    ) async -> Bool? {
+        guard let staged = providerSwitch.effective(for: agentId, liveProvider: agent?.provider),
+            let client
+        else { return nil }
+        // A switch can only be queued behind a running turn with `features.agentMessageQueue`;
+        // without it the picker is disabled mid-turn and a stale draft waits for the turn's end.
+        guard !isRunning || providerSwitch.supportsQueuedSwitch else {
+            actionError = "The provider can change once this turn finishes."
+            return false
+        }
+
+        let fromProvider = agent?.provider ?? staged.provider
+        let fromModel = agent?.model
+        timeline.addPendingProviderSwitch(
+            fromProvider: fromProvider, toProvider: staged.provider,
+            fromModel: fromModel, toModel: staged.model,
+            clientMessageId: clientId, timestamp: Self.nowTimestamp())
+        timeline.addPendingUserMessage(
+            text: trimmed, clientMessageId: clientId, timestamp: Self.nowTimestamp())
+        updateTurns()
+        if !trimmed.isEmpty, trimmed == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
+            draft = ""
+        }
+
+        // A running turn takes the switch only when it is queued; without the field the daemon
+        // refuses it (`Cannot switch provider while agent is running`). The guard above keeps this
+        // nil unless `features.agentMessageQueue` is present.
+        let request = AgentProviderSwitchRequest(
+            agentId: agentId, provider: staged.provider, text: trimmed, messageId: clientId,
+            model: staged.model, modeId: staged.modeId,
+            thinkingOptionId: staged.thinkingOptionId, providerOptions: staged.providerOptions,
+            images: images.isEmpty ? nil : images, attachments: attachments,
+            activeTurnBehavior: isRunning ? "queue" : nil)
+
+        do {
+            let initiated = try await client.initiate(request, timeout: .seconds(30))
+            do {
+                let response = try await initiated.value()
+                if response.accepted {
+                    actionError = nil
+                    if response.deliveryStatus == "queued" {
+                        // The daemon holds the switch until the running turn ends: nothing has
+                        // committed, so settle only the sent draft (a newer choice stays staged)
+                        // and forward no settings to the provider that is still live.
+                        providerSwitch.settle(staged, for: agentId)
+                        return true
+                    }
+                    if let snapshot = response.agent { applyAgent(snapshot) }
+                    // Settle the sent draft and forward any settings the user edited while the
+                    // switch was in flight to the provider that just became live.
+                    await applyEditedProviderSettings(
+                        sent: staged, liveProvider: response.agent?.provider ?? staged.provider)
+                    return true
+                }
+                // The switch can commit and still fail to start its first turn; the daemon then
+                // answers `accepted: false` WITH the committed agent snapshot (upstream applies
+                // `error.agent`). Apply it, so the local agent names the live provider and the
+                // stale draft stops being effective, then roll the optimistic rows back.
+                if let snapshot = response.agent { applyAgent(snapshot) }
+                // The draft stays staged so the next send retries the same switch.
+                rollBackSend(
+                    clientId: clientId, text: trimmed,
+                    error: response.error ?? "The daemon rejected the provider switch.",
+                    restoringDraft: restoringDraftOnFailure)
+            } catch {
+                if (error as? ConnectionError)?.outcomeUnknown == true {
+                    // The daemon may have taken the switch: keep the marker and bubble pending
+                    // and report success to the composer so its sent images are not discarded.
+                    markSendOutcomeUnknown(error: error)
+                    return true
+                }
+                rollBackSend(
+                    clientId: clientId, text: trimmed, error: errorText(error),
+                    restoringDraft: restoringDraftOnFailure)
+            }
+        } catch {
+            rollBackSend(
+                clientId: clientId, text: trimmed, error: errorText(error),
+                restoringDraft: restoringDraftOnFailure)
+        }
+        return false
+    }
+
+    /// Applies settings the user edited after the switch was sent to the provider that just
+    /// became live, using `expectedProvider` so an edit cannot land on a different provider.
+    /// Upstream `settleCommittedProviderSwitch`; best effort, because the switch already
+    /// committed. Settles the remaining draft whether or not an apply was needed.
+    private func applyEditedProviderSettings(
+        sent: StagedProviderSwitch, liveProvider: String
+    ) async {
+        guard let bundle = providerSwitch.settleCommitted(
+                sent, for: agentId, liveProvider: liveProvider),
+            let client
+        else { return }
+        do {
+            let response = try await client.send(
+                AgentConfigApplyRequest(
+                    agentId: agentId, config: bundle, expectedProvider: liveProvider))
+            if let error = response.error ?? (response.accepted ? nil : "The daemon rejected the change.") {
+                actionError = error
+            }
+        } catch {
+            actionError = errorText(error)
         }
     }
 
@@ -1275,18 +1402,28 @@ public final class ConversationStore: Identifiable {
     /// Switches the agent's approval mode. A provider may stage the change for the next turn and
     /// say so in `lastNotice`.
     public func setMode(_ modeId: String) async {
-        await perform(SetAgentModeRequest(agentId: agentId, modeId: modeId), change: .mode(modeId))
+        await perform(
+            SetAgentModeRequest(
+                agentId: agentId, modeId: modeId,
+                expectedProvider: providerSwitch.expectedProvider(liveProvider: agent?.provider)),
+            change: .mode(modeId))
     }
 
     /// Sets, or with `nil` clears, the model override.
     public func setModel(_ modelId: String?) async {
-        await perform(SetAgentModelRequest(agentId: agentId, modelId: modelId), change: .model(modelId))
+        await perform(
+            SetAgentModelRequest(
+                agentId: agentId, modelId: modelId,
+                expectedProvider: providerSwitch.expectedProvider(liveProvider: agent?.provider)),
+            change: .model(modelId))
     }
 
     /// Sets, or with `nil` clears, the thinking level.
     public func setThinking(_ thinkingOptionId: String?) async {
         await perform(
-            SetAgentThinkingRequest(agentId: agentId, thinkingOptionId: thinkingOptionId),
+            SetAgentThinkingRequest(
+                agentId: agentId, thinkingOptionId: thinkingOptionId,
+                expectedProvider: providerSwitch.expectedProvider(liveProvider: agent?.provider)),
             change: .thinking(thinkingOptionId))
     }
 
@@ -1567,6 +1704,7 @@ public final class ConversationStore: Identifiable {
     internal func rollBackSend(
         clientId: String, text: String, error: String, restoringDraft: Bool = true
     ) {
+        timeline.removePendingProviderSwitch(clientMessageId: clientId)
         timeline.removePendingUserMessage(clientMessageId: clientId)
         updateTurns()
         if restoringDraft, draft.isEmpty { draft = text }

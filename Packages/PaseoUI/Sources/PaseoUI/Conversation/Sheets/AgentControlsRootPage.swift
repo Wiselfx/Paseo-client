@@ -3,9 +3,13 @@ import PaseoStore
 import SwiftUI
 
 /// The agent-controls sheet's first page: one row per control, each showing its current value
-/// and opening that page. The Features row only appears when the agent reports features.
+/// and opening that page. The Provider row (and Features row) only appears when the daemon and
+/// the agent offer it.
 struct AgentControlsRootPage: View {
     let providerDetail: String?
+    let providerValue: String
+    /// `features.providerSwitching`; false on a 0.17.4 host, which keeps the old four rows.
+    let showsProvider: Bool
     let modelValue: String
     let thinkingValue: String
     let modeValue: String
@@ -37,10 +41,14 @@ struct AgentControlsRootPage: View {
                     onApply: { onApplyProfile?($0) }, onEditProfiles: onEditProfiles)
             }
             RowGroup {
-                ListRow(
-                    title: "Model", subtitle: providerDetail,
-                    accessory: .value(modelValue)
-                ) { onSelect(.models) }
+                if showsProvider {
+                    ListRow(
+                        title: "Provider", subtitle: providerDetail,
+                        accessory: .value(providerValue)
+                    ) { onSelect(.providers) }
+                    RowDivider()
+                }
+                ListRow(title: "Model", accessory: .value(modelValue)) { onSelect(.models) }
                 RowDivider()
                 ListRow(title: "Thinking", accessory: .value(thinkingValue)) { onSelect(.thinking) }
                 RowDivider()

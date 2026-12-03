@@ -103,6 +103,19 @@ upstream sha and the check that covers the behaviour.
   the nine known permissions explicitly; an unknown scope counts in the numeric pill but never
   stands in for a known permission (`ConnectedClientsStoreTests.permissionsSummarizeLikeUpstream`).
 
+## Known gaps in ported lanes
+
+- 5f453a2f74 (in-chat provider switch, `feature/p2-provider-switch`): a staged switch's
+  `providerOptions` are never populated. The Features page is hidden while staging because it
+  lists the *live* agent's features, not the provider being switched to. The switch request and
+  the post-commit `agent.config.apply.request` already carry options as soon as a surface sets
+  them.
+- 5f453a2f74 marker copy (accepted divergence): the expandable marker's endpoint line prints the
+  raw model id (`Claude (claude-opus-4) -> Codex (gpt-5)`), where upstream resolves catalogue
+  labels from the providers snapshot and joins with `→`. A timeline row has no host catalogue in
+  its environment, so there is nothing to resolve there; provider names use the shared fallback
+  spelling (`ProviderDisplayName`). The `->` join is the lane's acceptance text.
+
 ## Archive
 
 The full parity audit is archived in `docs/parity/PARITY.md` and `docs/parity/INTEGRATION.md`; both stay unchanged.

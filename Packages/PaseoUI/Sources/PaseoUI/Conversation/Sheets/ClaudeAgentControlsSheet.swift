@@ -42,12 +42,25 @@ struct ClaudeAgentControlsSheet: View {
             ).initiallyExpanded)
     }
 
-    enum Page: Equatable { case root, models, thinking, modes, features, feature(String) }
+    enum Page: Equatable { case root, providers, models, thinking, modes, features, feature(String) }
 
+    /// The staged switch for this agent, when it changes the next send. Nil on a host without
+    /// `features.providerSwitching` and when the draft names the live provider.
+    private var stagedSwitch: StagedProviderSwitch? {
+        store.providerSwitch.effective(for: agentId, liveProvider: store.agent?.provider)
+    }
+
+    private var isStaging: Bool { stagedSwitch != nil }
+
+    /// The provider whose models/modes/thinking this picker is editing: the staged one while a
+    /// switch is pending, otherwise the agent's live provider.
     private var providerId: String? {
+        if let staged = stagedSwitch { return staged.provider }
         if let id = store.agent?.provider, !id.isEmpty { return id }
         return session.agentControl.readyProviders.first?.provider
     }
+
+    private var agentId: String { store.agentId }
 
     private var models: [AgentModelDefinition] {
         guard let providerId else { return [] }
@@ -63,8 +76,9 @@ struct ClaudeAgentControlsSheet: View {
     private var providerIsLoading: Bool { providerEntry?.status == .loading }
 
     /// A running agent is one provider's process, so only that provider's profiles can apply.
+    /// While a switch is staged, live-agent profiles do not name the provider being edited.
     private var profiles: [AgentProfile] {
-        guard let providerId else { return [] }
+        guard !isStaging, let providerId else { return [] }
         return AgentProfilesPickerModel.applicable(
             session.hostSettings.profiles, availableProviders: [providerId])
     }
@@ -82,13 +96,26 @@ struct ClaudeAgentControlsSheet: View {
         return { seed in profileSheet = .create(seed: seed, newId: UUID().uuidString) }
     }
 
+    /// A profile applies to the live agent, so it is unavailable while a switch is staged.
+    private var applyProfileFromModelAction: ((AgentProfile) -> Void)? {
+        guard !isStaging else { return nil }
+        return { profile in applyProfile(profile) }
+    }
+
+    private var createProfileFromModelAction: ((AgentProfileSeed) -> Void)? {
+        guard !isStaging else { return nil }
+        return createProfileAction
+    }
+
     private var editProfileAction: ((AgentProfile) -> Void)? {
         guard canManageProfiles else { return nil }
         return { profile in profileSheet = .edit(profile) }
     }
 
     private var thinkingOptions: [ProviderThinkingOption] {
-        guard let providerId, let modelId = store.agent?.model else { return [] }
+        guard let providerId,
+            let modelId = stagedSwitch?.model ?? store.agent?.model
+        else { return [] }
         // The resolved level joins the list when the model does not report it, so the page shows
         // and checks it instead of falling back to the first option (upstream 08298dcc10).
         return ThinkingOptionResolution.thinkingOptions(
@@ -97,6 +124,11 @@ struct ClaudeAgentControlsSheet: View {
     }
 
     private var modes: [AgentMode] {
+        // A staged switch edits the new provider's lists, not the live provider's snapshot.
+        if isStaging {
+            guard let providerId else { return [] }
+            return session.agentControl.modes(forProvider: providerId)
+        }
         if let modes = store.agent?.availableModes, !modes.isEmpty { return modes }
         guard let providerId else { return [] }
         return session.agentControl.modes(forProvider: providerId)
@@ -105,6 +137,7 @@ struct ClaudeAgentControlsSheet: View {
     private var title: String {
         switch page {
         case .root: "Agent"
+        case .providers: "Provider"
         case .models: "Model"
         case .thinking: "Thinking"
         case .modes: "Mode"
@@ -187,10 +220,12 @@ struct ClaudeAgentControlsSheet: View {
                 ScrollView {
                     AgentControlsRootPage(
                         providerDetail: providerDetail,
-                        modelValue: modelLabel(store.agent?.model),
+                        providerValue: providerLabel,
+                        showsProvider: showsProviderRow,
+                        modelValue: modelLabel(stagedSwitch?.model ?? store.agent?.model),
                         thinkingValue: thinkingLabel,
                         modeValue: modeLabel,
-                        featuresSummary: hasFeatures ? featuresSummary : nil,
+                        featuresSummary: (hasFeatures && !isStaging) ? featuresSummary : nil,
                         onSelect: { page = $0 },
                         profiles: profiles, catalog: session.agentControl,
                         profilesFeatureOn: canManageProfiles,
@@ -198,16 +233,31 @@ struct ClaudeAgentControlsSheet: View {
                         onApplyProfile: { applyProfile($0) },
                         onEditProfiles: editProfilesAction)
                 }
+            case .providers:
+                VStack(spacing: Space.md) {
+                    DraftProviderPage(
+                        providers: session.agentControl.providers,
+                        selectedId: providerId,
+                        phase: session.agentControl.phase,
+                        isEnabled: providerPickerEnabled,
+                        onSelect: { pickProvider($0) })
+                    if !providerPickerEnabled {
+                        Text("The provider can change once this turn finishes.")
+                            .font(.paseo(.footnote))
+                            .foregroundStyle(Palette.secondaryInk)
+                            .padding(.horizontal, Space.lg)
+                    }
+                }
             case .models:
                 AgentModelPage(
-                    models: models, currentModelId: store.agent?.model,
+                    models: models, currentModelId: stagedSwitch?.model ?? store.agent?.model,
                     isProviderLoading: providerIsLoading,
                     providerLabel: providerEntry?.label ?? providerId,
                     profiles: profiles, catalog: session.agentControl,
                     onPick: { pickModel($0) },
-                    onApplyProfile: { applyProfile($0) },
+                    onApplyProfile: applyProfileFromModelAction,
                     onEditProfiles: editProfilesAction,
-                    onCreateProfileFromModel: createProfileAction,
+                    onCreateProfileFromModel: createProfileFromModelAction,
                     onEditProfileFromModel: editProfileAction)
             case .thinking:
                 AgentThinkingPage(
@@ -215,7 +265,9 @@ struct ClaudeAgentControlsSheet: View {
                     isProviderLoading: providerIsLoading, onChoose: { chooseThinking($0) })
             case .modes:
                 AgentModePage(
-                    modes: modes, currentModeId: store.agent?.currentModeId, onPick: { pickMode($0) })
+                    modes: modes,
+                    currentModeId: stagedSwitch?.modeId ?? store.agent?.currentModeId,
+                    onPick: { pickMode($0) })
             case .features:
                 AgentFeaturesPage(
                     toggles: toggleableFeatures, selects: selectableFeatures,
@@ -259,22 +311,59 @@ struct ClaudeAgentControlsSheet: View {
 
     private var providerDetail: String? {
         guard let providerId else { return nil }
+        if showsProviderRow {
+            return session.agentControl.provider(providerId)?.description
+        }
+        // Without a Provider row the live provider stays named under Model, as before.
         let label = session.agentControl.provider(providerId)?.label ?? providerId
         return "Provider · \(label)"
     }
 
+    /// The provider row exists only where the daemon supports switching; a 0.17.4 host shows the
+    /// picker exactly as before.
+    private var showsProviderRow: Bool { store.providerSwitch.isSupported }
+
+    private var providerPickerEnabled: Bool {
+        store.providerSwitch.isPickerEnabled(isRunning: store.isRunning)
+    }
+
+    private var providerLabel: String {
+        guard let providerId else { return "Default" }
+        return session.agentControl.provider(providerId)?.label ?? providerId
+    }
+
+    /// Picking the live provider clears a staged draft; picking another one stages it with the
+    /// provider's default model, exactly as upstream's picker does.
+    private func pickProvider(_ entry: ProviderSnapshotEntry) {
+        guard providerPickerEnabled, entry.isAvailable else { return }
+        pickPulse += 1
+        if entry.provider == store.agent?.provider {
+            store.providerSwitch.clear(for: agentId)
+        } else {
+            let model = session.agentControl.defaultModel(forProvider: entry.provider)?.id
+            store.providerSwitch.stage(
+                StagedProviderSwitch(provider: entry.provider, model: model), for: agentId)
+        }
+        dismiss()
+    }
+
     private var effectiveThinkingId: String? {
+        if let staged = stagedSwitch { return staged.thinkingOptionId ?? "default" }
         guard let agent = store.agent else { return nil }
         return agent.effectiveThinkingOptionId ?? agent.thinkingOptionId
     }
 
     private var thinkingLabel: String {
+        if let staged = stagedSwitch {
+            guard let id = staged.thinkingOptionId else { return "Default" }
+            return thinkingOptions.first(where: { $0.id == id })?.label ?? id
+        }
         guard let id = effectiveThinkingId else { return "Default" }
         return thinkingOptions.first(where: { $0.id == id })?.label ?? id
     }
 
     private var modeLabel: String {
-        guard let id = store.agent?.currentModeId else { return "Default" }
+        guard let id = stagedSwitch?.modeId ?? store.agent?.currentModeId else { return "Default" }
         return modes.first(where: { $0.id == id })?.label ?? id
     }
 
@@ -286,6 +375,15 @@ struct ClaudeAgentControlsSheet: View {
 
     private func pickModel(_ id: String) {
         pickPulse += 1
+        if isStaging {
+            // While staging, model/thinking edit the draft that the switch request will send.
+            store.providerSwitch.patch(for: agentId) {
+                $0.model = id
+                $0.thinkingOptionId = nil
+            }
+            dismiss()
+            return
+        }
         Task {
             await store.setModel(id)
             dismiss()
@@ -294,6 +392,11 @@ struct ClaudeAgentControlsSheet: View {
 
     private func chooseThinking(_ id: String?) {
         pickPulse += 1
+        if isStaging {
+            store.providerSwitch.patch(for: agentId) { $0.thinkingOptionId = id }
+            dismiss()
+            return
+        }
         Task {
             await store.setThinking(id)
             dismiss()
@@ -302,6 +405,11 @@ struct ClaudeAgentControlsSheet: View {
 
     private func pickMode(_ id: String) {
         pickPulse += 1
+        if isStaging {
+            store.providerSwitch.patch(for: agentId) { $0.modeId = id }
+            dismiss()
+            return
+        }
         Task {
             await store.setMode(id)
             dismiss()

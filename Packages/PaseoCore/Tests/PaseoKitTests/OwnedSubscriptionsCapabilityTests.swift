@@ -28,6 +28,10 @@ import Testing
                     "timeline_replacement_invalidation": true,
                     "timeline_notifications": true,
                     "workspace_setup_blocked": true,
+                    // P8: in-chat provider switching renders `provider_switch` markers and sends
+                    // `agent.provider.switch.request`; the daemon v0.18.0 gates both on it.
+                    // `timeline_rewind_operations` is deliberately absent (deferred).
+                    "timeline_provider_switches": true,
                 ])
     }
 

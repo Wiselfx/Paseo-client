@@ -29,6 +29,14 @@ extension ConversationStore {
         guard !trimmed.isEmpty || !images.isEmpty || !attachments.isEmpty, let client else { return nil }
 
         let clientId = clientId ?? UUID().uuidString
+        // A staged provider switch routes the prompt (and its images/attachments) through
+        // `agent.provider.switch.request`; the plain send below is the no-switch fallback.
+        if let accepted = await sendStagedProviderSwitch(
+            text: trimmed, images: images, attachments: attachments, clientId: clientId,
+            restoringDraftOnFailure: restoringDraftOnFailure)
+        {
+            return accepted ? clientId : nil
+        }
         showPendingSend(
             text: trimmed, clientId: clientId, timestamp: Self.nowTimestamp())
         if !trimmed.isEmpty, trimmed == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -68,6 +76,9 @@ extension ConversationStore {
         subagents.update(serverInfo: info)
         backgroundWork.update(serverInfo: info)
         promptOutline.update(serverInfo: info)
+        // `features.providerSwitching` / `features.agentMessageQueue`; absent on 0.17.4, where
+        // every switch control stays hidden.
+        providerSwitch.update(serverInfo: info)
     }
 
     /// Routes one unsolicited message; ignores types and parents that are not ours.
