@@ -13,6 +13,13 @@ extension Font {
     static func glyph(_ size: GlyphSize, weight: Font.Weight = .regular) -> Font {
         Typography.glyph(size, weight: weight)
     }
+
+    /// An icon inside a control whose box is fixed: the size is absolute and never follows
+    /// Dynamic Type, so the glyph cannot grow out of its 44 pt target. Icons only; text always
+    /// uses `.paseo`.
+    static func fixedGlyph(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
 }
 /// Face and font resolution: the bundled faces are resolved once, fonts are cached by role,
 /// and the fallback keeps the requested size (the text style's system font scaled by
@@ -23,26 +30,10 @@ enum Typography {
     /// `ClaudeTypography`.
     static let chatBodySize: CGFloat = 17
 
-    /// The registered face for each family, resolved once after `register()`.
-    ///
-    /// Sans is Inter, serif is Newsreader, mono is JetBrains Mono: the open set, each with real
-    /// weights and real italics. The system face is the only fallback (`scaledSystem`).
-    /// `Upstream: dsh-claude-style-reference/README.en.md "Fonts"`.
-    static let serifName: String? = {
-        ClaudeFontResources.register()
-        return ClaudeFontResources.isAvailable(ClaudeFontResources.newsreader)
-            ? ClaudeFontResources.newsreader : nil
-    }()
-    static let sansName: String? = {
-        ClaudeFontResources.register()
-        return ClaudeFontResources.isAvailable(ClaudeFontResources.inter)
-            ? ClaudeFontResources.inter : nil
-    }()
-    static let monoName: String? = {
-        ClaudeFontResources.register()
-        return ClaudeFontResources.isAvailable(ClaudeFontResources.jetBrainsMono)
-            ? ClaudeFontResources.jetBrainsMono : nil
-    }()
+    // The three bundled-family name statics (`serifName`/`sansName`/`monoName`) were removed with
+    // the bundled face pipeline. `baseName` and `resolvedSerifName` stay only until P20 deletes
+    // their last readers (`ProseFaceTable`, `ClaudeTypography`); nothing in the live path uses
+    // them, because the app reads in Apple's own faces.
 
     /// The app reads in Apple's own faces: New York (serif), SF Pro (sans) and SF Mono (mono), through
     /// the system font API (`scaledSystem`). They are free to use on Apple platforms, need no font
@@ -58,19 +49,25 @@ enum Typography {
         let weight: Font.Weight?
         /// Included so changing Interface size builds a new face instead of serving the old one.
         let scale: CGFloat
+        /// The effective content-size category, so an OS or in-app Content size change builds a
+        /// new face instead of serving the one baked at first use.
+        let contentSize: String
     }
 
     private static let fonts = Mutex<[Key: Font]>([:])
 
     static func font(_ role: TextRole, weight: Font.Weight?) -> Font {
         // Interface size scales the interface ramp only: code text stays absolute (upstream
-        // `scaleFontSize` skips `code`, which Code size owns). Reading the setting here — before
-        // the cache lookup, so a cache hit still subscribes — makes the calling view observe it.
+        // `scaleFontSize` skips `code`, which Code size owns). Reading the settings here — before
+        // the cache lookup, so a cache hit still subscribes — makes the calling view observe them.
         let scale = role.face == .mono ? 1 : AppearanceSettingsStore.currentInterfaceScale()
-        let key = Key(role: role, weight: weight, scale: scale)
+        let contentSize = effectiveContentSize()
+        let key = Key(
+            role: role, weight: weight, scale: scale, contentSize: contentSize.rawValue)
         return fonts.withLock { cache in
             if let hit = cache[key] { return hit }
-            let font = make(role: role, weight: weight ?? .regular, scale: scale)
+            let font = make(
+                role: role, weight: weight ?? .regular, scale: scale, contentSize: contentSize)
             cache[key] = font
             return font
         }
@@ -78,27 +75,45 @@ enum Typography {
 
     /// A role's font: the family's real face at the role's size scaled by Interface size, from the
     /// one builder prose uses.
-    private static func make(role: TextRole, weight: Font.Weight, scale: CGFloat) -> Font {
+    private static func make(
+        role: TextRole, weight: Font.Weight, scale: CGFloat, contentSize: UIContentSizeCategory
+    ) -> Font {
         ProseFonts.font(
             role.face, size: role.size * scale, relativeTo: role.relativeTo, weight: weight,
-            italic: false)
+            italic: false, contentSize: contentSize)
     }
 
     private struct GlyphKey: Hashable {
         let size: GlyphSize
         let weight: Font.Weight
+        /// The effective content-size category: glyphs scaled through `UIFontMetrics` must rebuild
+        /// when the size changes.
+        let contentSize: String
     }
 
     private static let glyphs = Mutex<[GlyphKey: Font]>([:])
 
     static func glyph(_ size: GlyphSize, weight: Font.Weight) -> Font {
-        let key = GlyphKey(size: size, weight: weight)
+        let contentSize = effectiveContentSize()
+        let key = GlyphKey(
+            size: size, weight: weight, contentSize: contentSize.rawValue)
         return glyphs.withLock { cache in
             if let hit = cache[key] { return hit }
-            let font = scaledSystem(size: size.size, relativeTo: .body, design: .default, weight: weight)
+            let font = scaledSystem(
+                size: size.size, relativeTo: .body, design: .default, weight: weight,
+                contentSize: contentSize)
             cache[key] = font
             return font
         }
+    }
+
+    /// The category SwiftUI resolves Dynamic Type against: the system category shifted by the
+    /// in-app Content step, exactly like `RootView` shifts `\.dynamicTypeSize`. Read before a
+    /// cache lookup so a size change reaches the roles whose size differs from their text style's
+    /// base (callout, largeTitle, prose headings, glyphs), which cannot resolve themselves.
+    static func effectiveContentSize() -> UIContentSizeCategory {
+        AppearanceSettingsStore.currentSystemContentSize()
+            .shifted(by: ClaudeTextScale.content().step)
     }
 
     /// The fallback face at the role's size, as a `Font`. A size that is its text style's own default
@@ -108,7 +123,7 @@ enum Typography {
     /// `UIFontMetrics`: SwiftUI has no public way to scale a system face by a ratio.
     static func scaledSystem(
         size: CGFloat, relativeTo style: Font.TextStyle, design: UIFontDescriptor.SystemDesign,
-        weight: Font.Weight, italic: Bool = false
+        weight: Font.Weight, contentSize: UIContentSizeCategory, italic: Bool = false
     ) -> Font {
         let base = UIFont.preferredFont(
             forTextStyle: style.uiTextStyle,
@@ -129,7 +144,11 @@ enum Typography {
         var descriptor = system.fontDescriptor.withDesign(design) ?? system.fontDescriptor
         if italic { descriptor = descriptor.withSymbolicTraits(.traitItalic) ?? descriptor }
         let face = UIFont(descriptor: descriptor, size: size)
-        return Font(UIFontMetrics(forTextStyle: style.uiTextStyle).scaledFont(for: face))
+        // Scale against the observed category explicitly: ambient traits would bake the size the
+        // first caller happened to see, which is the freeze this fixes.
+        return Font(
+            UIFontMetrics(forTextStyle: style.uiTextStyle).scaledFont(
+                for: face, compatibleWith: UITraitCollection(preferredContentSizeCategory: contentSize)))
     }
 
     /// The same face and size a role's `Font` draws with, as a `UIFont`, for the UIKit views that
@@ -194,6 +213,40 @@ extension DynamicTypeSize {
         guard let index = ladder.firstIndex(of: self) else { return self }
         let target = min(max(index + steps, 0), ladder.count - 1)
         return ladder[target]
+    }
+}
+extension UIContentSizeCategory {
+    /// The categories in the same ladder order as `DynamicTypeSize.allCases`.
+    private static let ladder: [UIContentSizeCategory] = [
+        .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge,
+        .extraExtraExtraLarge, .accessibilityMedium, .accessibilityLarge,
+        .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
+        .accessibilityExtraExtraExtraLarge,
+    ]
+
+    /// The Dynamic Type size this category names. `.unspecified` and anything unknown read as
+    /// `.large`, the reference size `UIFontMetrics` scales relative to.
+    var dynamicTypeSize: DynamicTypeSize {
+        let sizes = DynamicTypeSize.allCases
+        if let index = Self.ladder.firstIndex(of: self), sizes.indices.contains(index) {
+            return sizes[index]
+        }
+        return .large
+    }
+
+    init(dynamicTypeSize: DynamicTypeSize) {
+        if let index = DynamicTypeSize.allCases.firstIndex(of: dynamicTypeSize),
+            Self.ladder.indices.contains(index)
+        {
+            self = Self.ladder[index]
+        } else {
+            self = .large
+        }
+    }
+
+    /// `self` moved along the same ladder as `DynamicTypeSize.shifted(by:)`, clamped to the ends.
+    func shifted(by steps: Int) -> UIContentSizeCategory {
+        UIContentSizeCategory(dynamicTypeSize: dynamicTypeSize.shifted(by: steps))
     }
 }
 /// The code text size step (S = −1, M = 0, L = +1, XL = +2), set by `RootView`. Code containers

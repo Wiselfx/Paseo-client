@@ -55,42 +55,42 @@ enum Palette {
             background: colour(252, 252, 251), sidebar: colour(244, 243, 239), panel: .white,
             composer: UIColor(white: 0.99, alpha: 1), codeSurface: .white,
             ink: colour(11, 11, 11), secondaryInk: colour(82, 81, 78),
-            tertiaryInk: colour(137, 135, 129), captionInk: colour(178, 172, 173))
+            tertiaryInk: colour(137, 135, 129), captionInk: colour(111, 111, 111))
         static let dark = ThemeTint(
             background: colour(21, 21, 21), sidebar: colour(11, 11, 11),
             panel: colour(26, 26, 25), composer: colour(32, 32, 31),
             codeSurface: colour(33, 33, 33), ink: colour(240, 239, 236),
             secondaryInk: colour(195, 194, 183), tertiaryInk: colour(137, 135, 129),
-            captionInk: colour(119, 111, 113))
+            captionInk: colour(127, 127, 127))
         static let pureBlack = ThemeTint(
             background: .black, sidebar: colour(7, 7, 7), panel: colour(15, 15, 15),
             composer: colour(18, 18, 18), codeSurface: colour(17, 17, 17),
             ink: colour(240, 239, 236), secondaryInk: colour(195, 194, 183),
-            tertiaryInk: colour(137, 135, 129), captionInk: colour(119, 111, 113))
+            tertiaryInk: colour(137, 135, 129), captionInk: colour(127, 127, 127))
         static let zinc = ThemeTint(
             background: colour(24, 24, 27), sidebar: colour(19, 19, 22),
             panel: colour(31, 31, 34), composer: colour(39, 39, 42),
             codeSurface: colour(31, 31, 34), ink: colour(250, 250, 250),
             secondaryInk: colour(161, 161, 170), tertiaryInk: colour(113, 113, 122),
-            captionInk: colour(113, 113, 122))
+            captionInk: colour(133, 133, 140))
         static let midnight = ThemeTint(
             background: colour(22, 24, 32), sidebar: colour(18, 20, 32),
             panel: colour(28, 30, 39), composer: colour(37, 39, 49),
             codeSurface: colour(28, 30, 39), ink: colour(250, 250, 250),
             secondaryInk: colour(154, 157, 176), tertiaryInk: colour(107, 110, 130),
-            captionInk: colour(107, 110, 130))
+            captionInk: colour(132, 134, 150))
         static let claude = ThemeTint(
             background: colour(31, 31, 30), sidebar: colour(26, 25, 24),
             panel: colour(38, 37, 35), composer: colour(47, 45, 43),
             codeSurface: colour(38, 37, 35), ink: colour(250, 250, 250),
             secondaryInk: colour(173, 169, 165), tertiaryInk: colour(120, 116, 111),
-            captionInk: colour(120, 116, 111))
+            captionInk: colour(140, 136, 131))
         static let ghostty = ThemeTint(
             background: colour(40, 44, 52), sidebar: colour(33, 37, 45),
             panel: colour(47, 51, 61), composer: colour(56, 60, 72),
             codeSurface: colour(47, 51, 61), ink: colour(250, 250, 250),
             secondaryInk: colour(200, 204, 216), tertiaryInk: colour(160, 164, 178),
-            captionInk: colour(160, 164, 178))
+            captionInk: colour(155, 159, 172))
     }
 
     /// Resolves the tint for the traits a dynamic colour is drawn with. Light follows the light
@@ -108,10 +108,12 @@ enum Palette {
     }
 
     /// The chat canvas: #151515 in dark, #FCFCFB in light (OCU §12.4, §12.5).
-    static let background = Color(uiColor: UIColor { tint($0).background })
+    static let backgroundUIColor = UIColor { tint($0).background }
+    static let background = Color(uiColor: backgroundUIColor)
     /// The sidebar's canvas, one step below the chat: #0B0B0B in dark, #F4F3EF in light
     /// (Claude's sidebar; OCU §12.4, §12.5).
-    static let sidebar = Color(uiColor: UIColor { tint($0).sidebar })
+    static let sidebarUIColor = UIColor { tint($0).sidebar }
+    static let sidebar = Color(uiColor: sidebarUIColor)
     /// Cards: #FFFFFF in light, #1A1A19 in dark (OCU §12.4).
     static let panel = Color(uiColor: UIColor { tint($0).panel })
     /// A lifted gray composer card, #20201F in dark (OCU §12.4).
@@ -225,8 +227,11 @@ enum Palette {
     static let secondaryInk = Color(uiColor: UIColor { tint($0).secondaryInk })
     /// Tertiary label: #898781 in both modes (OCU §12.1); variants use their muted ink.
     static let tertiaryInk = Color(uiColor: UIColor { tint($0).tertiaryInk })
-    /// `--dsw-alias-label-caption`: #B2ACAD / #776F71.
-    static let captionInk = Color(uiColor: UIColor { tint($0).captionInk })
+    /// Compact metadata ink, raised to the WCAG AA 4.5:1 floor against every tint's canvas
+    /// (chat and sidebar). It is text, not decoration, so it replaces upstream's lighter
+    /// #B2ACAD / #776F71 caption alias.
+    static let captionInkColor = UIColor { tint($0).captionInk }
+    static let captionInk = Color(uiColor: captionInkColor)
     /// 10 % black in light / 10 % white in dark, drawn at 0.5 pt (OCU §12.6).
     static let divider = Color(
         uiColor: UIColor {

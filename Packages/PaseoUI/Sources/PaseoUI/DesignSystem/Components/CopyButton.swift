@@ -7,7 +7,10 @@ struct CopyButton: View {
     private let text: String
     private let label: String
 
-    @State private var copied = false
+    @State private var showingCheck = false
+    /// Counts taps: a second copy while "Copied" shows still restarts the wait and fires its
+    /// haptic, where a Bool trigger would swallow it.
+    @State private var copies = 0
 
     init(text: String, label: String = "Copy") {
         self.text = text
@@ -17,25 +20,35 @@ struct CopyButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button {
-            Clipboard.copy(text)
-            withAnimation(Motion.feedback.resolved(reduceMotion: reduceMotion)) { copied = true }
-        } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+        Button(action: copy) {
+            Image(systemName: showingCheck ? "checkmark" : "doc.on.doc")
                 .font(.glyph(.regular, weight: .medium))
                 .foregroundStyle(Palette.secondaryInk)
+                .contentTransition(.symbolEffect(.replace))
                 .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(copied ? "Copied" : label)
-        .task(id: copied) {
-            guard copied else { return }
+        .buttonStyle(.paseoPress)
+        .accessibilityLabel(showingCheck ? "Copied" : label)
+        // Keyed by the tap count: a later copy cancels the earlier wait, so it never resets early,
+        // and the task cancels with the view.
+        .task(id: copies) {
+            guard copies > 0 else { return }
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            withAnimation(Motion.feedback.resolved(reduceMotion: reduceMotion)) { copied = false }
+            withAnimation(Motion.feedback.resolved(reduceMotion: reduceMotion)) {
+                showingCheck = false
+            }
         }
-        .paseoFeedback(.light, trigger: copied) { _, new in new }
+        .paseoFeedback(.light, trigger: copies)
+    }
+
+    private func copy() {
+        Clipboard.copy(text)
+        withAnimation(Motion.feedback.resolved(reduceMotion: reduceMotion)) {
+            showingCheck = true
+        }
+        copies += 1
     }
 }
 

@@ -3,6 +3,9 @@ import CoreGraphics
 
 /// The sidebar's rows.
 enum SidebarMetrics {
+    /// The drawer's widest resting width: 75 % of a phone, capped so a Sidebar never fills an
+    /// iPad or Stage Manager column.
+    static let drawerMaxWidth: CGFloat = 360
     /// The usage footer's line height, for the meter rows **and** the status line they replace.
     /// Both are single `.caption` rows with the same `minHeight`, so the footer cannot change
     /// height when the first load lands and the page above it cannot jump (H4 §2).

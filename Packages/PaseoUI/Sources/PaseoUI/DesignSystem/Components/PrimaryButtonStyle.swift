@@ -24,7 +24,9 @@ struct PrimaryButtonStyle: ButtonStyle {
             }
         }
         .background(isDestructive ? Palette.failureInk : Palette.ink, in: .capsule)
-        .opacity(isEnabled ? 1 : 0.4)
+        // A working action keeps full strength even when its call site also disables it, so the
+        // spinner is never dimmed at the connect/save moment.
+        .opacity(isEnabled || isWorking ? 1 : 0.4)
         .opacity(configuration.isPressed ? 0.85 : 1)
         .animation(Motion.feedback.resolved(reduceMotion: reduceMotion), value: configuration.isPressed)
         .allowsHitTesting(!isWorking)

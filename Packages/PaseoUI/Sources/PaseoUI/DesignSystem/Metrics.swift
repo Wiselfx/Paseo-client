@@ -10,6 +10,12 @@ enum Metrics {
     static let cardPressScale: CGFloat = 0.98
     /// The text and icon control press (`PaseoPressStyle`): the label dims to 60 % while held.
     static let pressedOpacity: Double = 0.6
+    /// The compact icon-button press depth: deeper than a card's 0.98 so a small glyph still
+    /// reads as held.
+    static let pressedScale: CGFloat = 0.92
+    /// The leading well on a link/media row: a 44 pt square that reserves the icon or thumbnail
+    /// from the first frame.
+    static let mediaWellSize: CGFloat = 44
     /// The row card's floor (G1 §1.1): 56 pt including the card's own padding.
     static let rowCardMinHeight: CGFloat = 56
     /// The animated-badge capsule insets (G3 §4.6: the GIF bugle on a photo).
@@ -40,6 +46,8 @@ enum Metrics {
     static let galleryTileSpacing: CGFloat = 2
     /// The mermaid render timeout (G4 §4.1): WebKit answers in ms; 20 s is failure.
     static let mermaidRenderTimeout: Double = 20
+    /// The map snapshot timeout: MapKit answers in ms; 20 s is failure.
+    static let mapSnapshotTimeout: Double = 20
     /// The inline code icon buttons (G5 C8 Preview): 28 pt glyph in a 44 pt hit area.
     static let codeIconSize: CGFloat = 28
     /// The per-turn chart boxes (G13 C16): fixed from the first frame whether or not
