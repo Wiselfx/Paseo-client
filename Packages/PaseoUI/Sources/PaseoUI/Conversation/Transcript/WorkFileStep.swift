@@ -120,7 +120,6 @@ struct WorkFileStep: View {
                 }
             }
         }
-        .paseoFeedback(.selection, trigger: detailSheet != nil, condition: { _, open in open })
         .sheet(item: $detailSheet, content: ToolCallSheet.init)
     }
 

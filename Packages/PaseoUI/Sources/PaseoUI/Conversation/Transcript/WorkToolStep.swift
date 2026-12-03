@@ -80,7 +80,6 @@ struct WorkToolStep: View {
                 }
             }
         }
-        .paseoFeedback(.selection, trigger: detailSheet != nil, condition: { _, open in open })
         .onChange(of: opensLive, initial: true) { _, live in
             if live { openedLive = true }
         }

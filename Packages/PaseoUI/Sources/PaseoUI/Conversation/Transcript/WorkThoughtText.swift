@@ -9,16 +9,16 @@ import UIKit
 /// arrive in bold), selectable.
 struct WorkThoughtText: View {
     let text: String
-    /// The run is still thinking: only the growing last paragraph is shown, unstyled, so a
-    /// streamed token never parses Markdown. The full text parses once, when the run settles.
+    /// The run is still thinking: the growing last paragraph stays literal so a streamed
+    /// token never parses Markdown; complete paragraphs parse once and stay mounted.
     var streaming = false
 
     var body: some View {
         let paragraphs = Self.paragraphs(text)
-        let shown = streaming ? Array(paragraphs.suffix(1)) : paragraphs
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(shown.enumerated(), id: \.offset) { _, paragraph in
-                Text(Self.styled(paragraph, streaming: streaming))
+            ForEach(paragraphs.enumerated(), id: \.offset) { index, paragraph in
+                // Complete paragraphs parse once through the cache; only the growing last one is literal.
+                Text(Self.styled(paragraph, streaming: streaming && index == paragraphs.count - 1))
                     .font(.paseo(.processTitle))
                     .lineSpacing(5)
                     .foregroundStyle(Palette.secondaryInk)

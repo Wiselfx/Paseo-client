@@ -82,6 +82,7 @@ struct WorkToolsSection: View {
                         .font(.paseo(.caption, weight: .medium))
                         .foregroundStyle(Palette.failureInk)
                         .lineLimit(1)
+                        .layoutPriority(1)
                 }
             }
         }

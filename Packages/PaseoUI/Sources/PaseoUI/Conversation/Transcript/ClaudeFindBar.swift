@@ -60,9 +60,9 @@ struct ClaudeFindBar: View {
                     Text(error)
                         .font(.paseo(.caption))
                         .foregroundStyle(Palette.failureInk)
-                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: 180, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Search failed: \(error)")
                 .layoutPriority(1)
