@@ -115,7 +115,9 @@ struct MediaViewerView: View {
         if let richActions {
             richActions.saveImage(currentImage)
         } else {
-            UIImageWriteToSavedPhotosAlbum(currentImage, nil, nil, nil)
+            // No host verbs (the Files-panel preview): still go through PHPhotoLibrary so a
+            // denied permission or a failed write reports through haptics instead of silence.
+            RichActions.writeToPhotos(currentImage)
         }
     }
 

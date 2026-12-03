@@ -22,7 +22,7 @@ struct MediaViewerTopBar: View {
                     .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                     .contentShape(.circle)
             }
-            .glassEffect(in: .circle)
+            .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityIdentifier("media.viewer.close")
             Spacer(minLength: Space.sm)
             if count > 1, fileName != nil {

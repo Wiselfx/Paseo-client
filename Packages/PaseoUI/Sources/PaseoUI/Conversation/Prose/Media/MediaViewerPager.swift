@@ -47,7 +47,14 @@ struct MediaViewerPager: UIViewControllerRepresentable {
             coordinator?.parent.currentImage = image
         }
         pager.onLiveText = { [weak coordinator = context.coordinator] available in
-            coordinator?.parent.liveTextAvailable = available
+            guard let coordinator else { return }
+            // The button changes the capsule's width: resize with the disclosure token so
+            // the neighbouring buttons slide instead of jumping (instant under Reduce Motion).
+            withAnimation(
+                Motion.disclosure.resolved(reduceMotion: coordinator.parent.reduceMotion)
+            ) {
+                coordinator.parent.liveTextAvailable = available
+            }
         }
         pager.onClose = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onClose()
