@@ -146,10 +146,11 @@ import Testing
         #expect(splitter.split("Fresh.\n\nTexu.\n").head == ["Fresh.\n\n"])
         #expect(splitter.split("[a]: /b\n\nOther.\n").head.isEmpty)
         #expect(splitter.split("Fresh.\n\nText.\n").head == ["Fresh.\n\n"])
-        // An appended grapheme must cross the UTF-8-offset boundary intact.
-        let emoji = "Fresh.\n\nText.\n😀 tail\n"
+        // An appended grapheme must cross the UTF-8-offset boundary intact. The blank line
+        // keeps the emoji its own block, so the split has a committed head and an open tail.
+        let emoji = "Fresh.\n\nText.\n\n😀 tail\n"
         let split = splitter.split(emoji)
-        #expect(split.head == ["Fresh.\n\nText.\n"])
+        #expect(split.head == ["Fresh.\n\nText.\n\n"])
         #expect(split.tail == "😀 tail\n")
     }
 
