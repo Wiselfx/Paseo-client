@@ -23,6 +23,7 @@ struct RichGalleryCard: View {
     @Environment(\.richProseWidth) private var proseWidth
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var zoom
     @State private var thumbnails: [String: UIImage] = [:]
     @State private var selection = 0
@@ -300,7 +301,10 @@ struct RichGalleryCard: View {
             if case .final(let outcome) = event {
                 switch outcome {
                 case .image(let payload):
-                    thumbnails[id] = payload.image
+                    // Pixels arriving over the reserved tile: opacity only, never geometry.
+                    withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+                        thumbnails[id] = payload.image
+                    }
                 case .svg(let source, _):
                     await renderSVG(source, id: id)
                 case .failure:
@@ -324,7 +328,9 @@ struct RichGalleryCard: View {
             return
         }
         guard !Task.isCancelled else { return }
-        thumbnails[id] = rendered
+        withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
+            thumbnails[id] = rendered
+        }
     }
 
     private func cacheIdentity(for image: RichImage) -> String? {

@@ -1,49 +1,47 @@
 #if canImport(UIKit)
+import PaseoStore
 import SwiftUI
 
 /// The line under a full-size YouTube card: the oEmbed title when known, the channel (or the
-/// domain fallback), and a Close button while the video plays. The card fetches the title and
-/// hands in whatever it has.
+/// domain fallback), in a reserved block. The strip is never empty and never changes height on
+/// play: the block reserves one title line plus the caption line from the first frame, and only
+/// a second title line adds height. The card fetches the title and hands in whatever it has.
 struct YouTubeTitleStrip: View {
     let title: String?
     let channel: String?
     let id: String
-    let isPlaying: Bool
-    let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.xs / 2) {
             if let title {
                 Text(title)
                     .font(.paseo(.callout))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)
+                    .frame(minHeight: RichMetrics.youTubeTitleLineMinHeight, alignment: .leading)
             }
-            HStack(spacing: 6) {
-                // The channel when known, nothing while the title loads or when offline:
-                // a bare "youtube.com · <id>" says nothing a reader can use.
-                if let channel {
-                    Image(systemName: "play")
-                        .font(.glyph(.small, weight: .medium))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .accessibilityHidden(true)
-                    Text(channel)
-                        .font(.paseo(.caption))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .lineLimit(1)
-                }
+            // The channel when known, the domain while oEmbed loads or when it fails: the strip
+            // is never a bare spacer, so it never grows in from nothing.
+            HStack(spacing: Space.sm) {
+                Image(systemName: "play")
+                    .font(.glyph(.small, weight: .medium))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .accessibilityHidden(true)
+                Text(caption)
+                    .font(.paseo(.caption))
+                    .foregroundStyle(Palette.secondaryInk)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
-                if isPlaying {
-                    Button("Close", action: onClose)
-                        .font(.paseo(.caption, weight: .medium))
-                        .foregroundStyle(Palette.secondaryInk)
-                        .buttonStyle(.plain)
-                        .frame(minWidth: Metrics.hitSize, minHeight: Metrics.hitSize)
-                        .contentShape(.rect)
-                }
             }
         }
+        .frame(minHeight: RichMetrics.youTubeTextBlockMinHeight, alignment: .leading)
         .padding(.horizontal, Space.xs)
+    }
+
+    /// The channel, or the domain of the watch URL until the title lands.
+    private var caption: String {
+        if let channel, !channel.isEmpty { return channel }
+        return RichContentDetector.domain(for: RichContentDetector.youTubeWatchURL(id: id))
     }
 }
 #endif

@@ -120,8 +120,9 @@ struct SandboxedHTMLView: UIViewRepresentable {
         private var finishedFirstLoad = false
         /// One height per document. Later growth must not re-flow a transcript row.
         private var publishedHeight = false
-        /// Debounces the height reporter: scripts lay out in bursts, and one animated height
-        /// change when they settle beats a jump per burst.
+        /// Debounces the height reporter: scripts lay out in bursts, and one instant reflow
+        /// when they settle beats a jump per burst. The transcript only glides rows on a tap,
+        /// so the reflow is not animated.
         private var pendingReport: Task<Void, Never>?
 
         init(onHeightChange: @escaping (CGFloat) -> Void, floor: CGFloat, ceiling: CGFloat) {

@@ -16,7 +16,7 @@ struct RichOpenButton: View {
                 .frame(maxWidth: .infinity, minHeight: Metrics.hitSize)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .accessibilityLabel(accessibilityText)
     }
 }

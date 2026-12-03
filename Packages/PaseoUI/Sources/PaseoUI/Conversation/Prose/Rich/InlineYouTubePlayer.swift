@@ -15,8 +15,12 @@ import WebKit
 /// the embed could not autoplay after the card's tap and would need a second tap inside it.
 struct InlineYouTubePlayer: UIViewRepresentable {
     let referenceID: String
+    /// Fires after the embed's document finishes and its first frame has had a run loop to
+    /// paint. The card keeps its still over the player until then, so the tap never shows a
+    /// black box while WebKit starts.
+    var onReady: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onReady: onReady) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -70,6 +74,23 @@ struct InlineYouTubePlayer: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var loadedOrigin: URL?
+        private let onReady: () -> Void
+        private var reportedReady = false
+
+        init(onReady: @escaping () -> Void) {
+            self.onReady = onReady
+        }
+
+        /// The embed's own document finished. Hand the frame to the card one run loop later,
+        /// so the still fades out only after the player has had a chance to draw its first frame.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !reportedReady else { return }
+            reportedReady = true
+            Task { @MainActor in
+                await Task.yield()
+                onReady()
+            }
+        }
 
         /// A link the embed opens in a new window ("Watch on YouTube"): without a UI delegate
         /// WebKit drops it and the tap does nothing, so web links go to the system browser.

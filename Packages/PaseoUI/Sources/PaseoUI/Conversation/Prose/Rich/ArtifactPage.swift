@@ -46,6 +46,9 @@ struct ArtifactPage: View {
     /// The compiled offline rules for chat documents; file previews skip them and keep
     /// the Files panel's CDN access.
     @State private var contentRules: WKContentRuleList?
+    /// The rule-list compile finished, successfully or not: a failure must say so instead of
+    /// spinning forever.
+    @State private var rulesSettled = false
 
     private var dark: Bool { colorScheme == .dark }
 
@@ -64,29 +67,21 @@ struct ArtifactPage: View {
                 onCopy: copySource,
                 onReload: reload,
                 onShare: share)
-            if showSource {
-                sourceView
-            } else if let html = liveHTML, holdsSlot, contentRulesReady {
-                SandboxedHTMLView(
-                    html: html, heightFloor: 0, heightCeiling: .greatestFiniteMagnitude,
-                    onHeightChange: { _ in }, fillsFrame: true,
-                    allowsScripts: allowsScripts,
-                    onExternalNavigation: previewFiles == nil ? nil : { sheet = .safari($0) },
-                    previewFiles: previewFiles,
-                    contentRuleList: contentRules,
-                    awaitContentRules: previewFiles == nil)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let fallback = document.shareImage {
-                Image(uiImage: fallback)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel(title)
-            } else {
-                ProgressView().controlSize(.small).tint(Palette.secondaryInk)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The stage stays mounted while the source shows (it is hidden, not removed): a
+            // rebuilt SandboxedHTMLView would reload the page into a blank box on the way back.
+            ZStack {
+                stage
+                    .opacity(showSource ? 0 : 1)
+                    .allowsHitTesting(!showSource)
+                    .accessibilityHidden(showSource)
+                if showSource {
+                    sourceView
+                        .background(Palette.background)
+                        .transition(.opacity)
+                }
             }
         }
+        .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: showSource)
         .background(Palette.background)
         .paseoFeedback(.light, trigger: copyTaps)
         .toolbarVisibility(.hidden, for: .navigationBar)
@@ -97,8 +92,9 @@ struct ArtifactPage: View {
             if previewFiles == nil {
                 contentRules = await OfflineContentRules.list()
             }
+            rulesSettled = true
         }
-        .task(id: "\(dark)|\(reloadToken)") { rebuildDocument() }
+        .task(id: "\(document.id)|\(dark)|\(reloadToken)") { rebuildDocument() }
         .onAppear { claimSlot() }
         .onDisappear { releaseSlot() }
         .sheet(item: $sheet) { sheet in
@@ -162,15 +158,66 @@ struct ArtifactPage: View {
         }
     }
 
-    private var sourceView: some View {
+    @ViewBuilder private var sourceView: some View {
+        let capped = RichSourcePanel.capped(document.sourceText)
         ScrollView {
-            Text(document.sourceText)
-                .font(.paseo(.codeSmall))
-                .foregroundStyle(Palette.ink)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Space.md)
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Text(capped.text)
+                    .font(.paseo(.codeSmall))
+                    .foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let note = capped.note {
+                    Text(note)
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.secondaryInk)
+                }
+            }
+            .padding(Space.md)
         }
+    }
+
+    @ViewBuilder private var stage: some View {
+        if let html = liveHTML, holdsSlot, contentRulesReady {
+            SandboxedHTMLView(
+                html: html, heightFloor: 0, heightCeiling: .greatestFiniteMagnitude,
+                onHeightChange: { _ in }, fillsFrame: true,
+                allowsScripts: allowsScripts,
+                onExternalNavigation: previewFiles == nil ? nil : { sheet = .safari($0) },
+                previewFiles: previewFiles,
+                contentRuleList: contentRules,
+                awaitContentRules: previewFiles == nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let fallback = document.shareImage {
+            Image(uiImage: fallback)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(title)
+        } else if rulesSettled, previewFiles == nil, contentRules == nil {
+            // The rule list could not compile: a chat document must never load unprotected,
+            // so say why instead of leaving the spinner up forever.
+            failureStage
+        } else {
+            ProgressView().controlSize(.small).tint(Palette.secondaryInk)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var failureStage: some View {
+        VStack(spacing: Space.sm) {
+            Text("Couldn't open this page")
+                .font(.paseo(.callout, weight: .medium))
+                .foregroundStyle(Palette.ink)
+            Text("The offline content rules could not be loaded, and a chat page never loads without them.")
+                .font(.paseo(.caption))
+                .foregroundStyle(Palette.secondaryInk)
+                .multilineTextAlignment(.center)
+            Button("Close", action: onClose)
+                .buttonStyle(.paseoSecondary)
+        }
+        .padding(Space.lg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The exported `.html`: the live document in the current scheme, written off main.

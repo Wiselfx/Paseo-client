@@ -18,12 +18,12 @@ struct GitHubLinkRow: View {
     var body: some View {
         Button(action: onOpen) {
             if let state {
-                PaseoRowCard(
+                GitHubRowCard(
                     glyph: glyph, title: title,
                     meta: "\(slug) · \(stateLabel(state))",
                     accessory: StatePill(stateLabel(state), tone: stateTone(state)))
             } else {
-                PaseoRowCard(glyph: glyph, title: title, meta: "github.com")
+                GitHubRowCard(glyph: glyph, title: title, meta: "github.com", accessory: EmptyView())
             }
         }
         .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
@@ -45,7 +45,7 @@ struct GitHubLinkRow: View {
         case "closed": "Closed"
         case "merged": "Merged"
         case "draft": "Draft"
-        default: state
+        default: "Status unknown"
         }
     }
 

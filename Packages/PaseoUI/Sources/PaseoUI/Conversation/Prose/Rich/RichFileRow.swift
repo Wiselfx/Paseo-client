@@ -12,20 +12,25 @@ struct RichFileRow: View {
     let thumbnail: UIImage?
     let downloading: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: Space.sm) {
             if let thumbnail {
                 Image(uiImage: thumbnail)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 44, height: 44)
+                    .frame(width: RichMetrics.mediaWellSize, height: RichMetrics.mediaWellSize)
                     .clipShape(.rect(cornerRadius: Radius.sm, style: .continuous))
+                    .transition(.opacity)
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: glyph)
                     .font(.glyph(.regular, weight: .medium))
                     .foregroundStyle(Palette.secondaryInk)
-                    .frame(width: Metrics.hitSize - Space.md, alignment: .center)
+                    .frame(
+                        width: RichMetrics.mediaWellSize, height: RichMetrics.mediaWellSize,
+                        alignment: .center)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -56,8 +61,10 @@ struct RichFileRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: Metrics.rowCardMinHeight - Space.md * 2)
+        .frame(minHeight: RichMetrics.mediaWellSize)
         .contentShape(.rect)
+        // The box is fixed in every state; only the thumbnail's pixels fade in.
+        .animation(Motion.fade.resolved(reduceMotion: reduceMotion), value: thumbnail != nil)
     }
 }
 #endif

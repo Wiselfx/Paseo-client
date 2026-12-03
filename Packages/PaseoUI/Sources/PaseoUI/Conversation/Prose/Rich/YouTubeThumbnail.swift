@@ -11,6 +11,8 @@ struct YouTubeThumbnail: View {
     let accessibilityText: String
     let onPlay: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: onPlay) {
             ZStack {
@@ -44,7 +46,7 @@ struct YouTubeThumbnail: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(accessibilityText)
     }
 }

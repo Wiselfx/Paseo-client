@@ -145,6 +145,9 @@ struct RichFileCard: View {
             copyText: path,
             filePath: path)
         .paseoFeedback(.light, trigger: downloadTap)
+        // A user-initiated download that failed (or was refused as too large) says so once,
+        // on the transition into failure; background failures never buzz.
+        .paseoFeedback(.failure, trigger: loadFailed || overLimit) { _, failed in failed }
         .task(id: path) { await loadMetadata() }
         .fullScreenCover(isPresented: $showQuickLook) {
             if let downloadedURL {
@@ -166,7 +169,6 @@ struct RichFileCard: View {
     @MainActor
     private func loadMetadata() async {
         guard fileSize == nil, !listedDirectories else { return }
-        listedDirectories = true
         // Coalesced with every other card in this directory (one listing, 30 s TTL);
         // the size publishes from the same fetch the first pass already drew.
         guard let workspaceID = richActions?.daemonWorkspaceID,
@@ -175,6 +177,9 @@ struct RichFileCard: View {
                 workspaceID: workspaceID, dir: rawParentDirectory, fetch: list)
         else { return }
         guard !Task.isCancelled else { return }
+        // Only a successful listing stops the retry: a failed or cancelled one re-runs on the
+        // next appearance, so a missing size is not permanent.
+        listedDirectories = true
         if let entry = fetched.first(where: { entry in
             (entry.path as NSString).lastPathComponent == fileName
         }) {

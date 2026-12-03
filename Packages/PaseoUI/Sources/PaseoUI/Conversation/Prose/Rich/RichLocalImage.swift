@@ -87,15 +87,20 @@ struct RichLocalImage: View {
         Group {
             if let displayImage {
                 Button(action: openViewer) {
-                    Image(uiImage: displayImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
+                    // The reserved box decides the row; the picture is fitted inside it, so the
+                    // true ratio (learned after the first fetch) never reflows the row.
+                    Rectangle().fill(Palette.codeSurface)
+                        .aspectRatio(reservedAspect, contentMode: .fit)
                         .mediaSlot(width: slotWidth, heightCap: heightCap)
-                        .background(Palette.codeSurface)
+                        .overlay {
+                            Image(uiImage: displayImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                        }
                         .clipShape(.rect(cornerRadius: Radius.md))
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
                 .matchedTransitionSource(id: viewerSourceID, in: zoom)
                 .accessibilityLabel(alt.isEmpty ? fileName : alt)
                 .accessibilityHint("Opens the image full screen")
@@ -108,7 +113,7 @@ struct RichLocalImage: View {
                     // watched the placeholder, so the box stays and only the inside is honest.
                     // Retry refetches.
                     MediaFailureBox(aspect: reservedAspect, width: slotWidth, heightCap: heightCap) {
-                        MediaFailureContent(detail: path, onRetry: retry)
+                        MediaFailureContent(detail: path, onRetry: retry, detailIsPath: true)
                     }
                 } else {
                     RichPathChip(path: path, glyph: "photo")
@@ -166,14 +171,27 @@ struct RichLocalImage: View {
 
     @MainActor
     private func load() async {
+        // Freeze the reservation on the first run: the cached ratio when the session knows the
+        // file, else the 4:3 guess. Learning the true ratio later only updates the cache.
+        if aspectRatio == nil {
+            aspectRatio =
+                ref.flatMap { MediaMetadataCache.aspectRatio(for: MediaPipeline.liveKey(ref: $0)) }
+                ?? 4.0 / 3.0
+        }
         guard let ref else {
-            // No workspace id yet: a restored chat draws before the agent snapshot (V1.1).
-            // `loadKey` carries the id, so this task re-runs when it lands. If it never does
-            // (no conversation), answer honestly after the wait instead of spinning forever.
-            try? await Task.sleep(for: .seconds(8))
+            // Outside a conversation there is no workspace to read from: show the path chip at
+            // once instead of a spinner. Inside one, the id may still be on its way (a restored
+            // chat draws before the agent snapshot); `loadKey` re-runs when it lands, and after
+            // a short wait the card answers honestly rather than spinning forever.
+            if richActions == nil {
+                if failure == nil { failure = .other }
+                keepsFailureBox = false
+                return
+            }
+            try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled, image == nil, failure == nil {
                 failure = .other
-                keepsFailureBox = true
+                keepsFailureBox = false
             }
             return
         }
@@ -183,7 +201,6 @@ struct RichLocalImage: View {
         if policy == .cacheOnly {
             if image == nil, let cached = MediaPipeline.cached(for: MediaPipeline.liveKey(ref: ref)) {
                 image = cached.image
-                aspectRatio = cached.aspectRatio
                 failure = nil
             }
             if image == nil, failure == nil {
@@ -204,8 +221,10 @@ struct RichLocalImage: View {
             guard !Task.isCancelled else { return }
             switch event {
             case .size(let size):
-                if aspectRatio == nil, size.height > 0 {
-                    aspectRatio = size.width / size.height
+                if size.height > 0 {
+                    MediaMetadataCache.remember(
+                        size.width / size.height,
+                        for: MediaPipeline.liveKey(ref: ref))
                 }
             case .progress(let fraction):
                 downloadProgress = fraction
@@ -213,8 +232,11 @@ struct RichLocalImage: View {
                 downloadProgress = nil
                 switch outcome {
                 case .image(let payload):
-                    // The box takes its final ratio at once; only the picture fades in over it.
-                    aspectRatio = payload.aspectRatio
+                    // The reserved box keeps its shape; the cache learns the true ratio for
+                    // the next visit, and only the picture fades in over the box.
+                    MediaMetadataCache.remember(
+                        payload.aspectRatio,
+                        for: MediaPipeline.liveKey(ref: ref))
                     withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
                         image = payload.image
                         failure = nil
@@ -232,7 +254,6 @@ struct RichLocalImage: View {
     @MainActor
     private func renderDaemonSVG(_ source: String, knownAspect: CGFloat?, ref: DaemonFileRef) async {
         if let knownAspect {
-            aspectRatio = knownAspect
             MediaMetadataCache.remember(knownAspect, for: MediaPipeline.liveKey(ref: ref))
         }
         guard
@@ -245,7 +266,10 @@ struct RichLocalImage: View {
         }
         guard !Task.isCancelled else { return }
         let size = rendered.size
-        if size.height > 0 { aspectRatio = size.width / size.height }
+        if size.height > 0 {
+            MediaMetadataCache.remember(
+                size.width / size.height, for: MediaPipeline.liveKey(ref: ref))
+        }
         withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
             image = rendered
             failure = nil

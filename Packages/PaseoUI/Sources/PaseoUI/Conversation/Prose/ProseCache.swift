@@ -54,6 +54,9 @@ final class ProseCache<Key: Hashable, Value>: @unchecked Sendable {
             node.value = value
             node.cost = newCost
             moveToFront(node)
+            // A raised cost can push the cache over budget; evict now rather than waiting for
+            // the next new key.
+            evict()
             return
         }
         let node = Node(key: key, value: value, cost: newCost)

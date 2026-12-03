@@ -22,8 +22,8 @@ enum TerminalChrome {
     /// `bandEdge` inset it stops short of the island's leading edge on the narrowest island
     /// phone (393 pt wide, island from about x = 133).
     static let switcherMaxWidth: CGFloat = 112
-    /// A chip while it is pressed.
-    static let pressedOpacity = 0.7
+    /// A chip while it is pressed: the app's one text/icon press depth.
+    static let pressedOpacity = Metrics.pressedOpacity
     /// The key bar: 44 pt keys with a hairline of breathing room above and below.
     static let keyBarInset = Space.xs / 2
     static let keyBarHeight = hit + Space.xs

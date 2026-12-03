@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-import OSLog
 import PaseoStore
 import SwiftUI
 import UIKit

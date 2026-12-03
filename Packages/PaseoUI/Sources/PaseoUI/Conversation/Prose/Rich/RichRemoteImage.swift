@@ -15,8 +15,9 @@ import WebKit
 ///
 /// - the loader keeps the decoded image and its shape, so scrolling back draws it on the first
 ///   frame — no placeholder, no re-download, no layout shift;
-/// - the box is reserved from the known aspect ratio before the bytes land, and a change of
-///   ratio happens at once: only the picture fades in (`Motion.fade`) when it arrives;
+/// - the box is reserved from the cached aspect ratio before the bytes land (4:3 until a
+///   revisit knows better); an uncached picture draws aspect-fit inside that fixed box and
+///   only the pixels fade in (`Motion.fade`), so the row never changes height;
 /// - a row that scrolls away mid-load does not end in a broken card: the fetch finishes into
 ///   the cache and the card is instant when it returns;
 /// - failure says what happened and offers Retry and Open link, instead of a bare URL string.
@@ -26,6 +27,9 @@ struct RichRemoteImage: View {
     /// The parsed link, once. `MediaPipeline.target(for:)` trims and parses (with a
     /// percent-encoding fallback), and a `data:` URL can be megabytes: body must not repeat it.
     private let target: URL?
+    /// A compact identity for this card. A `data:` URL can be megabytes, and the key, the zoom
+    /// source and the viewer id used to interpolate the whole string on every body pass.
+    private let identity: String
 
     @State private var image: UIImage?
     /// Known before the pixels: from the cache, or from the image once it lands.
@@ -58,6 +62,7 @@ struct RichRemoteImage: View {
         self.alt = alt
         let target = MediaPipeline.target(for: urlString)
         self.target = target
+        self.identity = RichDigest.hexadecimal(urlString)
         // First frame: whatever the session already knows about this URL. A cache read is
         // O(1), so the row has no "empty" frame to flash when it scrolls back.
         let seed = Self.seed(for: urlString, target: target)
@@ -128,7 +133,7 @@ struct RichRemoteImage: View {
     /// Nothing here runs per scroll frame.
     private var loadKey: String {
         let bucket = MediaSizing.pixelWidth(points: width, scale: displayScale)
-        return "\(urlString)|\(bucket)|\(retryToken)|\(policy == .cacheOnly)"
+        return "\(identity)|\(bucket)|\(retryToken)|\(policy == .cacheOnly)"
     }
 
     var body: some View {
@@ -150,11 +155,16 @@ struct RichRemoteImage: View {
     @ViewBuilder private var stage: some View {
         if let image {
             Button(action: openViewer) {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                // The reserved box decides the row; the picture is fitted inside it, so an
+                // uncached image's true ratio (known only after the probe) never reflows it.
+                Rectangle().fill(Palette.codeSurface)
+                    .aspectRatio(reservedAspect, contentMode: .fit)
                     .mediaSlot(width: slotWidth, heightCap: heightCap)
-                    .background(Palette.codeSurface)
+                    .overlay {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                    }
                     .clipShape(.rect(cornerRadius: Radius.md))
                     .overlay(alignment: .bottomTrailing) {
                         if showsAnimationBadge {
@@ -170,7 +180,7 @@ struct RichRemoteImage: View {
                     }
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
             .matchedTransitionSource(id: viewerSourceID, in: zoom)
             .accessibilityLabel(alt.isEmpty ? "Image" : alt)
             .accessibilityHint("Opens the image full screen")
@@ -213,12 +223,12 @@ struct RichRemoteImage: View {
     }
 
     /// The zoom-transition source, stable per card: the thumbnail the viewer returns to.
-    private var viewerSourceID: String { "image:\(urlString)" }
+    private var viewerSourceID: String { "image:\(identity)" }
 
     /// One viewer page: the pixels on screen now, the full fetch behind them (G3 §4.6).
     private var viewerItem: MediaViewerItem {
         MediaViewerItem(
-            id: urlString,
+            id: identity,
             thumbnail: image,
             fullSource: target.map(MediaSource.remote),
             fileName: fileName,
@@ -270,7 +280,6 @@ struct RichRemoteImage: View {
                 let cached = MediaPipeline.cached(for: MediaPipeline.cacheIdentity(for: urlString))
             {
                 image = cached.image
-                aspectRatio = cached.aspectRatio
                 failure = nil
             }
             if image == nil, failure == nil { failure = .offline }
@@ -295,9 +304,11 @@ struct RichRemoteImage: View {
             guard !Task.isCancelled else { return }
             switch event {
             case .size(let size):
-                // The probe's true ratio wins only while nothing is known: one settle, once.
-                if aspectRatio == nil, size.height > 0 {
-                    aspectRatio = size.width / size.height
+                // Record the true ratio for the next visit; this row keeps its reserved box.
+                if size.height > 0 {
+                    MediaMetadataCache.remember(
+                        size.width / size.height,
+                        for: MediaPipeline.cacheIdentity(for: urlString))
                 }
             case .progress(let fraction):
                 downloadProgress = fraction
@@ -305,8 +316,11 @@ struct RichRemoteImage: View {
                 downloadProgress = nil
                 switch outcome {
                 case .image(let payload):
-                    // The box takes its final ratio at once; only the picture fades in over it.
-                    aspectRatio = payload.aspectRatio
+                    // The reserved box keeps its shape; the cache learns the true ratio for
+                    // the next visit, and only the picture fades in over the box.
+                    MediaMetadataCache.remember(
+                        payload.aspectRatio,
+                        for: MediaPipeline.cacheIdentity(for: urlString))
                     withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
                         image = payload.image
                         failure = nil
@@ -337,7 +351,6 @@ struct RichRemoteImage: View {
     private func renderSVG(_ source: String, knownAspect: CGFloat?) async {
         let identity = MediaPipeline.cacheIdentity(for: urlString)
         if let knownAspect {
-            aspectRatio = knownAspect
             MediaMetadataCache.remember(knownAspect, for: identity)
         }
         guard
@@ -351,7 +364,6 @@ struct RichRemoteImage: View {
         guard !Task.isCancelled else { return }
         let size = rendered.size
         let ratio = size.height > 0 ? size.width / size.height : 1
-        aspectRatio = ratio
         MediaMetadataCache.remember(ratio, for: identity)
         withAnimation(Motion.fade.resolved(reduceMotion: reduceMotion)) {
             image = rendered
