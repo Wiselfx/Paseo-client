@@ -8,6 +8,11 @@ struct CadencePresetGrid: View {
     @Binding var cron: String
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Ticks only on a tap, so typing an exact preset expression into the cron field does not
+    /// fire feedback away from the finger that caused it.
+    @State private var pickCount = 0
 
     private var columns: [GridItem] {
         dynamicTypeSize.isAccessibilitySize
@@ -22,6 +27,7 @@ struct CadencePresetGrid: View {
                 Button {
                     usePreset = index
                     cron = preset.expression
+                    pickCount += 1
                 } label: {
                     Text(preset.label)
                         .font(.paseo(.caption, weight: .medium))
@@ -34,11 +40,11 @@ struct CadencePresetGrid: View {
                             selected ? Palette.ink : Palette.chip,
                             in: .rect(cornerRadius: Radius.md))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .paseoFeedback(.selection, trigger: usePreset) { _, new in new != nil }
+        .paseoFeedback(.selection, trigger: pickCount)
     }
 }
 #endif

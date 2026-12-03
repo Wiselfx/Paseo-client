@@ -12,6 +12,7 @@ import Foundation
 /// expression is shown in the detail page, never in the list):
 /// - `*/N * * * *` → "Every N minutes"
 /// - `M * * * *` → "Hourly at :MM"
+/// - `M */N * * *` → "Every N hours" (or "Every N hours at :MM")
 /// - `M H * * *` → "Daily at 9:30 AM"
 /// - `M H * * 1-5` → "Weekdays at 9:30 AM"
 /// - `M H * * D` → "Every Monday at 9:30 AM"
@@ -34,6 +35,14 @@ public enum CronDescription {
         case .hourly(let minute):
             let shifted = shiftedMinute(minute, scheduleZone: scheduleZone, deviceTimeZone: deviceTimeZone, now: now)
             return "Hourly at :\(twoDigits(shifted))"
+        case .everyHours(let minute, let step):
+            if step == 1 {
+                let shifted = shiftedMinute(minute, scheduleZone: scheduleZone, deviceTimeZone: deviceTimeZone, now: now)
+                return "Hourly at :\(twoDigits(shifted))"
+            }
+            if minute == 0 { return "Every \(step) hours" }
+            let shifted = shiftedMinute(minute, scheduleZone: scheduleZone, deviceTimeZone: deviceTimeZone, now: now)
+            return "Every \(step) hours at :\(twoDigits(shifted))"
         case .daily(let minute, let hour):
             let instant = nextDaily(minute: minute, hour: hour, scheduleZone: scheduleZone, now: now)
             return "Daily at \(clockTime(at: instant, deviceTimeZone: deviceTimeZone))"
@@ -64,11 +73,116 @@ public enum CronDescription {
         describe(expression: expression, scheduleTimeZone: scheduleTimeZone, now: now, deviceTimeZone: deviceTimeZone) == custom
     }
 
+    // MARK: Validity
+
+    /// True when all five cron fields parse under the editor's grammar, so the schedule form can
+    /// reject a cadence it cannot store. The grammar accepts steps, ranges, lists, `?` for `*`, and
+    /// month and weekday names, matching what the field accepts.
+    public static func isValid(expression: String) -> Bool {
+        validityParse(expression) != nil
+    }
+
+    private enum ValidityField: Equatable {
+        case any
+        case step(Int)
+        case set(Set<Int>)
+    }
+
+    private static let validityMonthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let validityDayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+    private static func validityParse(
+        _ expression: String
+    ) -> (ValidityField, ValidityField, ValidityField, ValidityField, ValidityField)? {
+        let cleaned = expression.replacing("?", with: "*")
+        let fields = cleaned.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard fields.count == 5 else { return nil }
+        guard
+            let minute = validityField(fields[0], min: 0, max: 59, names: nil),
+            let hour = validityField(fields[1], min: 0, max: 23, names: nil),
+            let dayOfMonth = validityField(fields[2], min: 1, max: 31, names: nil),
+            let month = validityField(fields[3], min: 1, max: 12, names: validityMonthNames),
+            let dayOfWeek = validityField(fields[4], min: 0, max: 7, names: validityDayNames),
+            let normalizedWeekday = validityNormalizeWeekday(dayOfWeek)
+        else { return nil }
+        return (minute, hour, dayOfMonth, month, normalizedWeekday)
+    }
+
+    /// 0 and 7 are both Sunday; collapse 7 to 0. A set covering every day is all week.
+    private static func validityNormalizeWeekday(_ field: ValidityField) -> ValidityField? {
+        switch field {
+        case .any: return .any
+        case .step(let step): return .step(step)
+        case .set(var values):
+            if values.contains(7) {
+                var shifted = values.subtracting([7])
+                shifted.insert(0)
+                values = shifted
+            }
+            if values == Set(0...6) { return .any }
+            return .set(values)
+        }
+    }
+
+    private static func validityField(
+        _ raw: String, min: Int, max: Int, names: [String]?
+    ) -> ValidityField? {
+        if raw == "*" { return .any }
+
+        let terms = raw.split(separator: ",", omittingEmptySubsequences: true).map(String.init)
+        guard !terms.isEmpty else { return nil }
+
+        var values = Set<Int>()
+        var step: Int?
+        for term in terms {
+            if term == "*" {
+                values = Set(min...max)
+                continue
+            }
+            if term.hasPrefix("*/") {
+                let rest = String(term.dropFirst(2))
+                guard let n = Int(rest), n >= 1 else { return nil }
+                if n == 1 { return .any }
+                if step != nil { return nil }  // At most one step term per field.
+                step = n
+                continue
+            }
+            if let dash = term.firstIndex(of: "-") {
+                let lower = validityResolve(String(term[..<dash]), names: names)
+                let upper = validityResolve(String(term[term.index(after: dash)...]), names: names)
+                guard let lower, let upper, lower >= min, upper <= max, lower <= upper else {
+                    return nil
+                }
+                values.formUnion(lower...upper)
+                continue
+            }
+            guard let value = validityResolve(term, names: names), value >= min, value <= max
+            else { return nil }
+            values.insert(value)
+        }
+
+        if let step {
+            guard values.isEmpty else { return nil }  // "*/2,4" is beyond the grammar.
+            return .step(step)
+        }
+        if values == Set(min...max) { return .any }
+        return .set(values)
+    }
+
+    private static func validityResolve(_ token: String, names: [String]?) -> Int? {
+        if let number = Int(token) { return number }
+        guard let names else { return nil }
+        let lower = token.lowercased()
+        guard let index = names.firstIndex(of: lower) else { return nil }
+        return names == validityDayNames ? index : index + 1
+    }
+
     // MARK: Shapes
 
     private enum Shape {
         case everyMinutes(Int)
         case hourly(minute: Int)
+        case everyHours(minute: Int, step: Int)
         case daily(minute: Int, hour: Int)
         case weekdays(minute: Int, hour: Int)
         case singleWeekday(minute: Int, hour: Int, weekday: Int)
@@ -90,6 +204,11 @@ public enum CronDescription {
         // Hourly: M * * * *
         if case .exact(let m) = minute, hour == .any, isAny(fields[2]), isAny(fields[3]), isAny(fields[4]) {
             return .hourly(minute: m)
+        }
+        // Every N hours: M */N * * *
+        if case .exact(let m) = minute, case .step(let n) = hour,
+           isAny(fields[2]), isAny(fields[3]), isAny(fields[4]) {
+            return .everyHours(minute: m, step: n)
         }
         guard case .exact(let m) = minute, case .exact(let h) = hour else { return nil }
 

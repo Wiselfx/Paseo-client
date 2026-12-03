@@ -30,10 +30,13 @@ struct ScheduleRunRow: View {
                     .font(.paseo(.footnote, weight: .medium))
                     .foregroundStyle(Palette.ink)
                 if let error = run.error, !error.isEmpty {
+                    // The failure reason is why someone opened the run; show it in full and let
+                    // it be copied. Only the output preview below is clamped.
                     Text(error)
                         .font(.paseo(.caption))
                         .foregroundStyle(Palette.failureInk)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 } else if let output = run.output, !output.isEmpty {
                     Text(
                         output.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)

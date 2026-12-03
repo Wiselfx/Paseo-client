@@ -23,8 +23,14 @@ struct ScheduleWorkspaceRows: View {
         }
         .paseoFeedback(.selection, trigger: cwd)
         if !cwd.isEmpty, !workspaces.contains(where: { $0.cwd == cwd }) {
-            ListRow(title: "Custom directory", subtitle: cwd)
-                .panelRow()
+            // The stored directory is the selection when it matches no workspace; without a
+            // checkmark no row looked chosen.
+            ListRow(
+                title: "Custom directory", subtitle: cwd,
+                accessory: ListRow.Accessory.checkmark(true)
+            )
+            .panelRow()
+            .accessibilityAddTraits(.isSelected)
         }
     }
 }

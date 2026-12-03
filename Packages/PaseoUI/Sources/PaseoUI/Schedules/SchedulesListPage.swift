@@ -8,8 +8,9 @@ import SwiftUI
 /// the next run. A row pushes the detail page; the same verbs live in its context menu (PLAN §RH)
 /// and Delete also swipes. With more than one host it adds the upstream "All hosts/<host>" filter
 /// and a per-host failure banner, so a list that loses one daemon never reads as a complete answer.
-/// The state filter (Active/Ended) narrows the merged rows on top of the host scope. No timer:
-/// `.task` polls while the list is on screen, and only while the app is active.
+/// The state filter (Active/Ended) narrows the merged rows on top of the host scope. There is no
+/// 5 s tick: a `TimelineView` re-derives the time-dependent captions once a minute, and `.task`
+/// polls the daemons every 30 s while the list is on screen and the app is active.
 struct SchedulesListPage: View {
     /// The daemons whose schedules the list merges. Schedule ids are unique only within a
     /// daemon, so every row is host-qualified.
@@ -20,12 +21,14 @@ struct SchedulesListPage: View {
     /// Opens the editor for a stored schedule; the parent owns the single editor destination.
     let onEdit: (ClaudeSchedulesView.EditorSeed) -> Void
 
-    /// A schedule and the daemon that owns it. Mutations and routes need both.
+    /// A schedule and the daemon that owns it. Mutations and routes need both. `createdAt` is
+    /// parsed once here, so sorting never re-parses an ISO string inside the comparator.
     struct Row: Identifiable {
         let hostID: String
         let hostLabel: String
         let summary: ScheduleSummary
         let knownAgentIds: Set<String>?
+        let createdAt: Date
         var id: String { "\(hostID):\(summary.id)" }
     }
 
@@ -38,7 +41,6 @@ struct SchedulesListPage: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.toast) private var toast
 
-    @State private var now = Date.now
     @State private var deleteRequest: Row?
     @State private var filter: ScheduleFilter = .active
 
@@ -91,34 +93,39 @@ struct SchedulesListPage: View {
     }
 
     var body: some View {
+        // The row model is built once per body pass, not once per timeline tick: the minute
+        // timeline below only re-derives the visible slice and the time-dependent captions.
         let rows = makeRows()
-        let visibleRows = stateFiltered(filtered(rows))
-        Group {
-            if activeHosts.isEmpty {
-                unsupportedState
-            } else if rows.isEmpty && allHostsFailed {
-                failedState
-            } else if rows.isEmpty && isLoading {
-                LoadingState()
-            } else if rows.isEmpty {
-                // A failed host is reported even with no rows: the empty state must not claim a
-                // complete answer it lacks.
-                emptyStateWithHostErrors
-            } else {
-                // Both filters stay on screen when they hide every row, so a filtered-empty list
-                // is never a trap (upstream keeps the filter above the empty body).
-                VStack(spacing: 0) {
-                    if activeHosts.count > 1 {
-                        ScheduleHostFilter(hosts: activeHosts, selection: $selectedHostID)
-                            .padding(.horizontal, Space.lg)
-                            .padding(.vertical, Space.sm)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    filterBar
-                    if visibleRows.isEmpty {
-                        filterEmptyState
-                    } else {
-                        list(visibleRows)
+        TimelineView(.everyMinute) { context in
+            let visibleRows = stateFiltered(filtered(rows), now: context.date)
+            Group {
+                if activeHosts.isEmpty {
+                    unsupportedState
+                } else if rows.isEmpty && allHostsFailed {
+                    failedState
+                } else if rows.isEmpty && isLoading {
+                    LoadingState()
+                } else if rows.isEmpty {
+                    // A failed host is reported even with no rows: the empty state must not claim
+                    // a complete answer it lacks.
+                    emptyStateWithHostErrors(
+                        title: emptyTitle, message: "Schedules run agents on a cadence.")
+                } else {
+                    // Both filters stay on screen when they hide every row, so a filtered-empty
+                    // list is never a trap (upstream keeps the filter above the empty body).
+                    VStack(spacing: 0) {
+                        if activeHosts.count > 1 {
+                            ScheduleHostFilter(hosts: activeHosts, selection: $selectedHostID)
+                                .padding(.horizontal, Space.lg)
+                                .padding(.vertical, Space.sm)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        filterBar
+                        if visibleRows.isEmpty {
+                            filterEmptyState
+                        } else {
+                            list(visibleRows, now: context.date)
+                        }
                     }
                 }
             }
@@ -167,26 +174,31 @@ struct SchedulesListPage: View {
     }
 
     /// The state filter hid every row. Keep any failed-host banner visible: an empty bucket must
-    /// not read as a complete answer when one daemon did not answer.
-    private var filterEmptyState: some View {
-        Group {
-            switch filter {
-            case .active:
-                emptyStateWithHostErrors
-            case .ended:
-                VStack(spacing: Space.md) {
-                    if !failedHosts.isEmpty {
-                        ScheduleHostErrorsBanner(hosts: failedHosts)
-                            .padding(.horizontal, Space.lg)
-                    }
-                    EmptyState(systemImage: "clock", title: "No ended schedules")
+    /// not read as a complete answer when one daemon did not answer. The title names the filter,
+    /// so an Active bucket with only ended schedules never claims the app has none.
+    @ViewBuilder private var filterEmptyState: some View {
+        switch filter {
+        case .active:
+            emptyStateWithHostErrors(
+                title: selectedHostID == nil
+                    ? "No active schedules" : "No active schedules on this host",
+                message: "Running and paused schedules appear here.")
+        case .ended:
+            VStack(spacing: Space.md) {
+                if !failedHosts.isEmpty {
+                    ScheduleHostErrorsBanner(hosts: failedHosts)
+                        .padding(.horizontal, Space.lg)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyState(
+                    systemImage: "clock",
+                    title: "No ended schedules",
+                    message: "Finished and expired schedules appear here.")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func list(_ rows: [Row]) -> some View {
+    private func list(_ rows: [Row], now: Date) -> some View {
         List {
             // One failing host only matters beside another host's rows; alone it is the full
             // error state, exactly as before.
@@ -238,13 +250,12 @@ struct SchedulesListPage: View {
                 built.append(
                     Row(
                         hostID: host.id, hostLabel: host.label, summary: summary,
-                        knownAgentIds: known))
+                        knownAgentIds: known,
+                        createdAt: PaseoDate.parse(summary.createdAt) ?? .distantPast))
             }
         }
         return built.sorted { left, right in
-            let leftDate = PaseoDate.parse(left.summary.createdAt) ?? .distantPast
-            let rightDate = PaseoDate.parse(right.summary.createdAt) ?? .distantPast
-            if leftDate != rightDate { return leftDate > rightDate }
+            if left.createdAt != right.createdAt { return left.createdAt > right.createdAt }
             return left.id > right.id
         }
     }
@@ -257,12 +268,11 @@ struct SchedulesListPage: View {
 
     /// Narrows the host-scoped rows to the selected Active/Ended bucket. The state is derived (it
     /// also consults each host's agent directory for agent targets), so an expiry crossing while
-    /// the list polls moves a row between buckets.
-    private func stateFiltered(_ rows: [Row]) -> [Row] {
+    /// the list is open moves a row between buckets within a minute.
+    private func stateFiltered(_ rows: [Row], now: Date) -> [Row] {
         let selected = filter
-        let current = now
         return rows.filter {
-            selected.includes($0.summary.state(now: current, knownAgentIds: $0.knownAgentIds))
+            selected.includes($0.summary.state(now: now, knownAgentIds: $0.knownAgentIds))
         }
     }
 
@@ -285,16 +295,13 @@ struct SchedulesListPage: View {
 
     // MARK: Actions
 
-    /// No push events for schedules: the captions tick every 5 s from the local `now`, and every
-    /// host reloads every 30 s (minute-granularity data) plus on appear, pull-to-refresh and every
-    /// mutation. The stores publish only on real change, so a quiet poll never re-evaluates rows.
+    /// No push events for schedules: every host reloads every 30 s (minute-granularity data) plus
+    /// on appear, pull-to-refresh and every mutation. The stores publish only on real change, so a
+    /// quiet poll never re-evaluates rows; the captions tick on their own minute timeline.
     private func poll() async {
-        var tick = 0
         while !Task.isCancelled {
-            now = .now
-            if tick % 6 == 0 { await refresh() }
-            tick += 1
-            try? await Task.sleep(for: .seconds(5))
+            await refresh()
+            try? await Task.sleep(for: .seconds(30))
         }
     }
 
@@ -364,26 +371,22 @@ struct SchedulesListPage: View {
 
     /// The empty body, with any failed hosts named above it: an empty list must not read as a
     /// complete answer when one daemon did not answer.
-    private var emptyStateWithHostErrors: some View {
+    private func emptyStateWithHostErrors(title: String, message: String) -> some View {
         VStack(spacing: Space.md) {
             if !failedHosts.isEmpty {
                 ScheduleHostErrorsBanner(hosts: failedHosts)
                     .padding(.horizontal, Space.lg)
             }
-            emptyState
+            EmptyState(
+                systemImage: "clock",
+                title: title,
+                message: message,
+                action: (title: "New schedule", run: {
+                    if let newHostID { onNew(newHostID) }
+                })
+            )
+            .accessibilityIdentifier("schedules.empty")
         }
-    }
-
-    private var emptyState: some View {
-        EmptyState(
-            systemImage: "clock",
-            title: emptyTitle,
-            message: "Schedules run agents on a cadence.",
-            action: (title: "New schedule", run: {
-                if let newHostID { onNew(newHostID) }
-            })
-        )
-        .accessibilityIdentifier("schedules.empty")
     }
 
     /// With a host filter on, "yet" would be wrong for a daemon that has no schedules while the
