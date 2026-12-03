@@ -45,6 +45,7 @@ struct SheetScaffold<Content: View>: View {
             content
                 .background(Palette.background)
                 .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title)
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
@@ -77,6 +78,7 @@ struct SheetScaffold<Content: View>: View {
                     confirm.action()
                 } label: {
                     Text(confirm.title ?? "Done")
+                        .opacity(confirm.isWorking ? 0 : 1)
                 }
                 .disabled(!confirm.isEnabled || confirm.isWorking)
                 .accessibilityIdentifier(confirm.identifier ?? "sheet.confirm")

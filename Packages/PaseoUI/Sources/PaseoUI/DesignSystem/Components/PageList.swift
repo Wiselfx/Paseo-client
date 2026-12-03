@@ -17,6 +17,7 @@ struct PageList<Content: View>: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .background(Palette.background)
     }
 }

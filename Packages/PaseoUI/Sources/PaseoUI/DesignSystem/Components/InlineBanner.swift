@@ -36,11 +36,10 @@ struct InlineBanner: View {
 
     var body: some View {
         HStack(spacing: Space.md) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.glyph(.regular, weight: .medium))
-                    .foregroundStyle(iconColor)
-            }
+            Image(systemName: resolvedSystemImage)
+                .font(.glyph(.regular, weight: .medium))
+                .foregroundStyle(iconColor)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.paseo(.footnote, weight: .medium))
@@ -60,7 +59,7 @@ struct InlineBanner: View {
                 }
                 .font(.paseo(.footnote, weight: .semibold))
                 .foregroundStyle(Palette.ink)
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
             }
             if let onDismiss {
                 Button(action: onDismiss) {
@@ -69,7 +68,7 @@ struct InlineBanner: View {
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .foregroundStyle(titleColor)
                 .accessibilityLabel("Dismiss")
             }
@@ -79,6 +78,18 @@ struct InlineBanner: View {
         .frame(minHeight: 44)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(fill, in: .rect(cornerRadius: Radius.md))
+    }
+
+    /// The kind's own glyph when the call site does not choose one, so info and warning are not
+    /// told apart by colour alone.
+    private var resolvedSystemImage: String {
+        if let systemImage { return systemImage }
+        switch kind {
+        case .info: return "info.circle"
+        case .success: return "checkmark.circle"
+        case .warning: return "exclamationmark.triangle"
+        case .failure: return "xmark.octagon"
+        }
     }
 
     private var fill: Color {
@@ -101,7 +112,7 @@ struct InlineBanner: View {
         switch kind {
         case .info: Palette.secondaryInk
         case .success: Palette.successInk
-        case .warning: Palette.warning
+        case .warning: Palette.admonitionWarningInk
         case .failure: Palette.failureInk
         }
     }

@@ -23,7 +23,7 @@ struct ToastBanner: View {
                         .contentShape(.rect)
                 }
                 .font(.paseo(.footnote, weight: .semibold))
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .background {
                     GeometryReader { proxy in
                         Color.clear.preference(

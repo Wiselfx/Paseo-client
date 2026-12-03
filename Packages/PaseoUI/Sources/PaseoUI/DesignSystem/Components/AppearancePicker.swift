@@ -46,7 +46,7 @@ struct AppearancePicker: View {
                                 appearance == choice.rawValue ? Palette.selection : Palette.secondaryInk)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.paseoPress)
                 .accessibilityLabel("\(choice.rawValue) appearance")
                 .accessibilityAddTraits(appearance == choice.rawValue ? .isSelected : [])
                 .accessibilityIdentifier(identifierPrefix + "." + choice.rawValue)
