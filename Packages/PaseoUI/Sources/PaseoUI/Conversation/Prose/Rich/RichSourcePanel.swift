@@ -41,7 +41,9 @@ struct RichSourcePanel: View {
         guard lines.count > lineLimit else { return (clipped, note) }
         return (
             lines.prefix(lineLimit).joined(separator: "\n"),
-            "Showing \(PaseoFormat.integer(lineLimit)) of \(PaseoFormat.integer(lines.count)) lines"
+            note.map { _ in
+                "Showing the first \(PaseoFormat.integer(lineLimit)) lines of the first \(PaseoFormat.integer(characterLimit)) characters"
+            } ?? "Showing \(PaseoFormat.integer(lineLimit)) of \(PaseoFormat.integer(lines.count)) lines"
         )
     }
 

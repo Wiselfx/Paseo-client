@@ -18,7 +18,5 @@ enum RichMetrics {
     static let sourceRenderLineLimit = 400
     /// The source preview's character cap, for the minified one-line case the line cap misses.
     static let sourceRenderCharacterLimit = 24_000
-    /// The map snapshot's timeout: WebKit answers in milliseconds; 20 s is failure.
-    static let mapSnapshotTimeout: Duration = .seconds(20)
 }
 #endif

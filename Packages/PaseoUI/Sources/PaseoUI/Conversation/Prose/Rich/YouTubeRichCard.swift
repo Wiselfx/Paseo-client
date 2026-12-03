@@ -20,6 +20,7 @@ struct YouTubeRichCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.richActions) private var richActions
+    @Environment(\.openURL) private var openURL
 
     /// The 16:9 card's still. Decoded once through the shared loader and cached by URL, so
     /// scrolling past and back does not re-download or re-flash it (H5 round 2: this used to be
@@ -143,11 +144,15 @@ struct YouTubeRichCard: View {
 
     /// The close control floats on the video, so the title strip's height never changes on play.
     private var closeButton: some View {
-        Button("Close", action: stopPlayback)
-            .font(.paseo(.caption, weight: .medium))
-            .foregroundStyle(Palette.onMediaBadge)
-            .frame(width: Metrics.hitSize, height: Metrics.hitSize)
-            .background(Palette.mediaBadge, in: .circle)
+        Button(action: stopPlayback) {
+            Image(systemName: "xmark")
+                .font(.paseo(.caption, weight: .medium))
+                .foregroundStyle(Palette.onMediaBadge)
+                .frame(width: Metrics.hitSize, height: Metrics.hitSize)
+                .background(Palette.mediaBadge, in: .circle)
+                .contentShape(.circle)
+        }
+        .accessibilityLabel("Close")
             .contentShape(.rect)
             .buttonStyle(.paseoPress)
             .padding(Space.xs)
@@ -164,7 +169,11 @@ struct YouTubeRichCard: View {
     /// WKWebView initializes.
     private func play() {
         guard !isPlaying else { return }
-        guard WebViewSlotPool.shared.claim() else { return }
+        // No player slot free: the finger still gets an answer, YouTube opens.
+        guard WebViewSlotPool.shared.claim() else {
+            if let url = URL(string: watchURL) { openURL(url) }
+            return
+        }
         playerSlot = true
         playerReady = false
         let id = reference.id

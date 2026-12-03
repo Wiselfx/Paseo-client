@@ -113,7 +113,7 @@ struct RichSVGCard: View {
                     .contentShape(.rect)
             }
             .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))
-            .modifier(ArtifactZoomSource(id: artifactDocument.id, namespace: artifactZoom))
+            .modifier(ArtifactZoomSource(id: contentKey, namespace: artifactZoom))
             .matchedTransitionSource(id: contentKey, in: zoom)
             .accessibilityLabel("SVG drawing")
             .accessibilityHint("Opens the drawing full screen")

@@ -18,13 +18,12 @@ struct GitHubLinkRow: View {
     var body: some View {
         Button(action: onOpen) {
             if let state {
-                PaseoRowCard(
+                GitHubRowCard(
                     glyph: glyph, title: title,
                     meta: "\(slug) · \(stateLabel(state))",
-                    titleLines: 1,
                     accessory: StatePill(stateLabel(state), tone: stateTone(state)))
             } else {
-                PaseoRowCard(glyph: glyph, title: title, meta: "github.com", titleLines: 1)
+                GitHubRowCard(glyph: glyph, title: title, meta: "github.com", accessory: EmptyView())
             }
         }
         .buttonStyle(PaseoCardButtonStyle(reduceMotion: reduceMotion))

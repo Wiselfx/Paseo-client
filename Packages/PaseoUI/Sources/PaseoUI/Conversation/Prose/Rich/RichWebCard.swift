@@ -127,7 +127,7 @@ struct RichWebCard: View {
                     .opacity(showSource ? 0 : 1)
                     .allowsHitTesting(!showSource)
                     .accessibilityHidden(showSource)
-                    .modifier(ArtifactZoomSource(id: artifactDocument.id, namespace: artifactZoom))
+                    .modifier(ArtifactZoomSource(id: contentKey, namespace: artifactZoom))
                 // Always offered: the page is whole and interactive there, and the long-press
                 // menu was the only other way in for a page that fits the card.
                 if !showSource {

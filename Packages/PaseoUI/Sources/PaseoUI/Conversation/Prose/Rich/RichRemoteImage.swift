@@ -351,7 +351,6 @@ struct RichRemoteImage: View {
     private func renderSVG(_ source: String, knownAspect: CGFloat?) async {
         let identity = MediaPipeline.cacheIdentity(for: urlString)
         if let knownAspect {
-            aspectRatio = knownAspect
             MediaMetadataCache.remember(knownAspect, for: identity)
         }
         guard
