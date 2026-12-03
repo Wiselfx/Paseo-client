@@ -23,6 +23,7 @@ enum WorkRow: Identifiable, Hashable {
     }
 
     /// Ordered by the first row's position.
+    @MainActor
     static func merging(_ rows: [TimelineRow]) -> [WorkRow] {
         var output: [WorkRow] = []
         var pending: ClaudeMergedFileCall?
@@ -44,9 +45,10 @@ enum WorkRow: Identifiable, Hashable {
                 output.append(.tool(row))
                 continue
             }
-            if var open = pending, open.path == path, open.kind == kind {
-                open.append(call, seqEnd: row.seqEnd)
-                pending = open
+            if pending?.path == path, pending?.kind == kind {
+                // Mutate through the optional in place: copying the struct out and back copies
+                // its arrays (O(n) per append, O(n²) per run).
+                pending?.append(call, seqEnd: row.seqEnd)
             } else {
                 flushPending()
                 pending = ClaudeMergedFileCall(
