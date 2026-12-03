@@ -19,17 +19,6 @@ struct WorkspaceScriptsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Scripts")
-                    .font(.paseo(.footnote, weight: .medium))
-                    .foregroundStyle(Palette.secondaryInk)
-                Spacer(minLength: Space.sm)
-                if isLoading {
-                    ProgressView().controlSize(.small).tint(Palette.secondaryInk)
-                }
-            }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.sm)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(scripts) { script in

@@ -122,6 +122,8 @@ struct WorkspaceTerminalsView: View {
             // Chrome state (cards, the dock, dots, the New spinner) re-evaluates this page; the
             // stage only updates when a value it shows changed (`TerminalStage.==`).
             .equatable()
+            .environment(\.terminalBottomInset,
+                         !fullScreen && (!scripts.isEmpty || isLoadingScripts) ? TerminalChrome.hit : 0)
             // Everything transient floats over the stage, so an error, the dock or the "process
             // ended" card never takes a row off the grid (which would resize the PTY).
             .overlay {
