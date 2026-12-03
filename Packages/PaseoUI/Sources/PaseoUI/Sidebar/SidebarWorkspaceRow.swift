@@ -65,9 +65,11 @@ struct SidebarWorkspaceRow: View, Equatable {
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
             .contentShape(.rect)
-            .background(highlighted ? Palette.chip : Color.clear, in: .rect(cornerRadius: Radius.sm))
+            // The pressed wash and the selected plate share one shape, so pressing a selected
+            // row does not shift its corners (`PressableRowStyle` draws at `Radius.md`).
+            .background { SidebarSelectedPlate(highlighted: highlighted) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .disabled(model.isArchivePending)
         .accessibilityElement(children: .combine)
         .accessibilityValue(spokenValue)
@@ -211,7 +213,8 @@ extension PaseoSidebar {
             manuallyUnread: manuallyUnread,
             hidden: isHiddenFromSidebar(workspace),
             firstAgentId: rowAgents.first?.id,
-            isArchivePending: archive.pendingConfirmationIds.contains(workspace.id),
+            isArchivePending: archive.pendingConfirmationIds.contains(workspace.id)
+                || archive.workingIds.contains(workspace.id),
             runningAgentIds: rowAgents.filter { $0.activeTurn != nil || $0.status == .running }
                 .map(\.id),
             branchText: workspace.branch ?? workspaceKindLabel(workspace),

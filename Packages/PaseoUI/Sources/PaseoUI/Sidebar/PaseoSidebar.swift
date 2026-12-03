@@ -76,7 +76,7 @@ struct PaseoSidebar: View {
     /// Whether a row names the one running service (SA8). Default: on.
     @AppStorage("paseo.sidebar.showServices") var showServices = true
     /// Unknown stored values fall back to project.
-    @AppStorage("paseo.sidebar.groupBy") var sidebarGrouping: SidebarGrouping = .project
+    @AppStorage(SidebarNavKeys.groupBy) var sidebarGrouping: SidebarGrouping = .project
     /// Running workspaces float to the top of their group. Default on.
     @AppStorage("paseo.sidebar.activeFirst") var activeFirst = true
     /// The sidebar label filter: a JSON array of `workspaceLabelKey`s, or "" for All.
@@ -130,8 +130,12 @@ struct PaseoSidebar: View {
                 await session.workspaceDirectory.refresh()
                 await session.refreshAgents()
             }
+            // The select bar joins the scroll view's safe area instead of the VStack, so turning
+            // select mode on does not shrink the viewport and jump every row.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SidebarSelectionBarHost(sidebar: self)
+            }
 
-            SidebarSelectionBarHost(sidebar: self)
             usageSection
             SidebarFooter(initial: initial) {
                 sheet = .settings

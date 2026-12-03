@@ -50,7 +50,7 @@ struct SidebarSelectionBar: View {
     @ViewBuilder
     private var actions: some View {
         Button("Archive", action: onArchive)
-            .buttonStyle(.paseoPrimary(isWorking: isArchiving))
+            .buttonStyle(.paseoDestructive(isWorking: isArchiving))
             .fixedSize(horizontal: true, vertical: false)
             .disabled(isArchiving || count == 0)
 
@@ -64,25 +64,37 @@ struct SidebarSelectionBar: View {
                 .frame(width: Metrics.hitSize, height: Metrics.hitSize)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoPress)
         .disabled(isArchiving)
         .accessibilityLabel("Exit selection")
     }
 }
 
 /// Reads only the selection objects, so a checkmark never re-runs the sidebar's header, footer
-/// or sheets (R-1); nil height while select mode is off.
+/// or sheets (R-1); nil height while select mode is off. It arrives and leaves along the bottom
+/// edge with a settle, so the list is not shoved by a bare insertion.
 struct SidebarSelectionBarHost: View {
     let sidebar: PaseoSidebar
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        if sidebar.selection.isActive {
-            SidebarSelectionBar(
-                count: sidebar.selection.count,
-                isArchiving: sidebar.selection.isArchiving,
-                onArchive: { sidebar.archiveSelectedWorkspaces() },
-                onExit: { sidebar.selection.exit() })
+        Group {
+            if sidebar.selection.isActive {
+                SidebarSelectionBar(
+                    count: sidebar.selection.count,
+                    isArchiving: sidebar.selection.isArchiving,
+                    onArchive: { sidebar.archiveSelectedWorkspaces() },
+                    onExit: { sidebar.selection.exit() })
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(
+            Motion.settle.resolved(reduceMotion: reduceMotion),
+            value: sidebar.selection.isActive)
     }
 }
 

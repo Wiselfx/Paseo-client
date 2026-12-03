@@ -32,6 +32,7 @@ struct ClaudeNewWorkspaceSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.pureBlack) private var pureBlack
     @Environment(\.themeChoice) private var themeChoice
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var projectId: String?
     @State private var name = ""
     @State private var isolation: Isolation = .worktree
@@ -124,7 +125,7 @@ struct ClaudeNewWorkspaceSheet: View {
         }
     }
 
-    enum BusyStep {
+    enum BusyStep: Equatable {
         case workspace
         case agent
         case terminal
@@ -337,6 +338,19 @@ struct ClaudeNewWorkspaceSheet: View {
                     }
                     launchSection
                     promptSection
+                    // Says what Create is doing while the workspace, agent or terminal is made;
+                    // the button's spinner alone leaves the several-second wait unexplained.
+                    if let busyStep {
+                        HStack(spacing: Space.sm) {
+                            ProgressView().controlSize(.small)
+                            Text(busyStep.label)
+                                .font(.paseo(.footnote))
+                                .foregroundStyle(Palette.secondaryInk)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4)
+                        .transition(.opacity)
+                    }
                     if let checkoutConflict {
                         InlineBanner(.failure, title: checkoutConflict)
                     }
@@ -349,6 +363,8 @@ struct ClaudeNewWorkspaceSheet: View {
                 }
                 .padding(.horizontal, Space.lg)
                 .padding(.bottom, Space.md)
+                .animation(
+                    Motion.fade.resolved(reduceMotion: reduceMotion), value: busyStep)
                 .sheetDirty(isDirty)
             }
         }
@@ -429,7 +445,7 @@ struct ClaudeNewWorkspaceSheet: View {
             }
             Text(launchCaption)
                 .font(.paseo(.caption))
-                .foregroundStyle(Palette.captionInk)
+                .foregroundStyle(Palette.secondaryInk)
                 .padding(.horizontal, 4)
         }
     }
@@ -464,7 +480,7 @@ struct ClaudeNewWorkspaceSheet: View {
             if !directory.supportsWorkspaceCreate {
                 Text("This host can't create worktrees; new sessions open the project root.")
                     .font(.paseo(.caption))
-                    .foregroundStyle(Palette.captionInk)
+                    .foregroundStyle(Palette.secondaryInk)
                     .padding(.leading, 4)
             }
         }
@@ -503,7 +519,7 @@ struct ClaudeNewWorkspaceSheet: View {
             }
             Text(startRef == .branch ? branchCaption : changeRequestCaption)
                 .font(.paseo(.caption))
-                .foregroundStyle(Palette.captionInk)
+                .foregroundStyle(Palette.secondaryInk)
                 .padding(.horizontal, 4)
         }
     }
@@ -576,7 +592,7 @@ struct ClaudeNewWorkspaceSheet: View {
             .frame(minHeight: 52)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .accessibilityLabel(changeRequestPlaceholder)
         .accessibilityValue(changeRequestLabel ?? "")
         .accessibilityIdentifier("newWorkspace.changeRequest")
@@ -631,7 +647,7 @@ struct ClaudeNewWorkspaceSheet: View {
             if let selectedWorktree {
                 Text(selectedWorktree.path)
                     .font(.paseo(.caption))
-                    .foregroundStyle(Palette.captionInk)
+                    .foregroundStyle(Palette.secondaryInk)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 4)
@@ -641,7 +657,7 @@ struct ClaudeNewWorkspaceSheet: View {
                     + "Paseo never removes it."
             )
                 .font(.paseo(.caption))
-                .foregroundStyle(Palette.captionInk)
+                .foregroundStyle(Palette.secondaryInk)
                 .padding(.horizontal, 4)
         }
     }
@@ -670,8 +686,8 @@ struct ClaudeNewWorkspaceSheet: View {
                             "Runs in the terminal's shell, so quotes, pipes and globs "
                                 + "work as usual."
                         )
-                        .font(.paseo(.caption2))
-                        .foregroundStyle(Palette.captionInk)
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.secondaryInk)
                     } else {
                         TextField(
                             "First prompt", text: $prompt,
@@ -685,8 +701,8 @@ struct ClaudeNewWorkspaceSheet: View {
                             "Creates an agent right away with this host's default provider, "
                                 + "model and mode."
                         )
-                        .font(.paseo(.caption2))
-                        .foregroundStyle(Palette.captionInk)
+                        .font(.paseo(.caption))
+                        .foregroundStyle(Palette.secondaryInk)
                     }
                 }
                 .padding(12)
@@ -769,6 +785,7 @@ struct ClaudeNewWorkspaceSheet: View {
             let created = await directory.createWorkspace(in: project, source: source, title: title)
             guard let workspace = created else {
                 busyStep = nil
+                Haptics.failure()
                 return
             }
             var agentId: String?
@@ -795,6 +812,9 @@ struct ClaudeNewWorkspaceSheet: View {
                 }
             }
             await session.refreshAgents()
+            // A partial launch (the workspace exists but its agent or terminal did not start)
+            // still failed the person's intent; buzz once, then hand the message to the shell.
+            if message == nil { Haptics.success() } else { Haptics.failure() }
             onCreated(
                 NewWorkspaceResult(
                     agentId: agentId, workspaceId: workspace.id, terminalId: terminalId,

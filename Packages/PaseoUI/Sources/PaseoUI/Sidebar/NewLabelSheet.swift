@@ -14,6 +14,7 @@ struct NewLabelSheet: View {
 
     @State private var name = ""
     @State private var color: WorkspaceLabelColor = .teal
+    @FocusState private var nameFocused: Bool
 
 
     var body: some View {
@@ -29,6 +30,7 @@ struct NewLabelSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     fieldHint
                     TextField("Label name", text: $name)
+                        .focused($nameFocused)
                         .font(.paseo(.callout))
                         .textInputAutocapitalization(.never)
                         .submitLabel(.done)
@@ -45,7 +47,7 @@ struct NewLabelSheet: View {
                     if matchesExisting {
                         Text("Matches an existing label — it will be assigned instead of duplicated.")
                             .font(.paseo(.caption))
-                            .foregroundStyle(Palette.captionInk)
+                            .foregroundStyle(Palette.secondaryInk)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -53,6 +55,11 @@ struct NewLabelSheet: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
+        }
+        .task {
+            // The name is the first thing to type; focus after the sheet's entrance settles.
+            await Task.yield()
+            nameFocused = true
         }
     }
 
@@ -100,6 +107,8 @@ struct NewLabelSheet: View {
             if ok {
                 Haptics.success()
                 onClose()
+            } else {
+                Haptics.failure()
             }
         }
     }

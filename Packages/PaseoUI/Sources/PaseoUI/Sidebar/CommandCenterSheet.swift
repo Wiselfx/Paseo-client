@@ -53,7 +53,7 @@ struct CommandCenterSheet: View {
     @State private var archivedQuery = ""
     @State private var archivedMatchedByHost = false
     /// The sidebar's grouping preference; the query-only Group row flips it.
-    @AppStorage("paseo.sidebar.groupBy") private var sidebarGrouping: SidebarGrouping = .project
+    @AppStorage(SidebarNavKeys.groupBy) private var sidebarGrouping: SidebarGrouping = .project
 
     enum Screen: String, Identifiable {
         case history
@@ -114,28 +114,29 @@ struct CommandCenterSheet: View {
             selectedIndex = 0
         }
         .task(id: query) {
-            // 100 ms debounce: the sections are rebuilt once per settled query. The host's
-            // history search takes a further 100 ms (upstream's 200 ms), so typing does not
-            // spend one round trip per keystroke.
+            // 100 ms debounce, then the local rows update at once: agents, workspaces, projects,
+            // files and actions are already in memory and must not wait on the host. Only the
+            // archived results cross the network, and they arrive after the local rows (upstream's
+            // history search adds its own 100 ms, not another local wait).
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            model.setQuery(query)
+            selectedIndex = 0
             if trimmed.isEmpty {
                 archivedWorkspaces = []
                 archivedMatchedByHost = false
                 archivedQuery = ""
+                refresh()
             } else {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
+                refresh()
                 let result = await searchArchivedWorkspaces(trimmed)
                 guard !Task.isCancelled else { return }
                 archivedWorkspaces = result.workspaces
                 archivedMatchedByHost = result.matchedByHost
                 archivedQuery = trimmed
+                refresh()
             }
-            refresh()
-            model.setQuery(query)
-            selectedIndex = 0
         }
         // By value, not by count: the model caches titles, dots and recency, which a rename or a
         // status change alters without changing a count.
