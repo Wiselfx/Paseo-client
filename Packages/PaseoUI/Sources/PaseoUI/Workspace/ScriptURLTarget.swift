@@ -29,9 +29,7 @@ struct ScriptURLTarget: Identifiable {
         var targets: [ScriptURLTarget] = []
         func add(_ kind: String, title: String, url: String?) {
             guard let url, !url.isEmpty, !targets.contains(where: { $0.url == url }) else { return }
-            let host = kind == "direct"
-                ? url.replacing("http://", with: "")
-                : (URLComponents(string: url)?.host ?? url)
+            let host = URLComponents(string: url)?.host ?? url
             targets.append(ScriptURLTarget(kind: kind, title: title, url: url, hostLabel: host))
         }
         if !supportsTunnels {
@@ -42,11 +40,9 @@ struct ScriptURLTarget: Identifiable {
             add("public", title: "Reverse proxy", url: pub)
             add("paseo", title: "Memorable", url: local)
         }
-        // No connection info on this client to build a true direct URL; localhost is the
-        // honest default (matches upstream when there is no directTcp connection).
-        if let port = script.port {
-            add("direct", title: "Direct", url: "http://localhost:\(port)")
-        }
+        // No Direct row: it would be `localhost:<port>`, which on the phone is the phone, not
+        // the coding host, so it opened a dead page every time. A direct URL must be derived
+        // from the saved host before it can be offered again.
         return targets
     }
 

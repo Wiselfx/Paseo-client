@@ -75,7 +75,11 @@ struct PRActivityBlock: View {
                 .foregroundStyle(Palette.secondaryInk)
             Spacer(minLength: 8)
             if timeline.isLoading {
-                ProgressView().controlSize(.mini)
+                // Same 44 pt box as the refresh button: loading never collapses the header and
+                // shifts the timeline.
+                InlineProgress()
+                    .frame(width: Metrics.hitSize, height: Metrics.hitSize)
+                    .accessibilityLabel("Loading activity")
             } else {
                 Button {
                     Task { await load() }

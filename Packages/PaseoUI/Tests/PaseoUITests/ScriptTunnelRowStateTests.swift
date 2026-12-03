@@ -96,11 +96,10 @@ final class ScriptTunnelRowStateTests: XCTestCase {
         XCTAssertEqual(closed.kind, .connecting)
         rows.append(record("closed", closed))
 
-        // The link row: no proxy URLs means only the Direct address.
+        // The link row: no proxy URLs and no Direct target. A localhost URL is the phone, not the
+        // coding host, so it would be a dead link; the row still knows its loopback address.
         let direct = ScriptURLTarget.targets(for: script(port: 3000), supportsTunnels: true)
-        XCTAssertEqual(direct.map(\.kind), ["direct"])
-        XCTAssertEqual(direct.first?.url, "http://localhost:3000")
-        XCTAssertEqual(direct.first?.hostLabel, "localhost:3000")
+        XCTAssertTrue(direct.isEmpty)
         XCTAssertEqual(
             ScriptURLTarget.local(for: script(port: 3000))?.url,
             "http://localhost:3000")
@@ -112,11 +111,7 @@ final class ScriptTunnelRowStateTests: XCTestCase {
             scriptName: "web", type: .service, hostname: "web", port: 3000,
             localProxyUrl: tunnelURL, publicProxyUrl: tunnelURL, proxyUrl: tunnelURL,
             tunnel: tunnel(state: .ready), lifecycle: .running)
-        XCTAssertEqual(
-            ScriptURLTarget.targets(for: gated, supportsTunnels: true).map(\.kind), ["direct"])
-        XCTAssertEqual(
-            ScriptURLTarget.targets(for: gated, supportsTunnels: true).first?.url,
-            "http://localhost:3000")
+        XCTAssertTrue(ScriptURLTarget.targets(for: gated, supportsTunnels: true).isEmpty)
         XCTAssertEqual(
             ScriptURLTarget.serviceAddress(for: gated, supportsTunnels: true),
             "http://localhost:3000")
@@ -128,7 +123,7 @@ final class ScriptTunnelRowStateTests: XCTestCase {
             publicProxyUrl: "https://public.example.test", lifecycle: .running)
         XCTAssertEqual(
             ScriptURLTarget.targets(for: legacy, supportsTunnels: false).map(\.kind),
-            ["public", "paseo", "direct"])
+            ["public", "paseo"])
         XCTAssertEqual(
             ScriptURLTarget.local(for: legacy)?.url,
             "http://localhost:3000")

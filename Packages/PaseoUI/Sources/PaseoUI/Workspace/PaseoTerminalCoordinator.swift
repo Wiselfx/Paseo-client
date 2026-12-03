@@ -18,6 +18,9 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     /// How long a replay may go without a byte or an end marker before it counts as broken (the
     /// stream stalled between its markers). A replay that keeps delivering is never cut short.
     static let replayStallTimeout: Duration = .seconds(3)
+    /// The soft bell rings at most this often: a prompt that rings on every failed tab completion
+    /// must not buzz on every keystroke-driven one.
+    static let bellInterval: CFTimeInterval = 2
 
     /// The coordinator whose terminal is on screen. Only one terminal is visible at a time, so a
     /// keyboard hand-off has exactly one place to go.
@@ -75,6 +78,8 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
     /// display-link coalescer of our own, cost a frame of latency and main-thread time per frame.
     private let feedQueue = DispatchQueue(label: "paseo.terminal.feed", qos: .userInteractive)
     private var lastActivityReport: CFTimeInterval = 0
+    /// When the soft bell last buzzed, for its throttle.
+    private var lastBellAt: CFTimeInterval = 0
     private var onOutput: () -> Void = {}
     private var onOpenLink: (TerminalLinkTarget) -> Void = { _ in }
     private var onExit: (String?) -> Void = { _ in }
@@ -313,10 +318,16 @@ final class PaseoTerminalCoordinator: NSObject, TerminalViewDelegate {
 
     /// The terminal's bell, as the user chose it in Settings → Terminal. SwiftTerm's own default is
     /// the system's "warning" notification buzz, which is heavy for a prompt that rings on every
-    /// failed tab completion; the default here is a soft tap.
+    /// failed tab completion; the default here is a soft tap. The soft bell is throttled: it is an
+    /// incoming alert, not a send, so it uses the light soft-impact token and never the message
+    /// thump, and repeated rings within `bellInterval` collapse into one.
     func bell(source: TerminalView) {
         switch PaseoTerminalBell.current() {
-        case .soft: Haptics.send()
+        case .soft:
+            let now = CACurrentMediaTime()
+            guard now - lastBellAt >= Self.bellInterval else { return }
+            lastBellAt = now
+            Haptics.light()
         case .warning: source.playDefaultBell()
         case .off: break
         }

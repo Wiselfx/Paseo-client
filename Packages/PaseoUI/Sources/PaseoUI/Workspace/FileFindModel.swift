@@ -10,7 +10,10 @@ import Observation
 /// `matchLimit`, the same 10 000 bound upstream uses, and the status gains a "+" past it.
 @MainActor @Observable
 final class FileFindModel {
-    static let matchLimit = 10_000
+    nonisolated static let matchLimit = 10_000
+    /// Typing pauses this long before a large document is recounted, so a keystroke never pays
+    /// for a full scan it is about to replace.
+    static let debounce: Duration = .milliseconds(120)
 
     /// The search text, typed by the find bar. Call `applyQuery()` after a change; a new query
     /// starts again from the first match.
@@ -24,6 +27,8 @@ final class FileFindModel {
     var index = 0
 
     private var lines: [String] = []
+    /// The in-flight recount, so a newer query cancels the scan it replaces.
+    private var recountTask: Task<Void, Never>?
 
     /// The view-facing summary; cheap to compare, cheap to draw.
     var highlight: FileFindHighlight {
@@ -34,20 +39,25 @@ final class FileFindModel {
         matches.indices.contains(index) ? matches[index] : nil
     }
 
-    /// Match lines as a set; recomputed with `recount`, not per body.
+    /// Match lines as a set; written with the recount result, not per body.
     private(set) var matchLines: Set<Int> = []
 
-    /// The query changed: restart at the first match and recount.
+    /// The query changed: restart at the first match and recount after the typing pause.
     func applyQuery() {
         index = 0
-        recount()
+        scheduleRecount(debounced: true)
     }
 
-    /// The document changed (a re-read, or a new file): re-run the current query.
+    /// The document changed (a re-read, or a new file): re-run the current query at once.
     func reload(lines: [String]) {
         self.lines = lines
-        recount()
-        if index >= matches.count { index = 0 }
+        scheduleRecount(debounced: false)
+    }
+
+    /// Waits for the in-flight recount to land. The tests read the result through this; the bar's
+    /// debounce means `matches` is a moment behind the typed query.
+    func waitForRecount() async {
+        await recountTask?.value
     }
 
     /// Step forward, wrapping at the last match (upstream's `navigate`).
@@ -62,14 +72,38 @@ final class FileFindModel {
         index = (index - 1 + matches.count) % matches.count
     }
 
-    private func recount() {
+    /// Counts the query's occurrences off the main actor over a snapshot. The 10,000-line scan
+    /// never stalls a keystroke's frame; the result lands only if the query is still the same.
+    private func scheduleRecount(debounced: Bool) {
+        recountTask?.cancel()
         let needle = query
         guard !needle.isEmpty else {
             matches = []
             matchLines = []
             limited = false
+            recountTask = nil
             return
         }
+        let snapshot = lines
+        recountTask = Task { [weak self] in
+            if debounced {
+                try? await Task.sleep(for: Self.debounce)
+                guard !Task.isCancelled else { return }
+            }
+            let result = await Self.count(needle, in: snapshot)
+            guard !Task.isCancelled, let self, self.query == needle else { return }
+            self.matches = result.lines
+            self.matchLines = Set(result.lines)
+            self.limited = result.limited
+            if self.index >= self.matches.count { self.index = 0 }
+        }
+    }
+
+    /// `@concurrent`: the line scan runs on the global executor, never the caller's actor.
+    @concurrent
+    private nonisolated static func count(
+        _ needle: String, in lines: [String]
+    ) async -> (lines: [Int], limited: Bool) {
         var found: [Int] = []
         var capped = false
         for (offset, line) in lines.enumerated() {
@@ -78,7 +112,7 @@ final class FileFindModel {
                 let range = line.range(
                     of: needle, options: [.caseInsensitive], range: searchStart..<line.endIndex)
             {
-                if found.count == Self.matchLimit {
+                if found.count == matchLimit {
                     capped = true
                     break
                 }
@@ -87,9 +121,7 @@ final class FileFindModel {
             }
             if capped { break }
         }
-        matches = found
-        matchLines = Set(found)
-        limited = capped
+        return (found, capped)
     }
 }
 #endif

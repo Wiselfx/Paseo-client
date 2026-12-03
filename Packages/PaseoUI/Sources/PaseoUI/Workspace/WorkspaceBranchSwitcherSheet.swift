@@ -102,13 +102,13 @@ struct WorkspaceBranchSwitcherSheet: View {
         if !hasLoaded && extras.branchSuggestions.isEmpty {
             LoadingState()
         } else if let branchError = extras.branchError, extras.branchSuggestions.isEmpty {
-            // Upstream `branchSwitcher.failedToLoad`.
+            // Upstream `branchSwitcher.failedToLoad`. The daemon's reason is shown, not hidden in
+            // an accessibility hint: a hint is not where sighted readers find the error.
             InlineBanner(
-                .failure, title: "Could not load branches. Reopen the picker to try again."
+                .failure, title: "Could not load branches.", message: branchError
             )
             .padding(.horizontal, Space.xl)
             .frame(maxHeight: .infinity)
-            .accessibilityHint(Text(branchError))
         } else if branches.isEmpty {
             emptyState
         } else {
@@ -125,7 +125,7 @@ struct WorkspaceBranchSwitcherSheet: View {
                 // (`branch-switcher.tsx`, `errorFooter`).
                 if extras.branchError != nil {
                     InlineBanner(
-                        .failure, title: "Could not load branches. Reopen the picker to try again."
+                        .failure, title: "Could not load branches.", message: extras.branchError
                     )
                     .padding(.horizontal, Space.lg)
                     .padding(.vertical, 10)
@@ -168,7 +168,7 @@ struct WorkspaceBranchSwitcherSheet: View {
             .frame(minHeight: 46)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.paseoRow)
         .disabled(isBusy)
         .accessibilityLabel(
             current ? "\(branch.name), current branch" : "Switch to \(branch.name)")
@@ -184,8 +184,11 @@ struct WorkspaceBranchSwitcherSheet: View {
         switchError = nil
         switchingTo = name
         Task {
+            // Stay busy through the stash lookup: `isBusy` is `switchingTo != nil || isRestoring`,
+            // so clearing here only when the whole flow ends keeps the spinner up and the rows
+            // disabled while `loadPaseoStashes` runs.
+            defer { switchingTo = nil }
             let switched = await extras.switchBranch(name)
-            switchingTo = nil
             guard switched else {
                 Haptics.failure()
                 if extras.lastSwitchBlockedByChanges {
@@ -217,8 +220,8 @@ struct WorkspaceBranchSwitcherSheet: View {
         switchError = nil
         switchingTo = name
         Task {
+            defer { switchingTo = nil }
             let switched = await extras.stashAndSwitch(to: name)
-            switchingTo = nil
             if switched {
                 completeSwitch()
             } else {

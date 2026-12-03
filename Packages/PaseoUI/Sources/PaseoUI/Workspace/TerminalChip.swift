@@ -64,6 +64,9 @@ struct TerminalChip: View {
                     .font(.paseo(.footnote))
                     .foregroundStyle(isSelected ? Palette.ink : Palette.secondaryInk)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    // A long renamed terminal must not widen its chip past the rail.
+                    .frame(maxWidth: 180, alignment: .leading)
             }
             .padding(.horizontal, Space.md)
             .frame(minHeight: TerminalChrome.chipVisualHeight)

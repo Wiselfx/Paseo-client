@@ -35,9 +35,9 @@ struct PRCommentRow: View {
                 Text(comment.body)
                     .font(.paseo(.footnote))
                     .foregroundStyle(Palette.secondaryInk)
-                    .lineLimit(2)
                 if let location = comment.location {
-                    Text("\((location.path as NSString).lastPathComponent):\(PaseoFormat.integer(location.line ?? 0))")
+                    let name = (location.path as NSString).lastPathComponent
+                    Text(location.line.map { "\(name):\(PaseoFormat.integer($0))" } ?? name)
                         .font(.paseo(.codeCaption))
                         .foregroundStyle(Palette.tertiaryInk)
                         .lineLimit(1)

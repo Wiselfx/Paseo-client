@@ -24,13 +24,12 @@ struct PRCheckRow: View {
     }
 
     var body: some View {
-        let failing = PRCheckStatus.isFailing(check.status)
-        let passing = PRCheckStatus.isPassing(check.status)
         Button(action: activate) {
             HStack(spacing: 10) {
-                Image(systemName: passing ? "checkmark.circle.fill" : failing ? "xmark.circle.fill" : "circle.dashed")
-                    .font(.glyph(.regular, weight: .medium))
-                    .foregroundStyle(passing ? Palette.successInk : failing ? Palette.failureInk : Palette.warning)
+                // The row's own label below speaks the status, so the shared glyph stays visual
+                // here (the pipeline rows, which have no status text, let it speak).
+                PRCheckStatusGlyph(status: check.status)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(check.name)
                         .font(.paseo(.footnote))
@@ -52,6 +51,7 @@ struct PRCheckRow: View {
             }
             .padding(.horizontal, Space.lg)
             .padding(.vertical, 6)
+            .frame(minHeight: Metrics.hitSize)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
