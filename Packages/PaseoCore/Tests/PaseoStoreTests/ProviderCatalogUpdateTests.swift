@@ -18,6 +18,7 @@ private let initialSnapshotJSON = #"""
 private let readyUpdateJSON = #"""
         {"type":"session","message":{"type":"providers_snapshot_update","payload":{
           "cwd":"/tmp/fixture-sandbox","generatedAt":"2026-11-09T05:00:02.000Z","entries":[
+            {"provider":"claude","status":"ready","enabled":true,"label":"Claude"},
             {"provider":"pi","status":"ready","enabled":true,"label":"Pi",
              "models":[{"provider":"pi","id":"zai/glm-5.3","label":"GLM-5.3"}]},
             {"provider":"omp","status":"ready","enabled":true,"label":"Oh My Pi",
@@ -36,8 +37,9 @@ private let otherScopeUpdateJSON = #"""
 /// Regression for the M2.5a "providers missing" bug.
 ///
 /// The daemon answers the first snapshot with providers still `loading` and pushes the finished
-/// catalogue as `providers_snapshot_update`. The store must merge those entries (scoped by cwd)
-/// so the pickers fill in instead of hiding every provider that is not ready yet.
+/// catalogue as `providers_snapshot_update`. The push is the full visible snapshot for the scope,
+/// so the store replaces its catalogue with it (scoped by cwd) and the pickers fill in instead of
+/// hiding every provider that is not ready yet.
 @Suite @MainActor
 struct ProviderCatalogUpdateTests {
     private func makeSession(_ client: FakeDaemonClient) async throws -> HostSession {
@@ -84,7 +86,7 @@ struct ProviderCatalogUpdateTests {
         #expect(session.agentControl.provider("omp")?.modes?.map(\.id) == ["full"])
         #expect(
             session.agentControl.readyProviders.map(\.provider).sorted() == ["claude", "omp", "pi"])
-        // The entry the update did not mention stays exactly as the snapshot had it.
+        // The full pushed snapshot keeps Claude ready.
         #expect(session.agentControl.provider("claude")?.status == .ready)
     }
 

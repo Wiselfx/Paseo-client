@@ -93,7 +93,8 @@ import Testing
     /// as `z.object({ …known keys… }).passthrough().optional()`, so unknown keys are ignored.
     /// zod cannot run from Swift; this pins the properties that keep the addition safe: the new
     /// value is still a boolean inside `capabilities` (a non-boolean under a known key would fail
-    /// `z.boolean()`), and hello itself gained no top-level field.
+    /// `z.boolean()`), and hello itself gained no field from advertising a capability.
+    /// `clientInfo` is the unrelated connected-clients field (daemon v0.19.0) that is always sent.
     @Test func theProviderSwitchCapabilityIsAdditiveForA017Daemon() throws {
         let hello = Hello(clientId: "client-1", appVersion: "0.1.0", credential: nil)
         let data = try JSONEncoder().encode(hello)
@@ -105,7 +106,7 @@ import Testing
         #expect(
             Set(root.keys) == [
                 "type", "clientId", "clientType", "protocolVersion", "appVersion",
-                "capabilities",
+                "capabilities", "clientInfo",
             ],
             "advertising a capability must not add a new hello field")
     }

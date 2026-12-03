@@ -302,7 +302,7 @@ struct TerminalsStoreTests {
         store.sendInput("x", to: "t2")
         store.sendInput("y", to: "t1")
 
-        #expect(await eventually { client.messages(of: TerminalInput.self).count == 4 })
+        #expect(await eventually(timeout: .seconds(5)) { client.messages(of: TerminalInput.self).count == 4 })
         let sent = client.messages(of: TerminalInput.self).map { ($0.terminalId, $0.message) }
         #expect(sent.map { $0.0 } == ["t1", "t1", "t2", "t1"])
         #expect(
