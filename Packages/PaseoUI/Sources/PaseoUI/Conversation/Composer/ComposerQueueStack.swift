@@ -1,33 +1,41 @@
 #if canImport(UIKit)
 import PaseoStore
-import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
-/// The queued messages above the card, one row each. Reads the queue itself, so the composer's
-/// body does not.
+/// The queued messages above the card, one row each. On a host with `features.agentMessageQueue`
+/// the host owns the queue and this shows its rows; on an older host it shows the client-only
+/// queue. Either way the list takes its content height until the cap, then scrolls.
 struct ComposerQueueStack: View {
     let controller: ChatController
     @Binding var focused: Bool
+    let sendBehavior: DefaultSendBehavior
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        let queue = controller.composerQueue.queue(for: controller.store.agentId)
-        VStack(alignment: .leading, spacing: 2) {
-            // The whole track, in order: upstream maps every queued message and has no cap or
-            // "+N more" summary (`composer/index.tsx:417-433`).
-            ForEach(queue.messages) { message in
-                QueueRow(
-                    message: message,
-                    onEdit: {
-                        if controller.editQueuedMessage(message) { focused = true }
-                    },
-                    onSendNow: { controller.sendQueuedNow(message) })
+        if controller.supportsHostQueue {
+            HostQueueTrack(
+                controller: controller, focused: $focused, sendBehavior: sendBehavior)
+        } else {
+            // The client-only queue (daemon 0.17.4), in the same content-sized, capped frame.
+            let queue = controller.composerQueue.queue(for: controller.store.agentId)
+            QueueTrackScroll(cap: QueueHeightCap.value(for: horizontalSizeClass)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(queue.messages) { message in
+                        QueueRow(
+                            message: message,
+                            onEdit: {
+                                if controller.editQueuedMessage(message) { focused = true }
+                            },
+                            onSendNow: { controller.sendQueuedNow(message) })
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
+            .padding(.bottom, 6)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 2)
-        .padding(.bottom, 6)
     }
 }
 #endif

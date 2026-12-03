@@ -233,7 +233,9 @@ public struct SendAgentMessageRequest: PaseoRequest {
     /// Client-generated id; the daemon echoes it as `clientMessageId` on the user_message row,
     /// which is how an optimistic bubble is matched to the real one.
     public var messageId: String?
-    /// `steer` or `interrupt` when the agent is mid-turn.
+    /// `steer`, `interrupt` or `queue` when the agent is mid-turn. `queue` asks a host with
+    /// `features.agentMessageQueue` to hold the message in its durable queue; on an older host the
+    /// client keeps its local queue instead.
     public var activeTurnBehavior: String?
     /// Inline base64 images. Text-only provider models reject these, so prefer a file attachment
     /// and a path hint for those providers.
@@ -253,7 +255,23 @@ public struct SendAgentMessageRequest: PaseoRequest {
         public var requestId: String
         public var agentId: String
         public var accepted: Bool
+        /// A host with the durable queue answers with the id of the queued message.
+        public var messageId: String?
+        /// e.g. `queued` when the host held the message instead of dispatching it now.
+        public var deliveryStatus: String?
         public var error: String?
+
+        public init(
+            requestId: String = "", agentId: String = "", accepted: Bool,
+            messageId: String? = nil, deliveryStatus: String? = nil, error: String? = nil
+        ) {
+            self.requestId = requestId
+            self.agentId = agentId
+            self.accepted = accepted
+            self.messageId = messageId
+            self.deliveryStatus = deliveryStatus
+            self.error = error
+        }
     }
 }
 

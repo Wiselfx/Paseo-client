@@ -71,6 +71,47 @@ extension ConversationStore {
         return nil
     }
 
+    /// Asks a host with `features.agentMessageQueue` to hold a message in its durable queue. The
+    /// host owns the row from here: it survives a restart and appears on every client. Nothing is
+    /// added to the timeline optimistically — a queued message is not part of the conversation
+    /// until the host dispatches it. Returns whether the host accepted it.
+    ///
+    /// Upstream: `composer/actions.ts` queues through `send_agent_message` with
+    /// `activeTurnBehavior: "queue"` (6fffbb8c18); the response carries the queued id.
+    @discardableResult
+    public func enqueueOnHost(
+        _ text: String, attachments: [AgentAttachment] = []
+    ) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty, let client else { return false }
+        // A second long-press while the first answer is in flight would queue the same draft
+        // twice; the host assigns both rows distinct ids, so nothing downstream would dedupe them.
+        guard !hostEnqueueInFlight else { return false }
+        hostEnqueueInFlight = true
+        defer { hostEnqueueInFlight = false }
+        do {
+            let response = try await client.send(
+                SendAgentMessageRequest(
+                    agentId: agentId,
+                    text: trimmed,
+                    messageId: UUID().uuidString,
+                    activeTurnBehavior: "queue",
+                    attachments: attachments.isEmpty ? nil : attachments))
+            guard response.accepted else {
+                actionError = response.error ?? "The daemon rejected the message."
+                return false
+            }
+            actionError = nil
+            if trimmed == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
+                draft = ""
+            }
+            return true
+        } catch {
+            actionError = conversationErrorText(error)
+            return false
+        }
+    }
+
     /// Called once per `server_info` and when a conversation opens.
     internal func update(serverInfo info: ServerInfo?) {
         subagents.update(serverInfo: info)
