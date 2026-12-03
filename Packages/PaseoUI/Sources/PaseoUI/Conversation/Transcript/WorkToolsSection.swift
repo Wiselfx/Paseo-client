@@ -69,7 +69,8 @@ struct WorkToolsSection: View {
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 WorkDigestTitle(text: title, ink: Palette.tertiaryInk)
-                    .fixedSize()
+                    .lineLimit(1)
+                    .layoutPriority(1)
                 if !summary.isEmpty {
                     Text(summary)
                         .font(.paseo(.process))
@@ -81,7 +82,6 @@ struct WorkToolsSection: View {
                         .font(.paseo(.caption, weight: .medium))
                         .foregroundStyle(Palette.failureInk)
                         .lineLimit(1)
-                        .fixedSize()
                 }
             }
         }
