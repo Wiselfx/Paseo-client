@@ -200,7 +200,9 @@ struct AudioRow: View {
                         // restarts at 0:00 instead of calling pause again.
                         pause()
                         localPlayer?.currentTime = 0
-                        streamPlayer?.seek(to: .zero)
+                        // Explicit completion handler: the bare `seek(to:)` resolves to the
+                        // async overload inside this async task.
+                        streamPlayer?.seek(to: .zero, completionHandler: nil)
                         elapsed = 0
                         break
                     }
