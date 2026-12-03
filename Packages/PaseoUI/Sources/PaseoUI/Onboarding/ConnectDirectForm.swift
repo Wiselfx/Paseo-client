@@ -31,8 +31,10 @@ struct ConnectDirectForm: View {
                         Label("Saved hosts", systemImage: "chevron.left")
                             .font(.paseo(.callout, weight: .medium))
                             .foregroundStyle(Palette.secondaryInk)
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.paseoPress)
                     .accessibilityIdentifier("connect.backToHosts")
                     Spacer()
                 }

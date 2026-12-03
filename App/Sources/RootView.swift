@@ -47,8 +47,9 @@ struct RootView: View {
         let hosts: [DeepLinkHost]
     }
 
-    /// One pairing question or prompt. `id` is fresh per instance: a new attempt must
-    /// re-present the password sheet (S2), not reuse the identity of the old one.
+    /// One pairing question or prompt. The `id` follows the offer, not the failure: a wrong
+    /// password updates the password sheet in place (and clears the field, S2) instead of
+    /// re-presenting it, so the typed link/password and the keyboard survive.
     struct PendingPairing: Identifiable {
         let id = UUID()
         let offer: ConnectionOffer
@@ -67,14 +68,19 @@ struct RootView: View {
         case paste(error: String?)
         case confirm(PendingPairing)
         case password(PendingPairing, error: String?)
+        /// A direct-link exact match connecting with no sheet of its own, so the wait is visible.
+        case connecting(PendingPairing)
         case chooseHost(HostChoice)
 
         var id: String {
             switch self {
+            // Identity follows the step, never the error: an in-place failure must keep the
+            // sheet (and anything typed into it) alive instead of re-presenting it.
             case .scan: "scan"
-            case .paste(let error): "paste.\(error ?? "")"
+            case .paste: "paste"
             case .confirm(let pending): "confirm.\(pending.id)"
-            case .password(let pending, let error): "password.\(pending.id).\(error ?? "")"
+            case .password(let pending, _): "password.\(pending.id)"
+            case .connecting(let pending): "connecting.\(pending.id)"
             case .chooseHost(let choice): "chooseHost.\(choice.id)"
             }
         }
@@ -341,8 +347,14 @@ struct RootView: View {
             // Swap the sheet's content (same sheet, no dismiss/present race).
             pairingSheet = .confirm(PendingPairing(offer: offer, kind: kind))
         } else {
-            attemptPairing(
-                PendingPairing(offer: offer, kind: .newHost), password: nil, fromPassword: false)
+            let pending = PendingPairing(offer: offer, kind: .newHost)
+            // Scan and paste keep their own sheet up; its `isAttempting` shows the wait in
+            // place. A direct link with no sheet gets a minimal connecting surface so the
+            // wait is never invisible.
+            if pairingSheet == nil {
+                pairingSheet = .connecting(pending)
+            }
+            attemptPairing(pending, password: nil, fromPassword: false)
         }
     }
 
@@ -427,23 +439,31 @@ struct RootView: View {
     /// completion; a newer attempt supersedes an older one (upstream cancels the older
     /// question, host-confirmation.ts ask()).
     private func attemptPairing(_ pending: PendingPairing, password: String?, fromPassword: Bool) {
+        guard pairingAttempt == nil else { return }
         let attempt = UUID()
         pairingAttempt = attempt
         Task {
             let outcome = await model.connectRelay(offer: pending.offer, password: password)
             guard pairingAttempt == attempt else { return }
             pairingAttempt = nil
+            // The person closed the sheet while it was connecting: the attempt is no longer
+            // theirs to report, so never resurrect a sheet over what they moved on to.
+            guard pairingSheet != nil else { return }
             switch outcome {
             case .connected:
+                Haptics.success()
                 pairingSheet = nil
             case .passwordRequired:
                 // S2: after a submitted password, come back fresh; "Wrong password." matches
-                // the daemon-reason mapping in AppModel.describe (one wording, N8).
+                // the daemon-reason mapping in AppModel.describe (one wording, N8). Reuse the
+                // same pending so the sheet updates in place (keeps the keyboard up); its
+                // `onChange` clears the field when an error arrives.
                 let error = fromPassword ? "Wrong password." : nil
-                pairingSheet = .password(
-                    PendingPairing(offer: pending.offer, kind: pending.kind), error: error)
+                if error != nil { Haptics.failure() }
+                pairingSheet = .password(pending, error: error)
             case .failed(let message):
                 // S6: connect failures land back on the paste sheet, error visible.
+                Haptics.failure()
                 pairingSheet = .paste(error: message)
             }
         }

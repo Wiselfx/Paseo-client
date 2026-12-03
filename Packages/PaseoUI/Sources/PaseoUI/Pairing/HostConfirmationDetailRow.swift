@@ -24,6 +24,8 @@ struct HostConfirmationDetailRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        // One VoiceOver stop: the value is meaningless without its label.
+        .accessibilityElement(children: .combine)
         .padding(.horizontal, 16)
         .padding(.vertical, Space.sm)
         .frame(minHeight: 52, alignment: .leading)

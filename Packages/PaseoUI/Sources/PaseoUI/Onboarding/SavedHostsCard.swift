@@ -26,6 +26,9 @@ struct SavedHostsCard: View {
                     }
                 )
                 .disabled(connecting)
+                // The checkmark glyph is hidden from VoiceOver; expose the selection instead.
+                .accessibilityAddTraits(host.isCurrent ? .isSelected : [])
+                .accessibilityValue(host.isCurrent ? "Current host" : "")
                 .contextMenu {
                     Button {
                         onRename(host)

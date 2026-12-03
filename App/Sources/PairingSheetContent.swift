@@ -25,11 +25,14 @@ struct PairingSheetContent: View {
                 onScanned: { payload in
                     onPayload(payload)
                 },
-                onUsePaste: onUsePaste)
+                onUsePaste: onUsePaste,
+                isAttempting: isAttempting)
         case .paste(let error):
-            PastePairingSheet(error: error) { payload in
+            PastePairingSheet(error: error, isAttempting: isAttempting) { payload in
                 onPayload(payload)
             }
+        case .connecting(let pending):
+            PairingConnectingSheet(host: hostName(pending.offer))
         case .confirm(let pending):
             HostConfirmationPairingSheet(
                 offer: pending.offer, kind: pending.kind,
